@@ -127,20 +127,32 @@ let readAmount () =
     if length < 0 then
         false
     elif length > buffer.Length then
-        printfn "%d characters is too long." length
+        Console.Write length
+        Console.WriteLine " characters is too long."
         true
     else
         let line = ReadOnlySpan<char>(buffer, 0, length).Trim()
         match Int64.TryParse(line) with
         | true, amount -> total <- total + amount
-        | _ -> printfn "\"%s\" isn't a whole number." (line.ToString())
+        | _ ->
+            Console.Write '"'
+            Console.Out.Write line
+            Console.WriteLine "\" isn't a whole number."
         true
 
 while readAmount () do
     ()
-printfn ""
-printfn "Total: %d" total
+Console.WriteLine()
+Console.Write "Total: "
+Console.WriteLine total
 ```
+
+<div class="lang-text" data-lang="fsharp">
+
+The program prints with `Console.Write` and not with `printfn`, because each `printfn` leaves a few small
+objects in memory ([what `printf` leaves behind](../fsharp/fsharp-memory.html#what-printf-leaves-behind)).
+
+</div>
 
 Put these four lines in a file, `amounts.txt`:
 

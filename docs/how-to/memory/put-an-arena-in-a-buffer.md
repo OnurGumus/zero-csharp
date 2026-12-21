@@ -120,9 +120,9 @@ start with values in it, when a static constructor fills it in a loop.
 
 F# has no structs with an array inside, so there is no F# version of C#'s static buffer. Use an
 array that is made once, as above, or memory from `NativeMemory.Alloc`. Both take their memory
-from the heap once, and never again. (F# static values always come from the heap, even in a
-Release build; see
-[Build tables at compile time](../libraries/build-tables-at-compile-time.html).)
+from the heap once, and never again. In a Release build, an F# array can also become part of the
+program, but only under some conditions, for example in a file of its own.
+[Build tables at compile time](../libraries/build-tables-at-compile-time.html) explains them.
 
 </div>
 

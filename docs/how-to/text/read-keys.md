@@ -71,8 +71,10 @@ already there. Call `ReadKey` only then, and it returns at once.
 
 If the input comes from a file or from another program, `ReadKey` returns its characters one by one.
 Terminals send an arrow key as a few characters that start with the Escape character, such as
-`ESC [ A` for the Up arrow. `ReadKey` recognizes these in a file too and returns the arrow key, as
-.NET does on Linux and macOS.
+`ESC [ A` for the Up arrow. `ReadKey` recognizes these in a file too and returns the arrow key.
+
+This is different on .NET. There, `ReadKey` and `KeyAvailable` throw an `InvalidOperationException` as soon
+as the input isn't a keyboard.
 
 When that input ends, `ReadKey` has no key to return. It throws `InvalidOperationException`, which
 ends the program with the message `Console.ReadKey: the end of input`.

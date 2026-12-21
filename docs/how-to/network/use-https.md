@@ -28,6 +28,7 @@ This program connects to a web server and prints the first line of its answer:
 
 ```csharp no-sample
 using System;
+using System.IO;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Text;
@@ -45,10 +46,9 @@ if (!tls.TryAuthenticateAsClient(options, out string? error))
 
 tls.Write(Encoding.ASCII.GetBytes(
     $"GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"));
-byte[] buffer = new byte[4096];
-int n = tls.Read(buffer);
-string text = Encoding.ASCII.GetString(buffer, 0, n);
-Console.WriteLine(text.Substring(0, text.IndexOf('\r')));
+using var reader = new StreamReader(tls);
+string? line = reader.ReadLine();   // null: the server sent nothing
+Console.WriteLine(line ?? "The server closed the connection.");
 return 0;
 ```
 
@@ -68,7 +68,7 @@ The important steps:
 
 ## Read a complete HTTP answer
 
-The first program read only once, and the answer can be longer than that. An HTTP request is text:
+The first program read only one line, and the answer has more. An HTTP request is text:
 one line that says what you want, then headers, then an empty line. `Connection: close` asks the
 server to close the connection after its answer. So you can read until `Read` returns 0, and you
 have everything:

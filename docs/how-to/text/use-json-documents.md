@@ -15,8 +15,8 @@ into memory, and ask it for values by name.
 - `JsonNode` is for changing a document, or for building one in code.
 
 Other tasks have other pages. [Turn objects into JSON and back](serialize-json.html) saves and loads
-objects of your own classes. [Read and write JSON piece by piece](read-and-write-json.html) doesn't
-keep the document in memory at all.
+objects of your own classes. [Read and write JSON piece by piece](read-and-write-json.html) goes
+through the text without building a document. The text itself still has to be in memory.
 
 ## Look up values: JsonDocument
 
