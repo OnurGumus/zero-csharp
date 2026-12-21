@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace EnumEventsSample;
 
@@ -93,6 +94,29 @@ public static class Program
     static string Outer<T>(T value) => Show((value, 1));
     class Holder<T>(T value) { public override string ToString() => $"<{value}>"; }
 
+    public enum Lambda { Value = 1 }
+    public enum Yielded { Value = 1 }
+    public enum Arm { Value = 1 }
+    public enum Chosen { Value = 1 }
+    public enum Coalesced { Value = 1 }
+    public enum Inherited { Value = 1 }
+    class Red() : Holder<Inherited>(Inherited.Value);
+
+    static IEnumerable<object> Yields() { yield return Yielded.Value; }
+
+    // Places where a value becomes an object without a cast to see.
+    static bool Objects(bool yes)
+    {
+        Func<object> lambda = () => Lambda.Value;
+        object arm = yes switch { true => Arm.Value, false => "none" };
+        object chosen = yes ? Chosen.Value : "none";
+        Coalesced? some = yes ? Coalesced.Value : null;
+        object coalesced = some ?? (object)"none";
+        foreach (object item in Yields()) if (item.ToString() != "Value") return false;
+        return lambda().ToString() == "Value" && arm.ToString() == "Value" && chosen.ToString() == "Value" &&
+            coalesced.ToString() == "Value" && new Red().ToString() == "<Value>";
+    }
+
     static bool Text()
     {
         Maybe? some = Maybe.Value, none = null;
@@ -134,6 +158,7 @@ public static class Program
     public static int Main()
     {
         if (!Text()) return 9;
+        if (!Objects(true)) return 12;
         if (!ParseErrors()) return 10;
         if (!GenericCombine()) return 11;
         Console.WriteLine($"{Printed.Value}");

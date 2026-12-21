@@ -34,12 +34,8 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         // spelling. Generated code has no say in it, so names must not depend
         // on whether another file happens to call ToString.
         var uses = context.SyntaxProvider.CreateSyntaxProvider(
-            static (n, _) => n is EventFieldDeclarationSyntax or AssignmentExpressionSyntax or
-                BinaryExpressionSyntax { RawKind: (int)SyntaxKind.AddExpression or (int)SyntaxKind.SubtractExpression } or
-                InvocationExpressionSyntax or InterpolationSyntax or ArgumentSyntax or CastExpressionSyntax or
-                EqualsValueClauseSyntax or ReturnStatementSyntax or ArrowExpressionClauseSyntax or
-                InitializerExpressionSyntax or ExpressionElementSyntax or RecordDeclarationSyntax or
-                BaseObjectCreationExpressionSyntax,
+            static (n, _) => n is EventFieldDeclarationSyntax or InterpolationSyntax or RecordDeclarationSyntax or
+                BaseTypeSyntax or ExpressionSyntax and not (LiteralExpressionSyntax or PredefinedTypeSyntax),
             static (c, _) => Targets(c)).Where(static a => a.Length > 0);
         context.RegisterSourceOutput(uses.Collect(), static (spc, lists) =>
         {
@@ -50,7 +46,8 @@ public sealed class InvocationGenerator : IIncrementalGenerator
             {
                 var type = use.Type;
                 string name = Display(type);
-                if (!seen.Add(name)) continue;
+                // A file-local type can share its name with one to register.
+                if (!seen.Add(use.Hidden == null ? name : "hidden " + name)) continue;
                 if (use.Hidden != null)
                     spc.ReportDiagnostic(Diagnostic.Create(Hidden, use.Hidden, type.ToDisplayString(),
                         type.TypeKind == TypeKind.Enum ? "its values print as numbers, and Enum.Parse and GetNames fail"
@@ -103,12 +100,15 @@ public sealed class InvocationGenerator : IIncrementalGenerator
             if (e != null) Add(model.GetTypeInfo(e).Type, TypeKind.Enum, certain);
         }
         // As an object, a value can be formatted anywhere.
-        void Boxed(ExpressionSyntax? e, bool certain = false)
+        void Boxed(ExpressionSyntax e)
         {
-            if (e == null) return;
-            var info = model.GetTypeInfo(e);
-            if (info.Type is { IsValueType: true } && info.ConvertedType is { IsReferenceType: true })
-                Add(info.Type, TypeKind.Enum, certain);
+            bool certain = e.Parent switch
+            {
+                ArgumentSyntax argument => Prints(model, argument),
+                BinaryExpressionSyntax sum => sum.IsKind(SyntaxKind.AddExpression),
+                _ => false
+            };
+            if (BoxedType(model, e) is { } type) Add(type, TypeKind.Enum, certain);
         }
         // Generic code of the program's own can format or combine its T.
         void Generic(ISymbol code, ImmutableArray<ITypeSymbol> arguments)
@@ -129,36 +129,15 @@ public sealed class InvocationGenerator : IIncrementalGenerator
             case AssignmentExpressionSyntax a:
                 if (a.IsKind(SyntaxKind.AddAssignmentExpression) || a.IsKind(SyntaxKind.SubtractAssignmentExpression))
                     Add(model.GetTypeInfo(a.Left).Type, TypeKind.Delegate);
-                Boxed(a.Right);
                 break;
-            case BinaryExpressionSyntax b:
+            case BinaryExpressionSyntax b when b.IsKind(SyntaxKind.AddExpression) || b.IsKind(SyntaxKind.SubtractExpression):
                 Add(model.GetTypeInfo(b).Type, TypeKind.Delegate);
-                Boxed(b.Left, certain: true);
-                Boxed(b.Right, certain: true);
                 break;
             case InterpolationSyntax hole:
                 Text(hole.Expression);
                 break;
-            case ArgumentSyntax argument:
-                Boxed(argument.Expression, certain: Prints(model, argument));
-                break;
-            case CastExpressionSyntax cast:
-                if (model.GetTypeInfo(cast).Type is { IsReferenceType: true }) Text(cast.Expression, certain: false);
-                break;
-            case EqualsValueClauseSyntax value:
-                Boxed(value.Value);
-                break;
-            case ReturnStatementSyntax result:
-                Boxed(result.Expression);
-                break;
-            case ArrowExpressionClauseSyntax arrow:
-                Boxed(arrow.Expression);
-                break;
-            case ExpressionElementSyntax element:
-                Boxed(element.Expression);
-                break;
-            case InitializerExpressionSyntax items:
-                foreach (var item in items.Expressions) Boxed(item);
+            case BaseTypeSyntax parent when model.GetTypeInfo(parent.Type).Type is INamedTypeSymbol type:
+                Generic(type, type.TypeArguments);
                 break;
             // The compiler's own ToString is virtual in a class, so any use of
             // the record can reach it. A record struct counts where it's printed.
@@ -191,6 +170,7 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 Generic(type, type.TypeArguments);
                 break;
         }
+        if (context.Node is ExpressionSyntax value) Boxed(value);
         return targets.ToArray();
     }
 
@@ -275,18 +255,33 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                     if (Any(method, method.TypeArguments) ||
                         method.IsStatic && Any(method.ContainingType, method.ContainingType.TypeArguments)) return true;
                 }
+                if (node is BaseTypeSyntax parent && model.GetTypeInfo(parent.Type).Type is INamedTypeSymbol above &&
+                    Any(above, above.TypeArguments)) return true;
                 // Boxed, or a T converted to Delegate to combine it.
-                if (node is ExpressionSyntax value)
-                {
-                    var info = model.GetTypeInfo(value);
-                    if (info.ConvertedType is { IsReferenceType: true, TypeKind: not TypeKind.TypeParameter } &&
-                        Mentions(info.Type, parameter)) return true;
-                    if (node is CastExpressionSyntax cast && info.Type is { IsReferenceType: true, TypeKind: not TypeKind.TypeParameter } &&
-                        Mentions(model.GetTypeInfo(cast.Expression).Type, parameter)) return true;
-                }
+                if (node is ExpressionSyntax value && Mentions(BoxedType(model, value), parameter)) return true;
             }
         }
         return false;
+    }
+
+    // The value type an expression has before the compiler makes an object
+    // of it, wherever it stands: an argument, a lambda's body, a yield, an arm
+    // of a switch. Null if it isn't boxed.
+    static ITypeSymbol? BoxedType(SemanticModel model, ExpressionSyntax e)
+    {
+        static bool Object(ITypeSymbol? t) => t is { IsReferenceType: true, TypeKind: not TypeKind.TypeParameter };
+        static ITypeSymbol? Value(ITypeSymbol? t) => t is { IsReferenceType: false } ? t : null;
+        var info = model.GetTypeInfo(e);
+        if (Object(info.ConvertedType) && Value(info.Type) is { } type) return type;
+        if (!Object(info.Type)) return null;
+        // The operand of (object)x and of x ?? "none" keeps its own type.
+        return e switch
+        {
+            CastExpressionSyntax cast => Value(model.GetTypeInfo(cast.Expression).Type),
+            BinaryExpressionSyntax either when either.IsKind(SyntaxKind.CoalesceExpression) =>
+                Value(model.GetTypeInfo(either.Left).Type),
+            _ => null
+        };
     }
 
     static bool FileLocal(INamedTypeSymbol type) =>
