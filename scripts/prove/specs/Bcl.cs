@@ -230,6 +230,27 @@ static class BclSpecs
     }
 
     [Prove, NoAlloc]
+    static bool FrozenCapacity(int capacity)
+    {
+        Prove.Assume(capacity >= 0 && capacity < int.MaxValue);
+        int length = CollectionBounds.FrozenSize(capacity);
+        long target = (long)capacity + capacity / 2 + 1;
+        return capacity == 0 ? length == 0 :
+            length > capacity && length == (target > int.MaxValue ? int.MaxValue : target);
+    }
+
+    [Prove, NoAlloc]
+    static bool FrozenProbe(int position, int length, int stop)
+    {
+        Prove.Assume(position >= 0 && position < length && stop >= 0 && stop < length && position != stop);
+        int next = CollectionBounds.NextFrozenSlot(position, length);
+        // The circular distance to any fixed empty slot decreases by one.
+        long before = stop >= position ? stop - position : (long)length - position + stop;
+        long after = stop >= next ? stop - next : (long)length - next + stop;
+        return next >= 0 && next < length && after == before - 1 && ~next < 0 && ~~next == next;
+    }
+
+    [Prove, NoAlloc]
     static bool PriorityQueueChild(int index, int count)
     {
         Prove.Assume(index >= 0 && count >= 0);

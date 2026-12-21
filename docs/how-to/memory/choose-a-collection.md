@@ -13,6 +13,7 @@ order, and count how many soups it sold. Which collection should you reach for?
 | What was the third dish? | `List<string>` | Read the entry at index 2. |
 | Which ticket came first? | `Queue` of tickets | Each removal gives you the oldest waiting ticket. |
 | How many soups? | `Dictionary<string, int>` | Look up a count by dish name. |
+| What's the price of a dish on today's fixed menu? | `FrozenDictionary<string, int>` | Look up a price in cents without changing the menu. |
 | Have we seen this ticket number before? | `HashSet<int>` | One entry per distinct number is enough. |
 
 These ordinary .NET collections work in zero mode. Now decide **when you can
@@ -22,6 +23,17 @@ lunch ends, their storage must last through the last order. You can give
 the whole lunch an [explicit object scope](run-dotnet-code-in-an-arena.html). If the counts go into an evening report, keep them
 longer. [Check ownership and borrowing](check-ownership.html) shows why a
 queue can still lose the dishes on a ticket.
+
+If the menu stays the same for the whole shift, build it once with
+`prices.ToFrozenDictionary()`. For a list of allowed dishes, use
+`dishes.ToFrozenSet()`. Both are in `System.Collections.Frozen`. Pass
+`StringComparer.OrdinalIgnoreCase` if “Soup” and “soup” should match.
+You can change the original collections without changing these snapshots.
+
+Freezing copies entries. A dish object inside an entry is still the same
+object. Keep the snapshot and everything it refers to alive until the
+last reader finishes. For example, create the menu before opening a
+short-lived arena scope for each ticket.
 
 Use the **arena collections** when you need to choose the arena explicitly.
 They store their data in the arena you pass. Here are three reasons

@@ -5,6 +5,13 @@ internal static class CollectionBounds
     internal static bool Fits(int count, int start, int length) =>
         (uint)start <= (uint)count && (uint)length <= (uint)(count - start);
 
+    // Keep at least one empty slot so a failed linear probe terminates.
+    internal static int FrozenSize(int capacity) => capacity == 0 ? 0 :
+        capacity > (int.MaxValue - 1) / 3 * 2 ? int.MaxValue : capacity + capacity / 2 + 1;
+
+    internal static int NextFrozenSlot(int position, int length) =>
+        position == length - 1 ? 0 : position + 1;
+
     // Check for a child before multiplying. Even an almost full Int32
     // index space can have leaves whose index times four would overflow.
     internal static int FirstChild(int index, int count) =>

@@ -11,6 +11,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -43,8 +44,46 @@ static class Program
         AlternateKeys(iterations, EqualityComparer<string>.Default);
         AlternateKeys(iterations, StringComparer.OrdinalIgnoreCase);
         AlternateKeys(iterations, StringComparer.InvariantCulture);
+        Frozen(iterations);
         Console.WriteLine($"{s_checks} checks, {s_failures} failures");
         return s_failures == 0 ? 0 : 1;
+    }
+
+    static void Frozen(int iterations)
+    {
+        for (int round = 0; round < iterations; round++)
+        {
+            var comparer = (round & 1) == 0 ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+            string Word() => (s_random.Next(2) == 0 ? "é" : "É") + s_random.Next(110);
+            var keys = new string[s_random.Next(200)];
+            var pairs = new KeyValuePair<string, int>[keys.Length];
+            for (int i = 0; i < keys.Length; i++)
+                pairs[i] = KeyValuePair.Create(keys[i] = Word(), i);
+            var expected = pairs.ToFrozenDictionary(comparer);
+            var map = ZeroCollections.FrozenDictionary.ToFrozenDictionary(pairs, comparer);
+            var names = keys.ToFrozenSet(comparer);
+            var set = ZeroCollections.FrozenSet.Create(comparer, keys);
+            var spanMap = map.GetAlternateLookup<ReadOnlySpan<char>>();
+            var spanSet = set.GetAlternateLookup<ReadOnlySpan<char>>();
+            var other = new string[s_random.Next(150)];
+            for (int i = 0; i < other.Length; i++) other[i] = Word();
+            bool ok = map.Count == expected.Count && names.Count == set.Count &&
+                set.IsSubsetOf(other) == names.IsSubsetOf(other) &&
+                set.IsSupersetOf(other) == names.IsSupersetOf(other) &&
+                set.IsProperSubsetOf(other) == names.IsProperSubsetOf(other) &&
+                set.IsProperSupersetOf(other) == names.IsProperSupersetOf(other) &&
+                set.SetEquals(other) == names.SetEquals(other) && set.Overlaps(other) == names.Overlaps(other);
+            foreach (var pair in expected)
+                ok &= map.TryGetValue(pair.Key, out int v) && v == pair.Value && set.Contains(pair.Key);
+            foreach (string key in other)
+            {
+                var slice = ("#" + key).AsSpan(1);
+                ok &= expected.TryGetValue(key, out int a) == spanMap.TryGetValue(slice, out int b) &&
+                    a == b && names.TryGetValue(key, out var x) == spanSet.TryGetValue(slice, out var y) && x == y;
+            }
+            s_checks++;
+            if (!ok) { Fail($"Frozen collections at round {round} with {comparer}"); return; }
+        }
     }
 
     // Keep the same views across growth, deletion and slot reuse.

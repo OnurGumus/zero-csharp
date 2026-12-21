@@ -325,3 +325,27 @@ let checkAlternateKeys () =
         System.GC.GetTotalAllocatedBytes(true) = before
 
 printfn "Alternate lookups %b" (checkAlternateKeys ())
+
+// Freeze a snapshot, then look up a slice without allocating a string.
+open System.Collections.Frozen
+
+let checkFrozen () =
+    let comparer = System.StringComparer.OrdinalIgnoreCase
+    let routes = System.Collections.Generic.Dictionary<string, int>()
+    routes.Add("Help", 7)
+    let pages = FrozenDictionary.ToFrozenDictionary<string, int>(routes, comparer)
+    let names = FrozenSet.ToFrozenSet<string>(routes.Keys, comparer)
+    routes.Clear()
+    let ids = pages.GetAlternateLookup<System.ReadOnlySpan<char>>()
+    let known = names.GetAlternateLookup<System.ReadOnlySpan<char>>()
+    let path = System.ReadOnlySpan<char>([| '/'; 'h'; 'e'; 'l'; 'p' |], 1, 4)
+    let mutable result = 0
+    let mutable name = ""
+    let before = System.GC.GetTotalAllocatedBytes(true)
+    for _ = 1 to 1000 do
+        if known.TryGetValue(path, &name) then result <- result + ids.[path]
+    let after = System.GC.GetTotalAllocatedBytes(true)
+    before = after && result = 7000 && name = "Help" &&
+        pages.Keys.[0] = name && pages.Values.[0] = 7 && names.Items.[0] = name
+
+printfn "Frozen collections %b" (checkFrozen ())

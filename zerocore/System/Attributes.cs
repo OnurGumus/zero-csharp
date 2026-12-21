@@ -254,6 +254,18 @@ namespace System.Runtime.CompilerServices
 
     public sealed class ParamCollectionAttribute : Attribute { }
 
+    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
+    public sealed class CollectionBuilderAttribute : Attribute
+    {
+        public CollectionBuilderAttribute(Type builderType, string methodName)
+        {
+            BuilderType = builderType;
+            MethodName = methodName;
+        }
+        public Type BuilderType { get; }
+        public string MethodName { get; }
+    }
+
     public sealed class ModuleInitializerAttribute : Attribute { }
 
     public sealed class SkipLocalsInitAttribute : Attribute { }
