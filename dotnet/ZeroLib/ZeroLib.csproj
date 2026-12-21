@@ -15,7 +15,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <DefineConstants>$(DefineConstants);ZERO_DOTNET</DefineConstants>
+    <DefineConstants>$(DefineConstants);ZERO_DOTNET;ZERO_DOTNET_LIBRARY</DefineConstants>
     <!-- lib/'s own warnings, as the SDK payload's zero.editorconfig silences them. -->
     <NoWarn>$(NoWarn);CS0436;CS8500;CS8632;CS8669;CS0618;CS8909;CS0414;CS0169;CS0649</NoWarn>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>

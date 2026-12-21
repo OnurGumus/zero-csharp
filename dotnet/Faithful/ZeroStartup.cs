@@ -5,7 +5,11 @@ static class ZeroStartup
     [System.Runtime.CompilerServices.ModuleInitializer]
     internal static void Start()
     {
+#if !ZERO_DOTNET_LIBRARY
+        // Not from ZeroLib.dll, which a plain .NET program may load after its
+        // Console has taken the code page (F# programs: ZeroStartup.fs).
         NativeResolver.UseUtf8Console();
+#endif
         StartInvariant();
         StressGC();
     }

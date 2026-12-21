@@ -181,6 +181,9 @@ judge() {
         # Exactly the listed checks must fail (and nothing may crash: a
         # sample's exit code is its number of failed checks).
         verdict=$(echo "$out" | failed_checks | compare_known "$known")
+        # Git Bash keeps the low byte of a crash's code (FailFast's 0x80131623
+        # is 35), so on Windows .NET's own message tells.
+        if [ "$SYSTEM" = windows ] && echo "$out" | grep -qE '^(Process terminated|Unhandled exception|Fatal error|Stack overflow)'; then status=134; fi
         if [ -z "$verdict" ] && [ "$status" -lt 100 ]; then
             echo "ok   $name ($(echo "$known" | grep -vc '^?') known differences)"; return 0
         fi
