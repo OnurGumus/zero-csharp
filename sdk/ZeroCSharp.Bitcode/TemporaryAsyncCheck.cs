@@ -204,7 +204,9 @@ static partial class TemporaryCheck
                 case Code.Newarr when !loop && op.Operand is TypeReference { MetadataType: MetadataType.Char }:
                 case Code.Stelem_I2 or Code.Ldelem_Ref when !loop:
                 case Code.Ldelem_Any when !loop && op.Operand is TypeReference { MetadataType: MetadataType.String }:
-                case Code.Ldc_I8 or Code.Ldc_R4 or Code.Ldc_R8 when !loop:
+                // Both compilers can load 42L as ldc.i4 followed by conv.i8.
+                case Code.Ldc_I8 or Code.Conv_I8 or Code.Conv_U8:
+                case Code.Ldc_R4 or Code.Ldc_R8 when !loop:
                 case Code.Ldlen or Code.Conv_I4 when !loop:
                 case Code.Nop or Code.Tail or Code.Ret or Code.Leave or Code.Leave_S or Code.Throw:
                 case Code.Dup or Code.Pop or Code.Ldstr or Code.Ldnull or Code.Switch:
@@ -219,8 +221,7 @@ static partial class TemporaryCheck
                 case Code.Add_Ovf or Code.Add_Ovf_Un or Code.Sub_Ovf or Code.Sub_Ovf_Un or
                      Code.Mul_Ovf or Code.Mul_Ovf_Un when loop:
                 case Code.And or Code.Or or Code.Xor or Code.Not or Code.Shl or Code.Shr or Code.Shr_Un when loop:
-                case Code.Clt_Un or Code.Cgt_Un or Code.Ldc_I8 or Code.Conv_U or Code.Conv_I8 or
-                     Code.Conv_I4 or Code.Conv_U4 or Code.Conv_U8 when loop:
+                case Code.Clt_Un or Code.Cgt_Un or Code.Conv_U or Code.Conv_I4 or Code.Conv_U4 when loop:
                     continue;
                 case Code.Unbox_Any when op.Operand is TypeReference { FullName: "Microsoft.FSharp.Core.Unit" }:
                     continue;

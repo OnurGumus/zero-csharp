@@ -42,6 +42,7 @@ static class Program
         {
             Console.WriteLine($"Ticket {id}: {name} x {count}");
             Console.WriteLine($"{1.5M:F1}");
+            Console.WriteLine(42L);
         }
         return bytes.Length + fields[0].Substring(1).ToLower().Length;
     }

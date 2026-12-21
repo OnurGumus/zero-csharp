@@ -45,6 +45,7 @@ let copy (id: int) = task {
         Console.Write(" x ")
         Console.WriteLine(count)
         Console.WriteLine(1.5M)
+        Console.WriteLine(42L)
     return bytes.Length + fields[0].Substring(1).ToLower().Length
 }
 

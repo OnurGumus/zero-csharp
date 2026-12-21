@@ -4348,7 +4348,7 @@ test_temporary_files() {
         project=${lang}temporaryasync
         dir=$(fixture "$project" "files-$lang")
         cp "sdk/test/fixtures/temporaryfiles/Program.$lang" "$dir/Program.$lang"
-        expected=$'Ticket 0: APPLE x 3\n1.5'
+        expected=$'Ticket 0: APPLE x 3\n1.5\n42'
         cases="SAVE_FIELD SAVE_BYTES DROP_READ DROP_WRITE LATER"
         if [ "$lang" = cs ]; then cases="$cases POLL COMPOSITE"; fi
         for opt in true false; do
