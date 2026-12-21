@@ -151,6 +151,9 @@ public static class Program
     // CopyOut moves the keys, and with them their default hashes.
     static bool CopyKeys()
     {
+        // Statics keep these, so make them outside the arena's scope.
+        Func<object, object> same = static key => key;
+        Func<object, int> one = static key => 1;
         var arena = Arena.Create(4096);
         FrozenDictionary<object, int> map;
         FrozenSet<object> set;
@@ -163,7 +166,7 @@ public static class Program
             {
                 var keys = new object[9];
                 for (int i = 0; i < keys.Length; i++) keys[i] = new object();
-                oldMap = keys.ToFrozenDictionary(static key => key, static key => 1);
+                oldMap = keys.ToFrozenDictionary(same, one);
                 oldSet = keys.ToFrozenSet();
             }
             map = arena.CopyOut(oldMap)!;
