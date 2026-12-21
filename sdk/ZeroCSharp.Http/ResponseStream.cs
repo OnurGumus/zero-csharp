@@ -11,7 +11,6 @@ internal sealed class ResponseStream(SocketsHttpHandler handler, HttpConnection 
     ResponseReader reader) : Stream
 {
     bool _busy, _disposed;
-    static readonly Action<object> s_abort = static state => ((HttpConnection)state).Abort();
 
     public override bool CanRead => !_disposed;
     public override bool CanSeek => false;
@@ -81,7 +80,7 @@ internal sealed class ResponseStream(SocketsHttpHandler handler, HttpConnection 
 
     int Receive(Span<byte> buffer, CancellationToken token)
     {
-        var cancel = token.Register(s_abort, connection);
+        var cancel = connection.AbortOnCancel(token);
         var state = new ReadState(reader, buffer);
         var error = Catch.Run(ref state, s_read);
         cancel.Dispose();

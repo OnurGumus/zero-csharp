@@ -9,7 +9,7 @@ namespace System.Net
     public enum HttpStatusCode
     {
         Continue = 100, SwitchingProtocols = 101, OK = 200, Created = 201, Accepted = 202,
-        NoContent = 204, PartialContent = 206, MovedPermanently = 301, Found = 302,
+        NoContent = 204, PartialContent = 206, MultipleChoices = 300, MovedPermanently = 301, Found = 302,
         SeeOther = 303, NotModified = 304, TemporaryRedirect = 307, PermanentRedirect = 308,
         BadRequest = 400, Unauthorized = 401, Forbidden = 403, NotFound = 404,
         MethodNotAllowed = 405, RequestTimeout = 408, Conflict = 409, Gone = 410,
@@ -67,12 +67,12 @@ namespace System.Net.Http.Headers
             return found;
         }
 
-        internal void AppendTo(StringBuilder output, HttpHeaders overrides = null)
+        internal void AppendTo(StringBuilder output, RedirectHeaders redirect, HttpHeaders overrides = null)
         {
             foreach (var pair in _fields)
             {
                 string name = pair.Key;
-                if (overrides != null && overrides.Contains(name)) continue;
+                if (overrides?.Contains(name) == true || redirect.Skip(name)) continue;
                 if (name.Equals("Host", StringComparison.OrdinalIgnoreCase) ||
                     name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase) ||
                     name.Equals("Connection", StringComparison.OrdinalIgnoreCase) ||
@@ -168,6 +168,8 @@ namespace System.Net.Http
 
     public sealed class HttpResponseMessage : IDisposable
     {
+        // Populated only on intermediate native responses, never exposed to callers.
+        internal Endpoint Redirect;
         public HttpStatusCode StatusCode { get; internal set; }
         public string ReasonPhrase { get; internal set; }
         public HttpHeaders Headers { get; } = new();

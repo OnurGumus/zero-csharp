@@ -348,12 +348,49 @@ static class OptionalLibraries
         return checked((ushort)port) == expected;
     }
 
+    // Even a full idle pool must leave room for every permitted request.
+    [Prove, NoAlloc]
+    static bool IdleCapacity(int concurrent, int limit, int idle, int active)
+    {
+        Prove.Assume(concurrent >= 1 && concurrent <= 4096 && limit >= 0 && limit <= 4096);
+        Prove.Assume(idle >= 0 && idle <= limit && active >= 0 && active <= concurrent);
+        int capacity = RequestLimits.ConnectionCapacity(concurrent, limit);
+        int free = checked(capacity - idle - active);
+        return capacity <= 8192 && free >= concurrent - active &&
+            (free == 0) == (idle == limit && active == concurrent);
+    }
+
+    [Prove, NoAlloc]
+    static bool RedirectDots(System.ReadOnlySpan<char> part)
+    {
+        int dots = RedirectPolicy.DotCount(part);
+        if (part is ['.'] or ['%', '2', 'e' or 'E']) return dots == 1;
+        if (part is ['.', '.'] or ['.', '%', '2', 'e' or 'E'] or
+            ['%', '2', 'e' or 'E', '.'] or ['%', '2', 'e' or 'E', '%', '2', 'e' or 'E'])
+            return dots == 2;
+        return dots == 0;
+    }
+
+    [Prove, NoAlloc]
+    static bool RedirectHops(int code, int remaining, bool post, bool getOrHead)
+    {
+        bool follow = RedirectPolicy.Follow(code, remaining);
+        if (!follow) return remaining <= 0 || code < 300 || code > 308 ||
+            (code >= 304 && code <= 306);
+        int left = checked(remaining - 1);
+        if (left < 0 || left >= remaining) return false;
+        bool change = RedirectPolicy.ChangeToGet(code, post, getOrHead);
+        if (code == 307 || code == 308) return !change;
+        if (code == 303) return change == !getOrHead;
+        return code >= 300 && code <= 302 && change == post;
+    }
+
     [Prove, NoAlloc]
     static bool RequestDeadlineShrinks(int timeout, long first, long next)
     {
         Prove.Assume(timeout > 0 && first >= 0 && next >= first);
-        int before = RequestLimits.RemainingMilliseconds(timeout, first);
-        int after = RequestLimits.RemainingMilliseconds(timeout, next);
+        int before = HttpTimeout.RemainingMilliseconds(timeout, first);
+        int after = HttpTimeout.RemainingMilliseconds(timeout, next);
         return after >= 0 && after <= before && before <= timeout &&
             (after == 0 ? next >= timeout : checked(next + after) == timeout);
     }

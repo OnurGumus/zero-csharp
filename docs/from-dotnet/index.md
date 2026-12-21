@@ -5,57 +5,64 @@ index: 0
 
 # From .NET
 
-How much of a C# or F# application can you keep? Start with one part that you can test.
-The same C# and F# compilers can compile ordinary code against zero's libraries. The
-available APIs and the behavior of the native program determine what needs to change.
+Start with one job your program already does. Run it on .NET and save
+the output. Then build the same code with Zero and compare the results.
+If you have a project ready, [check its compatibility](check-compatibility.html)
+to find missing APIs and dependencies first.
 
-1. [Check compatibility](check-compatibility.html) on an existing `.csproj` or `.fsproj`.
-   Find missing APIs, dependencies to check and places where a successful compile can hide a problem.
-2. [Your first port](first-port.html) follows a small word counter. Run it once, run it in
-   a loop, then give it a missing file. Choose C# or F# in any example.
-3. [Port a .NET program](port-a-dotnet-program.html) keeps a larger application running on
-   .NET while you move one component at a time.
-4. [What to use instead](what-to-use-instead.html) lists familiar APIs, replacements and
-   behavior that changes.
+## Try a word counter
 
-## Three differences to try first
+[Your first port](first-port.html) comes with complete C# and F# programs.
+Both read a file, count words and print the three most common ones. The
+dictionary and sorting code work unchanged. Here's the first report.
 
-| What to try | What to look for |
-|---|---|
-| Run the same work many times | Without a garbage collector, temporary strings, collections and closures accumulate. Try a [checked temporary scope](../how-to/memory/temporary-scopes.html) per iteration. |
-| Give the program a missing file | Ordinary `catch` and synchronous `try/with` handlers are skipped. Use `Catch.Run` or return errors as values. |
-| Print or serialize a record | Select fields explicitly or use generated serializers. For run-time member selection, see [Zero.Reflection](../how-to/libraries/use-reflection.html). |
-
-## Keep ordinary code in the loop
-
-If a .NET helper allocates a list and returns only a number, try opening a
-temporary scope at the start of the helper. Here the list is finished by
-the time the caller gets the count.
-
-<!-- sample: sdk/test/fixtures/temporarydocs/Orders.cs count -->
-```csharp
-static int CountDishes()
-{
-    using var scope = Temporary.Open();
-    var order = new List<string> { "Soup", "Bread" };
-    return order.Count;
-}
+```text
+8 different words in notes.tmp
+  the    5
+  on     2
+  sat    2
 ```
 
-<div class="fs-alt"></div>
+If the program prints one report and exits, you can stop here. Now
+suppose it sends a personalized copy to each of 1,000 readers.
 
-<!-- sample: sdk/test/fixtures/temporarydocs/Orders.fs count -->
-```fsharp no-check reason="The temporary_docs SDK test builds and runs both programs"
-let countDishes () =
-    use scope = Temporary.Open()
-    let order = ResizeArray<string>()
-    order.Add("Soup")
-    order.Add("Bread")
-    order.Count
+## What changes in a loop?
+
+Each copy starts with a heading such as `For Ann`. The program adds the
+length of each finished copy to a running total. Once it has counted
+those characters, it can discard that copy. On native Zero, assigning
+the next copy to the same variable leaves the previous string on the heap.
+
+The sample runs the loop twice. In the second loop, it opens a
+[temporary scope](../how-to/memory/temporary-scopes.html) just before
+joining the heading and the report. The original report and the total
+stay outside the scope. Compare the two lines it prints on native Zero.
+
+```text
+1000 reports: the heap grew every round
+1000 reports in a scope: the heap grew 0
 ```
 
-The native SDK checks the scope during the build. [Your first port](first-port.html#step-2-free-each-round)
-applies this to strings and compares heap growth before and after.
+Both loops count 72,000 characters. The second still makes 1,000 strings.
+It can reuse each string's storage on the next iteration.
+[See where to put `Temporary.Open()` and how to measure the difference](first-port.html#step-2-free-each-round).
 
-See [Memory without a GC](../concepts/memory.html), [Recover from errors](../how-to/errors/recover-from-errors.html)
-and [Build for .NET](../how-to/platforms/build-for-dotnet.html) for the details.
+## What happens if the file is missing?
+
+On .NET you might catch `FileNotFoundException`. In native Zero a throw
+skips ordinary `catch` and synchronous F# `try/with` handlers. The sample
+uses [`Catch.Run`](first-port.html#step-3-recover-with-catch.run) to handle the
+missing file and report which path failed.
+
+```text
+no report: missing.tmp isn't there
+```
+
+## Port your own project
+
+- [Port a .NET program](port-a-dotnet-program.html) one component at a
+  time while keeping the .NET build working.
+- [Find replacements for familiar APIs](what-to-use-instead.html),
+  including options for serialization and reflection.
+- [Build for .NET](../how-to/platforms/build-for-dotnet.html) to use
+  the debugger and compare results with your native build.

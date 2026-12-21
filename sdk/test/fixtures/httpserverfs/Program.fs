@@ -64,9 +64,13 @@ let main (args: string[]) =
     // docs:end
     if args.Length > 0 then app.Run(int args.[0])
     else
+        app.MapGet("/token", fun (ctx: HttpContext) ->
+            Results.Text(if ctx.RequestAborted.CanBeCanceled then "ok" else "bad"))
+        |> ignore
         let running = app.RunAsync(0)
         use client = new HttpClient()
         let url = "http://127.0.0.1:" + string app.Port
+        if client.GetStringAsync(url + "/token").Result <> "ok" then failwith "request token"
         if client.GetStringAsync(url + "/hello/F%23").Result <> "Hello F#" then
             failwith "route"
         use theme = client.PostAsync(url + "/theme", new StringContent("")).Result

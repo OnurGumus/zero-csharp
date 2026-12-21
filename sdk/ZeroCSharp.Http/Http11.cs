@@ -5,6 +5,7 @@ using System.IO.Pipelines;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Text;
+using System.Threading;
 
 namespace System.Net.Http;
 
@@ -27,7 +28,10 @@ internal sealed class HttpConnection
     internal long Returned;
     internal bool Healthy => _network.Error == SocketError.Success;
     internal bool Drained => !_input.TryRead(out _);
-    internal void Abort() => _client.Client.Close();
+    internal void Abort() => _client?.Client?.Close();
+    static readonly Action<object> s_abort = static state => ((HttpConnection)state).Abort();
+    internal CancellationTokenRegistration AbortOnCancel(CancellationToken token) =>
+        token.Register(s_abort, this);
 
     HttpConnection(Arena arena, Endpoint endpoint)
     {
@@ -41,7 +45,7 @@ internal sealed class HttpConnection
         _secure == endpoint.Secure && _port == endpoint.Port &&
         _host.Equals(endpoint.Host, StringComparison.OrdinalIgnoreCase);
 
-    internal static HttpConnection Open(Endpoint endpoint, int timeout)
+    internal static HttpConnection Open(Endpoint endpoint, CancellationToken token)
     {
         Arena arena = Arena.Create(16384);
         HttpConnection connection;
@@ -53,7 +57,9 @@ internal sealed class HttpConnection
             using (arena.AllocateObjectsHere())
             {
                 connection = new HttpConnection(arena, endpoint);
-                error = Catch.Run(() => connection.Connect(timeout));
+                var registration = connection.AbortOnCancel(token);
+                error = Catch.Run(() => connection.Connect(token));
+                registration.Dispose();
             }
         }
         if (error == null) return connection;
@@ -62,10 +68,20 @@ internal sealed class HttpConnection
         throw failure;
     }
 
-    void Connect(int timeout)
+    void Connect(CancellationToken token)
     {
-        _client = new TcpClient(_host, _port);
-        _client.SendTimeout = _client.ReceiveTimeout = timeout;
+        var addresses = Dns.GetHostAddressesAsync(_host, token).GetAwaiter().GetResult();
+        SocketError failure = SocketError.HostNotFound;
+        foreach (var address in addresses)
+        {
+            token.ThrowIfCancellationRequested();
+            // Publish the socket before TryConnect so a cancellation wakes its wait.
+            _client = new TcpClient(address.AddressFamily);
+            if (_client.Client.TryConnect(new IPEndPoint(address, _port), out failure)) break;
+            _client.Dispose();
+        }
+        token.ThrowIfCancellationRequested();
+        if (failure != SocketError.Success) throw new SocketException((int)failure);
         _network = new Transport(_client.Client);
         if (_secure)
         {
@@ -170,9 +186,8 @@ internal sealed class HttpConnection
     }
 
     internal HttpResponseMessage Exchange(Endpoint endpoint, string method, string headers,
-        byte[] body, int limit, int timeout, StreamLease lease, out bool reusable)
+        byte[] body, int limit, StreamLease lease, int remaining, out bool reusable)
     {
-        _client.SendTimeout = _client.ReceiveTimeout = timeout;
         string length = body != null || method == "POST" || method == "PUT" || method == "PATCH"
             ? "Content-Length: " + (body?.Length ?? 0) + "\r\n" : "";
         string head = method + " " + endpoint.Path + " HTTP/1.1\r\nHost: " + endpoint.Authority +
@@ -201,17 +216,16 @@ internal sealed class HttpConnection
         }
         Flush();
         var parser = new ResponseReader(_input, limit, _line);
-        HttpResponseMessage response = parser.Read(method, lease, this);
+        HttpResponseMessage response = parser.Read(method, lease, this, endpoint, remaining);
         if (_network.Error != SocketError.Success) throw new HttpRequestException("HTTP read failed.");
         reusable = parser.CanReuse;
-        if (response.Content == lease) _client.ReceiveTimeout = 0;
         return response;
     }
 }
 
 // The request target is already escaped. Split off the fragment before
 // sending, and never allow userinfo or control characters in the authority.
-internal sealed class Endpoint
+internal sealed partial class Endpoint
 {
     internal readonly bool Secure;
     internal readonly string Authority, Host, Path;
@@ -222,7 +236,7 @@ internal sealed class Endpoint
         foreach (char c in url) if (c <= ' ' || c > '~' || c == '\\') throw Invalid();
     }
 
-    internal Endpoint(string url)
+    internal Endpoint(string url, bool redirect = false)
     {
         Secure = url.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
         if (!Secure && !url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) throw Invalid();
@@ -233,6 +247,7 @@ internal sealed class Endpoint
         int hash = url.IndexOf('#', end);
         Path = url.Substring(end, (hash < 0 ? url.Length : hash) - end);
         if (!Path.StartsWith('/')) Path = "/" + Path;
+        if (redirect) Path = RemoveDotSegments(Path);
         int colon;
         if (Authority.StartsWith('['))
         {
@@ -321,7 +336,7 @@ internal sealed class ResponseReader(PipeReader input, int limit, byte[] lineBuf
     }
 
     internal HttpResponseMessage Read(string method, StreamLease lease = null,
-        HttpConnection connection = null)
+        HttpConnection connection = null, Endpoint origin = null, int remaining = 0)
     {
         bool keep = method != "CONNECT";
         for (;;)
@@ -374,7 +389,15 @@ internal sealed class ResponseReader(PipeReader input, int limit, byte[] lineBuf
             bool noBody = method == "HEAD" || code == 204 || code == 304;
             CanReuse = PoolBounds.Reusable(keep, noBody, length >= 0, chunked,
                 code != 204 || (length < 0 && !chunked));
-            if (lease != null && !noBody && length != 0)
+            // Only the final response gets a stream lease or consumes the
+            // buffer budget. Close a socket with an unread redirect body.
+            if (origin != null && RedirectPolicy.Follow(code, remaining) &&
+                origin.RedirectTo(result.Headers) is { } next)
+            {
+                result.Redirect = next;
+                CanReuse &= noBody || length == 0;
+            }
+            else if (lease != null && !noBody && length != 0)
             {
                 _remaining = length;
                 _chunked = chunked;

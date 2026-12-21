@@ -421,6 +421,7 @@ static partial class TemporaryCheck
                     stack.Add(new Value(TemporaryOrigin.Outside, null,
                         Function: new Callback(invoke, TemporaryOrigin.Outside)));
                     break;
+                case Code.Ldtoken when IsCharData(op):
                 case Code.Ldnull: case Code.Ldstr: case Code.Ldsfld:
                 case Code.Ldc_I4_M1: case >= Code.Ldc_I4_0 and <= Code.Ldc_R8:
                     stack.Add(default);
@@ -473,7 +474,8 @@ static partial class TemporaryCheck
                         Follow(op.Next.Next, frame);
                         continue;
                     }
-                    if (local != scope && method.Body.Variables[local].VariableType.FullName != Builder)
+                    var addressType = method.Body.Variables[local].VariableType;
+                    if (local != scope && addressType.FullName != Builder && !IsOutputHandler(addressType))
                         throw Unknown(method, op, "a local address");
                     stack.Add(default);
                     break;
@@ -509,6 +511,10 @@ static partial class TemporaryCheck
                     stack.Add(Fresh() with { Function = new Callback(targetMethod, bound.Origin) });
                     Follow(create.Next, frame);
                     continue;
+                case Code.Newobj when op.Operand is MethodReference text && IsTextValueConstructor(text):
+                    for (int i = 0; i < text.Parameters.Count; i++) Pop();
+                    stack.Add(default);
+                    break;
                 case Code.Newobj:
                     var ctor = (MethodReference)op.Operand;
                     if (!ctor.HasThis || ctor.Name != ".ctor")
@@ -589,6 +595,8 @@ static partial class TemporaryCheck
                         Apply(method, op, inputs[initialize ? 1 : 0], [element], depth);
                         result = call.Name is "Initialize" or "Map" or "Filter" or "Where" ? Fresh() : default;
                     }
+                    else if (BufferedGet(call, false)) result = Fresh();
+                    else if (HttpStatus(call)) result = default;
                     else if (StringSlice(call))
                         result = inputs[0].Read();
                     else if (SlotCall(call, "GetValueRefOrNullRef"))
@@ -621,6 +629,13 @@ static partial class TemporaryCheck
                     else if (IsString(call) && call.Name == "Concat" &&
                         call.Parameters.All(p => p.ParameterType.MetadataType == MetadataType.String))
                         result = Fresh();
+                    else if (IsString(call) && IsTextTransform(call))
+                        // Even a no-op can return its temporary receiver. Split's
+                        // array carries the same lifetime to each element.
+                        result = Fresh();
+                    else if (IsConsoleWrite(call) || IsOutputAppend(call) ||
+                        (op.Previous?.OpCode.Code == Code.Ldtoken && IsCharData(op.Previous)))
+                        result = default;
                     else if (type == "Microsoft.FSharp.Collections.ArrayModule" &&
                              call.DeclaringType.Scope.Name == "FSharp.Core" && call.Name == "ZeroCreate")
                         result = Fresh();

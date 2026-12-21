@@ -173,7 +173,14 @@ check runs. `SmallStack` is the case it must stop, run deep by `test.sh`. CI run
 the Uno R4.
 
 The docs have their own checks: `scripts/check-doc-snippets.py` compares the excerpts in `docs/` with
-the regions they quote from `samples/`, and `scripts/build-docs.py` builds the site into `output/`.
+the regions they quote from samples and SDK fixtures. Run it before `scripts/build-docs.py`,
+which builds the site into `output/` and links each excerpt to its source.
+
+Give each guide example a job, inputs and a result the reader can check. Show a complete
+program for a first run. For an excerpt, explain what the caller supplies and where the result
+goes. When work repeats, identify the last use of each allocation. Prefer `Temporary.Open()`
+when the native SDK accepts the example. If it needs an explicit arena, explain why and show
+when its contents can be released. Test both language versions with the native SDK.
 
 For pushes to `master` and for pull requests, CI (`.github/workflows/test.yml`) runs `./test.sh` on
 Linux x64 and arm64, Windows under Wine, Windows arm64 on an arm64 Windows runner, UEFI x64 and arm64 in QEMU, macOS (compiled on Linux, linked

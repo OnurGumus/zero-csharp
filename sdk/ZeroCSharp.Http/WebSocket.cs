@@ -35,6 +35,7 @@ internal interface IWebSocketDeadline
 {
     void BeginRequest();
     int Remaining();
+    void Disconnected();
 }
 
 internal interface IWebSocketUpgrade : IDisposable
@@ -124,6 +125,7 @@ public class WebSocket : IWebSocketUpgrade, IHasCollectionHome
         _timer?.Dispose();
         _buffers.Writer.TryComplete();
         Network?.Socket.Close();
+        if (!_disposed) _deadline?.Disconnected();
     }
 
     void IWebSocketUpgrade.Stop()

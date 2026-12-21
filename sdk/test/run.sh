@@ -4411,24 +4411,30 @@ test_temporary_arena() {
 
 # Compile each complete program printed in the guides as the only source file.
 test_temporary_docs() {
-    local name="temporary scope guide examples" lang example expected project dir
+    local name="standalone guide examples" lang example expected project dir unsafe
     can_build "$name" || return
     for lang in cs fs; do
         project=${lang}temporary
-        for example in Receipt Group Orders OrdersAsync; do
+        for example in Receipt Group Orders OrdersAsync Tickets Labels Messages PrintOrder; do
+            unsafe=false
             case "$example" in
                 Orders) expected=2000 ;;
                 OrdersAsync) expected=4 ;;
                 Receipt) expected='Dish: Soup x 2' ;;
+                Tickets) expected=$'Ticket [Soup, Bread]\nTicket [Tea]\nDishes served: 3' ;;
+                Messages) unsafe=true; expected=$'naïve café\nsnow ☃ and a clef 𝄞\n32\n-1' ;;
+                Labels) expected='pineapple needs 13 columns' ;;
+                PrintOrder) expected=$'APPLE: 3\nPEAR: 12' ;;
                 Group) expected=2 ;;
             esac
             dir=$(fixture "$project" "docs-$example-$lang")
             cp "sdk/test/fixtures/temporarydocs/$example.$lang" "$dir/Program.$lang"
-            if ! run_in "$dir" "docs-$example-$lang" build; then
+            # Only the file example destroys an arena explicitly.
+            if ! run_in "$dir" "docs-$example-$lang" build -p:AllowUnsafeBlocks="$unsafe"; then
                 fail "$name" "$example.$lang failed to build"; return
             fi
             LOG="$dir/output.txt"
-            if ! run_limited 30 "$LOG" "$(exe "$dir/bin/Debug/$TFM/$project")" ||
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
                [ "$(tr -d '\r' < "$LOG")" != "$expected" ]; then
                 fail "$name" "$example.$lang should print $expected"; return
             fi
@@ -4450,6 +4456,44 @@ test_temporary_docs() {
            ! grep -q 'Perfect scores: 2' "$dir/out" || grep -q 'Mistakes:' "$dir/out"; then
             fail "$name" "Quiz.$lang tied scores"; return
         fi
+    done
+    pass "$name"
+}
+
+test_temporary_http() {
+    local name="temporary HTTP requests" project dir opt case expect cases
+    can_build "$name" || return
+    for project in cstemporaryhttp fstemporaryhttp; do
+        dir=$(fixture "$project")
+        for opt in true false; do
+            if ! run_in "$dir" "$project-$opt" build --no-incremental -p:Optimize=$opt \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$project build with Optimize=$opt"; return
+            fi
+            LOG=$WORK/$project-$opt.out
+            if ! run_limited 30 "$LOG" "$(exe "$dir/bin/Debug/$TFM/$project")" ||
+               ! grep -q "temporary HTTP passed" "$LOG"; then
+                fail "$name" "$project execution with Optimize=$opt"; return
+            fi
+            cases="ESCAPE ASYNC_ESCAPE DETACH"
+            if [ "$project" = cstemporaryhttp ]; then cases="$cases LATE STREAM SYNC_DETACH POLL"; fi
+            for case in $cases; do
+                case "$case" in
+                    ESCAPE) expect='ZERO035: .*saved' ;;
+                    ASYNC_ESCAPE)
+                        expect='ZERO035: .*static store'
+                        if [ "$project" = fstemporaryhttp ]; then expect='ZERO036: .*set_saved'; fi ;;
+                    LATE) expect='ZERO035: .*after disposal' ;;
+                    STREAM|SYNC_DETACH) expect='ZERO036: .*HttpClient.Get' ;;
+                    POLL|DETACH) expect='ZERO036: .*without a direct await' ;;
+                esac
+                if run_in "$dir" "$project-$opt-$case" build -p:ZeroBuildsNative=false \
+                    -p:Optimize=$opt -p:DefineConstants="$case" ||
+                   ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$project missed $case with Optimize=$opt"; return
+                fi
+            done
+        done
     done
     pass "$name"
 }
@@ -4567,7 +4611,11 @@ test_temporary() {
                 fail "$name" "$project failed to build with Optimize=$opt"; return
             fi
             exe=$(exe "$dir/bin/Debug/$TFM/$project")
-            if ! "$exe"; then fail "$name" "$project failed to run"; return; fi
+            local summary=$'fruit:3\n1.5'
+            if [ "$project" = cstemporary ]; then summary+=$'\nPrice: 1.50'; fi
+            if ! "$exe" > "$dir/out" || [ "$(tr -d '\r' < "$dir/out")" != "$summary" ]; then
+                fail "$name" "$project failed to print its summary or reuse storage with Optimize=$opt"; return
+            fi
             if grep -q 'ZERO007' "$LOG"; then
                 fail "$name" "$project unexpectedly requires a safety annotation"; return
             fi
@@ -4578,10 +4626,11 @@ test_temporary() {
                 DICT_OUTER CUSTOM_KEY OBJECT_APPEND CUSTOM_COMPARER URI_CACHE LOOKUP_LATE \
                 SLOT_EDIT SLOT_LATE SLOT_STACK SLOT_OUTER \
                 CALLBACK_STORE CALLBACK_RESULT CALLBACK_TARGET CALLBACK_LATE CALLBACK_MIX \
-                CALLBACK_UNKNOWN CALLBACK_SINGLETON CALLBACK_ELEMENT CALLBACK_ARRAY; do
+                CALLBACK_UNKNOWN CALLBACK_SINGLETON CALLBACK_ELEMENT CALLBACK_ARRAY \
+                SAVE_FIELD SAVE_ARRAY SAVE_HELPER LATE_TEXT COMPOSITE CUSTOM_FORMAT LATE_VIEW; do
                 if [ "$project" = fstemporary ]; then
                     case "$case" in
-                        LEAK|LATE|OPAQUE|BRANCH_LEAK|TEXT_LEAK|CALLBACK_STORE|CALLBACK_UNKNOWN|CALLBACK_SINGLETON|CALLBACK_ELEMENT) ;;
+                        LEAK|LATE|OPAQUE|SAVE_FIELD|SAVE_ARRAY|SAVE_HELPER|LATE_TEXT|COMPOSITE|BRANCH_LEAK|TEXT_LEAK|CALLBACK_STORE|CALLBACK_UNKNOWN|CALLBACK_SINGLETON|CALLBACK_ELEMENT) ;;
                         *) continue ;;
                     esac
                 elif [ "$case" = CALLBACK_SINGLETON ] || [ "$case" = CALLBACK_ELEMENT ]; then
@@ -4612,7 +4661,12 @@ test_temporary() {
                     CTOR_CALL) expect='ZERO036: .*Console.WriteLine' ;;
                     URI_STRING) expect='ZERO035: .*s_host' ;;
                     BRANCH_LEAK|LOOP_LEAK) expect='ZERO035: .*s_cache' ;;
-                    LATE|CARRY|CARRY_DIRECT|URI_LATE|EARLY_LEAK|LOOKUP_LATE|SLOT_LATE|CALLBACK_LATE) expect='ZERO035: .*after disposal' ;;
+                    LATE|LATE_TEXT|LATE_VIEW|CARRY|CARRY_DIRECT|URI_LATE|EARLY_LEAK|LOOKUP_LATE|SLOT_LATE|CALLBACK_LATE) expect='ZERO035: .*after disposal' ;;
+                    SAVE_FIELD) expect='ZERO035: .*s_item' ;;
+                    SAVE_ARRAY) expect='ZERO035: .*s_parts' ;;
+                    SAVE_HELPER) expect='ZERO035: .*s_saved' ;;
+                    COMPOSITE) expect='ZERO036: .*Console.Write\.' ;;
+                    CUSTOM_FORMAT) expect='ZERO036: .*InterpolatedHandler.AppendFormatted' ;;
                     OUTER) expect='ZERO035: .*Saved' ;;
                     OPAQUE) expect='ZERO036: .*Console.WriteLine' ;;
                     CAPTURE) expect='ZERO03[56]: .*' ;;
@@ -5294,7 +5348,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(temporary temporary_arena temporary_docs temporary_async temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(temporary temporary_arena temporary_docs temporary_async temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration
     pipelines http_server authentication script logging
     database

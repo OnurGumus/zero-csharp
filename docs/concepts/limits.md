@@ -77,7 +77,7 @@ boxing.
 
 | In .NET | Here | Instead |
 |---|---|---|
-| `"n=" + 5`, `ToString()` and `string.Format` | Each allocates a string that's never freed. Fine once; not in a loop | `Console.WriteLine($"n={5}")` writes without a string, and `Str.Format(arena, $"...")` makes one in an arena ([Format text](../how-to/text/format-text.html)) |
+| `"n=" + 5`, `ToString()` and `string.Format` | New strings on the default heap last until exit | Print directly with `Console.WriteLine($"n={5}")`. For short-lived strings, see [which operations work in a temporary scope](strings.html#use-a-string-for-one-iteration). |
 | `Console.ForegroundColor`, cursor positions | Not there | Escape sequences, or the screen APIs of DOS, UEFI and the C64 |
 | Time zones other than the system's | No time zone database | UTC and the local zone ([Work with dates and times](../how-to/system/work-with-dates-and-times.html)) |
 | `Avx2.IsSupported` checked at run time | A constant, decided when building: instruction sets beyond the baseline (AVX2, FMA, dotprod) report `false` | Name them in `ZeroInstructionSet` (`-m x86-64-v3` or `-m dotprod`): [Use SIMD](../how-to/speed/use-simd.html) |

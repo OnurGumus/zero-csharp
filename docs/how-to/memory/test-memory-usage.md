@@ -5,10 +5,11 @@ index: 12
 
 # Test memory usage
 
-A zero program has no garbage collector. An object made with `new` outside an
-[arena](../../concepts/glossary.html#arena) stays on the heap until the program ends
-([Memory without a GC](../../concepts/memory.html) explains why). Made once, that is fine.
-Made on every pass of a loop, it is a slow leak:
+A native Zero program keeps default heap allocations until exit.
+For a loop that needs short-lived objects, start with
+[one temporary scope per iteration](temporary-scopes.html).
+Then measure the whole loop. An allocation just before the scope opens
+can still add up even when the scope works perfectly.
 
 ```text
  a game loop that makes one 32-byte object per frame, 60 frames a second

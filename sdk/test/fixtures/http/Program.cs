@@ -13,7 +13,7 @@ using System.Runtime.InteropServices;
 using Web;
 #endif
 
-static class Program
+static partial class Program
 {
     static void Check(bool ok, string name)
     {
@@ -135,9 +135,12 @@ static class Program
         stream.Write(Encoding.ASCII.GetBytes(response));
     }
 
-    static void Closed(NetworkStream stream)
+    static void Closed(NetworkStream stream, [CallerLineNumber] int line = 0)
     {
-        Check(stream.ReadByte() == -1 && stream.Error == SocketError.Success, "expected client close");
+        int value = stream.ReadByte();
+        if (value != -1 || stream.Error != SocketError.Success)
+            throw new Exception("expected client close at line " + line +
+                ", read " + value + ", socket error " + (int)stream.Error);
     }
 
     static void ServeStreams(TcpListener listener, Channel<bool> resume)
@@ -508,6 +511,127 @@ static class Program
         foreach (var peer in peers) peer.Dispose();
     }
 
+    static void Canceled(Task pending, CancellationToken token, string name)
+    {
+        var error = Catch.Run(() => pending.Wait());
+        Check(pending.IsCanceled && error is OperationCanceledException canceled &&
+            canceled.CancellationToken == token, name);
+    }
+
+    static void SynchronousTimeout(TcpListener listener, string url)
+    {
+        // Before Main's first await the caller can be outside a fiber.
+        using var client = new HttpClient { Timeout = TimeSpan.FromMilliseconds(250) };
+        var server = Task.Run(() =>
+        {
+            using var peer = listener.AcceptTcpClient();
+            var wire = peer.GetStream();
+            ReadHead(wire, "GET /sync");
+            Closed(wire);
+        });
+        using var request = new HttpRequestMessage(HttpMethod.Get, url + "/sync");
+        Check(Catch.Run(() => client.Send(request)) is TaskCanceledException, "sync timeout");
+        server.Wait();
+    }
+
+    static void CancelLookup(HttpClient client, int port)
+    {
+        // A resolver thread can outlive the request. Release request storage
+        // immediately after joining the canceled send.
+        using var stop = new CancellationTokenSource();
+        var arena = Arena.Create();
+        unsafe
+        {
+            // SAFETY: only native resolver handles can outlive the joined task.
+            using (arena.OpenObjectScope())
+            {
+                var pending = client.GetAsync("http://localhost:" + port + "/dns", stop.Token);
+                Fiber.Yield();
+                stop.Cancel();
+                Canceled(pending, stop.Token, "cancel hostname");
+            }
+            arena.Destroy();
+        }
+    }
+
+    static async Task Deadlines(TcpListener listener, string url)
+    {
+        using var client = new HttpClient();
+        using (var stop = new CancellationTokenSource())
+        using (var request = new HttpRequestMessage(HttpMethod.Get, url + "/headers"))
+        {
+            var pending = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, stop.Token);
+            using var peer = await listener.AcceptTcpClientAsync();
+            var wire = peer.GetStream();
+            ReadHead(wire, "GET /headers");
+            stop.Cancel();
+            Canceled(pending, stop.Token, "cancel headers");
+            Closed(wire);
+        }
+        using (var first = new CancellationTokenSource())
+        using (var second = new CancellationTokenSource())
+        {
+            var ready = client.GetStringAsync(url + "/ready", first.Token);
+            using var peer = await listener.AcceptTcpClientAsync();
+            var wire = peer.GetStream();
+            Respond(wire, "GET /ready", Ok);
+            Check(await ready == "ok", "first send");
+            var pending = client.GetByteArrayAsync(url + "/body", second.Token);
+            Respond(wire, "GET /body", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\na");
+            first.Cancel();
+            await Task.Delay(10);
+            Check(!pending.IsCompleted, "previous token detached from pooled connection");
+            second.Cancel();
+            Canceled(pending, second.Token, "cancel buffered body");
+            Closed(wire);
+        }
+        using (var stop = new CancellationTokenSource())
+        {
+            var pending = client.GetAsync("https" + url.Substring(4), stop.Token);
+            using var peer = await listener.AcceptTcpClientAsync();
+            var wire = peer.GetStream();
+            wire.ReadTimeout = 3000;
+            Check(wire.ReadByte() == 22, "pending TLS handshake");
+            stop.Cancel();
+            Canceled(pending, stop.Token, "cancel TLS handshake");
+        }
+        // A 600 ms deadline leaves 200 ms after the first byte. A fresh
+        // timeout per read would keep the socket open past our 400 ms wait.
+        // Wait for EOF instead of racing a second write against the close.
+        client.Timeout = TimeSpan.FromMilliseconds(600);
+        {
+            var pending = client.GetAsync(url + "/slow");
+            using var peer = await listener.AcceptTcpClientAsync();
+            var wire = peer.GetStream();
+            Respond(wire, "GET /slow", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n");
+            await Task.Delay(400);
+            Check(!pending.IsCompleted, "still waiting for the first byte");
+            wire.Write("x"u8);
+            wire.ReadTimeout = 400;
+            Closed(wire);
+            Check(Catch.Run(() => pending.Wait()) is TaskCanceledException &&
+                pending.IsCanceled, "single deadline for all reads");
+        }
+        client.Timeout = TimeSpan.FromMilliseconds(250);
+        using (var stop = new CancellationTokenSource())
+        {
+            var pending = client.GetStreamAsync(url + "/stream", stop.Token);
+            using var peer = await listener.AcceptTcpClientAsync();
+            var wire = peer.GetStream();
+            Respond(wire, "GET /stream", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n");
+            using var body = await pending;
+            stop.Cancel();
+            await Task.Delay(300);
+            wire.Write("ok"u8);
+            Check(body.ReadByte() == 'o' && body.ReadByte() == 'k' && body.ReadByte() == -1,
+                "stream owns reads after headers");
+            var next = client.GetAsync(url + "/reuse");
+            Respond(wire, "GET /reuse", Ok);
+            Check((await next).IsSuccessStatusCode, "reuse after streaming");
+        }
+        await Task.Run(() => CancelLookup(client, ((IPEndPoint)listener.LocalEndpoint).Port));
+    }
+
     static void Serve(TcpListener listener)
     {
         Reply(listener, "GET /get?q=1", "100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2;v=x\r\nhe\r\n3\r\nllo\r\n0\r\nX-End: yes\r\n\r\n");
@@ -566,6 +690,9 @@ static class Program
                 using var response = await tlsClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
                 Check(response.Content.ReadAsString() == "ok", "TLS cookie response");
             }
+            using var downgrade = await tlsClient.GetAsync(args[1] + "/secure");
+            Check(downgrade.StatusCode == HttpStatusCode.Found &&
+                downgrade.Content.ReadAsString() == "no", "reject HTTPS downgrade");
             ScopedRequest(tlsClient, args[1]);
             Console.WriteLine("second complete");
             Console.ReadLine();
@@ -579,8 +706,16 @@ static class Program
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         string url = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port;
+        using (var stop = new CancellationTokenSource())
+        {
+            stop.Cancel();
+            Canceled(client.GetAsync(url + "/never", stop.Token), stop.Token, "pre-canceled token");
+        }
+        SynchronousTimeout(listener, url);
         Task server = Task.Run(() => Serve(listener));
 #endif
+        Check(client.GetAsync(url + "/never", new CancellationToken(true)).IsCanceled,
+            "pre-canceled request skips transport");
         AddDefaultHeader(client);
         var headers = client.DefaultRequestHeaders;
         Check(headers.TryGetValues("X-Test", out var values) &&
@@ -624,11 +759,23 @@ static class Program
         await Expiry(listener, url);
         await LargeHeaders(listener, url);
         await Concurrent(listener, url);
+        await Deadlines(listener, url);
+        await Redirects(listener, url);
         listener.Stop();
         using var offline = new HttpRequestMessage(HttpMethod.Get, url);
         Check(!client.TrySend(offline, out var failed, out string error) &&
             failed == null && error != null, "offline");
 #else
+        Check(await client.GetStringAsync("/move") == "hello", "Fetch follows redirect");
+        using var replay = await client.PostAsync("/replay", new StringContent("héllo"));
+        Check(replay.StatusCode == HttpStatusCode.Created && replay.Content.ReadAsString() == "pong",
+            "Fetch replays POST");
+        using var manual = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false });
+        manual.DefaultRequestHeaders.Add("X-Test", "yes");
+        using var move = new HttpRequestMessage(HttpMethod.Get, "/manual");
+        // Browser manual redirects can be opaque. Node exposes the original 302.
+        Check(!manual.TrySend(move, out var original, out _) || original.StatusCode == HttpStatusCode.Found,
+            "Fetch does not follow disabled redirects");
         client.MaxResponseContentBufferSize = 1;
         using var request = new HttpRequestMessage(HttpMethod.Get, "/get?q=1");
         Check(!client.TrySend(request, out var failed, out string error) &&

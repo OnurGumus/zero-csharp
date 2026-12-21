@@ -1164,6 +1164,21 @@ public static class Program
         unsafe { frame.Reset(); } // SAFETY: the guard under test stops it
     }
 
+    static void CheckCanceledFactories()
+    {
+        using var stopped = new CancellationTokenSource();
+        stopped.Cancel();
+        var token = stopped.Token;
+        Task plain = Task.FromCanceled(token);
+        Task<int> typed = Task.FromCanceled<int>(token);
+        Check("FromCanceled keeps the token", plain.IsCanceled && !plain.IsFaulted &&
+            Catch.Run(() => plain.GetAwaiter().GetResult()) is TaskCanceledException a &&
+            a.CancellationToken == token);
+        Check("FromCanceled<int> keeps the token", typed.IsCanceled && !typed.IsFaulted &&
+            Catch.Run(() => { _ = typed.GetAwaiter().GetResult(); }) is TaskCanceledException b &&
+            b.CancellationToken == token);
+    }
+
     static async Task<int> Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "local-in-scope")
@@ -1852,6 +1867,8 @@ public static class Program
         Check("TaskCompletionSource.SetException", handSet.Task.IsFaulted && !handSet.TrySetException(new FormatException()));
         error = await Catch.RunAsync(async () => await SlowFail());
         Check("an async ValueTask method faults too", error is FormatException && error.Message == "from a ValueTask");
+
+        CheckCanceledFactories();
 
         // An OperationCanceledException cancels the task, not faults it.
         Task canceledLate = CancelLate(new CancellationToken(true));

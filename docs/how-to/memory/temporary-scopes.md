@@ -5,9 +5,10 @@ index: 0
 
 # Reclaim temporary objects in a loop
 
-A café serves 1,000 orders. Each order has a list of dishes. At closing
-time you need the total number of dishes sold. **When can you throw away
-the first list?** As soon as you've read its count.
+A café's till has already printed each ticket. At closing time you need
+one number, the total dishes sold. The first program uses the same
+two-dish order 1,000 times to measure what stays on the heap. For a
+till where the cook still needs each ticket, [run the queue example](check-ownership.html#run-the-till).
 
 On .NET the garbage collector eventually finds the unused lists. In a
 native Zero program, a list created on the ordinary heap stays allocated
@@ -18,6 +19,7 @@ and the native SDK checks that you don't keep using them.
 | What do you need? | Start here |
 |---|---|
 | A number computed from a list | [Open a scope for one order](#count-one-order) |
+| Text to print once | [Split and print a row](../../concepts/strings.html#print-an-order-before-the-scope-closes) |
 | A string to use later | [Keep a receipt](#keep-a-receipt) |
 | Help with a build error | [Follow a reference that escapes](#try-a-mistake) |
 | A list that survives an `await` | [Run a temporary async handler](temporary-async.html) |
@@ -524,11 +526,49 @@ caller reads it. Both native builds report `ZERO035` with the message
 `'order' may be used after disposal`. Move the `.Count` read back
 inside the function and return the integer again.
 
+## Process text inside a scope
+
+The native SDK gained these synchronous checks after 0.27.0.
+[Print an order](../../concepts/strings.html#print-an-order-before-the-scope-closes)
+shows the complete program in both languages.
+
+- Use `Trim()` for whitespace or `Trim(' ', '\t')` for just spaces and tabs.
+  `TrimStart` and `TrimEnd` work the same way. For a set of characters
+  chosen at run time, pass a `char[]` prepared before the scope.
+- Change case with parameterless `ToUpper`, `ToLower` or their invariant
+  forms.
+- Use `Substring` with a start index and optional length. `Replace`
+  accepts a pair of characters or strings, including the string overload
+  with a `StringComparison`.
+- Split on a character or string and read each field by index. The
+  checker treats the array and its fields as temporary. Even when a
+  method returns the original string unchanged, keep the result in
+  the scope.
+- Pass strings, characters, Booleans and numbers directly to
+  `Console.Write` or `Console.WriteLine`. Decimal literals work too,
+  including `1.5m` in C# and `1.5M` in F#.
+- In C#, `Console.WriteLine($"Fruit: {name}")` writes the parts directly.
+  You can include built-in numbers with formats such as `{price:F2}`.
+  In F#, use direct console calls as in the label example.
+
+The checker rejects object overloads, composite formatting such as
+`Console.WriteLine("{0}", values)` with an `object[]`, and interpolation
+that invokes a custom formatter. These calls can run user code that
+keeps a reference after the scope closes.
+
 ## When the SDK refuses a scope
 
-The native SDK checks the compiled code during the build. It can follow
-simple operations and direct helpers. You need no attributes or unsafe
-code for the examples on this page.
+The native SDK checks the compiled code during the build. Start with
+the smallest part of the work that produces the value you need.
+
+| Work | Where to put it |
+|---|---|
+| Build a local list, add existing items and read its count | Inside `Temporary.Open()`, as in the first program. |
+| Join strings and measure the result | [Build the label inside the scope](../../concepts/strings.html#use-a-string-for-one-iteration). Print the result afterwards. |
+| Clean up a row and print it | [Transform and print the text inside the scope](#process-text-inside-a-scope). |
+| Read a file or list a directory | [Reuse a buffer or choose storage for the results](../system/read-and-write-files.html#where-the-strings-and-arrays-live). The checker can't follow the whole-file or directory calls. |
+| Call an API with an `Arena` argument | Supply an arena that lives as long as its results. `Temporary.Open()` doesn't return an `Arena`. |
+| Wait for work to finish | Close the synchronous scope before the wait or use a [temporary async handler](temporary-async.html) for supported work. |
 
 In a synchronous scope you can construct a `System.Uri` and return its
 `Port`. Use strings such as `uri.Host` or the result of `GetComponents`
@@ -544,7 +584,7 @@ older object, even when it reaches that object through its own field.
 | Build error | What happened | What to change |
 |---|---|---|
 | `ZERO035` | A reference could outlive its scope. For example, a helper saved the list in a static field. | Keep the list local and save its count. |
-| `ZERO036` | The SDK couldn't verify an operation. Even printing a count inside the scope can trigger this because a call could save another object. | Return the count and print it in the caller. Move unsupported calls outside. |
+| `ZERO036` | The SDK couldn't verify an operation. For example, printing an object can call its own `ToString()`. | Pass a supported value such as a string or integer directly. Move unsupported calls outside the scope. |
 
 The synchronous checker follows both sides of a branch and checks
 loop iterations until the possible lifetimes stop changing. For example,
@@ -595,6 +635,7 @@ list alive until the function finishes.
 <a id="measure-reuse-after-warm-up"></a>
 
 The follow-up guide also shows how to [wait for a timer](temporary-async.html#wait-for-a-timer),
+[read a buffered HTTP response](temporary-async.html#read-a-buffered-http-response),
 [wait for child tasks](temporary-async.html#wait-for-every-child),
 [check the caller's loop](temporary-async.html#what-happens-in-the-callers-loop)
 and [measure reuse](temporary-async.html#measure-reuse-after-warm-up).

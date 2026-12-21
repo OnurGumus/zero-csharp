@@ -22,8 +22,9 @@ Usage:  scripts/check-doc-snippets.py [--update] [page.md ...]   (every page if 
 """
 import re
 import sys
-import textwrap
 from pathlib import Path
+
+from doc_samples import MARKER, regions
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / 'docs'
@@ -31,34 +32,6 @@ SECTIONS = ['get-started', 'from-dotnet', 'tutorial', 'concepts', 'how-to', 'zer
 WIDTH = 80  # what a code frame shows at desktop width without scrolling
 CHECKED = {'csharp', 'cs', 'c#', 'fsharp', 'fs', 'f#'}
 OPEN = re.compile(r'^( *)(`{3,}|~{3,})([^`\s]*)(.*)$')
-MARKER = re.compile(r'^ *<!-- sample: (\S+) ([\w-]+) -->$')
-REGION_LINE = re.compile(r'^[ \t]*// docs:([\w-]+)[ \t]*$')
-
-
-def regions(path):
-    """{name: text} for a sample, or raises ValueError for unclosed, nested or repeated regions."""
-    lines = path.read_text(encoding='utf-8').splitlines()
-    where = path.relative_to(ROOT)
-    found, current, start = {}, None, 0
-    for number, line in enumerate(lines, 1):
-        marker = REGION_LINE.match(line)
-        if not marker:
-            continue
-        if marker[1] == 'end':
-            if current is None:
-                raise ValueError(f'{where}:{number}: docs:end without a region')
-            found[current] = textwrap.dedent('\n'.join(lines[start:number - 1])).strip('\n')
-            current = None
-        elif current is not None:
-            raise ValueError(f'{where}:{number}: region {marker[1]} starts inside {current}')
-        elif marker[1] in found or marker[1] == 'file':
-            raise ValueError(f'{where}:{number}: region {marker[1]} is defined twice ("file" is the whole file)')
-        else:
-            current, start = marker[1], number
-    if current is not None:
-        raise ValueError(f'{where}: region {current} has no docs:end')
-    found['file'] = '\n'.join(line for line in lines if not REGION_LINE.match(line)).strip('\n')
-    return found
 
 
 def fences(lines):
@@ -95,7 +68,6 @@ def main():
     update = '--update' in sys.argv[1:]
     only = [arg for arg in sys.argv[1:] if not arg.startswith('--')]
     errors, updated, checked = [], 0, 0
-    cache = {}
     for page in pages(only):
         lines = page.read_text(encoding='utf-8').split('\n')
         name = page.relative_to(ROOT)
@@ -118,7 +90,7 @@ def main():
             if 'no-sample' in options:
                 check_width(body)
                 continue
-            marker = MARKER.match(lines[first - 1]) if first > 0 else None
+            marker = MARKER.fullmatch(lines[first - 1].lstrip(" ")) if first > 0 else None
             if not marker:
                 errors.append(f'{name}:{line}: {lang} fence without a <!-- sample: ... --> marker on the '
                               f'line before it (or open it with ```{lang} no-sample)')
@@ -129,17 +101,15 @@ def main():
                 errors.append(f'{name}:{line}: no sample {marker[1]}')
                 continue
             try:
-                if sample not in cache:
-                    cache[sample] = regions(sample)
+                excerpts = regions(sample)
             except ValueError as error:
                 errors.append(str(error))
-                cache[sample] = {}
                 continue
-            if region not in cache[sample]:
+            if region not in excerpts:
                 errors.append(f'{name}:{line}: no region {region} in {marker[1]}')
                 continue
             checked += 1
-            want = cache[sample][region]
+            want = excerpts[region].text
             check_width(want if update else body)
             if body.strip('\n') != want:
                 if update:
@@ -149,7 +119,7 @@ def main():
                     errors.append(f'{name}:{line}: differs from {marker[1]} region {region} '
                                   '(run scripts/check-doc-snippets.py --update)')
         for number, text in enumerate(lines):
-            if MARKER.match(text) and number not in markers_used:
+            if MARKER.fullmatch(text.lstrip(" ")) and number not in markers_used:
                 errors.append(f'{name}:{number + 1}: sample marker not followed by a C# or F# fence')
         if replacements:
             for start, end, new in reversed(replacements):

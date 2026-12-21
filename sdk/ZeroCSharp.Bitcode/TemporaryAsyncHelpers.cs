@@ -25,7 +25,7 @@ static partial class TemporaryCheck
 
         public void Check(MethodDefinition step, Op call, MethodDefinition helper, FieldDefinition? builder)
         {
-            if (builder == null ? !FSharpBind(step, call) : !CSharpAwait(step, call, builder))
+            if (!DirectAwait(step, call, builder))
                 throw Unknown(step, call, $"a call to {helper.Name} without a direct await or F# binding");
             if (verified.Contains(helper)) return;
             if (active.Count >= 32 || !active.Add(helper))
@@ -35,6 +35,11 @@ static partial class TemporaryCheck
             verified.Add(helper);
         }
     }
+
+    // Both buffered HTTP requests and helpers borrow the current arena.
+    // A later await on another task cannot join this one.
+    static bool DirectAwait(MethodDefinition step, Op call, FieldDefinition? builder) =>
+        builder == null ? FSharpBind(step, call) : CSharpAwait(step, call, builder);
 
     static bool StoreLocal(Op op) => op.OpCode.Code is Code.Stloc_S or >= Code.Stloc_0 and <= Code.Stloc_3;
 
@@ -95,15 +100,23 @@ static partial class TemporaryCheck
     // with the current state machine before leaving MoveNext.
     static bool CSharpAwait(MethodDefinition step, Op call, FieldDefinition builder)
     {
+        // Helpers return int. Buffered GETs return a response, string or
+        // byte array. Check the same result type at every awaiter use.
+        if (call.Operand is not MethodReference { ReturnType: GenericInstanceType task } ||
+            task.GenericArguments is not [var result]) return false;
+        bool Matches(TypeReference t, string name) =>
+            t is GenericInstanceType g && g.Scope.Name == "BflatLib" && g.ElementType.FullName == name &&
+            g.GenericArguments is [var arg] && arg.Scope.Name == result.Scope.Name && arg.FullName == result.FullName;
+
         if (step.Name != "MoveNext" ||
             call.Next is not { OpCode.Code: Code.Callvirt, Operand: MethodReference { Name: "GetAwaiter" } get } ||
-            !IntTaskType(get.DeclaringType, "System.Threading.Tasks.Task`1") ||
+            !Matches(get.DeclaringType, "System.Threading.Tasks.Task`1") ||
             call.Next.Next is not { } store || !StoreLocal(store)) return false;
         int slot = Local(store);
         bool Address(Op? op) => op?.OpCode.Code == Code.Ldloca_S && Local(op) == slot;
         bool Read(Op? op, string name) => Address(op) && op!.Next is
             { OpCode.Code: Code.Call, Operand: MethodReference m } && m.Name == name &&
-            IntTaskType(m.DeclaringType, TaskAwaiter);
+            Matches(m.DeclaringType, TaskAwaiter);
 
         if (!Read(store.Next, "get_IsCompleted") ||
             store.Next.Next.Next is not { OpCode.Code: Code.Brtrue or Code.Brtrue_S, Operand: Op ready } branch)
@@ -157,7 +170,7 @@ static partial class TemporaryCheck
         }
         else if (op == null || Local(op) != self || !Take(Code.Ldloca_S)) return false;
         if (op is not { OpCode.Code: Code.Call, Operand: GenericInstanceMethod register } ||
-            register.GenericArguments is not [var awaiter, _] || !IntTaskType(awaiter, TaskAwaiter) ||
+            register.GenericArguments is not [var awaiter, _] || !Matches(awaiter, TaskAwaiter) ||
             !DirectSuspension(step, op, builder)) return false;
 
         // On resumption, restore this awaiter into the original local,
@@ -167,7 +180,7 @@ static partial class TemporaryCheck
             op == null || !StoreLocal(op) || Local(op) != slot) return false;
         op = op.Next;
         return Take(Code.Ldarg_0) && op?.Operand == saved && Take(Code.Ldflda) &&
-            op?.Operand is TypeReference t && IntTaskType(t, TaskAwaiter) && Take(Code.Initobj) &&
+            op?.Operand is TypeReference t && Matches(t, TaskAwaiter) && Take(Code.Initobj) &&
             Take(Code.Ldarg_0) && Take(Code.Ldc_I4_M1) && Take(Code.Dup) && Take(Code.Stloc_0) &&
             op?.Operand == state && Take(Code.Stfld) && op == ready;
     }
@@ -196,8 +209,18 @@ static partial class TemporaryCheck
             ++captures;
             op = op.Next;
         }
-        return op != null && FunctionConstructor(op) is { } ctor && ctor.Parameters.Count == captures &&
-            ctor.DeclaringType.BaseType?.GetElementType().FullName == "Microsoft.FSharp.Core.FSharpFunc`2" &&
-            BindCall(op.Next) && op.Next.Next?.OpCode.Code == Code.Ret;
+        // Nothing besides copying captures may run between starting the
+        // task and binding it, even in a continuation constructor.
+        if (op == null || FunctionConstructor(op) is not { HasBody: true } ctor ||
+            ctor.Parameters.Count != captures ||
+            ctor.DeclaringType.BaseType?.GetElementType().FullName != "Microsoft.FSharp.Core.FSharpFunc`2" ||
+            ctor.Body.HasExceptionHandlers || ctor.Body.Instructions.Any(i =>
+                i.OpCode.Code is not (Code.Nop or Code.Ret or Code.Stfld or Code.Ldarg or Code.Ldarg_S or
+                    >= Code.Ldarg_0 and <= Code.Ldarg_3) &&
+                !(i.OpCode.Code == Code.Call && i.Operand is MethodReference { Name: ".ctor" } baseCtor &&
+                    baseCtor.DeclaringType.FullName == ctor.DeclaringType.BaseType.FullName)))
+            return false;
+        var bind = op.Next?.OpCode.Code == Code.Tail ? op.Next.Next : op.Next;
+        return BindCall(bind) && bind!.Next?.OpCode.Code == Code.Ret;
     }
 }

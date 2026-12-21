@@ -125,7 +125,7 @@ rejects unknown calls, including `Task.Delay`, detached tasks, threads and fiber
 ## Wait for a timer
 
 This example requires a build of Zero that includes `Temporary.Delay`.
-SDK 0.27.0 users can run the other examples with `Task.Yield()`.
+SDK 0.27.0 users can run the counting example with `Task.Yield()`.
 
 In the counting function above, replace the yield with
 `await Temporary.Delay(10);` in C# or `do! Temporary.Delay(10)` in F#.
@@ -142,6 +142,33 @@ needs to be responsive.
 `Task.Delay` starts immediately, so ignoring its task could leave a timer
 pointing into a closed arena. The native checker still refuses `Task.Delay`
 and manual callback registration inside handlers.
+
+## Read a buffered HTTP response
+
+This requires a build of the SDK and `ZeroCSharp.Http` that includes
+checked HTTP calls. SDK 0.27.0 rejects them with `ZERO036`.
+
+If you only need a status code or a body length, reuse an `HttpClient`
+from `ZeroCSharp.Http` and let each round reclaim its response. Create
+the client before the first round and dispose it after the last one.
+The client's connection pool and cookie storage survive between rounds.
+
+- Inside `Temporary.Open()`, call `client.Get(url)` and read
+  `response.StatusCode` or `response.IsSuccessStatusCode` before leaving
+  the scope. You can also take the length of `GetString(url)` or
+  `GetByteArray(url)`. Returning the response or keeping it in a field
+  fails the lifetime check.
+- In a `Temporary.AsyncHandler`, keep the client in a static read-only
+  field or an immutable F# module binding. Await the call directly with
+  `var response = await Client.GetAsync(Url);` in C# or
+  `let! (response: HttpResponseMessage) = client.GetAsync(url)` in F#.
+  The checker also recognizes directly awaited `GetStringAsync` and
+  `GetByteArrayAsync`. Return an integer from the handler.
+
+The SDK checks that the handler waits for the request before the round
+ends. Saving the task to await later, polling its awaiter or dropping
+the task fails with `ZERO036`. For streaming, use a separate scope that
+stays open until you have finished reading and disposed the stream.
 
 ## Wait for every child
 

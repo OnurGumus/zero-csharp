@@ -683,9 +683,11 @@ Two things differ from .NET:
 
 ## What waiting costs
 
-Zero mode has no garbage collector, so tasks, like other objects, are never freed. Most waits
-reuse what they have, but some make a new task each time. This table shows the bytes each round
-of a loop leaves behind:
+The table measures a native loop on the default heap. Some waits
+reuse an existing task. Others leave a fresh allocation each time.
+If you need temporary objects across a wait, use a
+[temporary async handler](../memory/temporary-async.html) for supported
+operations. A synchronous `Temporary.Open()` must close before the wait.
 
 | Each round of a loop | Bytes |
 |---|---|

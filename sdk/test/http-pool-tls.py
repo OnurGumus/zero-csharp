@@ -62,6 +62,8 @@ def test(client):
             assert cookies == expected, cookies
             send(server, b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nSet-Cookie: __Host-widget=' +
                  value + b'; Secure; HttpOnly; Path=/; SameSite=None; Partitioned\r\n\r\nok')
+        until(server, b'GET /secure HTTP/1.1')
+        send(server, b'HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/plain\r\nContent-Length: 2\r\n\r\nno')
         until(server, b'GET /first HTTP/1.1')
         # Fill the pipe block exactly. Extra plaintext stays inside SslStream.
         pad = b'X-Pad: '

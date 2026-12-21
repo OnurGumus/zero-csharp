@@ -58,7 +58,6 @@ public static partial class Results
             // A result can serve several requests. Keep the enumerator,
             // cancellation and disconnect watch local to this request.
             var stop = new CancellationTokenSource();
-            var done = new CancellationTokenSource();
             bool writing = false;
             connection.CancelStream = () =>
             {
@@ -67,7 +66,7 @@ public static partial class Results
                 if (writing) connection.Stream.Socket.Close();
                 stop.Cancel();
             };
-            var watch = WatchDisconnect(connection, stop, done.Token);
+            context.ObserveDisconnect();
             IAsyncEnumerator<T> items = null;
             Exception error = Catch.Run(() =>
             {
@@ -81,44 +80,13 @@ public static partial class Results
                     writing = false;
                 }
             });
-            // A throw skips finally in zero mode. Join the pending socket
-            // operation before the request scope or HTTP connection is reused.
-            done.Cancel();
-            watch.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
-            done.Dispose();
+            // The request owns the shared disconnect watch through cleanup.
             connection.CancelStream = null;
             bool canceled = stop.IsCancellationRequested;
             if (error != null) stop.Cancel();
             if (items != null) items.DisposeAsync().GetAwaiter().GetResult();
             stop.Dispose();
             if (error != null && !(canceled && error is OperationCanceledException)) throw error;
-        }
-    }
-
-    // An idle source may never produce another write to reveal a lost peer.
-    // A peek would keep returning the first pipelined byte. Save arrivals
-    // in the connection's HTTP pipe and wait for more data or EOF. If the
-    // next request exceeds the header budget, finish the stream so the
-    // normal request parser can take over without unbounded buffering.
-    static async Task WatchDisconnect(Http11.Connection connection, CancellationTokenSource stop, CancellationToken done)
-    {
-        var input = connection.Input;
-        var socket = connection.Stream.Socket;
-        while (!done.IsCancellationRequested)
-        {
-            var space = input.ReserveReadAhead(Http11.MaxHeaders);
-            var read = space.IsEmpty
-                ? socket.ReceiveAsync(new byte[1], SocketFlags.Peek, done).AsTask()
-                : socket.ReceiveAsync(space, done).AsTask();
-            await ((Task)read).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            int count = read.IsCompletedSuccessfully ? read.Result : 0;
-            // A successful receive can race completion of the event source.
-            if (!space.IsEmpty) input.CommitReadAhead(count);
-            if (count == 0 || space.IsEmpty)
-            {
-                if (!done.IsCancellationRequested) stop.Cancel();
-                return;
-            }
         }
     }
 

@@ -25,9 +25,12 @@ Where the text goes determines how to write the code.
   string even though the screen looks the same.
 - **Read part of it.** A span is a view of existing characters. Use one to
   parse the number while the original text is available.
-- **Keep it for a report.** Make a string in an arena that lasts until you
-  print the report. [Keep a string](../how-to/memory/keep-a-string.html)
-  shows why saving a view of a reusable buffer can lose the answer.
+- **Use a string for one turn of a loop.** Start with a
+  [temporary scope](#use-a-string-for-one-iteration). Zero can reuse the
+  string's space on the next turn.
+- **Keep the result.** If a calculation builds several strings, you can
+  [copy just the finished one](../how-to/memory/temporary-scopes.html#keep-a-receipt)
+  to the caller.
 
 ## What allocates
 
@@ -37,16 +40,15 @@ Where the text goes determines how to write the code.
 | `s.AsSpan(i, n)`, `s.AsSpan().Trim()`, `Split` on a span | no | it is a view of `s` |
 | `Console.WriteLine($"...")` | no | straight to the output |
 | a call that changes nothing, such as `"hi".Trim()` | no | it returns the same string |
-| `a + b`, `$"..."` stored in a `string`, `string.Format`, `ToString("F2")`, `Substring`, `Split`, `Trim`, `Replace`, `ToUpper` | yes | the heap, never freed; or the arena of an open object scope |
+| `a + b`, interpolation stored in a `string`, `string.Format`, `ToString("F2")`, `Substring`, `Split`, `Trim`, `Replace`, `ToUpper` | when they create text | the current scope, or the default heap outside a scope |
 | `Str.Format(arena, $"...")`, `Str.Concat(arena, a, b)`, F#'s `arena.Sprintf` | yes | the arena you name |
 
-The allocating calls in the fifth row work with .NET's results and format strings (see
-[Format text](../how-to/text/format-text.html#nets-format-strings-tostring-string.format-and-tryformat)).
-Outside an object scope, the new strings stay on the heap. That is fine for strings made
-once, and for a program that runs and ends. In F#, `sprintf` and an interpolated string are the
-same: a string on the heap for good.
+A string on the default heap stays allocated until the native program exits.
+That works well for text you create once. F#'s `sprintf` and interpolation
+also produce strings. See [Format text](../how-to/text/format-text.html#nets-format-strings-tostring-string.format-and-tryformat)
+for the available formats.
 
-For a long-running loop, pick one of the three approaches below. The SDK can also
+To find calls that allocate in a loop, the SDK can
 [check a method at build time](../how-to/memory/check-a-method-never-allocates.html#other-library-calls)
 with `[NoAlloc]`. It warns even if a call allocates only for some inputs, as `string.Trim()`
 does, or reaches culture-specific code the check can't follow, as `s.StartsWith("ab")`
@@ -78,71 +80,153 @@ for part in "x,y,z".Split(',') do
 check "Split count" (parts = 3)
 ```
 
-`parts` ends up 3, and no string was made. (The F# example uses `string`'s own `Split`, which
-makes each part as a new string, as it does in .NET.) [Spans](#spans-reading-without-allocating)
+Both examples count three parts. C# slices the original span. The F# example
+uses `string.Split`, which allocates a string for each part. [Spans](#spans-reading-without-allocating)
 below lists what else works on spans.
 
-### Build the string in an arena
+<a id="run-ordinary-string-code-in-an-object-scope"></a>
 
-When you need a real `string`, to store it or to pass it to something that takes one, build it
-in an [arena](glossary.html#arena): a block of memory that frees everything in it at once.
-`Str.Format(arena, $"...")` formats into the arena. In F#, `arena.Sprintf` does the same, as
-`sprintf` would:
+### Use a string for one iteration
 
-<!-- sample: samples/Strings.cs real-string -->
+A printer fits ten columns on a fruit label. Before printing a batch,
+find the labels that are too wide. Each label contains the fruit name,
+a comma, a space and the quantity. These labels use ASCII, so each
+character takes one column.
+
+Replace `Program.cs` or `Program.fs` in a [Zero SDK project](../get-started/install-with-dotnet.html)
+with this program and run `dotnet run`.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Labels.cs file -->
 ```csharp
-string? s = Str.Format(s_arena, $"n={5}");
-Check("Length", s!.Length == 3);
-Check("indexer", s[0] == 'n' && s[2] == '5');
-unsafe
+using System;
+
+static int LabelLength(string fruit, string quantity)
 {
-    // SAFETY: s has Length chars plus a terminator.
-    fixed (char* p = s)
-        Check("null-terminated like a literal", p[3] == '\0');
+    using var scope = Temporary.Open();
+    string label = fruit + ", " + quantity;
+    return label.Length;
 }
+
+static void CheckLabel(string fruit, string quantity)
+{
+    int width = LabelLength(fruit, quantity);
+    if (width > 10)
+        Console.WriteLine($"{fruit} needs {width} columns");
+}
+
+CheckLabel("apple", "3");
+CheckLabel("pineapple", "12");
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Strings.fs real-string -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let s = arena.Sprintf "n=%d" 5
-check "Length" (s.Length = 3)
-check "indexer" (s[0] = 'n' && s[2] = '5')
-check "null-terminated like a literal" (terminator s = '\000')
+<!-- sample: sdk/test/fixtures/temporarydocs/Labels.fs file -->
+```fsharp no-check reason="The temporary_docs SDK test builds and runs both programs"
+open System
+
+let labelLength (fruit: string) (quantity: string) =
+    use scope = Temporary.Open()
+    let label = fruit + ", " + quantity
+    label.Length
+
+let checkLabel fruit quantity =
+    let width = labelLength fruit quantity
+    if width > 10 then
+        printfn "%s needs %d columns" fruit width
+
+checkLabel "apple" "3"
+checkLabel "pineapple" "12"
 ```
 
-`s` is `"n=5"`, an ordinary string that works anywhere a string does. It is freed when the arena
-is reset. [Strings in an arena](#strings-in-an-arena) has the rest.
+```text
+pineapple needs 13 columns
+```
 
-### Run ordinary string code in an object scope
+`apple, 3` fits in eight columns. `pineapple, 12` needs thirteen.
+Change `apple` to `strawberry` and run again. Now both labels are too wide.
 
-An [object scope](glossary.html#object-scope) is a `using` block inside which every `new` takes
-its memory from an arena. String code inside it stays as it is, and its strings are freed when
-the block ends:
+`Temporary.Open()` gives the label string a place to live until the
+function returns. The caller gets the width and can still use the
+original fruit name. The width is an integer, and the name existed before the call.
+In a loop over a whole shipment, the next call can reuse that space.
 
-```csharp no-sample
-Arena frame = Arena.Create(4096);
-Arena.ObjectScope objects;
-// SAFETY: nothing made in the block is used after it.
-unsafe { objects = frame.OpenObjectScope(); }
-using (objects)
+### Print an order before the scope closes
+
+A supplier sends one line per order. Each line contains a fruit name,
+a comma and a quantity. The label printer expects `APPLE: 3`. Can we
+discard the array and the uppercase name as soon as we print the label?
+
+This example needs the native SDK's string and console checks, added
+after 0.27.0. Replace the previous program with this one and run it.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/PrintOrder.cs file -->
+```csharp
+using System;
+
+static void PrintOrder(string input)
 {
-    string line = "  apple, 3 ".Trim();   // a new string, in frame
-    Console.WriteLine(line.ToUpper());     // prints APPLE, 3
-}   // both strings are freed here
+    using var scope = Temporary.Open();
+    string[] fields = input.Trim(' ', '\t').Split(',');
+    Console.WriteLine($"{fields[0].ToUpper()}: {fields[1].Trim()}");
+}
+
+PrintOrder("  apple, 3 ");
+PrintOrder("\tpear, 12 ");
 ```
 
-[Run ordinary .NET code in an arena](../how-to/memory/run-dotnet-code-in-an-arena.html) explains
-object scopes, and how to keep a result past the block.
+<div class="fs-alt"></div>
 
-### Which one
+<!-- sample: sdk/test/fixtures/temporarydocs/PrintOrder.fs file -->
+```fsharp no-check reason="The temporary_docs SDK test builds and runs both programs"
+open System
 
-| You have | Use |
+let printOrder (input: string) =
+    use scope = Temporary.Open()
+    let fields = input.Trim(' ', '\t').Split(',')
+    Console.Write(fields[0].ToUpper())
+    Console.Write(": ")
+    Console.WriteLine(fields[1].Trim())
+
+printOrder "  apple, 3 "
+printOrder "\tpear, 12 "
+```
+
+```text
+APPLE: 3
+PEAR: 12
+```
+
+The first `Trim(' ', '\t')` removes spaces and tabs at both ends of the
+row. Try removing `'\t'` from that call. The apple label stays put, but
+the pear label starts with a tab. The final `Trim()` removes the space
+after the comma. Without it, you'll see two spaces before each quantity.
+
+C# passes the parts of the label directly to the console through
+interpolation. F# writes those parts in three calls. In both versions,
+the console finishes reading the text before the scope closes. Zero
+can reuse the array and string storage for the next order.
+To keep the printed line as a string, [return a copy](../how-to/memory/temporary-scopes.html#keep-a-receipt).
+
+<a id="which-one"></a>
+
+### How long do you need the text?
+
+| What do you need? | Use |
 |---|---|
-| text you only read, search or cut up | a span |
-| a string you keep, or pass to code that takes `string` | `Str.Format` or `Str.Concat` into an arena |
-| existing .NET code you don't want to change | an object scope around it |
+| Read, search or slice existing text | A span over the original characters |
+| Use a string for one iteration | `Temporary.Open()` inside the loop |
+| Return one finished string | [`Temporary.Run` in C# or `temporary { ... }` in F#](../how-to/memory/temporary-scopes.html#keep-a-receipt) |
+| Keep many strings and release them together at a time you choose | [An explicit arena](#strings-in-an-arena) |
+
+`Temporary.Open()` never copies a string on return. The copy made by
+`Temporary.Run` or the F# expression lives in the caller's storage.
+If the caller uses the default heap, those copies accumulate too.
+
+<a id="build-the-string-in-an-arena"></a>
+
+If the printer queues a whole batch of labels, the width alone won't do.
+Keep the text until the last label prints. [Strings in an arena](#strings-in-an-arena)
+shows how to release a batch together.
 
 <a id="console-formatting-straight-to-stdout"></a>
 
@@ -226,13 +310,12 @@ to see a span's bytes as other types in place.
 with their overloads and .NET's answers.
 
 - A call that changes nothing returns the string itself and allocates nothing, as in .NET.
-- A new string goes where `+` puts one: on the heap for good, or, inside an
-  [object scope](../how-to/memory/run-dotnet-code-in-an-arena.html), in that scope's arena,
-  which frees it with everything else.
+- A new string uses the current object allocator. In a
+  [temporary scope](#use-a-string-for-one-iteration), Zero reclaims it
+  when the scope closes. On the default heap it lives until program exit.
 
-So `s.Trim()` or `line.Split(',')` in a loop that runs for the program's life should either work
-on spans (`s.AsSpan().Trim()`, `line.AsSpan().Split(',')`) or put each round's strings in an
-arena it resets.
+If a loop just reads the parts of a line, try `line.AsSpan().Split(',')`
+or `line.AsSpan().Trim()` to avoid creating strings in the first place.
 
 ## Parse numbers from text
 
@@ -311,14 +394,13 @@ that it must not be used. This is the one rule that replaces the garbage collect
 
 ## Keeping a string past its arena
 
-That rule decides where to build a string:
+If all you need is one string from a temporary calculation, use
+[the string result of a temporary scope](../how-to/memory/temporary-scopes.html#keep-a-receipt).
+When you control two arenas yourself, build the string in the longer-lived
+one or copy it there before releasing the first. Use `Str.ToArenaString(keep, s)`
+or call `ToArenaString(keep)` on a `ScratchText` or `StrBuilder`.
 
-| The string is | Build it in |
-|---|---|
-| temporary | [scratch memory](glossary.html#scratch-memory) (`Arena.Scratch`, with a `ScratchText`), whose memory the compiler keeps you from using after the callback; or an arena you free yourself |
-| kept | the arena that lives long enough, or copy it there with `Str.ToArenaString(keep, s)` (or `ToArenaString(keep)` on a `ScratchText` or `StrBuilder`) |
-
-Copies are always explicit. Collections of strings follow the same rule:
+For collections, check whether inserting a string copies its characters.
 
 - `RefList<string>` and `RefDict` hold references, so their strings must outlive the
   collection's use of them.
@@ -345,8 +427,7 @@ Check("unchanged is the same string",
 
 Casing maps one character to one, surrogate pairs included, as .NET does in invariant mode, so
 `ß` stays `ß` instead of becoming `SS`. A string that doesn't change comes back as itself. One
-that does is a new string, which like every string the library makes outside an arena is never
-freed. `TextInfo.ToTitleCase` follows .NET's rules, which keep acronyms and don't start a word
+that does is a new string with the [usual lifetime](#new-strings). `TextInfo.ToTitleCase` follows .NET's rules, which keep acronyms and don't start a word
 after an apostrophe:
 
 <!-- sample: samples/Casing.cs title -->
@@ -484,8 +565,8 @@ invariant one unless you set it: each char maps to one char, as in .NET. `CharUn
 `Encoding.UTF8`, `ASCII`, `Latin1`, `Unicode` (UTF-16), `BigEndianUnicode` and `UTF32` convert
 text to bytes and back. Input that doesn't fit becomes what .NET makes of it: U+FFFD for invalid
 bytes and lone surrogates, `?` for what ASCII can't hold. The overloads that return a `byte[]`,
-`char[]` or `string` allocate it and never free it, so in a loop use the span ones, which
-allocate nothing:
+`char[]` or `string` allocate the result. In a loop you can reuse a buffer with the span
+overloads to avoid those allocations.
 
 <!-- sample: samples/Unicode.cs encoding -->
 ```csharp
@@ -572,7 +653,7 @@ The library's `string` has the members .NET code uses most. The
 | casing and comparing | see [Change case and compare](#change-case-and-compare) |
 
 String literals, static string fields and static string arrays work. So do `a + b`, `$"..."` and
-`string.Format`, which make a new string that is never freed (see [What allocates](#what-allocates)).
+`string.Format`. See [What allocates](#what-allocates) for where the result lives.
 
 ## Limits
 
@@ -610,4 +691,5 @@ This section is for people working on zero-csharp itself, not for SDK projects.
 - `scripts/text-check` compares casing, comparing and `Rune` with .NET's over every code point
   and millions of strings.
 - The examples on this page come from `samples/Strings.cs`, `samples/Casing.cs` and
-  `samples/Unicode.cs`, with F# twins in `samples/Strings.fs` and `samples/Unicode.fs`.
+  `samples/Unicode.cs`, with F# twins in `samples/Strings.fs` and `samples/Unicode.fs`. The label programs are
+  `sdk/test/fixtures/temporarydocs/Labels.cs` and its F# twin.

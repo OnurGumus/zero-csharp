@@ -45,11 +45,14 @@
     // FsLiveDocs renders an example's compiler setup as collapsed sibling <details>.
     // Keep that setup in the example's pane so it is hidden with its language.
     const isSetup = el => el?.matches('details.livedocs-shared-setup');
-    function withSetup(example) {
+    function examplePane(example) {
       const members = [example];
       for (let el = example.previousElementSibling; isSetup(el); el = el.previousElementSibling) members.unshift(el);
+      const source = members[0].previousElementSibling;
+      if (source?.matches('.sample-source')) members.unshift(source);
       for (let el = example.nextElementSibling; isSetup(el); el = el.nextElementSibling) members.push(el);
-      if (members.length === 1) return example;
+      // Keep tab state off bare pre elements. Highlighters replace their classes.
+      if (members.length === 1 && example.matches('.livedocs-code')) return example;
       const pane = document.createElement('div');
       members[0].before(pane);
       pane.append(...members);
@@ -66,14 +69,7 @@
       const panes = [cs, fs].map(code => {
         const paired = code.closest('.lang-pane');
         if (paired) return paired;
-        const managed = code.closest('.livedocs-code');
-        if (managed) return withSetup(managed);
-        // Keep tab state on a wrapper: highlighters replace the pre's class list.
-        const pre = code.closest('pre');
-        const pane = document.createElement('div');
-        pre.before(pane);
-        pane.appendChild(pre);
-        return pane;
+        return examplePane(code.closest('.livedocs-code') || code.closest('pre'));
       });
       if (panes.some(pane => pane.classList.contains('lang-pane'))) return;
       const bar = document.createElement('div');
