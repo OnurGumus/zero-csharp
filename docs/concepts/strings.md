@@ -150,11 +150,62 @@ function returns. The caller gets the width and can still use the
 original fruit name. The width is an integer, and the name existed before the call.
 In a loop over a whole shipment, the next call can reuse that space.
 
-The native SDK checks the scope when you build. It supports string
-concatenation and `Length` here. Calls such as `string.Trim()` still
-give [`ZERO036`](../how-to/memory/temporary-scopes.html#when-the-sdk-refuses-a-scope).
-If you only need to read trimmed text, use `s.AsSpan().Trim()` outside
-the scope.
+### Print an order before the scope closes
+
+A supplier sends one line per order. Each line contains a fruit name,
+a comma and a quantity. The label printer expects `APPLE: 3`. Can we
+discard the array and the uppercase name as soon as we print the label?
+
+This example needs the native SDK's string and console checks, added
+after 0.27.0. Replace the previous program with this one and run it.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/PrintOrder.cs file -->
+```csharp
+using System;
+
+static void PrintOrder(string input)
+{
+    using var scope = Temporary.Open();
+    string[] fields = input.Trim(' ', '\t').Split(',');
+    Console.WriteLine($"{fields[0].ToUpper()}: {fields[1].Trim()}");
+}
+
+PrintOrder("  apple, 3 ");
+PrintOrder("\tpear, 12 ");
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydocs/PrintOrder.fs file -->
+```fsharp no-check reason="The temporary_docs SDK test builds and runs both programs"
+open System
+
+let printOrder (input: string) =
+    use scope = Temporary.Open()
+    let fields = input.Trim(' ', '\t').Split(',')
+    Console.Write(fields[0].ToUpper())
+    Console.Write(": ")
+    Console.WriteLine(fields[1].Trim())
+
+printOrder "  apple, 3 "
+printOrder "\tpear, 12 "
+```
+
+```text
+APPLE: 3
+PEAR: 12
+```
+
+The first `Trim(' ', '\t')` removes spaces and tabs at both ends of the
+row. Try removing `'\t'` from that call. The apple label stays put, but
+the pear label starts with a tab. The final `Trim()` removes the space
+after the comma. Without it, you'll see two spaces before each quantity.
+
+C# passes the parts of the label directly to the console through
+interpolation. F# writes those parts in three calls. In both versions,
+the console finishes reading the text before the scope closes. Zero
+can reuse the array and string storage for the next order.
+To keep the printed line as a string, [return a copy](../how-to/memory/temporary-scopes.html#keep-a-receipt).
 
 <a id="which-one"></a>
 

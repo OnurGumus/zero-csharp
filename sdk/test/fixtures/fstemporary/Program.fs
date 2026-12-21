@@ -17,7 +17,7 @@ let round n =
         s_cache <- cells
 #endif
 #if OPAQUE
-        Console.WriteLine(cells.Length)
+        Console.WriteLine(cells :> obj)
 #endif
         return cells.Length
     }
@@ -38,6 +38,53 @@ let label (s: string) =
 
 [<MethodImpl(MethodImplOptions.NoInlining)>]
 let countItems ([<Borrowed>] order: ResizeArray<string>) = order.Count
+
+#if SAVE_FIELD
+let mutable s_item = ""
+#endif
+#if SAVE_ARRAY
+let mutable s_parts: string[] = [||]
+#endif
+#if SAVE_HELPER
+let mutable s_saved = ""
+[<MethodImpl(MethodImplOptions.NoInlining)>]
+let firstField (row: string) = (row.Split(',').[0]).Trim()
+let saveFirst (row: string) =
+    use scope = Temporary.Open()
+    let first = firstField row
+    Console.WriteLine(first)
+    s_saved <- first
+#endif
+#if COMPOSITE
+let formatRow (row: string) (values: obj[]) =
+    use scope = Temporary.Open()
+    Console.Write(row.Trim(), values)
+#endif
+#if LATE_TEXT
+let lateText (source: string) =
+    use scope = Temporary.Open()
+    source.Trim().ToUpper()
+#endif
+
+let itemLength (row: string) =
+    use scope = Temporary.Open()
+    let fields = row.Trim().Replace(';', ',').Split(',')
+#if SAVE_FIELD
+    s_item <- fields[0]
+#endif
+#if SAVE_ARRAY
+    s_parts <- fields
+#endif
+    let item = fields[0].Substring(1).Replace("_", " ").ToUpper()
+    item.Length
+
+let printSummary (row: string) =
+    use scope = Temporary.Open()
+    let parts = row.TrimStart(' ', '\t').TrimEnd(' ', '\t').Split(":", 2)
+    Console.Write(parts[0].Substring(0, 5).ToLowerInvariant())
+    Console.Write(':')
+    Console.WriteLine(parts[1].Split(',').Length)
+    Console.WriteLine(1.5M)
 
 [<NoEscape; CheckOwnership>]
 let countLunch () =
@@ -77,16 +124,19 @@ let main _ =
     let examplesOk = true
 #endif
     let warm = round config.[0]
+    let row = " #green_tea; 2 "
+    printSummary "\t FRUIT:apple,pear,plum \t"
+    let first = itemLength row
 #if CHECK_HEAP || LEXICAL
     let before = GC.GetTotalAllocatedBytes()
 #endif
     let mutable total = 0
     for _ in 1 .. 1000 do
-        total <- total + round config.[0]
+        total <- total + round config.[0] + itemLength row
 #if CHECK_HEAP || LEXICAL
     let stable = GC.GetTotalAllocatedBytes() = before
 #else
     // The GC target can allocate and collect these arrays normally.
     let stable = true
 #endif
-    if stable && examplesOk && countLunch () = 2 && warm = 16 && total = 16000 then 0 else 1
+    if stable && examplesOk && countLunch () = 2 && warm = 16 && first = 9 && total = 25000 then 0 else 1

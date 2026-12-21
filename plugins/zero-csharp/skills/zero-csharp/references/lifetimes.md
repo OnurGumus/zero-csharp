@@ -13,6 +13,14 @@ copy the result out. F# `temporary { ... }` copies a returned string,
 and C# `Temporary.Run` can copy out supported primitive arrays. Repeated
 copies into the ordinary heap still accumulate.
 
+Native SDK builds after 0.27.0 can check common string operations
+inside a synchronous scope, including `Trim()`, `ToUpper()`, `Substring`,
+`Replace` and `Split`. Keep the split array and its elements local.
+`Console.Write` and `WriteLine` can consume strings and scalar values
+directly. C# console interpolation can also write string and built-in
+numeric values. Keep custom formatters, object overloads and composite
+formatting outside the scope because they can call user code.
+
 - **ZERO035** indicates a possible escape or use after disposal. Look for
   stores in outer objects, callbacks, static fields and returned values.
 - **ZERO036** means the checker couldn't verify the operation. Move logging

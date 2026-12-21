@@ -35,6 +35,70 @@ static class Program
 
     static int CountItems([Borrowed] List<string> order) => order.Count;
 
+#if SAVE_FIELD
+    static string? s_item;
+#elif SAVE_ARRAY
+    static string[]? s_parts;
+#elif SAVE_HELPER
+    static string? s_saved;
+    static string First(string row) => row.Split(',')[0].Trim();
+    static void SaveFirst(string row)
+    {
+        using var scope = Temporary.Open();
+        string first = First(row);
+        Console.WriteLine($"First: {first}");
+        s_saved = first;
+    }
+#elif COMPOSITE
+    static void Format(string row, object[] values)
+    {
+        using var scope = Temporary.Open();
+        Console.Write(row.Trim(), values);
+    }
+#elif CUSTOM_FORMAT
+    static void PrintCustom(ISpanFormattable value)
+    {
+        using var scope = Temporary.Open();
+        Console.WriteLine($"Item: {value}");
+    }
+#elif LATE_VIEW
+    static ReadOnlySpan<char> LateView(string row)
+    {
+        using var scope = Temporary.Open();
+        return row.Trim().AsSpan();
+    }
+#elif LATE_TEXT
+    static string LateText(string source)
+    {
+        using var scope = Temporary.Open();
+        return source.Trim().ToUpper();
+    }
+#endif
+
+    static int ItemLength(string row)
+    {
+        using var scope = Temporary.Open();
+        var fields = row.Trim().Replace(';', ',').Split(',');
+#if SAVE_FIELD
+        s_item = fields[0];
+#elif SAVE_ARRAY
+        s_parts = fields;
+#endif
+        string item = fields[0].Substring(1).Replace("_", " ").ToUpper();
+        return item.Length;
+    }
+
+    static void PrintSummary(string row)
+    {
+        using var scope = Temporary.Open();
+        string[] parts = row.TrimStart(' ', '\t').TrimEnd(' ', '\t').Split(":", 2);
+        Console.Write(parts[0].Substring(0, 5).ToLowerInvariant());
+        Console.Write(':');
+        Console.WriteLine(parts[1].Split(',').Length);
+        Console.WriteLine(1.5m);
+        Console.WriteLine($"Price: {1.5m:F2}");
+    }
+
     [NoEscape, CheckOwnership]
     static int CountLunch()
     {
@@ -72,6 +136,13 @@ static class Program
     static int Main()
     {
         var config = new Config();
+        const string row = " #green_tea; 2 ";
+        PrintSummary("\t FRUIT:apple,pear,plum \t");
+        if (ItemLength(row) != 9) return 1;
+        long before = GC.GetTotalAllocatedBytes();
+        for (int i = 0; i < 1000; i++)
+            if (ItemLength(row) != 9) return 1;
+        if (GC.GetTotalAllocatedBytes() != before) return 1;
         if (CountDishes() != 2 || CountLunch() != 2) return 1;
         if (Temporary.Run(static () => Receive(8).Length) != 8) return 1;
         if (Temporary.Run(static () => Receive(4)).Length != 4) return 1;
@@ -95,7 +166,7 @@ static class Program
 #elif OUTER
             config.Saved = cells;
 #elif OPAQUE
-            Console.WriteLine(cells.Length);
+            Console.WriteLine((object)cells);
 #elif CAPTURE
             s_read = () => cells.Length;
 #endif

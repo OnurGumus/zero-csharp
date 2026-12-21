@@ -236,6 +236,7 @@ static partial class TemporaryCheck
                         : op.OpCode.Code - Code.Ldarg_0;
                     stack.Push(args.ElementAtOrDefault(arg));
                     break;
+                case Code.Ldtoken when IsCharData(op):
                 case Code.Ldnull: case Code.Ldstr: case Code.Ldsfld:
                 case Code.Ldc_I4_M1: case >= Code.Ldc_I4_0 and <= Code.Ldc_R8:
                     stack.Push(null);
@@ -273,7 +274,8 @@ static partial class TemporaryCheck
                     locals[local] = source;
                     break;
                 case Code.Ldloca: case Code.Ldloca_S:
-                    if (local != scope && method.Body.Variables[local].VariableType.FullName != Builder)
+                    var addressType = method.Body.Variables[local].VariableType;
+                    if (local != scope && addressType.FullName != Builder && !IsOutputHandler(addressType))
                         throw Unknown(method, op, "a local address");
                     stack.Push(null);
                     break;
@@ -282,6 +284,10 @@ static partial class TemporaryCheck
                     break;
                 case Code.Dup: stack.Push(stack.Peek()); break;
                 case Code.Pop: Pop(); break;
+                case Code.Newobj when op.Operand is MethodReference value && IsTextValueConstructor(value):
+                    for (int i = 0; i < value.Parameters.Count; i++) Pop();
+                    stack.Push(null);
+                    break;
                 case Code.Newobj when op.Operand is MethodReference ctor && IsList(ctor) &&
                     (ctor.Parameters.Count == 0 || (ctor.Parameters.Count == 1 &&
                      ctor.Parameters[0].ParameterType.MetadataType == MetadataType.Int32)):
@@ -295,6 +301,8 @@ static partial class TemporaryCheck
                 case Code.Castclass: case Code.Isinst: break;
                 case Code.Add: case Code.Sub: case Code.Mul: case Code.Div:
                 case Code.And: case Code.Or: case Code.Xor: case Code.Ceq:
+                // F# indexes a string[] with typed ldelem, C# with ldelem.ref.
+                case Code.Ldelem_Any when op.Operand is TypeReference { MetadataType: MetadataType.String }:
                 case Code.Ldelem_Ref:
                     var right = Pop();
                     stack.Push(Pop() ?? right);
@@ -332,6 +340,14 @@ static partial class TemporaryCheck
                     else if (IsString(call) && call.Name == "Concat" &&
                         call.Parameters.All(p => p.ParameterType.MetadataType == MetadataType.String))
                         result = Fresh();
+                    else if (IsString(call) && IsTextTransform(call))
+                        // Even a no-op can return its temporary receiver. Split's
+                        // array carries the same lifetime to each element.
+                        result = Fresh();
+                    else if (IsStringView(call)) result = inputs[0]; // AsSpan borrows the string.
+                    else if (IsConsoleWrite(call) || IsOutputAppend(call) ||
+                        (op.Previous?.OpCode.Code == Code.Ldtoken && IsCharData(op.Previous)))
+                        result = null;
                     else if (type == "Microsoft.FSharp.Collections.ArrayModule" &&
                              call.DeclaringType.Scope.Name == "FSharp.Core" && call.Name == "ZeroCreate")
                         result = Fresh();
