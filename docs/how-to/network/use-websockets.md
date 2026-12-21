@@ -11,7 +11,7 @@ to one from a Zero program, see [Connect to a
 WebSocket](../libraries/optional-libraries.html#connect-to-a-websocket). If only the server sends
 messages, [server-sent events](send-server-sent-events.html) are simpler.
 
-You need `ZeroCSharp.HttpServer` 0.26.0 or later.
+You need the [HTTP server package](serve-http.html), `ZeroCSharp.HttpServer`, 0.26.0 or later.
 
 ## Send every message back
 

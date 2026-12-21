@@ -94,19 +94,20 @@ What the lines do:
 ## Make it fast
 
 The loop above is easy to read and can't go wrong, because every `[i..]` checks that the part exists. But
-those checks take time, and here they cost more than the vectors save. We ran each version 200,000 times over
-4,096 numbers on an Apple M2 Max, in a Release build:
+those checks take time, and here they cost more than the vectors save. These are the
+times for 200,000 calls with 4,096 numbers each, on an Apple M2 Max, in a Release build:
 
 | Version | Time |
 |---|---|
-| The ordinary loop, one number at a time | about 350 ms |
-| `ScaleAdd` above, with a span for each group | about 500 ms |
-| The version below, with one check before the loop | about 110 ms |
+| The ordinary loop, one number at a time | 272 ms |
+| `ScaleAdd` above, with a span for each group | 392 ms |
+| The version below, with one check before the loop | 77 ms |
 
 So check once, before the loop, and then read and write without further checks. `LoadUnsafe` reads a vector from
 a start address plus a number of places, and `StoreUnsafe` writes one:
 
 ```csharp no-sample
+using System;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 

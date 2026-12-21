@@ -119,6 +119,15 @@ Parallel.For(0, 1000, list, static (l, i) =>
 });
 ```
 
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "nothing adds to the list during the loop">]
+let fill (list: ArenaList<int64>) =
+    Parallel.For(0, 1000, list, fun l i ->
+        l.AsSpan().[i] <- int64 i * int64 i) |> ignore
+```
+
 <a id="what-the-check-doesnt-follow"></a>
 
 ## What it doesn't find

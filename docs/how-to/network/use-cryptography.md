@@ -228,6 +228,9 @@ A signature proves that a file comes from the owner of a private key. You need t
 key, which isn't secret. This program checks a file that was signed with RSA:
 
 ```csharp no-sample
+using System.IO;
+using System.Security.Cryptography;
+
 byte[] data = File.ReadAllBytes("data.txt");
 byte[] signature = File.ReadAllBytes("data.sig");
 byte[] publicKey = File.ReadAllBytes("public.der");
