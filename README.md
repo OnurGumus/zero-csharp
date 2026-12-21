@@ -10,6 +10,18 @@ a web server, a game for a Commodore 64 or firmware for a Raspberry Pi Pico 2.
 [Port a .NET app](https://onurgumus.github.io/zero-csharp/from-dotnet/index.html) ·
 [Documentation](https://onurgumus.github.io/zero-csharp/)
 
+## N-body benchmark
+
+C# and F# both finished **within 0.5% of Rust** over 50 million steps on an Apple M2 Max.
+
+| [Zero C#](samples/NBody.cs) | [Zero F#](scripts/nbody-autovec/Kernel.fs) | [Rust](scripts/nbody-autovec/bench.rs) |
+|:---:|:---:|:---:|
+| **1.2798 s** | **1.2771 s** | **1.2745 s** |
+
+Median wall time across five runs. LLVM auto-vectorized the C# and F# loops.
+All 30 position and velocity values matched bit for bit in every run.
+[Reproduce the benchmark](scripts/nbody-autovec/README.md)
+
 <p align="center">
   <a href="https://onurgumus.github.io/zero-csharp/#c64-title"><img width="49%" src="docs/img/c64-paddles.jpg" alt="Watch a C# game running on a Commodore 64 in VICE"></a>
   <a href="pico-thoth.png"><img width="49%" src="pico-thoth.png" alt="F# and Thoth.Json on a Raspberry Pi Pico 2 match all 102 lines of desktop .NET output"></a>
@@ -154,7 +166,6 @@ Build the same project for another machine with `dotnet build -p:ZeroTarget=win-
 ## Samples
 
 - **[TodoMVC](web/TodoMvc/README.md)** pairs a WebAssembly page with a native HTTP server and SQLite in C# or F#.
-- **[N-body benchmark](scripts/nbody-autovec/README.md)** compares C#, F# and [Rust](scripts/nbody-autovec/bench.rs) on Apple Silicon. It times the same five-body simulation and checks that the results match.
 - **[C64Llm](samples/C64Llm/README.md)** tells stories in F# on a Commodore 64 with 512 KB of expansion RAM.
 - **[Quiz](https://onurgumus.github.io/zero-csharp/tutorial/index.html)** builds a command-line game one step at a time.
 - **[GPU kernels](samples/Gpu.cs)** run matrix multiplication on Metal. The experimental CUDA build still awaits a test on NVIDIA hardware.
