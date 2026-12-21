@@ -46,7 +46,8 @@ Fiber.Run();
 
 static void Serve(TcpClient client)
 {
-    Exception? error = Catch.Run(() => Echo(client));
+    Exception? error = Catch.Run(ref client,
+        static (ref TcpClient c) => Echo(c));
     client.Dispose();
     if (error != null)
         Console.WriteLine($"A connection failed: {error.Message}");
@@ -55,10 +56,10 @@ static void Serve(TcpClient client)
 static void Echo(TcpClient client)
 {
     NetworkStream stream = client.GetStream();
-    byte[] buffer = new byte[512];
+    Span<byte> buffer = stackalloc byte[512];
     int n;
     while ((n = stream.Read(buffer)) > 0)
-        stream.Write(buffer.AsSpan(0, n));
+        stream.Write(buffer[..n]);
 }
 ```
 
@@ -86,6 +87,20 @@ one runs:
   That is why `Spawn` takes the value separately.
 
 All fibers here share one thread, so you need no locks. [Use fibers](../concurrency/use-fibers.html) tells you more about them.
+
+### Why the server makes no arrays
+
+A native Zero program has no garbage collector, and this server runs for a long time. If `Echo` made its
+buffer with `new byte[512]`, every client would leave 512 bytes behind for good. `stackalloc` takes the bytes
+from the fiber's own stack, and they are free again when `Echo` returns.
+
+For the same reason `Catch.Run` gets the client as a value of its own, with `ref client`. With the shorter
+`Catch.Run(() => Echo(client))`, the lambda has to remember `client`, and C# makes a new object for that
+each time.
+
+The objects that describe a connection, such as the `TcpClient`, still stay in memory: about 200 bytes for
+each client, measured on a Mac with SDK 0.27.0. That is 200 MB after a million clients. For a server that
+takes that many, use the [HTTP server package](serve-http.html), which frees what a request creates.
 
 ### Why the server uses Catch.Run
 
@@ -154,10 +169,10 @@ Fiber.Spawn(listener, static l =>
 {
     using TcpClient connection = l.AcceptTcpClient();
     NetworkStream stream = connection.GetStream();
-    byte[] buffer = new byte[512];
+    Span<byte> buffer = stackalloc byte[512];
     int n;
     while ((n = stream.Read(buffer)) > 0)
-        stream.Write(buffer.AsSpan(0, n));
+        stream.Write(buffer[..n]);
 });
 
 Fiber.Spawn(port, static p =>

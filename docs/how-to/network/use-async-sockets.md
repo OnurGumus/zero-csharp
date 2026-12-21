@@ -61,6 +61,13 @@ client immediately.
 `ReadAsync` takes an array (or `Memory<byte>`), and not a span, because a span can't be kept while a
 method waits at an `await`. `buffer.AsMemory(0, n)` is the part of the array that was filled.
 
+**This server uses more memory with every client.** Nothing collects the array, the tasks and the other small
+objects of a connection that has ended. That is about 2 KB for each client, measured on a Mac with SDK 0.27.0,
+or 2 GB after a million clients. It is fine for a program that handles a limited number of connections. For a
+server that runs for months, use the [server with fibers](use-the-network.html#a-server), which leaves about
+200 bytes, or the [HTTP server package](serve-http.html). [Keep an async loop from using more
+memory](../concurrency/async-memory.html) explains what else you can do.
+
 <a id="stop-an-accept-loop"></a>
 
 ## Stop the server
