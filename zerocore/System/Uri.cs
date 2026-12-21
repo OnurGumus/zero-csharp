@@ -306,7 +306,7 @@ public partial class Uri : IEquatable<Uri>
         Span<ushort> groups = stackalloc ushort[8];
         // An unknown scheme's host can be any name, such as an app's record
         // number. Only a full dotted address is IPv4 there.
-        bool dotted = !IsFile && !RequiresAuthority(_scheme);
+        bool dotted = !IsFile && !RequiresAuthority(_scheme) && _scheme != UriSchemeMailto;
         _hostType = UriHost.Classify(authority, groups, dotted, out uint address, out int scope);
         switch (_hostType)
         {

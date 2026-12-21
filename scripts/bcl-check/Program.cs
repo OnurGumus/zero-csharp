@@ -130,14 +130,14 @@ static string Parts(Func<string> get)
     catch (Exception e) { return e.GetType().Name; }
 }
 string[] schemes = { "http", "https", "ws", "wss", "ftp", "file", "gopher", "telnet", "nntp", "news", "ldap",
-    "net.tcp", "net.pipe", "mailto", "custom", "ssh", "urn" };
+    "net.tcp", "net.pipe", "mailto", "mailto:u@", "custom", "ssh", "urn" };
 foreach (string scheme in schemes)
     foreach (string host in new[] { "h", "12345", "0x7f.1", "127.1", "010.0.0.1", "1.2.3.4", "1.2.3.04", "1.2.3.256",
         "0.0.0.0", "1.2.3", "1.2.3.4.", "[::1]", "a_b", "H.X" })
         foreach (string path in new[] { "", "/", "/a?b", "/a\\b", "/a%5Cb", "/a%2Fb", "/a?x\\y", "/a#x?y", "/a?x#y",
             "/../a", "/a/../b\\..\\c", "\\a", "?q", "#f", "/a%3Fb" })
         {
-            string text = scheme + "://" + host + path;
+            string text = scheme.EndsWith('@') ? scheme + host + path : scheme + "://" + host + path;
             // .NET leaves the dots in AbsolutePath here, but not in LocalPath.
             if (scheme == "file" && path == "/a/../b\\..\\c") continue;
             string expected = Parts(() => { var u = new Uri(text); return
