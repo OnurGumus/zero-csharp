@@ -138,6 +138,8 @@ Build the same project for another machine with `dotnet build -p:ZeroTarget=win-
 |---|---|
 | Linux | `linux-x64`, `linux-arm64`, `linux-musl-x64`, `linux-musl-arm64` |
 | Windows and macOS | `win-x64`, `win-arm64`, `osx-arm64` |
+| [Apple GPU (Metal)](https://onurgumus.github.io/zero-csharp/how-to/speed/run-code-on-the-gpu.html) | `osx-arm64` with `ZeroGpu=Metal` |
+| [NVIDIA GPU (experimental CUDA)](https://onurgumus.github.io/zero-csharp/how-to/speed/run-code-on-the-gpu.html#nvidia-gpus-cuda) | `linux-x64` or `linux-arm64` with `ZeroGpu=Cuda` |
 | Android and iOS simulator (command line) | `android-arm64`, `iossimulator-arm64` |
 | WebAssembly (WASI or browser) | `wasm` |
 | UEFI firmware | `uefi-x64`, `uefi-arm64` |
@@ -152,6 +154,7 @@ Build the same project for another machine with `dotnet build -p:ZeroTarget=win-
 ## Samples
 
 - **[TodoMVC](web/TodoMvc/README.md)** pairs a WebAssembly page with a native HTTP server and SQLite in C# or F#.
+- **[N-body benchmark](scripts/nbody-autovec/README.md)** compares C#, F# and [Rust](scripts/nbody-autovec/bench.rs) on Apple Silicon. It times the same five-body simulation and checks that the results match.
 - **[C64Llm](samples/C64Llm/README.md)** tells stories in F# on a Commodore 64 with 512 KB of expansion RAM.
 - **[Quiz](https://onurgumus.github.io/zero-csharp/tutorial/index.html)** builds a command-line game one step at a time.
 - **[GPU kernels](samples/Gpu.cs)** run matrix multiplication on Metal. The experimental CUDA build still awaits a test on NVIDIA hardware.

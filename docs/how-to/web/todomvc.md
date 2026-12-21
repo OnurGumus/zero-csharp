@@ -5,106 +5,94 @@ index: 3
 
 # Build a full-stack todo list
 
-A web app usually writes its rules twice. The page checks in JavaScript that a title isn't
-empty or too long, the server checks the same thing again in its own language, and over time
-the two stop agreeing.
+Rename a task and restart the server. Does the new title survive?
+[TodoMVC](https://github.com/OnurGumus/zero-csharp/tree/master/web/TodoMvc)
+compiles **the same C# or F# rules** into a WebAssembly page and a native
+server that saves your list in SQLite.
 
-This sample writes them once. One file of rules, in C# or F#, is compiled into the page as
-WebAssembly and into the server as a native program. The same file is what a prover checks.
-The page is drawn by [Lit](https://lit.dev), a small JavaScript library, and the list is kept
-in a SQLite database.
+[Run the sample](#run-it) · [Follow one edit](#follow-one-edit) ·
+[Debug it](#debug-it) · [Create your own project](#start-your-own-project)
 
-```text
- the browser                                   your computer
-
-┌───────────────────────────────┐            ┌──────────────────────────────┐
-│ app.js (Lit)                  │            │ Server (a native program)    │
-│   draws the list, takes keys  │            │                              │
-│      │ todo_change     ▲ JSON │   HTTP     │   Program.cs   the routes    │
-│      ▼                 │      │ ─────────▶ │   Rules.cs     the same file │
-│ TodoMvc.wasm (your C#)        │ ◀───────── │        │                     │
-│   TodoViewModel.cs  the list  │   JSON     │        ▼                     │
-│   Rules.cs          the rules │            │   todos.db     SQLite        │
-└───────────────────────────────┘            └──────────────────────────────┘
-```
-
-The sample is the folder
-[`web/TodoMvc`](https://github.com/OnurGumus/zero-csharp/tree/master/web/TodoMvc) of the
-repository. These are the files this page walks through:
-
-```text
-web/TodoMvc/
-  Rules.cs                 what an edit means: add, rename, delete or reject
-  Client/
-    app.js                 the Lit component: input, focus, drawing
-    Page.cs                the functions the page can call in the module
-    TodoViewModel.cs       the list the page shows, and the HTTP requests
-    SnapshotReader.cs      reads the server's reply and refuses a bad one
-  Server/
-    Program.cs             the routes and the SQLite transaction
-  FSharp/                  the same program in F#, file for file
-```
-
-If you haven't put C# in a web page before, read
-[Make web components](make-web-components.html) first. It builds a smaller page with no
-server and explains how a page and a module call each other.
+<img src="../../img/todomvc.png" width="440" alt="The renamed task Buy oat milk is still active after reloading. Return library books is checked and two tasks remain.">
 
 ## Run it
 
-You need:
-
-- the .NET SDK 11
-- Node.js 24 or newer, with npm
-- SQLite 3.37 or newer (`brew install sqlite` on a Mac, `libsqlite3-dev` on Linux)
-- Docker Desktop, on a Mac with Apple Silicon: the WebAssembly build runs in it
-- a browser with two newer WebAssembly features, exception handling and JSPI, such as a
-  current Chrome. [Step 3](#c-sends-the-request) says what JSPI is for.
-
-From the root of the repository, run the C# version or the F# one:
+From the repository root, run one version. The first build downloads the
+WebAssembly tools and bundles [Lit](https://lit.dev) for the browser.
 
 ```sh
 dotnet run --project web/TodoMvc
+```
+
+<div class="fs-alt" data-format="sh"></div>
+
+```sh
 dotnet run --project web/TodoMvc/FSharp
 ```
 
-The first build takes a while: it downloads the compiler tools and bundles Lit. When the
-program prints `http://127.0.0.1:5080`, open that address.
+<details class="lesson">
+<summary>What do I need to install?</summary>
 
-Things to try:
+- .NET SDK 11 and Node.js 24 or newer with npm.
+- SQLite 3.37 or newer. Use `brew install sqlite` on macOS or `libsqlite3-dev` on Debian or Ubuntu.
+- Docker Desktop on Apple Silicon for the WebAssembly build.
+- A browser with WebAssembly exception handling and JavaScript Promise Integration (JSPI), such as Chrome.
 
-- Type a task and press Enter.
-- Double-click its title, change it and press Enter. That renames it.
-- Double-click again, change it and press Escape. The old title stays.
-- Double-click, delete all the text and press Enter. An empty edit deletes the task.
-- Stop the server with Ctrl+C and start it again. The list is still there: it is in
-  `todos.db`, in the project's folder.
+</details>
 
-There is one list, with no accounts, and the server only listens on your own computer. Another
-browser tab sees your changes when it reloads.
+Open **[127.0.0.1:5080](http://127.0.0.1:5080)** when the server prints the address.
+
+1. Type **Buy milk** and press Enter.
+2. Double-click the title, change it to **Buy oat milk** and press Enter.
+3. Stop the server with Ctrl+C, run the same command again and reload.
+   **Buy oat milk** is still there.
+
+Each language has its own `todos.db`. The server listens only on your computer.
+Tabs share one list and see each other's changes on reload.
 
 ## Follow one edit
 
-The rest of this page follows one edit, renaming a task, from the key press to the database
-and back. It passes through every file in the list above.
+Open the browser's Network panel and rename a task. Look for a single `PUT`.
+Here the task has ID 7. Yours may have a different number.
 
 ```text
- 1. app.js              copies the new title into the module and calls it
- 2. Rules.cs            decides: this is a rename
- 3. TodoViewModel.cs    sends PUT /api/todos/7
- 4. Server/Program.cs   checks again with the same rules, changes the row
- 5. SnapshotReader.cs   reads the reply; a bad one changes nothing
- 6. Page.cs, app.js     the new list goes to Lit, which draws it
+Browser                                      Native server
+Lit → WebAssembly  ── PUT /api/todos/7 ──→  Check title → SQLite
+     check title       "Buy oat milk"           │
+Lit ← WebAssembly  ←── full list as JSON ───────┘
 ```
 
-### 1. The page hands the text to C#
+Expand a step to see the code. If this is your first WebAssembly page,
+[Make web components](make-web-components.html) covers the browser side on its own.
 
-A WebAssembly function can take numbers and nothing else, so the page can't pass a string. It
-writes the characters into memory the module owns and passes their count.
+<a id="the-page-hands-the-text-to-c"></a>
 
-The module has one buffer for that, 200 characters long, and three functions the page can
-call: where the buffer is, how long it is, and "the title is in there now".
-`[UnmanagedCallersOnly(EntryPoint = "...")]` is what makes a C# method callable from the page
-under that name.
+### 1. Read the new title
+
+Lit copies *Buy oat milk* into a reusable WebAssembly buffer. It passes the
+length and the row number to `todo_change`. The module checks the length
+before reading the buffer, which holds 200 UTF-16 code units.
+
+<details class="lesson">
+<summary>See the JavaScript call and WebAssembly exports</summary>
+
+In `app.js`, `m` is the module. The row number identifies an edit.
+A value of −1 means the user typed in the new task box.
+
+```js
+change(text, row) {
+  return this.run(async m => {
+    const start = await m.todo_title();
+    const buffer = new Uint16Array(m.memory.buffer, start, this.limit);
+    for (let i = 0; i < Math.min(text.length, this.limit); i++)
+      buffer[i] = text.charCodeAt(i);
+    return m.todo_change(text.length, row);
+  }, row === -1);
+}
+```
+
+The attributes on these functions give JavaScript three names it can call.
+`todo_title` returns the buffer address and `todo_limit` its capacity.
 
 <!-- sample: web/TodoMvc/Client/Page.cs change-export -->
 ```csharp
@@ -146,32 +134,29 @@ let change (length: int) (row: int) =
     else status (model.Change(ReadOnlySpan<char>(input, 0, length), row))
 ```
 
-`Change` doesn't trust the count it is given. A length longer than the buffer returns 0 at
-once, before anything reads past the end.
+</details>
 
-On the JavaScript side, the Lit component does the copying. `m` is the module, and `row` is
-the task's position in the list, or -1 for a new task:
+<a id="the-rules-decide-what-the-edit-means"></a>
 
-```js
-change(text, row) {
-  return this.run(async m => {
-    const start = await m.todo_title();
-    const buffer = new Uint16Array(m.memory.buffer, start, this.limit);
-    for (let i = 0; i < Math.min(text.length, this.limit); i++)
-      buffer[i] = text.charCodeAt(i);
-    return m.todo_change(text.length, row);
-  }, row === -1);
-}
-```
+### 2. Choose the operation
 
-### 2. The rules decide what the edit means
+Try saving a blank title. The shared rule uses the trimmed length and
+whether you're editing an existing task.
 
-The same text can mean four things. Typed into the box at the top, it adds a task. Typed over
-an existing title, it renames the task, unless it is empty, which deletes it. Too long, or
-empty in the box at the top, it is refused.
+| Input | New task | Existing task |
+|---|---|---|
+| Empty | Reject | Delete |
+| 1–200 UTF-16 code units | Add | Rename |
+| Longer than 200 | Reject | Reject |
 
-That decision is one method in `Rules.cs` (`Rules.fs` in the F# version), and it is the part
-that the page and the server share:
+Escape cancels an edit. Saving the original text unchanged also sends no request.
+
+<details class="lesson">
+<summary>Read the shared rule and its contract</summary>
+
+Both the page and server compile `Rules.cs` or `Rules.fs`.
+The contract describes what the [prover checks](#check-it).
+Normal builds omit the contract calls.
 
 <!-- sample: web/TodoMvc/Rules.cs title-rule -->
 ```csharp
@@ -208,30 +193,10 @@ let titleAction editing length =
     else AddTitle
 ```
 
-<div class="lang-text" data-lang="csharp">
+</details>
 
-The three `if` lines are the code. The `Contract.Ensures` call above them says what the
-answer must be for every possible input, and the prover checks the code against it
-([Check it](#check-it), below). In a normal build that call is left out, so it costs nothing.
-`[NoAlloc]` makes the build warn if the method, or anything it calls,
-[allocates memory](../memory/check-a-method-never-allocates.html).
-
-In the page, the list's own class calls the rule and turns the answer into an HTTP request:
-
-</div>
-
-<div class="lang-text" data-lang="fsharp">
-
-`titleAction` is the decision. It needs only the length of the trimmed text, so the server,
-which has a string, and the page, which has a span, both call it. `validTitle` is the
-length check inside it. Its two `Contract.Ensures` calls say what the answer must be for
-every possible length, and the prover checks the code against them
-([Check it](#check-it), below). In a normal build those calls are left out, so they cost
-nothing.
-
-In the page, the list's own class calls the rule and turns the answer into an HTTP request:
-
-</div>
+<details class="lesson">
+<summary>See how the view model chooses POST, PUT or DELETE</summary>
 
 <!-- sample: web/TodoMvc/Client/TodoViewModel.cs change -->
 ```csharp
@@ -277,13 +242,18 @@ member this.Change(input: ReadOnlySpan<char>, row) =
         | AddTitle -> send HttpMethod.Post row text
 ```
 
-An edit that leaves the title as it was sends nothing. A refused edit sends nothing either,
-so the server is only asked when there is something to do.
+</details>
 
-### 3. C# sends the request
+<a id="c-sends-the-request"></a>
 
-The request is ordinary `HttpClient` code. In a browser the `ZeroCSharp.Http` package hands
-it to the browser's own `fetch`.
+### 3. Send the request
+
+The view model looks up the task's stable ID and sends `PUT /api/todos/7`
+with the new title. `ZeroCSharp.Http` uses the browser's `fetch`.
+JSPI pauses the WebAssembly call while the page stays responsive.
+
+<details class="lesson">
+<summary>Inspect the HTTP call and error paths</summary>
 
 <!-- sample: web/TodoMvc/Client/TodoViewModel.cs send -->
 ```csharp
@@ -351,39 +321,37 @@ let send (method: HttpMethod) row (body: ReadOnlySpan<char>) =
                 confirm editId rows
 ```
 
-Three things in it are not what a .NET program would do.
+- A failed connection makes `TrySend` return `false`. An HTTP error such as
+  404 or 409 has a response with a status code. Both leave the last confirmed list intact.
+- Each write requires `X-Todo: 1`. An ordinary HTML form cannot add this header.
+- The objects created while sending and parsing live in a
+  [request scope](#where-the-memory-lives). The client copies the confirmed data
+  before closing it.
 
-**It doesn't `await`.** `TrySend` returns when the reply has arrived, as if the call blocked.
-A browser can't block: it would freeze the page. So the browser pauses this one call into the
-module, keeps the page running, and continues the call when `fetch` has finished. That
-feature is JSPI (JavaScript Promise Integration), and it is why the page needs a recent
-browser. The C# stays a plain method with no `async` in it.
+</details>
 
-**It doesn't throw.** In a program built without the .NET runtime a `catch` block never
-runs: a `throw` ends the program
-([Recover from errors](../errors/recover-from-errors.html) explains what there is instead).
-So `TrySend` returns `false` when the server can't be reached, and a reply such as 404 or 409 is
-read from `reply.StatusCode`. Either way `Reject` records the reason and the list stays as it
-was.
+<a id="the-server-changes-the-database"></a>
 
-**It frees what it made.** The request and reply live only until this
-method finishes. The browser send and reply handling are outside the
-operations the temporary checker can verify. The program uses its
-`_requests` arena and closes the object scope after processing the reply.
-The next request can reuse that memory.
-[Run ordinary .NET code in an arena](../memory/run-dotnet-code-in-an-arena.html) explains
-object scopes. The `unsafe` block and the `SAFETY` comment mark the promise the compiler
-can't check: nothing made inside is used after the brace.
+### 4. Save the change in SQLite
 
-The header `X-Todo: 1` is a guard. A form on some other web site can make a browser send a
-POST to this server, but it can't add a header, so the server refuses any write without it.
+The server checks the title again because a request can arrive without the page.
+It updates just row 7, commits the transaction and sends back the full list.
 
-### 4. The server changes the database
+<details class="lesson">
+<summary>Explore all seven API routes</summary>
 
-The server is a native program, built by the same SDK for your own computer. Its API has the
-names of ASP.NET Core's and comes from the `ZeroCSharp.HttpServer` package
-([Serve HTTP](../network/serve-http.html)). `ZeroCSharp.Data.Sqlite` gives it the names of
-`Microsoft.Data.Sqlite` ([SQLite and PostgreSQL](../libraries/databases.html)).
+| Request | What it does |
+|---|---|
+| `GET /api/todos` | Return the list |
+| `POST /api/todos` | Add a task with the request body as its title |
+| `PUT /api/todos/7` | Rename task 7 or delete it with an empty body |
+| `PATCH /api/todos/7` | Mark task 7 completed (`1`) or active (`0`) |
+| `PATCH /api/todos` | Set the same completion value for every task |
+| `DELETE /api/todos/7` | Delete task 7 |
+| `DELETE /api/todos` | Clear completed tasks |
+
+The C# server registers the routes below. Both language versions use
+[SQLite](../libraries/databases.html) and serve the page and API on the same port.
 
 <!-- sample: web/TodoMvc/Server/Program.cs routes -->
 ```csharp
@@ -403,22 +371,10 @@ Write(app, "DELETE", ItemRoute);
 Write(app, "DELETE", List);
 ```
 
-| Request | What it does |
-|---|---|
-| `GET /api/todos` | returns the list |
-| `POST /api/todos` | adds a task; the body is its title |
-| `PUT /api/todos/7` | renames task 7; an empty body deletes it |
-| `PATCH /api/todos/7` | marks task 7 done (`1`) or not done (`0`) |
-| `PATCH /api/todos` | the same for every task |
-| `DELETE /api/todos/7` | deletes task 7 |
-| `DELETE /api/todos` | deletes the tasks that are done |
+</details>
 
-Every write answers with the whole list as JSON, the same reply as `GET`. The page never has
-to work out what a change did to the list: it shows what the server said.
-
-The server doesn't trust the page. It runs `Rules.Title` on the body again, from the same
-`Rules.cs`, since a request can come from anywhere. Then it does the work inside one
-transaction:
+<details class="lesson">
+<summary>See the transaction and the race for the last slot</summary>
 
 <!-- sample: web/TodoMvc/Server/Program.cs transaction -->
 ```csharp
@@ -483,10 +439,9 @@ let private write target change =
         snapshot rows count
 ```
 
-The order of the lines matters. The list holds at most 1,000 tasks. Suppose it has 999, and
-two browsers add one at the same moment. If each request counted the rows first and inserted
-afterwards, both would count 999 and both would insert. Here the transaction begins before
-the count, and SQLite lets one writer in at a time:
+What if two tabs both try to add the 1,000th task? Each transaction acquires
+the SQLite writer **before** counting rows. The second writer sees the first
+writer's commit.
 
 ```text
  browser A                 the server                    browser B
@@ -499,15 +454,23 @@ the count, and SQLite lets one writer in at a time:
                        reads 1,000 rows: full  ──────▶  409 List full
 ```
 
-Browser B keeps what was typed, so nothing is lost.
+The second tab keeps the draft so the user can make space and try again.
 
-### 5. The page checks the reply before believing it
+</details>
 
-The reply is JSON, and JSON from a network can be cut short or simply wrong. A parser reports
-that by throwing, and a throw that nothing takes would end the module and leave a dead page.
+<a id="the-page-checks-the-reply-before-believing-it"></a>
 
-`Catch.Run` is what takes the place of `try` and `catch`: it runs a function and returns what
-that function threw, or `null`.
+### 5. Validate the whole reply
+
+One malformed row can invalidate the entire response.
+The client checks every ID, title and completion flag before replacing any
+confirmed data. A bad reply leaves the old list visible and offers **Refresh**.
+
+<details class="lesson">
+<summary>Handle invalid JSON and inspect the two passes</summary>
+
+C# uses `Catch.Run` and F# uses `Catch.result` to
+[recover from parsing errors](../errors/recover-from-errors.html).
 
 <!-- sample: web/TodoMvc/Client/SnapshotReader.cs try-read -->
 ```csharp
@@ -539,8 +502,8 @@ let tryRead bytes =
     | Error ex -> raise ex
 ```
 
-A reply that parses is still not accepted row by row. `ReadList` checks every row first, and
-only when all of them are good does it copy them over the list the page is showing:
+In C#, the first loop checks the rows. Only the second loop writes
+to the arrays the page displays.
 
 <!-- sample: web/TodoMvc/Client/TodoViewModel.cs read-list -->
 ```csharp
@@ -573,14 +536,18 @@ bool ReadList(byte[] bytes, long editId)
 }
 ```
 
-The first loop can still return `false` and leave everything as it was. The second loop
-can't fail. So the page shows either the old list or the new one, never half of each. After a
-bad reply the page says it couldn't update the list and offers a Refresh button.
+</details>
 
-### 6. Lit draws the new list
+<a id="lit-draws-the-new-list"></a>
 
-The last step goes the other way: C# has a list, and JavaScript needs it. C# writes the rows
-of the selected tab as JSON into memory and tells the page where that is and how long.
+### 6. Draw the list
+
+Lit now shows *Buy oat milk*. Switch between **All**, **Active** and
+**Completed** with the Network panel open. The module filters the rows it
+already has, so switching tabs makes no HTTP request.
+
+<details class="lesson">
+<summary>Follow the selected rows back to Lit</summary>
 
 <!-- sample: web/TodoMvc/Client/Page.cs view -->
 ```csharp
@@ -648,9 +615,8 @@ let view (tab: int) =
 let viewAt () = address
 ```
 
-The JSON lives in a second arena, `s_render`. Each call resets that arena, which frees the
-previous view, and writes the new one. The bytes stay where they are until the next call, so
-the page has time to read them:
+The module writes the view as UTF-8 JSON. Lit reads those bytes before
+the next call reuses the memory.
 
 ```js
 async function readView(m) {
@@ -660,120 +626,119 @@ async function readView(m) {
 }
 ```
 
-`Arena.GuardHeapAllocations()` is a check, not part of the work. From the second view on, it
-stops the program if anything in the block allocates memory outside the arena. A page that
-stays open all day must not grow a little with every redraw, and this line is how the sample
-makes sure of it.
+After the first render, `Arena.GuardHeapAllocations()` stops the program
+if rendering allocates on the ordinary heap. This catches growth that would
+otherwise accumulate in a long-lived tab.
 
-Lit gets a plain object and draws it. Switching between All, Active and Completed asks C# for
-another view of the list it already has, and sends no request.
+</details>
 
 ## Where the memory lives
 
-A browser tab can stay open for days. A program without a garbage collector has to say when
-each piece of memory is given back, and this sample has three answers:
+| Data | Last use | Storage |
+|---|---|---|
+| IDs, flags and titles for up to 1,000 tasks | When the page closes | Fixed arrays reused across edits |
+| Request, reply and parsed strings | Once the client has copied the confirmed rows | Request arena |
+| JSON for the selected filter | Once Lit reads the view | Render arena reset on the next draw |
 
-```text
- as long as the page         until the request ends     until the next view
-
-┌──────────────────────────┐ ┌────────────────────────┐ ┌──────────────────────┐
-│ fixed arrays in the      │ │ the arena _requests:   │ │ the arena s_render:  │
-│ model: 1,000 ids, 1,000  │ │ the HTTP request, the  │ │ the JSON that Lit    │
-│ flags, 1,000 titles      │ │ reply, parsed strings  │ │ reads                │
-└──────────────────────────┘ └────────────────────────┘ └──────────────────────┘
-```
-
-The list itself never allocates: its arrays are made once, at the size of a full list. A
-request borrows memory and gives all of it back. That is why step 5 copies the titles'
-characters into the fixed arrays: the strings the parser made are gone when `Send` returns.
-
-[Memory without a GC](../../concepts/memory.html) explains arenas from the start.
+Start with [temporary scopes](../memory/temporary-scopes.html) for ordinary
+synchronous work. This client uses [explicit arenas](../memory/run-dotnet-code-in-an-arena.html)
+because the checker cannot follow browser HTTP calls and the view bytes
+must stay valid after WebAssembly returns to JavaScript.
 
 ## Run the same server on .NET
 
-`Server/Program.cs` also compiles as an ordinary ASP.NET Core program, with
-`Microsoft.Data.Sqlite`. The few lines that differ are under `#if REFERENCE`. Stop the native
-server first, then:
+Stop the native server with Ctrl+C. Choose the **same language** to reopen
+its database with ASP.NET Core and `Microsoft.Data.Sqlite`.
 
 ```sh
 web/TodoMvc/run.sh --reference
+```
+
+<div class="fs-alt" data-format="sh"></div>
+
+```sh
 web/TodoMvc/run.sh --fsharp --reference
 ```
 
-Both servers open the same `todos.db`, so your tasks are still there. This is a way to see
-that the native server behaves as .NET does, and the tests use it for that: they run every
-case against both.
+Reload the page. Your renamed task should still be there. Both hosts compile
+the same handler in `Server/Program.cs` or `Server/Program.fs`.
 
 ## Debug it
 
-Open `web/TodoMvc` in VS Code. Run and Debug has three profiles. Pick one and press F5.
+In VS Code, open `web/TodoMvc` for C# or `web/TodoMvc/FSharp` for F#.
+Pick a profile, press F5 and rename a task.
 
-| Profile | What you can step through |
+| Profile | Where to break |
 |---|---|
-| TodoMVC Server (native) | `Server/Program.cs`, as a native program |
-| TodoMVC Server (.NET 11) | the same file, on ASP.NET Core |
-| TodoMVC Client (WASM + native server) | the C# running in the browser, such as `TodoViewModel.Change` |
+| TodoMVC Server (native) | `Apply` in C# or `handle` in F# |
+| TodoMVC Server (.NET 11) | Same handler on ASP.NET Core |
+| TodoMVC Client (WASM + native server) | `Change` in the browser's `TodoViewModel` |
 
-The sample's
-[README](https://github.com/OnurGumus/zero-csharp/blob/master/web/TodoMvc/README.md) has a
-walk-through with breakpoints for each, and lists the extensions they need.
+[Debugger setup and variables to inspect](https://github.com/OnurGumus/zero-csharp/blob/master/web/TodoMvc/README.md#debug-in-vs-code)
 
 ## Check it
 
-There are two kinds of check, and they answer different questions.
-
-**A proof** shows that a method does what its contract says for every input, without running
-it. `Rules.Title` in step 2 is one example. Run them from the repository root:
+**Does a rename preserve the ID and completion flag?** The C# proof
+`TodoRename` checks that property. Both languages have
+[contracts](../errors/prove-with-contracts.html) for the client and server.
+Run from the repository root.
 
 ```sh
 web/TodoMvc/prove.sh
+```
+
+<div class="fs-alt" data-format="sh"></div>
+
+```sh
 web/TodoMvc/prove.sh --fsharp
 ```
 
-Besides each method's own contract, the C# run checks ten properties of the rules, such as
-"renaming a task changes only that task's title" and "every task is in exactly one of Active
-and Completed". [State and prove contracts](../errors/prove-with-contracts.html) explains how
-to write and read them.
-
-**The tests** run the real thing: both servers, both languages and a browser, each with a
-temporary database.
+**Does the list survive a restart?** Run both languages against both hosts
+with temporary databases. The tests also exercise malformed replies and two
+simultaneous writes to the last slot.
 
 ```sh
 ./test.sh --wasm TodoMvc
 ```
 
-They cover what a proof can't see: HTTP, SQL, restarts, replies that are cut short, and the
-two simultaneous adds from step 4. The tests need a Chromium; set `CHROMIUM` to the path of
-one you have, or let Playwright download its own.
+Set `CHROMIUM` to an existing executable or let Playwright install its own.
 
 ## Start your own project
 
-Install the C# and F# templates from NuGet and create a project in either language.
+Choose a language to create a standalone app with the page, both servers,
+VS Code profiles, tests and proofs.
 
 ```sh
 dotnet new install ZeroCSharp.Templates::0.27.0
 dotnet new zerotodo -o Shopping
+dotnet run --project Shopping
+```
+
+<div class="fs-alt" data-format="sh"></div>
+
+```sh
+dotnet new install ZeroCSharp.Templates::0.27.0
 dotnet new zerotodo -lang 'F#' -o Errands
 dotnet run --project Errands
 ```
 
-A generated project stands alone. It has its own copy of the Lit page, the VS Code profiles,
-the .NET server, the browser tests and the prover's settings. In it, `bash run.sh --test`
-runs the tests and `bash prove.sh` the proofs.
+In the project folder, `bash run.sh --test` runs the browser and API tests.
+Use `bash prove.sh` for the contracts.
 
 ### Use a local build
 
-This needs a checkout of the repository that can build the SDK packages:
-[CONTRIBUTING.md](https://github.com/OnurGumus/zero-csharp/blob/master/CONTRIBUTING.md) has
-the setup. From its root, build the packages under a version of your own. Use a new version
-for each build, or NuGet reuses the packages it cached.
+<details class="lesson">
+<summary>Build and install templates from a checkout</summary>
+
+[Set up the repository](https://github.com/OnurGumus/zero-csharp/blob/master/CONTRIBUTING.md)
+and run these commands from its root. Use a new version for each build
+so NuGet doesn't reuse an older package.
 
 ```sh
 ZERO_SDK_VERSION=0.27.0-test.local1 sdk/pack.sh
 ```
 
-Then install the template from the folder the packages went to, and make a folder whose
-projects look for packages there:
+Make a folder whose projects can restore packages from your local feed.
 
 ```sh
 feed="$PWD/sdk/feed"
@@ -785,3 +750,5 @@ dotnet nuget add source "$feed" --name zero-local --configfile nuget.config
 ```
 
 Run the `dotnet new zerotodo` commands above from that folder.
+
+</details>
