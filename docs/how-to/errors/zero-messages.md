@@ -35,7 +35,7 @@ shows how to change that.
 | ZERO014 | The .NET SDK is older than 10.0.400. Install a newer one. | [Build errors](../../from-dotnet/port-a-dotnet-program.html#build-errors) |
 | ZERO016 | The project can't be built for .NET (`ZeroTarget=dotnet`) in this way. The message gives the reason. | [Build errors](../../from-dotnet/port-a-dotnet-program.html#build-errors) |
 | ZERO018 | The project builds for several targets, and `dotnet run` or `dotnet publish` needs one. Add `-p:ZeroTarget=<target>`. | [One target at a time](../platforms/build-for-several-targets.html#one-target-at-a-time) |
-| ZERO023 | `ZeroRun` has a value other than `board` or `qemu`, or it is `board` and the target isn't the Pico 2. As a warning: the check of `[Comptime]` types could read only a part of the program. | [Install and watch it run](../platforms/build-for-microcontrollers.html#install-and-watch-it-run), [Build tables at compile time](../libraries/build-tables-at-compile-time.html) |
+| ZERO023 | `ZeroRun` has a value other than `board` or `qemu`, or it is `board` and the target isn't the Pico 2. As a warning: the check of `[Comptime]` types could read only a part of the program. | [Install and watch it run](../platforms/run-on-a-real-pico-2.html#install-and-watch-it-run), [Build tables at compile time](../libraries/build-tables-at-compile-time.html) |
 | ZERO030 | The build got `-r` or `RuntimeIdentifier`. Choose the target with `ZeroTarget` instead, for example `-p:ZeroTarget=linux-x64`. | [Build for another target](../platforms/build-for-another-target.html) |
 
 ## F# code

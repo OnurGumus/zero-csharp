@@ -236,7 +236,7 @@ objects that are never freed
   `dwarfdump` calls that file malformed, but LLDB reads it correctly.)
 - **A program on a real Pico 2** is debugged through a Debug Probe, a small device between the computer
   and the board. So far this needs a copy of the zero-csharp repository
-  ([Debug on a Pico 2](../platforms/build-for-microcontrollers.html#debug-on-a-pico-2)).
+  ([Debug on a Pico 2](../platforms/run-on-a-real-pico-2.html#debug-on-a-pico-2)).
 - **A C function whose library isn't linked** gives a confusing error in a Debug build:
   `Expected type 'Internal.Runtime.CompilerHelpers.InteropHelpers' not found`. A Release build names
   the function instead. In both cases, add the library to `ZeroDllImports`

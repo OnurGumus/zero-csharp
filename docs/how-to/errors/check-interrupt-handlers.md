@@ -135,7 +135,7 @@ static void OnTick()
 }
 ```
 
-[Build for microcontrollers](../platforms/build-for-microcontrollers.html#the-led-registers-and-interrupts)
+[Run code on a timer](../platforms/use-timers-and-interrupts.html)
 shows handlers in a whole program.
 
 ## Which methods are checked

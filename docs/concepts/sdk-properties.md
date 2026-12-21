@@ -50,12 +50,13 @@ To see what a property changed, run `dotnet build -v:n`. The line that starts wi
 | `ZeroAdb` | For `android-arm64`: the `adb` tool that `dotnet run` uses to reach the phone | a path | the one in `ANDROID_HOME`, or else Android Studio's, or else `adb` on `PATH` |
 | `ZeroWasmModule` | For `wasm`: makes a module that a web page loads and keeps, instead of a program that runs once ([Make web components](../how-to/web/make-web-components.html)). SDK 0.22.0 or later | `page` | a program for a WebAssembly runtime such as wasmtime |
 | `ZeroWasmDebug` | For `wasm`: keeps the source locations in the module, so that a [browser's debugger](../how-to/web/build-for-webassembly.html#debug-a-page-in-vs-code) can show your code. SDK 0.26.0 or later | `true`, `false` | `false` |
-| `ZeroRun` | For `pico2`: whether `dotnet run` uses a real board or an emulator ([Build for microcontrollers](../how-to/platforms/build-for-microcontrollers.html)) | `board`, `qemu` | `qemu` |
+| `ZeroRun` | For `pico2`: whether `dotnet run` uses a real board or an emulator ([Run on a real Pico 2](../how-to/platforms/run-on-a-real-pico-2.html)) | `board`, `qemu` | `qemu` |
 
-The Commodore 64 and the Commander X16 have properties of their own: `ZeroC64ShadowStack`,
-`ZeroC64StackReserve` and `ZeroC64FastMultiply` are in [Fit in 50
-KB](../how-to/retro/fit-in-50-kb.html), and `ZeroCx16Heap` is in [Build for the Commander
-X16](../how-to/retro/build-for-cx16.html).
+The Commodore 64 and the Commander X16 have properties of their own: `ZeroC64ShadowStack`
+and `ZeroC64StackReserve` are in [Fit in 50 KB](../how-to/retro/fit-in-50-kb.html),
+`ZeroC64FastMultiply` is in [Make a C64 program
+faster](../how-to/retro/speed-up-a-c64-program.html#faster-multiplication), and `ZeroCx16Heap` is in
+[Fit a large program on the X16](../how-to/retro/fit-code-on-the-x16.html#more-heap).
 
 <a id="code-and-size"></a>
 
@@ -69,7 +70,7 @@ X16](../how-to/retro/build-for-cx16.html).
 | `ZeroUnwindTables` | For Linux programs that `ZeroStripSymbols` makes smaller: whether to keep the unwind tables. See [below](#when-the-unwind-tables-are-kept) | `true`, `false` | decided by the build |
 | `ZeroReflection` | Lets the program look up properties and methods by name, for types chosen when you build ([Use reflection](../how-to/libraries/use-reflection.html)). For programs only, not libraries. Experimental, SDK 0.27.0 or later | `None`, `Automatic`, `Full` | `None` |
 | `ZeroVariantDispatch` | Lets a `List<string>` be used as an `IEnumerable<object>` ([Casts and variance](what-works.html#casts-and-variance)) | `true`, `false` | `false` for `c64`, `cx16` and `r4`, `true` otherwise |
-| `ZeroIdeographOrders` | Set it to `false` to leave out the special sort orders for Chinese, Japanese and Korean, about 300 KB in a program that sorts text for those cultures. It then sorts their characters by radical and strokes, as other cultures do ([Strings](strings.html)) | `true`, `false` | `true` |
+| `ZeroIdeographOrders` | Set it to `false` to leave out the special sort orders for Chinese, Japanese and Korean, about 300 KB in a program that sorts text for those cultures. It then sorts their characters by radical and strokes, as other cultures do ([Sort text](../how-to/text/sort-text.html#leave-out-the-chinese-japanese-and-korean-orders)) | `true`, `false` | `true` |
 
 ### What ZeroStripSymbols leaves out
 
@@ -118,11 +119,11 @@ free all at once. All of these properties are `true` or `false`.
 
 | Property | What `true` does | Default |
 |---|---|---|
-| `ZeroDebugChecks` | Stops the program when it uses an arena or a collection in a wrong way, such as after it was freed ([Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)). It sets `Arena.DebugChecks` before the first arena is made | `true` in Debug for Linux, macOS, Windows, the iOS simulator, Android and .NET |
+| `ZeroDebugChecks` | Stops the program when it uses an arena or a collection in a wrong way, such as after it was freed ([Choose which arena checks run](../how-to/memory/arena-check-settings.html)). It sets `Arena.DebugChecks` before the first arena is made | `true` in Debug for Linux, macOS, Windows, the iOS simulator, Android and .NET |
 | `ZeroGuardPages` | Stops the program when it reads arena memory that was freed. It sets `Arena.PageProtection` to `UseAfterFree` before the first arena is made | `true` in Debug for Linux, macOS, Windows and the iOS simulator, but not in a native library |
 | `ZeroLeakReport` | When `Main` returns, lists the arenas, object scopes and `NativeMemory` blocks that weren't freed, if the same place made more than one ([Find leaks](../how-to/memory/find-memory-leaks.html#read-the-exit-report)) | `true` in Debug for arm64 Linux, macOS, the iOS simulator and Android |
 | `ZeroAllocationReport` | When the program ends, lists the places whose objects were never freed, the largest first ([Objects that pile up](../how-to/memory/find-heap-allocations.html)) | `false` |
-| `StackTraceSupport` | When the program stops on a mistake, prints where it was, as a line of addresses. The build keeps a map next to the program that turns them into method names ([Debug a program](../how-to/errors/debug-a-program.html)). It adds about 1.4 KB on Linux and 600 bytes on macOS | `true` in Debug |
+| `StackTraceSupport` | When the program stops on a mistake, prints where it was, as a line of addresses. The build keeps a map next to the program that turns them into method names ([Find where a program stopped](../how-to/errors/find-where-a-program-stopped.html)). It adds about 1.4 KB on Linux and 600 bytes on macOS | `true` in Debug |
 | `ZeroTraceNames` | `dotnet run` turns those addresses into method names. With `false`, it starts the program directly | `true` |
 
 Where the table names only Debug or some targets, the default is `false` everywhere else. The
@@ -147,6 +148,6 @@ These are needed only with one feature, and its page explains them:
 | Property | Feature |
 |---|---|
 | `ZeroBoardSerial`, `ZeroBoardTimeout` | [Run on a real Pico 2](../how-to/platforms/run-on-a-real-pico-2.html) |
-| `ZeroCudaClang`, `ZeroCudaArch` | [Run code on the GPU](../how-to/speed/run-code-on-the-gpu.html), on NVIDIA |
+| `ZeroCudaClang`, `ZeroCudaArch` | [Run on NVIDIA GPUs](../how-to/speed/run-on-nvidia-gpus.html) |
 | `ZeroInterop`, `ZeroInteropClass` | [Build a native library](../how-to/libraries/build-a-native-library.html) that .NET programs call |
 | `ZeroCheckReferencedTables` | [Build tables at compile time](../how-to/libraries/build-tables-at-compile-time.html) |
