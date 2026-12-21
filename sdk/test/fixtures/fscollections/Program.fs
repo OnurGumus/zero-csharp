@@ -400,3 +400,22 @@ let checkSorted () =
         next.[2] = 4 && menu.["tea"] = 2 && order = 34
 
 printfn "Immutable sorted collections %b" (checkSorted ())
+
+let checkImmutableUpdates () =
+    let mutable counts = ImmutableDictionary<string, int>.Empty
+    let mutable items = ImmutableArray<int>.Empty
+    let mutable queue = ImmutableQueue<int>.Empty
+    let mutable first = 0
+    let added = ImmutableInterlocked.TryAdd(&counts, "tea", 1)
+    let before = counts
+    let increment = System.Func<string, int, int>(fun _ n -> n + 1)
+    let total = ImmutableInterlocked.AddOrUpdate(&counts, "tea", 1, increment)
+    let append =
+        System.Func<ImmutableArray<int>, ImmutableArray<int>>(fun a -> a.Add(total))
+    let changed = ImmutableInterlocked.Update<int>(&items, append)
+    ImmutableInterlocked.Enqueue(&queue, 7)
+    added && changed && before.["tea"] = 1 && counts.["tea"] = 2 &&
+        items.[0] = 2 && ImmutableInterlocked.TryDequeue(&queue, &first) &&
+        first = 7 && queue.IsEmpty
+
+printfn "Immutable updates %b" (checkImmutableUpdates ())

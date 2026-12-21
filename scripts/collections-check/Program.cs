@@ -13,6 +13,8 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Frozen;
 using BclImmutable = System.Collections.Immutable;
+using NetAtomic = System.Collections.Immutable.ImmutableInterlocked;
+using ZeroAtomic = ZeroCollections.ImmutableInterlocked;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -51,8 +53,132 @@ static class Program
         Sequences(iterations);
         SortedSnapshots(iterations);
         SortedComparers();
+        AtomicSnapshots(iterations);
         Console.WriteLine($"{s_checks} checks, {s_failures} failures");
         return s_failures == 0 ? 0 : 1;
+    }
+
+    static void AtomicSnapshots(int iterations)
+    {
+        var map = BclImmutable.ImmutableDictionary<int, int>.Empty;
+        var copy = ZeroCollections.ImmutableDictionary<int, int>.Empty;
+        var queue = BclImmutable.ImmutableQueue<int>.Empty;
+        var fifo = ZeroCollections.ImmutableQueue<int>.Empty;
+        var stack = BclImmutable.ImmutableStack<int>.Empty;
+        var lifo = ZeroCollections.ImmutableStack<int>.Empty;
+
+        static bool EqualMaps(BclImmutable.ImmutableDictionary<int, int> a,
+            ZeroCollections.ImmutableDictionary<int, int> b)
+        {
+            if (a.Count != b.Count) return false;
+            foreach (var pair in a)
+                if (!b.TryGetValue(pair.Key, out int n) || n != pair.Value) return false;
+            return true;
+        }
+
+        for (int i = 0; i < iterations && s_failures < 20; i++)
+        {
+            var saved = (map, copy);
+            int key = s_random.Next(8), n = s_random.Next(5), old = s_random.Next(5);
+            int op = s_random.Next(8);
+            bool same;
+            switch (op)
+            {
+                case 0:
+                    same = NetAtomic.TryAdd(ref map, key, n) == ZeroAtomic.TryAdd(ref copy, key, n);
+                    break;
+                case 1:
+                    same = NetAtomic.TryUpdate(ref map, key, n, old) == ZeroAtomic.TryUpdate(ref copy, key, n, old);
+                    break;
+                case 2:
+                    same = NetAtomic.GetOrAdd(ref map, key, static (k, v) => k + v, n) ==
+                        ZeroAtomic.GetOrAdd(ref copy, key, static (k, v) => k + v, n);
+                    break;
+                case 3:
+                    same = NetAtomic.AddOrUpdate(ref map, key, n, static (_, v) => v + 1) ==
+                        ZeroAtomic.AddOrUpdate(ref copy, key, n, static (_, v) => v + 1);
+                    break;
+                case 4:
+                    same = NetAtomic.Update(ref map, static (m, k) => m.Remove(k), key) ==
+                        ZeroAtomic.Update(ref copy, static (m, k) => m.Remove(k), key);
+                    break;
+                case 5:
+                    same = NetAtomic.TryRemove(ref map, key, out int a) ==
+                        ZeroAtomic.TryRemove(ref copy, key, out int b) && a == b;
+                    break;
+                case 6:
+                    NetAtomic.Push(ref stack, n);
+                    ZeroAtomic.Push(ref lifo, n);
+                    NetAtomic.Enqueue(ref queue, n);
+                    ZeroAtomic.Enqueue(ref fifo, n);
+                    same = true;
+                    break;
+                default:
+                    same = NetAtomic.TryDequeue(ref queue, out int first) ==
+                        ZeroAtomic.TryDequeue(ref fifo, out int head) && first == head &&
+                        NetAtomic.TryPop(ref stack, out int last) ==
+                        ZeroAtomic.TryPop(ref lifo, out int top) && last == top;
+                    break;
+            }
+            s_checks++;
+            if (!same || !EqualMaps(map, copy) || !EqualMaps(saved.map, saved.copy) ||
+                (saved.map == map) != (saved.copy == copy) ||
+                !System.Linq.Enumerable.SequenceEqual(queue, fifo) ||
+                !System.Linq.Enumerable.SequenceEqual(stack, lifo))
+                Fail($"ImmutableInterlocked step {i}, operation {op}, key {key}");
+        }
+
+        BclImmutable.ImmutableArray<int> expected = default;
+        ZeroCollections.ImmutableArray<int> actual = default;
+        var empty = BclImmutable.ImmutableArray<int>.Empty;
+        var zeroEmpty = ZeroCollections.ImmutableArray<int>.Empty;
+        s_checks++;
+        if (NetAtomic.InterlockedInitialize(ref expected, default) !=
+                ZeroAtomic.InterlockedInitialize(ref actual, default) ||
+            NetAtomic.InterlockedInitialize(ref expected, empty) !=
+                ZeroAtomic.InterlockedInitialize(ref actual, zeroEmpty) ||
+            NetAtomic.Update(ref expected, static a => a.Add(1)) !=
+                ZeroAtomic.Update(ref actual, static a => a.Add(1)) ||
+            NetAtomic.InterlockedCompareExchange(ref expected, default, empty)[0] !=
+                ZeroAtomic.InterlockedCompareExchange(ref actual, default, zeroEmpty)[0] ||
+            !System.Linq.Enumerable.SequenceEqual(expected, actual))
+            Fail("ImmutableInterlocked default, empty and stale snapshots");
+
+        // Equal values can have different representations. Check both the
+        // conditional update and the value returned to the caller.
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        var names = BclImmutable.ImmutableDictionary.Create<int, string>(null, comparer).Add(1, "Tea");
+        var other = ZeroCollections.ImmutableDictionary.Create<int, string>(null, comparer).Add(1, "Tea");
+        s_checks++;
+        if (NetAtomic.TryUpdate(ref names, 1, "coffee", "tea") !=
+                ZeroAtomic.TryUpdate(ref other, 1, "coffee", "tea") ||
+            NetAtomic.AddOrUpdate(ref names, 1, "", static (_, _) => "TEA") !=
+                ZeroAtomic.AddOrUpdate(ref other, 1, "", static (_, _) => "TEA") ||
+            names[1] != other[1])
+            Fail("ImmutableInterlocked value comparer");
+
+        BclImmutable.ImmutableDictionary<int, string> missing = null;
+        ZeroCollections.ImmutableDictionary<int, string> absent = null;
+        s_checks++;
+        if (Outcome(() => NetAtomic.TryAdd(ref missing, 0, "")) !=
+                Outcome(() => ZeroAtomic.TryAdd(ref absent, 0, "")) ||
+            Outcome(() => NetAtomic.GetOrAdd(ref names, 1, (Func<int, string>)null)) !=
+                Outcome(() => ZeroAtomic.GetOrAdd(ref other, 1, (Func<int, string>)null)) ||
+            Outcome(() => NetAtomic.AddOrUpdate(ref names, 1, "", null)) !=
+                Outcome(() => ZeroAtomic.AddOrUpdate(ref other, 1, "", null)) ||
+            Outcome(() => NetAtomic.Update(ref expected, null)) !=
+                Outcome(() => ZeroAtomic.Update(ref actual, null)))
+            Fail("ImmutableInterlocked null argument checks");
+
+        // A null reference is valid for the general Update overload.
+        object reference = null, observed = null;
+        var value = new object();
+        s_checks++;
+        if (NetAtomic.Update(ref reference, _ => value) != ZeroAtomic.Update(ref observed, _ => value) ||
+            reference != observed ||
+            NetAtomic.Update(ref reference, _ => null) != ZeroAtomic.Update(ref observed, _ => null) ||
+            reference != observed)
+            Fail("ImmutableInterlocked nullable reference");
     }
 
     static void SortedComparers()

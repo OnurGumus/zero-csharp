@@ -84,6 +84,10 @@ free its storage. If all menus expire at closing time, make them in one
 can still refer to branches of the first menu, so keep that scope open
 until the last ticket is settled.
 
+If several workers update the same variable, use
+[`ImmutableInterlocked`](../concurrency/run-in-parallel.html#update-a-shared-snapshot)
+to keep one worker's change from overwriting another's.
+
 Use the **arena collections** when you need to choose the arena explicitly.
 They store their data in the arena you pass. Here are three reasons
 to choose them.

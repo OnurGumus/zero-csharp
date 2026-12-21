@@ -1,7 +1,46 @@
 using System;
+using System.Threading;
 
 static class ConcurrencySpecs
 {
+    // Model reference identity with integer snapshot IDs. Zero means no
+    // snapshot yet. The concurrency checker models Interlocked on int fields.
+    sealed class Publication
+    {
+        public int Id;
+
+        public int First() => Interlocked.CompareExchange(ref Id, 1, 0);
+        public int Second() => Interlocked.CompareExchange(ref Id, 2, 0);
+
+        public int Advance()
+        {
+            int before = Interlocked.CompareExchange(ref Id, 0, 0);
+            int observed = Interlocked.CompareExchange(ref Id, before + 1, before);
+            if (observed == before) return before + 1;
+            // Each of two writers publishes once. Only the other writer
+            // could have changed Id, so one retry covers every schedule.
+            int next = observed + 1;
+            return Interlocked.CompareExchange(ref Id, next, observed) == observed ? next : -1;
+        }
+    }
+
+    [ConcurrentProve]
+    static bool ImmutableInitializeOnce()
+    {
+        var location = new Publication();
+        var (a, b) = Prove.Concurrent(location.First, location.Second);
+        return (a == 0 && b == 1 && location.Id == 1)
+            || (b == 0 && a == 2 && location.Id == 2);
+    }
+
+    [ConcurrentProve]
+    static bool ImmutableUpdateRetry()
+    {
+        var location = new Publication();
+        var (a, b) = Prove.Concurrent(location.Advance, location.Advance);
+        return location.Id == 2 && ((a == 1 && b == 2) || (a == 2 && b == 1));
+    }
+
     [Prove, NoAlloc]
     static bool StackRangeBounds(int length, int start, int count)
     {

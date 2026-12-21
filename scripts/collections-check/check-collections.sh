@@ -29,7 +29,7 @@ done
 # interfaces and the allocator shim below. Compare contents, not iteration order.
 cp "$root/zerocore/System/CollectionBounds.cs" "$work/"
 for f in FrozenIndex FrozenDictionary FrozenSet ImmutableArray ImmutableArray.Updates ImmutableTree ImmutableDictionary ImmutableHashSet ImmutableQueue ImmutableStack ImmutableList \
-        ImmutableSortedDictionary ImmutableSortedSet; do
+        ImmutableSortedDictionary ImmutableSortedSet ImmutableInterlocked; do
     sed -E '1i\
 using System; using System.Collections;
         /^using System.Collections.Immutable;/d

@@ -171,6 +171,7 @@ SAMPLES=(
     ImmutableCollections
     ImmutableSequences
     ImmutableSortedCollections
+    ImmutableUpdates
     Fibers
     Timers
     Tasks
@@ -301,6 +302,7 @@ DOS_SAMPLES=(
     ImmutableCollections
     ImmutableSequences
     ImmutableSortedCollections
+    ImmutableUpdates
     Records
     Equality
     Shapes
@@ -486,6 +488,7 @@ ARM_SAMPLES=(
     ImmutableCollections
     ImmutableSequences
     ImmutableSortedCollections
+    ImmutableUpdates
     Fibers
     Timers
     Tasks

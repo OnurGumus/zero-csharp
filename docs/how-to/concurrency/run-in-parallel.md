@@ -131,6 +131,35 @@ Parallel.For(0, 100000, counter,
 `Hits[0]` ends at 100000. A plain `c.Hits[0]++` could lose increments when two threads add at
 the same moment.
 
+## Update a shared snapshot
+
+Suppose two workers each add a tea order to the same immutable dictionary.
+If both read a count of 3, each can build a new dictionary with 4 orders.
+Saving both versions in turn still leaves you with 4. Use
+`ImmutableInterlocked.AddOrUpdate(ref counts, "tea", 1, static (_, n) => n + 1)`
+from `System.Collections.Immutable`. The second worker retries with the
+first worker's result, bringing the count to 5. In F#, pass `&counts`
+for a mutable binding and use `System.Func<string, int, int>(fun _ n -> n + 1)`
+for the update.
+
+Use `ImmutableInterlocked.Update` for a change to an immutable array or
+a reference such as an immutable list. Returning the same snapshot leaves
+the location alone. While workers are active, use atomic operations for
+all accesses to that location. After `Parallel.For` returns you can read
+the result directly.
+
+Keep side effects such as printing a receipt outside the update function.
+`Update` and `AddOrUpdate` can call it several times. A `GetOrAdd` factory
+runs at most once per call, but another worker can win. Use the returned
+value.
+
+In zero mode, even an update that loses a race can allocate. Heap allocations
+stay until exit. For a busy counter, prefer `Interlocked.Increment`.
+Keep [shared collection storage](../memory/choose-a-collection.html) alive
+until every reader has finished. A newer version can share nodes with an
+older one. Never publish a snapshot from a worker's temporary scope or
+arena that closes while another worker can still use it.
+
 ## Lock shared data
 
 When iterations share more than a counter, `lock` lets one thread at a time into a block, as in
