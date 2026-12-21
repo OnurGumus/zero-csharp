@@ -120,6 +120,9 @@ def main():
                     errors.append(f'{name}:{line}: differs from {marker[1]} region {region} '
                                   '(run scripts/check-doc-snippets.py --update)')
         for number, text in enumerate(lines):
+            # @@OUTPUT@@: a place for a program's output that nobody filled in.
+            if re.search(r'@@[A-Z][A-Z0-9_]*@@', text):
+                errors.append(f'{name}:{number + 1}: unfilled placeholder {text.strip()[:60]}')
             if MARKER.fullmatch(text.lstrip(" ")) and number not in markers_used:
                 errors.append(f'{name}:{number + 1}: sample marker not followed by a C# or F# fence')
         if replacements:
