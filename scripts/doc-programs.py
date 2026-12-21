@@ -37,6 +37,8 @@ SKIP = {
         'uses the library made earlier on the page',
     ('how-to/libraries/generate-code-at-build-time.md', 'csharp', 'using Microsoft.CodeAnalysis.CSharp'):
         'a source generator, an ordinary .NET library that the compiler loads',
+    ('how-to/memory/work-with-an-arena.md', 'fsharp', 'arena.AllocArray<int>(10)'):
+        'continues the program earlier on the page',
 }
 
 # A namespace that the program opens -> what its project needs.
@@ -55,7 +57,8 @@ PROPERTIES = {
 
 
 def is_program(code, language):
-    lines = [l.strip() for l in code.split('\n') if l.strip() and not l.strip().startswith('//')]
+    # Comments and directives (#nowarn, #nullable) may stand before the first `open` or `using`.
+    lines = [l.strip() for l in code.split('\n') if l.strip() and not re.match(r'//|#', l.strip())]
     if language == 'fsharp':
         return bool(lines) and re.match(r'open [A-Z]|module [A-Z]|namespace ', lines[0]) is not None
     return bool(lines) and (re.fullmatch(r'using (static )?[A-Z][\w.]*;', lines[0]) is not None
