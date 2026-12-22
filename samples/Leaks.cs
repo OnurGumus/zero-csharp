@@ -14,9 +14,14 @@
 // Build: ./build.sh Leaks
 
 using System;
+using System.Collections.Frozen;
+using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net.Sockets;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -446,6 +451,133 @@ public static class Program
         }
     }
 
+    // Text and numbers too long for the stack, refused halfway: a throw
+    // skips the code that frees their buffers, so Catch.Run does it.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static bool RefuseNumbers()
+    {
+        byte[] text = new byte[200];
+        text.AsSpan().Fill((byte)'1');
+        BigInteger large = BigInteger.Pow(10, 200);
+        _ = new NumberFormatInfo(); // from here on numbers ask their provider
+        return Catch.Run(() => Read<char>(text)) is FormatException &&
+            Catch.Run(() => large.ToString("Z")) is FormatException &&
+            Catch.Run(() => decimal.Parse(text, FailingProvider.Instance)) is InvalidOperationException &&
+            Catch.Run(() => double.Parse(text, FailingProvider.Instance)) is InvalidOperationException &&
+            Catch.Run(() => int.TryParsePartial(text, (NumberStyles)(-1),
+                null, out _, out _)) is ArgumentException;
+    }
+
+    // The same for the arrays collections fill while they run the caller's
+    // code: a comparer, a condition, a sequence. The report doesn't list
+    // managed arrays, so each case runs often enough that its arrays, if
+    // kept, are 20 MB or more, and fails if the program's peak rises by 10.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static bool RefuseItems()
+    {
+        var numbers = Enumerable.Range(0, Items).ToImmutableArray();
+        var list = numbers.ToImmutableList();
+        var set = numbers.ToHashSet();
+        var immutable = numbers.ToImmutableHashSet();
+        var frozen = numbers.ToFrozenSet();
+        var sorted = new SortedSet<int>(numbers);
+        var builder = ImmutableArray.CreateBuilder<int>();
+        // Enough runs for one lost array of a bool, or of an int, per item.
+        const int bools = 250, ints = 60;
+        return Frees("ImmutableArray.RemoveAll", bools, () => numbers.RemoveAll(static n => n == Items - 1 && Fail() == 0))
+            & Frees("ImmutableArray.RemoveRange", ints, () => numbers.RemoveRange(Broken(Items / 5)))
+            & Frees("ImmutableArray.Sort", ints, () => numbers.Sort(DisorderThenFail))
+            & Frees("ToImmutableArray", 2 * ints, static () => Broken(1).ToImmutableArray())
+            & Frees("ImmutableList.Sort", ints, () => list.Sort(DisorderThenFail))
+            & Frees("ToImmutableList", 2 * ints, static () => Broken(1).ToImmutableList())
+            & Frees("ImmutableList.FindAll", 2 * ints, () => list.FindAll(static n => n < Items - 1 || Fail() == 0))
+            & Frees("ImmutableList.ConvertAll", ints, () => list.ConvertAll(static n => n < Items - 1 ? n : Fail()))
+            & Frees("ToImmutableSortedSet", 2 * ints, static () => Broken(1).ToImmutableSortedSet())
+            & Frees("ImmutableSortedSet.Create", ints, () => ImmutableSortedSet.Create(FailingComparer.Instance, numbers.AsSpan()))
+            & Frees("SortedSet.IntersectWith", 2 * ints, () => sorted.IntersectWith(Broken(1)))
+            & Frees("SortedSet.SetEquals", 2 * ints, () => sorted.SetEquals(Broken(1)))
+            & Frees("ImmutableArray.Builder.InsertRange", 2 * ints, () => builder.InsertRange(0, Broken(1)))
+            & Frees("ImmutableHashSet.SetEquals", bools, () => immutable.SetEquals(Broken(1000)))
+            & Frees("FrozenSet.SetEquals", bools, () => frozen.SetEquals(Broken(1000)))
+            & Frees("ToFrozenDictionary", ints, () => numbers.ToFrozenDictionary(static n => n < Items - 1 ? n : 0))
+            & Frees("HashSet.IntersectWith", bools, () => set.IntersectWith(Broken(1000)))
+            & Frees("HashSet.SymmetricExceptWith", bools, () => set.SymmetricExceptWith(Broken(1000)))
+            & Frees("HashSet.IsSubsetOf", bools, () => set.IsSubsetOf(Broken(1000)));
+    }
+
+    const int Items = 100_000;
+
+    static bool Frees(string name, int times, Action action)
+    {
+        long before = PeakMemory();
+        for (int i = 0; i < times; i++)
+        {
+            s_compared = false;
+            if (Catch.Run(action) is InvalidOperationException or ArgumentException)
+                continue;
+            Console.WriteLine(name + " didn't throw");
+            return false;
+        }
+        long kept = PeakMemory() - before;
+        if (kept >= 10_000_000)
+            Console.WriteLine(name + " kept " + kept + " bytes");
+        return kept < 10_000_000;
+    }
+
+    static int Fail() => throw new InvalidOperationException();
+
+    sealed class FailingComparer : IComparer<int>
+    {
+        public static readonly FailingComparer Instance = new();
+        public int Compare(int a, int b) => Fail();
+    }
+
+    // A culture that throws when a number asks for its symbols.
+    sealed class FailingProvider : IFormatProvider
+    {
+        public static readonly FailingProvider Instance = new();
+        public object? GetFormat(Type? type) => Fail();
+    }
+
+    // ImmutableArray.Sort copies the items only once two are out of order.
+    static bool s_compared;
+    static int DisorderThenFail(int a, int b)
+    {
+        if (s_compared) Fail();
+        s_compared = true;
+        return 1;
+    }
+
+    // Every step-th item, so that a mark is written in each page of an
+    // array of them: memory never written isn't the program's yet.
+    static IEnumerable<int> Broken(int step)
+    {
+        for (int i = 0; i < Items; i += step) yield return i;
+        Fail();
+    }
+
+    // The most memory the program has had, in bytes; 0 on Windows, where
+    // these cases check only that the calls throw.
+    static long PeakMemory()
+    {
+        if (OperatingSystem.IsWindows()) return 0;
+        Span<long> usage = stackalloc long[18]; // struct rusage, 64-bit
+        // SAFETY: rusage is 144 bytes, and ru_maxrss the long at 32.
+        unsafe
+        {
+            fixed (long* start = usage)
+                if (getrusage(0, start) != 0) return 0;
+        }
+        bool apple = OperatingSystem.IsMacOS() || OperatingSystem.IsIOS();
+        return usage[4] * (apple ? 1 : 1024);
+    }
+
+    [DllImport("libc")]
+    static extern unsafe int getrusage(int who, long* usage);
+
+    static T Read<T>(byte[] text) where T : INumberBase<T> =>
+        T.Parse(text, NumberStyles.Integer, null);
+
     public static int Main()
     {
         int wrong = PathsOutOfMemory() + ReadsOutOfMemory() + ComparingOutOfMemory();
@@ -467,6 +599,11 @@ public static class Program
             ParseRight();
         for (int i = 0; i < 2; i++)
             Interop();
+        for (int i = 0; i < 3; i++)
+            if (!RefuseNumbers())
+                return 1;
+        if (!RefuseItems())
+            return 2;
         nint name = KeepName(), title = KeepTitle();
 
         // 600 passes, 1200 Restores: one line from Grow (past 1024, not

@@ -51,7 +51,7 @@ public static class Directory
     public static void Delete(string path, bool recursive)
     {
         Span<char> room = stackalloc char[File.FullRoom];
-        HeldMemory memory = default;
+        HeldRoom memory = default;
         try
         {
             ReadOnlySpan<char> full = File.CheckPath(path, room, ref memory);
@@ -75,7 +75,7 @@ public static class Directory
         ArgumentException.ThrowIfNullOrEmpty(sourceDirName);
         ArgumentException.ThrowIfNullOrEmpty(destDirName);
         Span<char> fromRoom = stackalloc char[File.FullRoom], toRoom = stackalloc char[File.FullRoom];
-        HeldMemory fromMemory = default, toMemory = default;
+        HeldRoom fromMemory = default, toMemory = default;
         try
         {
             ReadOnlySpan<char> from = File.CheckPath(sourceDirName, fromRoom, ref fromMemory);
@@ -95,7 +95,7 @@ public static class Directory
     public static void SetCurrentDirectory(string path)
     {
         Span<char> room = stackalloc char[File.FullRoom];
-        HeldMemory memory = default;
+        HeldRoom memory = default;
         try
         {
             ReadOnlySpan<char> full = File.CheckPath(path, room, ref memory);

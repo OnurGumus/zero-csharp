@@ -394,7 +394,9 @@ copy of the library code and its own memory, also when they run in the same proc
 allocated stays in use.
 
 **Methods with `[ModuleInitializer]` don't run.** In a zero program they run before `Main`, but a library
-has no `Main`.
+has no `Main`. The names of enum values and events with several handlers are set up that way too. So in a
+library, `Color.Green.ToString()` gives the number `1`, and adding a second handler to an event throws a
+`NotSupportedException`.
 
 **A zero program can't refer to a native library with a `ProjectReference`.** The build stops and tells
 you to call its exports instead:

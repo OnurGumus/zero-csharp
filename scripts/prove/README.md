@@ -2,16 +2,24 @@
 
 Run these commands from the repository root. The regular proof job uses the
 version in `scripts/prove/.config/dotnet-tools.json`. The host job also runs
-the array `MustThrow` specs by name and requires a proof at both widths.
-These exception checks, mutation tests and ownership checks use the global
+`MustThrow` and `ConcurrentProve` specs by name and requires a proof at both widths.
+These checks, mutation tests and ownership checks use the global
 DotNetProve 0.1.8 executable. Set `DOTNET_PROVE` to select a different executable.
 
 ```sh
 scripts/prove/check.sh InboxFairness
 PROVE_VARIANTS=host scripts/prove/check.sh ReverseTypedRejectsNull
+PROVE_VARIANTS=host scripts/prove/check.sh ImmutableInitializeOnce
+PROVE_VARIANTS=host scripts/prove/check.sh ImmutableUpdateRetry
 python3 scripts/prove/mutate.py InboxState::CanSpin
 python3 scripts/prove/ownership/check.py
 ```
+
+The immutable update models use integer IDs for snapshot identity. The
+prover checks all interleavings of two writers under sequential consistency.
+Each writer publishes at most once, so a single retry covers a lost race.
+The models leave reference storage, weaker memory ordering and additional
+writers to runtime testing.
 
 Omit the method from `mutate.py` to run the same set as the host CI job.
 Each selected implementation needs at least one mutation and a direct

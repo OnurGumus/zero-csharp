@@ -148,7 +148,7 @@ namespace System.Numerics
         // their rounding errors (each number split into two halves of 26
         // bits, whose products are exact) and the sum scaled by 2^±600 when
         // the squares would overflow or underflow.
-        private static unsafe double Hypot(double x, double y)
+        internal static unsafe double Hypot(double x, double y)
         {
             x = Math.Abs(x);
             y = Math.Abs(y);

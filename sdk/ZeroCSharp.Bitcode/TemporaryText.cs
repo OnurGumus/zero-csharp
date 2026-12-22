@@ -5,7 +5,7 @@ namespace ZeroBitcode;
 
 static partial class TemporaryCheck
 {
-    const string CharSpan = "System.ReadOnlySpan`1<System.Char>";
+    const string CharSpanName = "System.ReadOnlySpan`1<System.Char>";
 
     // Roslyn lowers Trim(' ', '\t') to a span over constant field data.
     // Recognize only this ldtoken / CreateSpan<char> pair.
@@ -24,7 +24,7 @@ static partial class TemporaryCheck
     static bool IsStringView(MethodReference call) =>
         call is { HasThis: false, DeclaringType.Scope.Name: "BflatLib",
             DeclaringType.FullName: "System.MemoryExtensions", Name: "AsSpan",
-            Parameters: [{ ParameterType.MetadataType: MetadataType.String }], ReturnType.FullName: CharSpan };
+            Parameters: [{ ParameterType.MetadataType: MetadataType.String }], ReturnType.FullName: CharSpanName };
 
     // These zerocore overloads only read their inputs. Match signatures so
     // adding a new overload doesn't silently grant it the same contract.
@@ -40,7 +40,7 @@ static partial class TemporaryCheck
         if (call.ReturnType.MetadataType != MetadataType.String) return false;
         return call.Name switch
         {
-            "Trim" or "TrimStart" or "TrimEnd" => args is [] or ["System.Char" or "System.Char[]" or CharSpan],
+            "Trim" or "TrimStart" or "TrimEnd" => args is [] or ["System.Char" or "System.Char[]" or CharSpanName],
             "ToUpper" or "ToLower" or "ToUpperInvariant" or "ToLowerInvariant" => args.Length == 0,
             "Substring" => args is ["System.Int32"] or ["System.Int32", "System.Int32"],
             "Replace" => args is ["System.Char", "System.Char"] or ["System.String", "System.String"] or
@@ -91,7 +91,7 @@ static partial class TemporaryCheck
                     [{ ParameterType.MetadataType: MetadataType.MVar },
                      { ParameterType.MetadataType: MetadataType.Int32 }, { ParameterType.MetadataType: MetadataType.String }];
         return args is
-            [{ ParameterType.FullName: CharSpan }, { ParameterType.MetadataType: MetadataType.Int32 },
+            [{ ParameterType.FullName: CharSpanName }, { ParameterType.MetadataType: MetadataType.Int32 },
              { ParameterType.MetadataType: MetadataType.String }] or
             [{ ParameterType.MetadataType: >= MetadataType.SByte and <= MetadataType.UInt64 }] or
             [{ ParameterType.MetadataType: >= MetadataType.Boolean and <= MetadataType.UInt64 },

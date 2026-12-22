@@ -3,6 +3,15 @@
 // which have nothing to do under .NET's collector.
 namespace System.Runtime
 {
+    // Runtime/HeldMemory.cs: .NET runs the finally blocks, and has a collector.
+    internal static unsafe class HeldMemory
+    {
+        internal static void* Alloc(int count, int size) => InteropServices.NativeMemory.Alloc((nuint)count, (nuint)size);
+        internal static void Free(void* memory) => InteropServices.NativeMemory.Free(memory);
+        internal static nint Hold(object obj) => 0;
+        internal static void Release(nint hold) { }
+    }
+
     internal static class ObjectAllocator
     {
         internal static Scope Lasting() => default;
@@ -11,19 +20,6 @@ namespace System.Runtime
         {
             public void Dispose() { }
         }
-    }
-}
-
-namespace System.Runtime
-{
-    // Runtime/Catch.cs's: here a throw is .NET's, and no Catch.Run holds
-    // the native blocks of the code it leaves.
-    internal struct CatchFrame { }
-
-    internal static unsafe class CatchFrames
-    {
-        internal static CatchFrame* Own(void* block) => null;
-        internal static void Disown(CatchFrame* frame, void* block) { }
     }
 }
 
@@ -104,6 +100,7 @@ namespace Internal.Runtime.CompilerHelpers
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
         internal static void Fail(RuntimeFailure failure, string line) => throw failure switch
         {
+            RuntimeFailure.NullReference => new System.NullReferenceException(line),
             RuntimeFailure.ArgumentOutOfRange => new System.ArgumentOutOfRangeException(null, line),
             RuntimeFailure.ArgumentNull => new System.ArgumentNullException(null, line),
             RuntimeFailure.Overflow => new System.OverflowException(line),

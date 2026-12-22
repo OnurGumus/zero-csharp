@@ -52,4 +52,3 @@ win: System.Runtime.Platform::memset # from ntdll, as above
 win: System.Runtime.Platform::memmove # from ntdll, as above
 win: System.SpanHelpers::memset # from ntdll, as above
 win: System.SpanHelpers::memmove # from ntdll, as above
-win: System.Runtime.Platform::fabsf # the UCRT has no fabsf on x64, but the compiler turns Math.Abs(float) into an instruction: a Windows program calling it links and imports no fabsf (checked)

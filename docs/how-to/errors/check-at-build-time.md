@@ -288,9 +288,9 @@ error ZERO035: Program.Order IL_002e: 'order' may be used after disposal.
 
 - **ZERO035** means that an object may be used after its scope has ended. If the caller only needs a
   number, for example the count, read it inside the scope and return the number.
-- **ZERO036** means that the check can't follow the code, so it can't promise that it is safe. A loop
-  inside the scope is one example. Open the scope inside the loop, or in a method that is called for
-  each round. Move calls such as logging out of the scope. If that isn't possible, use an arena
+- **ZERO036** means that the check can't follow the code, so it can't promise that it is safe. A call
+  that reads a whole file is one example. Move such calls, and others such as logging, out of the
+  scope. If that isn't possible, use an arena
   yourself ([Run ordinary .NET code in an arena](../memory/run-dotnet-code-in-an-arena.html)).
 - **ZERO037** is only a warning. It is about an F# loop that awaits requests. Each request still
   frees its own memory, but the loop itself makes small objects for the work that remains after

@@ -11,7 +11,13 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Collections.Frozen;
+using BclImmutable = System.Collections.Immutable;
+using NetAtomic = System.Collections.Immutable.ImmutableInterlocked;
+using ZeroAtomic = ZeroCollections.ImmutableInterlocked;
 using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 
 static class Program
@@ -38,8 +44,757 @@ static class Program
             Run("Queue<int>", new Queue<int>(), new ZeroCollections.Queue<int>(), QueueOp, Int);
             Run("Stack<string>", new Stack<string>(), new ZeroCollections.Stack<string>(), StackOp, Str);
         }
+        AlternateKeys(iterations, EqualityComparer<string>.Default);
+        AlternateKeys(iterations, StringComparer.OrdinalIgnoreCase);
+        AlternateKeys(iterations, StringComparer.InvariantCulture);
+        Frozen(iterations);
+        Immutable(iterations, EqualityComparer<int>.Default);
+        Immutable(iterations, new FewHashes());
+        Sequences(iterations);
+        BuilderLoops();
+        BuilderSnapshots(iterations);
+        SortedSnapshots(iterations);
+        SortedComparers();
+        AtomicSnapshots(iterations);
         Console.WriteLine($"{s_checks} checks, {s_failures} failures");
         return s_failures == 0 ? 0 : 1;
+    }
+
+    static void AtomicSnapshots(int iterations)
+    {
+        var map = BclImmutable.ImmutableDictionary<int, int>.Empty;
+        var copy = ZeroCollections.ImmutableDictionary<int, int>.Empty;
+        var queue = BclImmutable.ImmutableQueue<int>.Empty;
+        var fifo = ZeroCollections.ImmutableQueue<int>.Empty;
+        var stack = BclImmutable.ImmutableStack<int>.Empty;
+        var lifo = ZeroCollections.ImmutableStack<int>.Empty;
+
+        static bool EqualMaps(BclImmutable.ImmutableDictionary<int, int> a,
+            ZeroCollections.ImmutableDictionary<int, int> b)
+        {
+            if (a.Count != b.Count) return false;
+            foreach (var pair in a)
+                if (!b.TryGetValue(pair.Key, out int n) || n != pair.Value) return false;
+            return true;
+        }
+
+        for (int i = 0; i < iterations && s_failures < 20; i++)
+        {
+            var saved = (map, copy);
+            int key = s_random.Next(8), n = s_random.Next(5), old = s_random.Next(5);
+            int op = s_random.Next(8);
+            bool same;
+            switch (op)
+            {
+                case 0:
+                    same = NetAtomic.TryAdd(ref map, key, n) == ZeroAtomic.TryAdd(ref copy, key, n);
+                    break;
+                case 1:
+                    same = NetAtomic.TryUpdate(ref map, key, n, old) == ZeroAtomic.TryUpdate(ref copy, key, n, old);
+                    break;
+                case 2:
+                    same = NetAtomic.GetOrAdd(ref map, key, static (k, v) => k + v, n) ==
+                        ZeroAtomic.GetOrAdd(ref copy, key, static (k, v) => k + v, n);
+                    break;
+                case 3:
+                    same = NetAtomic.AddOrUpdate(ref map, key, n, static (_, v) => v + 1) ==
+                        ZeroAtomic.AddOrUpdate(ref copy, key, n, static (_, v) => v + 1);
+                    break;
+                case 4:
+                    same = NetAtomic.Update(ref map, static (m, k) => m.Remove(k), key) ==
+                        ZeroAtomic.Update(ref copy, static (m, k) => m.Remove(k), key);
+                    break;
+                case 5:
+                    same = NetAtomic.TryRemove(ref map, key, out int a) ==
+                        ZeroAtomic.TryRemove(ref copy, key, out int b) && a == b;
+                    break;
+                case 6:
+                    NetAtomic.Push(ref stack, n);
+                    ZeroAtomic.Push(ref lifo, n);
+                    NetAtomic.Enqueue(ref queue, n);
+                    ZeroAtomic.Enqueue(ref fifo, n);
+                    same = true;
+                    break;
+                default:
+                    same = NetAtomic.TryDequeue(ref queue, out int first) ==
+                        ZeroAtomic.TryDequeue(ref fifo, out int head) && first == head &&
+                        NetAtomic.TryPop(ref stack, out int last) ==
+                        ZeroAtomic.TryPop(ref lifo, out int top) && last == top;
+                    break;
+            }
+            s_checks++;
+            if (!same || !EqualMaps(map, copy) || !EqualMaps(saved.map, saved.copy) ||
+                (saved.map == map) != (saved.copy == copy) ||
+                !System.Linq.Enumerable.SequenceEqual(queue, fifo) ||
+                !System.Linq.Enumerable.SequenceEqual(stack, lifo))
+                Fail($"ImmutableInterlocked step {i}, operation {op}, key {key}");
+        }
+
+        BclImmutable.ImmutableArray<int> expected = default;
+        ZeroCollections.ImmutableArray<int> actual = default;
+        var empty = BclImmutable.ImmutableArray<int>.Empty;
+        var zeroEmpty = ZeroCollections.ImmutableArray<int>.Empty;
+        s_checks++;
+        if (NetAtomic.InterlockedInitialize(ref expected, default) !=
+                ZeroAtomic.InterlockedInitialize(ref actual, default) ||
+            NetAtomic.InterlockedInitialize(ref expected, empty) !=
+                ZeroAtomic.InterlockedInitialize(ref actual, zeroEmpty) ||
+            NetAtomic.Update(ref expected, static a => a.Add(1)) !=
+                ZeroAtomic.Update(ref actual, static a => a.Add(1)) ||
+            NetAtomic.InterlockedCompareExchange(ref expected, default, empty)[0] !=
+                ZeroAtomic.InterlockedCompareExchange(ref actual, default, zeroEmpty)[0] ||
+            !System.Linq.Enumerable.SequenceEqual(expected, actual))
+            Fail("ImmutableInterlocked default, empty and stale snapshots");
+
+        // Equal values can have different representations. Check both the
+        // conditional update and the value returned to the caller.
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        var names = BclImmutable.ImmutableDictionary.Create<int, string>(null, comparer).Add(1, "Tea");
+        var other = ZeroCollections.ImmutableDictionary.Create<int, string>(null, comparer).Add(1, "Tea");
+        s_checks++;
+        if (NetAtomic.TryUpdate(ref names, 1, "coffee", "tea") !=
+                ZeroAtomic.TryUpdate(ref other, 1, "coffee", "tea") ||
+            NetAtomic.AddOrUpdate(ref names, 1, "", static (_, _) => "TEA") !=
+                ZeroAtomic.AddOrUpdate(ref other, 1, "", static (_, _) => "TEA") ||
+            names[1] != other[1])
+            Fail("ImmutableInterlocked value comparer");
+
+        BclImmutable.ImmutableDictionary<int, string> missing = null;
+        ZeroCollections.ImmutableDictionary<int, string> absent = null;
+        s_checks++;
+        if (Outcome(() => NetAtomic.TryAdd(ref missing, 0, "")) !=
+                Outcome(() => ZeroAtomic.TryAdd(ref absent, 0, "")) ||
+            Outcome(() => NetAtomic.GetOrAdd(ref names, 1, (Func<int, string>)null)) !=
+                Outcome(() => ZeroAtomic.GetOrAdd(ref other, 1, (Func<int, string>)null)) ||
+            Outcome(() => NetAtomic.AddOrUpdate(ref names, 1, "", null)) !=
+                Outcome(() => ZeroAtomic.AddOrUpdate(ref other, 1, "", null)) ||
+            Outcome(() => NetAtomic.Update(ref expected, null)) !=
+                Outcome(() => ZeroAtomic.Update(ref actual, null)))
+            Fail("ImmutableInterlocked null argument checks");
+
+        // A null reference is valid for the general Update overload.
+        object reference = null, observed = null;
+        var value = new object();
+        s_checks++;
+        if (NetAtomic.Update(ref reference, _ => value) != ZeroAtomic.Update(ref observed, _ => value) ||
+            reference != observed ||
+            NetAtomic.Update(ref reference, _ => null) != ZeroAtomic.Update(ref observed, _ => null) ||
+            reference != observed)
+            Fail("ImmutableInterlocked nullable reference");
+    }
+
+    static void SortedComparers()
+    {
+        // Equal keys need not be identical, and value equality is independent
+        // of key ordering. Check the spelling visible through each snapshot.
+        var ignoreCase = StringComparer.OrdinalIgnoreCase;
+        var map = BclImmutable.ImmutableSortedDictionary.Create<string, string>(ignoreCase, ignoreCase)
+            .Add("Tea", "small");
+        var copy = ZeroCollections.ImmutableSortedDictionary.Create<string, string>(ignoreCase, ignoreCase)
+            .Add("Tea", "small");
+        var same = copy.Add("tea", "SMALL");
+        var changed = copy.SetItem("TEA", "large");
+        var expected = map.SetItem("TEA", "large");
+        var set = BclImmutable.ImmutableSortedSet.Create<string>(ignoreCase, "Tea", "Soup");
+        var members = ZeroCollections.ImmutableSortedSet.Create<string>(ignoreCase, "Tea", "Soup");
+        s_checks++;
+        if (same != copy || !System.Linq.Enumerable.SequenceEqual(map, same) ||
+            !System.Linq.Enumerable.SequenceEqual(expected, changed) ||
+            !changed.TryGetKey("tea", out var stored) || stored != "TEA" ||
+            !copy.TryGetKey("tea", out stored) || stored != "Tea" ||
+            changed.TryGetKey("missing", out stored) || stored != "missing" ||
+            !members.TryGetValue("tea", out stored) || stored != "Tea" ||
+            !System.Linq.Enumerable.SequenceEqual(set.Intersect(new[] { "TEA" }), members.Intersect(new[] { "TEA" })))
+            Fail("Immutable sorted collection key or value comparer");
+
+        // Rebuilding under a comparer that merges conflicting keys must fail
+        // without partially replacing the builder's previous contents.
+        var before = ZeroCollections.ImmutableSortedDictionary.Create<string, int>(StringComparer.Ordinal)
+            .Add("tea", 1).Add("Tea", 2);
+        var builder = before.ToBuilder();
+        bool rejected = false;
+        try { builder.KeyComparer = ignoreCase; }
+        catch (ArgumentException) { rejected = true; }
+        s_checks++;
+        if (!rejected || builder.ToImmutable() != before || builder["tea"] != 1 || builder["Tea"] != 2)
+            Fail("Immutable sorted dictionary failed comparer change");
+    }
+
+    static void SortedSnapshots(int iterations)
+    {
+        var ascending = Comparer<int>.Default;
+        var descending = Comparer<int>.Create((a, b) => b.CompareTo(a));
+        var map = BclImmutable.ImmutableSortedDictionary<int, int>.Empty;
+        var actual = ZeroCollections.ImmutableSortedDictionary<int, int>.Empty;
+        var set = BclImmutable.ImmutableSortedSet<int>.Empty;
+        var members = ZeroCollections.ImmutableSortedSet<int>.Empty;
+        var saved = (map, actual, set, members);
+
+        static bool Same<T>(IEnumerable<T> expected, IEnumerable<T> observed) =>
+            System.Linq.Enumerable.SequenceEqual(expected, observed);
+
+        for (int i = 0; i < iterations; i++)
+        {
+            if (i % 41 == 0) saved = (map, actual, set, members);
+            if (i % 41 == 38) (map, actual, set, members) = saved;
+            int key = s_random.Next(-96, 97);
+            int[] other = { key, -key, key, i % 11 };
+            int op = s_random.Next(12);
+            switch (op)
+            {
+                case 0:
+                    var comparer = set.KeyComparer == ascending ? descending : ascending;
+                    map = map.WithComparers(comparer);
+                    actual = actual.WithComparers(comparer);
+                    set = set.WithComparer(comparer);
+                    members = members.WithComparer(comparer);
+                    break;
+                case 1:
+                    var edits = actual.ToBuilder();
+                    var changes = members.ToBuilder();
+                    edits[key] = i;
+                    changes.UnionWith(other);
+                    actual = edits.ToImmutable();
+                    members = changes.ToImmutable();
+                    edits.Clear();
+                    changes.Clear();
+                    map = map.SetItem(key, i);
+                    set = set.Union(other);
+                    break;
+                case 2:
+                    set = set.SymmetricExcept(other);
+                    members = members.SymmetricExcept(other);
+                    break;
+                case 3:
+                case 4:
+                case 5:
+                    map = map.Remove(key);
+                    actual = actual.Remove(key);
+                    set = set.Remove(key);
+                    members = members.Remove(key);
+                    break;
+                default:
+                    map = map.SetItem(key, i);
+                    actual = actual.SetItem(key, i);
+                    set = set.Add(key);
+                    members = members.Add(key);
+                    break;
+            }
+
+            int rank = members.IndexOf(key);
+            s_checks++;
+            if (!Same(map, actual) || !Same(set, members) ||
+                !Same(saved.map, saved.actual) || !Same(saved.set, saved.members) ||
+                !Same(map.Keys, actual.Keys) || !Same(map.Values, actual.Values) ||
+                !Same(set.Reverse(), members.Reverse()) || set.IndexOf(key) != rank ||
+                set.Min != members.Min || set.Max != members.Max ||
+                (rank >= 0 && members.ItemRef(rank) != key) ||
+                (map.ContainsKey(key) && map[key] != actual.ValueRef(key)) ||
+                !Same(set.Intersect(other), members.Intersect(other)) ||
+                !Same(set.Except(other), members.Except(other)) ||
+                set.IsProperSupersetOf(other) != members.IsProperSupersetOf(other) ||
+                set.IsSubsetOf(other) != members.IsSubsetOf(other) ||
+                set.IsProperSubsetOf(other) != members.IsProperSubsetOf(other) ||
+                set.SetEquals(other) != members.SetEquals(other))
+            {
+                Fail($"Immutable sorted collections at step {i}, op {op}, key {key}, rank {rank}");
+                return;
+            }
+        }
+    }
+
+    // What a loop over a builder does after each kind of edit.
+    static void BuilderLoops()
+    {
+        var other = EqualityComparer<int>.Create((a, b) => a == b, x => x & 7);
+        var down = Comparer<int>.Create((a, b) => b.CompareTo(a));
+        KeyValuePair<int, int>[] fine = { new(5, 5) }, bad = { new(5, 5), new(1, 9) };
+        var both = new (string, Action<dynamic, bool>)[]
+        {
+            ("Clear", (b, _) => b.Clear()),
+            ("Remove", (b, _) => b.Remove(1)),
+            ("Remove missing", (b, _) => b.Remove(9)),
+            ("ToImmutable", (b, _) => b.ToImmutable()),
+            ("same KeyComparer", (b, _) => b.KeyComparer = b.KeyComparer),
+            ("KeyComparer", (b, sorted) => { if (sorted) b.KeyComparer = down; else b.KeyComparer = other; }),
+        };
+        var maps = new (string, Action<dynamic, bool>)[]
+        {
+            ("set", (b, _) => b[1] = 7), ("set same", (b, _) => b[1] = 1), ("set new", (b, _) => b[4] = 4),
+            ("Add", (b, _) => b.Add(4, 4)), ("Add same", (b, _) => b.Add(1, 1)), ("Add bad", (b, _) => b.Add(1, 7)),
+            ("AddRange", (b, _) => b.AddRange(fine)), ("AddRange none", (b, _) => b.AddRange(new KeyValuePair<int, int>[0])),
+            ("AddRange bad", (b, _) => b.AddRange(bad)), ("AddRange self", (b, _) => b.AddRange(b)),
+            ("RemoveRange", (b, _) => b.RemoveRange(new[] { 1, 9 })), ("RemoveRange Keys", (b, _) => b.RemoveRange(b.Keys)),
+            ("ValueComparer", (b, _) => b.ValueComparer = other), ("same ValueComparer", (b, _) => b.ValueComparer = b.ValueComparer),
+        };
+        var sets = new (string, Action<dynamic, bool>)[]
+        {
+            ("Add", (b, _) => b.Add(4)), ("Add same", (b, _) => b.Add(1)),
+            ("UnionWith", (b, _) => b.UnionWith(new[] { 1, 6 })), ("UnionWith none", (b, _) => b.UnionWith(new int[0])),
+            ("UnionWith self", (b, _) => b.UnionWith(b)), ("ExceptWith self", (b, _) => b.ExceptWith(b)),
+            ("IntersectWith self", (b, _) => b.IntersectWith(b)), ("SymmetricExceptWith self", (b, _) => b.SymmetricExceptWith(b)),
+            ("SymmetricExceptWith", (b, _) => b.SymmetricExceptWith(new[] { 1, 8 })),
+        };
+        static string Try(Func<object> f) { try { return f()?.ToString(); } catch (Exception e) { return e.GetType().Name; } }
+        static string Loop<T>(IEnumerable<T> b, Action<dynamic, bool> edit, bool sorted, bool own)
+        {
+            // The builder's own enumerator, or the interface's.
+            IEnumerator Start() => own ? (IEnumerator)((dynamic)b).GetEnumerator() : b.GetEnumerator();
+            IEnumerator open = Start(), fresh = Start();
+            open.MoveNext();
+            var keys = (b as IDictionary<int, int>) == null ? null : ((IEnumerable<int>)((dynamic)b).Keys).GetEnumerator();
+            string text = Try(() => { edit(b, sorted); return "edited"; }) + " " + Try(() => open.MoveNext()) + " " +
+                Try(() => fresh.MoveNext()) + " " + (keys == null ? "" : Try(() => keys.MoveNext()));
+            open.Reset();
+            return text + " " + open.MoveNext() + " " + System.Linq.Enumerable.Count(b);
+        }
+        void Same<T>(string name, bool sorted, Func<IEnumerable<T>> net, Func<IEnumerable<T>> zero, (string, Action<dynamic, bool>)[] more)
+        {
+            foreach (bool own in new[] { true, false })
+            foreach (var (what, edit) in System.Linq.Enumerable.Concat(both, more))
+            {
+                string expected = Loop(net(), edit, sorted, own), actual = Loop(zero(), edit, sorted, own);
+                s_checks++;
+                if (expected != actual) Fail($"A loop over the {name} builder ({(own ? "own" : "interface")}) after {what}: [{expected}] vs [{actual}]");
+            }
+        }
+        static IEnumerable<KeyValuePair<int, int>> Map(IDictionary<int, int> b) { b[1] = 1; b[2] = 2; b[3] = 3; return b; }
+        static IEnumerable<int> Set(ISet<int> b) { b.Add(1); b.Add(2); b.Add(3); return b; }
+        Same("dictionary", false, () => Map(BclImmutable.ImmutableDictionary.CreateBuilder<int, int>()),
+            () => Map(ZeroCollections.ImmutableDictionary.CreateBuilder<int, int>()), maps);
+        Same("sorted dictionary", true, () => Map(BclImmutable.ImmutableSortedDictionary.CreateBuilder<int, int>()),
+            () => Map(ZeroCollections.ImmutableSortedDictionary.CreateBuilder<int, int>()), maps);
+        Same("set", false, () => Set(BclImmutable.ImmutableHashSet.CreateBuilder<int>()),
+            () => Set(ZeroCollections.ImmutableHashSet.CreateBuilder<int>()), sets);
+        Same("sorted set", true, () => Set(BclImmutable.ImmutableSortedSet.CreateBuilder<int>()),
+            () => Set(ZeroCollections.ImmutableSortedSet.CreateBuilder<int>()), sets);
+    }
+
+    // Builders change their own nodes in place. Nothing published before
+    // may change: not a snapshot, nor an enumeration already started.
+    static void BuilderSnapshots(int iterations)
+    {
+        var collide = EqualityComparer<int>.Create((a, b) => a == b, x => x & 7);
+        var map = ZeroCollections.ImmutableDictionary.CreateBuilder<int, int>(collide);
+        var sorted = ZeroCollections.ImmutableSortedDictionary.CreateBuilder<int, int>();
+        var set = ZeroCollections.ImmutableHashSet.CreateBuilder<int>(collide);
+        var ordered = ZeroCollections.ImmutableSortedSet.CreateBuilder<int>();
+        var list = ZeroCollections.ImmutableList.CreateBuilder<int>();
+        var model = new SortedDictionary<int, int>();
+        var items = new List<int>();
+        var saved = new Queue<(Func<bool> Same, IEnumerator<KeyValuePair<int, int>> Open, int Left)>();
+
+        for (int i = 0; i < iterations; i++)
+        {
+            int key = s_random.Next(200), op = s_random.Next(16);
+            if (op < 10)
+            {
+                map[key] = i;
+                sorted[key] = i;
+                bool added = !model.ContainsKey(key);
+                if (set.Add(key) != added || ordered.Add(key) != added) Fail("Builder Add result");
+                model[key] = i;
+                int at = s_random.Next(items.Count + 1);
+                list.Insert(at, i);
+                items.Insert(at, i);
+                if (items.Count > 300) { list.Clear(); items.Clear(); }
+            }
+            else if (op < 13)
+            {
+                bool removed = model.Remove(key);
+                if (map.Remove(key) != removed || sorted.Remove(key) != removed ||
+                    set.Remove(key) != removed || ordered.Remove(key) != removed) Fail("Builder Remove result");
+                if (items.Count > 0)
+                {
+                    int at = s_random.Next(items.Count);
+                    list.RemoveAt(at);
+                    items.RemoveAt(at);
+                }
+            }
+            else if (op == 13 && items.Count > 0)
+            {
+                int at = s_random.Next(items.Count);
+                list[at] = -i;
+                items[at] = -i;
+            }
+            else if (op == 14)
+            {
+                int[] more = { key, key + 1, key };
+                set.UnionWith(more);
+                ordered.UnionWith(more);
+                foreach (int k in more) { map[k] = k; sorted[k] = k; model[k] = k; }
+            }
+            else
+            {
+                // Publish, and keep the expected contents beside it.
+                var pairs = new List<KeyValuePair<int, int>>(model).ToArray();
+                var keys = new List<int>(model.Keys).ToArray();
+                var values = items.ToArray();
+                var (a, b, c, d, e) = (map.ToImmutable(), sorted.ToImmutable(), set.ToImmutable(),
+                    ordered.ToImmutable(), list.ToImmutable());
+                var open = (IEnumerator<KeyValuePair<int, int>>)a.GetEnumerator();
+                if (pairs.Length > 0) open.MoveNext();
+                saved.Enqueue((() =>
+                {
+                    if (a.Count != pairs.Length || c.Count != keys.Length ||
+                        !System.Linq.Enumerable.SequenceEqual(b, pairs) ||
+                        !System.Linq.Enumerable.SequenceEqual(d, keys) ||
+                        !System.Linq.Enumerable.SequenceEqual(e, values)) return false;
+                    foreach (var pair in pairs)
+                        if (!a.TryGetValue(pair.Key, out int v) || v != pair.Value || !c.Contains(pair.Key)) return false;
+                    return true;
+                }, open, Math.Max(pairs.Length - 1, 0)));
+                if (saved.Count > 6)
+                {
+                    var old = saved.Dequeue();
+                    s_checks++;
+                    if (!old.Same()) Fail("Builder changed a published version");
+                    int left = 0;
+                    while (old.Open.MoveNext()) left++;
+                    if (left != old.Left) Fail("Builder changed an open enumeration");
+                }
+            }
+            s_checks++;
+            if (map.Count != model.Count || set.Count != model.Count || ordered.Count != model.Count ||
+                sorted.Count != model.Count || list.Count != items.Count ||
+                model.ContainsKey(key) != map.ContainsKey(key) || model.ContainsKey(key) != set.Contains(key) ||
+                (model.TryGetValue(key, out int now) && (map[key] != now || sorted[key] != now)))
+                Fail("Builder contents");
+        }
+    }
+
+    static void Sequences(int iterations)
+    {
+        var list = System.Collections.Immutable.ImmutableList<int>.Empty;
+        var actual = ZeroCollections.ImmutableList<int>.Empty;
+        var queue = System.Collections.Immutable.ImmutableQueue<int>.Empty;
+        var waiting = ZeroCollections.ImmutableQueue<int>.Empty;
+        var stack = System.Collections.Immutable.ImmutableStack<int>.Empty;
+        var history = ZeroCollections.ImmutableStack<int>.Empty;
+        var saved = (list, actual, queue, waiting, stack, history);
+
+        static bool Same(IEnumerable<int> expected, IEnumerable<int> observed) =>
+            System.Linq.Enumerable.SequenceEqual(expected, observed);
+
+        for (int i = 0; i < iterations; i++)
+        {
+            if (i % 37 == 0) saved = (list, actual, queue, waiting, stack, history);
+            if (i % 37 == 34) (list, actual, queue, waiting, stack, history) = saved;
+            int key = s_random.Next(-12, 13);
+            int index = s_random.Next(list.Count + 1);
+            int count = s_random.Next(list.Count - index + 1);
+            int op = s_random.Next(10);
+            switch (op)
+            {
+                case 0:
+                    list = list.Insert(index, key);
+                    actual = actual.Insert(index, key);
+                    break;
+                case 1:
+                    list = list.RemoveRange(index, count);
+                    actual = actual.RemoveRange(index, count);
+                    break;
+                case 2:
+                    list = list.Reverse(index, count);
+                    actual = actual.Reverse(index, count);
+                    break;
+                case 3:
+                    list = list.Sort(index, count, null);
+                    actual = actual.Sort(index, count, null);
+                    break;
+                case 4:
+                    list = list.InsertRange(index, saved.list.GetRange(0, Math.Min(9, saved.list.Count)));
+                    actual = actual.InsertRange(index, saved.actual.GetRange(0, Math.Min(9, saved.actual.Count)));
+                    break;
+                case 5:
+                    list = list.RemoveAll(x => x == key);
+                    actual = actual.RemoveAll(x => x == key);
+                    break;
+                case 6 when count > 0:
+                    list = list.SetItem(index, key);
+                    actual = actual.SetItem(index, key);
+                    break;
+                case 7:
+                    var edits = actual.ToBuilder();
+                    edits.InsertRange(index, saved.actual.GetRange(0, Math.Min(4, saved.actual.Count)));
+                    actual = edits.ToImmutable();
+                    edits.Clear();
+                    list = list.InsertRange(index, saved.list.GetRange(0, Math.Min(4, saved.list.Count)));
+                    break;
+                default:
+                    int[] more = { key, 0, key, -key };
+                    list = list.AddRange(more);
+                    actual = actual.AddRange(more);
+                    break;
+            }
+            if (list.Count > 256)
+            {
+                list = list.GetRange(31, 80);
+                actual = actual.GetRange(31, 80);
+            }
+
+            bool ok = true;
+            if (queue.IsEmpty || s_random.Next(2) == 0)
+            {
+                queue = queue.Enqueue(key);
+                waiting = waiting.Enqueue(key);
+                stack = stack.Push(key);
+                history = history.Push(key);
+            }
+            else
+            {
+                queue = queue.Dequeue(out int a);
+                waiting = waiting.Dequeue(out int b);
+                stack = stack.Pop(out int c);
+                history = history.Pop(out int d);
+                ok = a == b && c == d;
+            }
+            // Equal keys may have different valid hits in the sorted range.
+            var sorted = actual.Sort();
+            int hit = sorted.BinarySearch(key);
+            int expected = list.Sort().BinarySearch(key);
+            ok &= expected < 0 ? hit == expected : hit >= 0 && sorted[hit] == key;
+            s_checks++;
+            if (!ok || list.Count != actual.Count || list.IndexOf(key) != actual.IndexOf(key) ||
+                !Same(list, actual) || !Same(stack, history) || !Same(queue, waiting) ||
+                !Same(saved.list, saved.actual) || !Same(saved.stack, saved.history) ||
+                !Same(saved.queue, saved.waiting))
+            {
+                Fail($"Immutable sequences at step {i}, op {op}, key {key}, index {index}, count {count}");
+                return;
+            }
+        }
+    }
+
+    sealed class FewHashes : IEqualityComparer<int>
+    {
+        public bool Equals(int x, int y) => x == y;
+        public int GetHashCode(int key) => key % 5;
+    }
+
+    // Branch from older versions some of the time. Verify both branches,
+    // including the entries whose hashes collide across AVL rotations.
+    static void Immutable(int iterations, IEqualityComparer<int> comparer)
+    {
+        var map = System.Collections.Immutable.ImmutableDictionary.Create<int, int>(comparer);
+        var actual = ZeroCollections.ImmutableDictionary.Create<int, int>(comparer);
+        var set = System.Collections.Immutable.ImmutableHashSet.Create(comparer);
+        var members = ZeroCollections.ImmutableHashSet.Create(comparer);
+        var array = System.Collections.Immutable.ImmutableArray<int>.Empty;
+        var items = ZeroCollections.ImmutableArray<int>.Empty;
+        var saved = (map, actual, set, members, array, items);
+
+        for (int i = 0; i < iterations; i++)
+        {
+            if (i % 29 == 0) saved = (map, actual, set, members, array, items);
+            if (i % 29 == 26) (map, actual, set, members, array, items) = saved;
+            int key = s_random.Next(-96, 97);
+            if (s_random.Next(3) == 0)
+            {
+                map = map.Remove(key);
+                actual = actual.Remove(key);
+                set = set.Remove(key);
+                members = members.Remove(key);
+            }
+            else
+            {
+                map = map.SetItem(key, i);
+                actual = actual.SetItem(key, i);
+                set = set.Add(key);
+                members = members.Add(key);
+            }
+            int[] other = { key, key, -key, i % 9 };
+            if (i % 11 == 0)
+            {
+                set = set.SymmetricExcept(other);
+                members = members.SymmetricExcept(other);
+            }
+            int index = s_random.Next(items.Length + 1);
+            if (i % 5 == 0)
+            {
+                array = array.InsertRange(index, other);
+                items = items.InsertRange(index, other);
+            }
+            else if (i % 5 == 1)
+            {
+                array = array.RemoveRange(other);
+                items = items.RemoveRange(other);
+            }
+            else if (i % 5 == 2 && index < items.Length)
+            {
+                array = array.SetItem(index, key);
+                items = items.SetItem(index, key);
+            }
+            else if (i % 5 == 3)
+            {
+                array = array.Sort();
+                items = items.Sort();
+            }
+            else
+            {
+                int count = s_random.Next(items.Length - index + 1);
+                array = array.RemoveRange(index, count);
+                items = items.RemoveRange(index, count);
+            }
+
+            if (i % 29 == 27)
+            {
+                // Publish a snapshot and reuse the builder. The subsequent
+                // clear must leave both the snapshot and its parent intact.
+                var editMap = actual.ToBuilder();
+                var editSet = members.ToBuilder();
+                var editArray = items.ToBuilder();
+                editMap[key] = -i;
+                editSet.UnionWith(other);
+                editArray.AddRange(other);
+                actual = editMap.ToImmutable();
+                members = editSet.ToImmutable();
+                items = editArray.ToImmutable();
+                editMap.Clear();
+                editSet.Clear();
+                editArray.Clear();
+                map = map.SetItem(key, -i);
+                set = set.Union(other);
+                array = array.AddRange(other);
+            }
+
+            static bool Matches(System.Collections.Immutable.ImmutableDictionary<int, int> expected,
+                ZeroCollections.ImmutableDictionary<int, int> observed)
+            {
+                if (expected.Count != observed.Count) return false;
+                foreach (var pair in expected)
+                    if (!observed.TryGetValue(pair.Key, out int value) || value != pair.Value) return false;
+                return true;
+            }
+            s_checks++;
+            if (!Matches(map, actual) || !Matches(saved.map, saved.actual) ||
+                !set.SetEquals(members) || !saved.set.SetEquals(saved.members) ||
+                !items.AsSpan().SequenceEqual(array.AsSpan()) ||
+                !saved.items.AsSpan().SequenceEqual(saved.array.AsSpan()) ||
+                set.IsProperSupersetOf(other) != members.IsProperSupersetOf(other) ||
+                set.IsProperSubsetOf(other) != members.IsProperSubsetOf(other) ||
+                set.SetEquals(other) != members.SetEquals(other) ||
+                !set.Intersect(other).SetEquals(members.Intersect(other)))
+            {
+                Fail($"Immutable collections, {comparer}, operation {i}, key {key}");
+                return;
+            }
+        }
+    }
+
+    static void Frozen(int iterations)
+    {
+        for (int round = 0; round < iterations; round++)
+        {
+            var comparer = (round & 1) == 0 ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+            string Word() => (s_random.Next(2) == 0 ? "é" : "É") + s_random.Next(110);
+            var keys = new string[s_random.Next(200)];
+            var pairs = new KeyValuePair<string, int>[keys.Length];
+            for (int i = 0; i < keys.Length; i++)
+                pairs[i] = KeyValuePair.Create(keys[i] = Word(), i);
+            var expected = pairs.ToFrozenDictionary(comparer);
+            var map = ZeroCollections.FrozenDictionary.ToFrozenDictionary(pairs, comparer);
+            var names = keys.ToFrozenSet(comparer);
+            var set = ZeroCollections.FrozenSet.Create(comparer, keys);
+            var spanMap = map.GetAlternateLookup<ReadOnlySpan<char>>();
+            var spanSet = set.GetAlternateLookup<ReadOnlySpan<char>>();
+            var other = new string[s_random.Next(150)];
+            for (int i = 0; i < other.Length; i++) other[i] = Word();
+            bool ok = map.Count == expected.Count && names.Count == set.Count &&
+                set.IsSubsetOf(other) == names.IsSubsetOf(other) &&
+                set.IsSupersetOf(other) == names.IsSupersetOf(other) &&
+                set.IsProperSubsetOf(other) == names.IsProperSubsetOf(other) &&
+                set.IsProperSupersetOf(other) == names.IsProperSupersetOf(other) &&
+                set.SetEquals(other) == names.SetEquals(other) && set.Overlaps(other) == names.Overlaps(other);
+            foreach (var pair in expected)
+                ok &= map.TryGetValue(pair.Key, out int v) && v == pair.Value && set.Contains(pair.Key);
+            foreach (string key in other)
+            {
+                var slice = ("#" + key).AsSpan(1);
+                ok &= expected.TryGetValue(key, out int a) == spanMap.TryGetValue(slice, out int b) &&
+                    a == b && names.TryGetValue(key, out var x) == spanSet.TryGetValue(slice, out var y) && x == y;
+            }
+            s_checks++;
+            if (!ok) { Fail($"Frozen collections at round {round} with {comparer}"); return; }
+        }
+    }
+
+    // Keep the same views across growth, deletion and slot reuse.
+    static void AlternateKeys(int iterations, IEqualityComparer<string> comparer)
+    {
+        var map = new Dictionary<string, int>(comparer);
+        var copy = new ZeroCollections.Dictionary<string, int>(comparer);
+        var set = new HashSet<string>(comparer);
+        var other = new ZeroCollections.HashSet<string>(comparer);
+        var keys = map.GetAlternateLookup<ReadOnlySpan<char>>();
+        var alt = copy.GetAlternateLookup<ReadOnlySpan<char>>();
+        var names = set.GetAlternateLookup<ReadOnlySpan<char>>();
+        var items = other.GetAlternateLookup<ReadOnlySpan<char>>();
+        for (int i = 0; i < iterations; i++)
+        {
+            int n = s_random.Next(64);
+            string key = n == 0 ? "" : (s_random.Next(2) == 0 ? "Å" : "å") + n;
+            var token = ("#" + key).AsSpan(1);
+            bool ok = true;
+            switch (s_random.Next(10))
+            {
+                case 0:
+                    map[key] = copy[key] = i;
+                    ok = set.Add(key) == other.Add(key);
+                    break;
+                case 1:
+                    keys[token] = alt[token] = i;
+                    ok = names.Add(token) == items.Add(token);
+                    break;
+                case 2:
+                    ok = keys.TryAdd(token, i) == alt.TryAdd(token, i) &&
+                        names.Add(token) == items.Add(token);
+                    break;
+                case 3:
+                    ok = keys.Remove(token, out var a, out int b) == alt.Remove(token, out var c, out int d) &&
+                        a == c && b == d && names.Remove(token) == items.Remove(token);
+                    break;
+                case 4:
+                    ok = map.Remove(key) == copy.Remove(key) && set.Remove(key) == other.Remove(key);
+                    break;
+                case 5:
+                    map.TrimExcess(); copy.TrimExcess(); set.TrimExcess(); other.TrimExcess();
+                    break;
+                case 6:
+                    ok = keys.ContainsKey(token) == alt.ContainsKey(token) && names.Contains(token) == items.Contains(token);
+                    break;
+                case 7:
+                    ok = keys.Remove(token) == alt.Remove(token);
+                    break;
+                case 8:
+                    ref int original = ref CollectionsMarshal.GetValueRefOrAddDefault(keys, token, out bool existed);
+                    ref int slot = ref ZeroCollections.CollectionsMarshal.GetValueRefOrAddDefault(alt, token, out bool found);
+                    ok = existed == found && original == slot;
+                    original++;
+                    slot++;
+                    break;
+                case 9:
+                    ref int expected = ref CollectionsMarshal.GetValueRefOrNullRef(keys, token);
+                    ref int actual = ref ZeroCollections.CollectionsMarshal.GetValueRefOrNullRef(alt, token);
+                    ok = Unsafe.IsNullRef(ref expected) == Unsafe.IsNullRef(ref actual);
+                    if (ok && !Unsafe.IsNullRef(ref actual))
+                    {
+                        ok = expected == actual;
+                        expected = actual = i;
+                    }
+                    break;
+            }
+            s_checks++;
+            if (!ok || map.Count != copy.Count || set.Count != other.Count ||
+                keys.TryGetValue(token, out var k, out var v) != alt.TryGetValue(token, out var x, out var y) ||
+                k != x || v != y ||
+                names.TryGetValue(token, out var s) != items.TryGetValue(token, out var t) || s != t ||
+                map.ContainsKey(key) != copy.ContainsKey(key) || set.Contains(key) != other.Contains(key))
+            {
+                Fail($"Alternate key '{key}' with {comparer} at step {i}");
+                return;
+            }
+        }
     }
 
     // A struct that sorts by Key alone, so Sort's order of equal keys shows.

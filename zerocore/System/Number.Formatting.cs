@@ -467,6 +467,18 @@ namespace System
             Emit(ref n, format, precision, 0, false, ref s);
         }
 
+        // The same end for BigInteger, after its precision and radix cases.
+        // Calling it above grows every C64 program that formats an integer by 250 bytes.
+        internal static void EmitInteger(ref Digits n, char format, int precision, ref Sink s)
+        {
+            char upper = Upper(format);
+            if (upper != 'G' && upper != 'F' && upper != 'N' && upper != 'E' && upper != 'P' && upper != 'C')
+                throw BadFormat();
+            int cutoff = Cutoff(upper, precision, out bool significant);
+            Round(ref n, significant ? cutoff : n.Scale + cutoff);
+            Emit(ref n, format, precision, 0, false, ref s);
+        }
+
         // ---- decimal -------------------------------------------------------
 
         // A decimal's parts: the 96-bit integer, and the power of ten (0-28)

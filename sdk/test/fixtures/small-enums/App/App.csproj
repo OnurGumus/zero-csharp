@@ -1,0 +1,9 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ZeroTargets>@ZERO_TARGETS@</ZeroTargets>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Paint/Paint.csproj" />
+  </ItemGroup>
+</Project>

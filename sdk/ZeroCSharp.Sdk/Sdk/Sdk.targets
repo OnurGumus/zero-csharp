@@ -1605,6 +1605,7 @@
       <_ZeroReflectOption>--entry</_ZeroReflectOption>
     </PropertyGroup>
     <PropertyGroup Condition="'$(_ZeroReflectionEnabled)' == 'true'">
+      <_ZeroReflectOption Condition="'$(ZeroLanguage)' == 'FSharp'">--fsharp</_ZeroReflectOption>
       <_ZeroReflectOption Condition="'$(ZeroReflection)' == 'Full'">$(_ZeroReflectOption) --full</_ZeroReflectOption>
       <_ZeroReflectRefs>$(_ZeroReflectDir)references.rsp</_ZeroReflectRefs>
       <_ZeroReflectCommand>$(_ZeroBitcode) reflect &quot;$(_ZeroReflectInput)&quot; &quot;$(_ZeroReflectOutput)&quot; &quot;$(ZeroRefDir)Zero.Reflection.dll&quot; $(_ZeroReflectOption) @&quot;$(_ZeroReflectRefs)&quot;</_ZeroReflectCommand>
@@ -2377,7 +2378,7 @@
     <PropertyGroup>
       <_ZeroTemporaryCommand>check-temporary</_ZeroTemporaryCommand>
       <_ZeroTemporaryCommand Condition="'$(_ZeroLoopOutput)' != ''">temporary-loops</_ZeroTemporaryCommand>
-      <_ZeroLoopArgs Condition="'$(_ZeroLoopOutput)' != ''">&quot;$(_ZeroLoopOutput)&quot; &quot;$(ZeroRefDir)FSharp.Control.dll&quot;</_ZeroLoopArgs>
+      <_ZeroLoopArgs Condition="'$(_ZeroLoopOutput)' != ''">&quot;$(_ZeroLoopOutput)&quot; &quot;$(ZeroRefDir)FSharp.Control.dll&quot; @(ReferencePath->'&quot;%(FullPath)&quot;', ' ')</_ZeroLoopArgs>
     </PropertyGroup>
     <WriteLinesToFile File="$(IntermediateOutputPath)zero-temporary.rsp" Overwrite="true" WriteOnlyWhenDifferent="true"
                       Lines="$(_ZeroTemporaryCommand);@(IntermediateAssembly->'&quot;%(FullPath)&quot;');$(_ZeroLoopArgs)" />

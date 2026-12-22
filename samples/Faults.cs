@@ -74,6 +74,17 @@ public static class Program
         return result;
     }
 
+    // Generic code divides with the same instruction.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static T Divide<T>(T x, T y) where T : System.Numerics.INumber<T> => x / y;
+
+    static bool DivisionThrows<T>() where T : System.Numerics.ISignedNumber<T>, System.Numerics.INumber<T>, System.Numerics.IMinMaxValue<T>
+    {
+        T n = T.MinValue;
+        return Catch.Run(ref n, static (ref T x) => x = Divide(x, T.NegativeOne)) is OverflowException &&
+            Catch.Run(ref n, static (ref T x) => x = Divide(x, T.Zero)) is DivideByZeroException;
+    }
+
     static bool IsNull(Exception? e) => e is NullReferenceException;
 
     static int Main()
@@ -112,6 +123,7 @@ public static class Program
         Check(e is OverflowException, "and so does long.MinValue / -1");
         e = Catch.Run(static () => { s_sink = Opaque(int.MinValue) / Opaque(1); });
         Check(e == null && s_sink == int.MinValue, "int.MinValue / 1 is no fault");
+        Check(DivisionThrows<int>() && DivisionThrows<long>() && DivisionThrows<nint>(), "generic division throws both too");
 
         // Each fault is caught in turn: none leaves the next one uncaught.
         int caught = 0;

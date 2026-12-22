@@ -437,7 +437,7 @@ public partial struct File
         ArgumentException.ThrowIfNullOrEmpty(sourceFileName);
         ArgumentException.ThrowIfNullOrEmpty(destFileName);
         Span<char> fromRoom = stackalloc char[FullRoom], toRoom = stackalloc char[FullRoom];
-        HeldMemory fromMemory = default, toMemory = default;
+        HeldRoom fromMemory = default, toMemory = default;
         try
         {
             ReadOnlySpan<char> from = CheckPath(sourceFileName, fromRoom, ref fromMemory);
@@ -672,7 +672,7 @@ public partial struct File
     public static void Delete(string path)
     {
         Span<char> room = stackalloc char[FullRoom];
-        HeldMemory memory = default;
+        HeldRoom memory = default;
         try
         {
             ReadOnlySpan<char> full = CheckPath(path, room, ref memory);
@@ -839,7 +839,7 @@ public partial struct File
         else
         {
             // Some files say 0 and have more (Linux's /proc): read until the end.
-            HeldMemory memory = default;
+            HeldRoom memory = default;
             try
             {
                 result = ReadRest(file, path, ref memory).ToArray();
@@ -856,7 +856,7 @@ public partial struct File
     /// <summary>The file's text, in a new string. Bytes that aren't valid become U+FFFD.</summary>
     public static string ReadAllText(string path)
     {
-        HeldMemory memory = default;
+        HeldRoom memory = default;
         try
         {
             ReadOnlySpan<byte> bytes = ReadWhole(path, ref memory);
@@ -878,7 +878,7 @@ public partial struct File
     /// </summary>
     public static string[] ReadAllLines(string path)
     {
-        HeldMemory data = default, text = default;
+        HeldRoom data = default, text = default;
         try
         {
             ReadOnlySpan<byte> bytes = ReadWhole(path, ref data);
@@ -975,7 +975,7 @@ public partial struct File
     static void WriteOrThrow(string path, char how, ReadOnlySpan<byte> bytes, ReadOnlySpan<char> text, bool isText)
     {
         Span<char> room = stackalloc char[FullRoom];
-        HeldMemory memory = default;
+        HeldRoom memory = default;
         FileError error;
         try
         {
@@ -1005,7 +1005,7 @@ public partial struct File
     // needs the path only until it returns: in room (FullRoom chars), or if it
     // doesn't fit there, in memory, which the caller frees in a finally
     // block. It may also be path itself.
-    internal static ReadOnlySpan<char> CheckPath(string path, Span<char> room, scoped ref HeldMemory memory)
+    internal static ReadOnlySpan<char> CheckPath(string path, Span<char> room, scoped ref HeldRoom memory)
     {
         Contract.Requires(!string.IsNullOrEmpty(path));
         Contract.Requires(path.AsSpan().IndexOf('\0') < 0);
@@ -1015,7 +1015,7 @@ public partial struct File
 
     // For CheckPath's memory. (Not in a 6502's program: paths aren't made
     // full there.)
-    internal static void FreePath(ref HeldMemory memory)
+    internal static void FreePath(ref HeldRoom memory)
     {
         if (FullPaths)
             memory.Free();
@@ -1040,7 +1040,7 @@ public partial struct File
     static File OpenToRead(string path)
     {
         Span<char> room = stackalloc char[FullRoom];
-        HeldMemory memory = default;
+        HeldRoom memory = default;
         File file;
         FileError error;
         try
@@ -1058,7 +1058,7 @@ public partial struct File
 
     // The whole file, in memory, which the caller frees (in a finally block)
     // after its last use of the bytes.
-    static ReadOnlySpan<byte> ReadWhole(string path, scoped ref HeldMemory memory)
+    static ReadOnlySpan<byte> ReadWhole(string path, scoped ref HeldRoom memory)
     {
         File file = OpenToRead(path);
         ReadOnlySpan<byte> data = ReadRest(file, path, ref memory);
@@ -1069,7 +1069,7 @@ public partial struct File
     // What's left of the file, in memory, for the caller to free. A file of
     // the length it says takes exactly that much: the buffer grows only when
     // a byte past it is there.
-    static ReadOnlySpan<byte> ReadRest(File file, string path, scoped ref HeldMemory memory)
+    static ReadOnlySpan<byte> ReadRest(File file, string path, scoped ref HeldRoom memory)
     {
         long length = file.Length;
         if (length > int.MaxValue)

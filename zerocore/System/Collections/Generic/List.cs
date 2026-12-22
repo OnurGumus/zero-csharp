@@ -31,7 +31,7 @@ namespace System.Collections.Generic
 
         internal T[]? _items;     // null until the first item, or capacity 0
         // A valid index or a successful grow guarantees storage.
-        private T[] Items => _items!;
+        internal T[] Items => _items!;
         private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
 
         void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
@@ -132,6 +132,18 @@ namespace System.Collections.Generic
             _reading = outer;
             if (_items != items)
                 FreeOld(items);
+        }
+
+        // ImmutableArray.Builder owns this list exclusively. Never transfer
+        // a buffer that a reentrant sort can still write to or free.
+        internal T[] DetachItems()
+        {
+            if (_reading != null || _size != Capacity) throw new InvalidOperationException();
+            var items = _items ?? Array.Empty<T>();
+            _items = null;
+            _size = 0;
+            _version++;
+            return items;
         }
 
         /// <summary>How many items there are.</summary>

@@ -728,7 +728,7 @@ public static partial class Catch
         internal abstract void Release(Reservation record);
         internal abstract Exception NoMemory();
 #if !ZERO_DOTNET
-        internal abstract Ticket TrackTemporary(Arena memory);
+        internal abstract Ticket TrackTemporary(Arena memory, Arena.Mark mark);
 #endif
         internal abstract bool Claim(Ticket ticket);
         internal abstract void Unlist(Ticket ticket);
@@ -779,7 +779,7 @@ public static partial class Catch
 
 #if !ZERO_DOTNET
         // Only link exception graph copying if both features are used.
-        internal override Ticket TrackTemporary(Arena memory)
+        internal override Ticket TrackTemporary(Arena memory, Arena.Mark mark)
         {
             unsafe
             {
@@ -788,7 +788,10 @@ public static partial class Catch
                 if (frame == null)
                     return default;
                 TemporaryCleanup* cleanup = memory.Alloc<TemporaryCleanup>();
+                if (cleanup == null)
+                    System.Runtime.RuntimeExports.OutOfMemory();
                 cleanup->Memory = memory;
+                cleanup->Mark = mark;
                 cleanup->Parent = Arena.CurrentAllocator();
                 s_closeTemporary = &CloseTemporary;
                 CatchFrames.s_innerCleanup = &HandlesAfter;

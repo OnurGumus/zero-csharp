@@ -164,57 +164,35 @@ namespace System.Globalization
         // ---- growing lists: on the stack, moving to native memory when full ----
 
         // Whoever makes a list calls Free when done with it. Not arrays: a
-        // comparison leaves nothing behind, and nothing in an object scope.
-
-        // A block of native memory. A throw (running out of memory) jumps
-        // over Free, so until then the innermost Catch.Run mark holds the
-        // block too (Runtime/Catch.cs), and frees it after one.
-        private struct Block
-        {
-            private const int Header = 8; // the mark's list link, and the alignment of a ulong
-            private byte* _memory;
-            private CatchFrame* _owner;
-
-            // Only for a Block that has no memory.
-            public void* Allocate(nuint count, int size)
-            {
-                _memory = (byte*)NativeMemory.Alloc(count + (nuint)(Header / size), (nuint)size);
-                _owner = CatchFrames.Own(_memory);
-                return _memory + Header;
-            }
-
-            public void Free()
-            {
-                if (_memory == null)
-                    return;
-                CatchFrames.Disown(_owner, _memory);
-                NativeMemory.Free(_memory);
-                _memory = null;
-            }
-        }
+        // comparison leaves nothing behind, and nothing in an object scope. If
+        // one runs out of memory, Catch.Run frees them (Runtime/HeldMemory.cs).
 
         private ref struct Buffer
         {
             public Span<int> Items;
             public int Count;
-            private Block _block;
+            private void* _memory;
 
             public void Add(int value)
             {
                 if (Count == Items.Length)
                 {
                     int length = Items.Length * 2;
-                    Block block = default;
-                    Span<int> bigger = new Span<int>(block.Allocate((nuint)length, sizeof(int)), length);
+                    void* memory = HeldMemory.Alloc(length, sizeof(int));
+                    Span<int> bigger = new Span<int>(memory, length);
                     Items.CopyTo(bigger);
-                    _block.Free();
-                    _block = block;
+                    HeldMemory.Free(_memory);
+                    _memory = memory;
                     Items = bigger;
                 }
                 Items[Count++] = value;
             }
 
-            public void Free() => _block.Free();
+            public void Free()
+            {
+                HeldMemory.Free(_memory);
+                _memory = null;
+            }
 
             public void RemoveAt(int i)
             {
@@ -228,24 +206,28 @@ namespace System.Globalization
         {
             public Span<ulong> Items;
             public int Count;
-            private Block _block;
+            private void* _memory;
 
             public void Add(ulong value)
             {
                 if (Count == Items.Length)
                 {
                     int length = Items.Length * 2;
-                    Block block = default;
-                    Span<ulong> bigger = new Span<ulong>(block.Allocate((nuint)length, sizeof(ulong)), length);
+                    void* memory = HeldMemory.Alloc(length, sizeof(ulong));
+                    Span<ulong> bigger = new Span<ulong>(memory, length);
                     Items.CopyTo(bigger);
-                    _block.Free();
-                    _block = block;
+                    HeldMemory.Free(_memory);
+                    _memory = memory;
                     Items = bigger;
                 }
                 Items[Count++] = value;
             }
 
-            public void Free() => _block.Free();
+            public void Free()
+            {
+                HeldMemory.Free(_memory);
+                _memory = null;
+            }
         }
 
         // ---- text to code points (NFD, marks in canonical order) ----
@@ -1214,10 +1196,10 @@ namespace System.Globalization
             highs.Items = stackalloc int[64];
             Collate(value, ref v, options);
             Collate(source, ref s, ref lows, ref highs, true, options);
-            Block room = default;
+            void* room = null;
             int found = Find(source, value, options, search, v.Items.Slice(0, v.Count), s.Items.Slice(0, s.Count),
                 lows.Items.Slice(0, lows.Count), highs.Items.Slice(0, highs.Count), ref room, out matchLength);
-            room.Free();
+            HeldMemory.Free(room);
             v.Free();
             s.Free();
             lows.Free();
@@ -1229,7 +1211,7 @@ namespace System.Globalization
         // where the text's are (low, high). room: the memory it took, for
         // the caller to free.
         private int Find(ReadOnlySpan<char> source, ReadOnlySpan<char> value, CompareOptions options, Search search,
-            Span<ulong> vs, Span<ulong> ss, Span<int> low, Span<int> high, ref Block room, out int matchLength)
+            Span<ulong> vs, Span<ulong> ss, Span<int> low, Span<int> high, ref void* room, out int matchLength)
         {
             matchLength = 0;
             if (value.Length == 0)
@@ -1266,7 +1248,8 @@ namespace System.Globalization
             // One block for them and the text's below: up to two for each
             // element, and for the text's an int each for low and high.
             int most = ss.Length * 2;
-            ulong* all = (ulong*)room.Allocate((nuint)vs.Length * 2 + (nuint)most * 2, sizeof(ulong));
+            room = HeldMemory.Alloc(checked(vs.Length * 2 + most * 2), sizeof(ulong));
+            ulong* all = (ulong*)room;
             Span<ulong> ps = new Span<ulong>(all, most);
             int* places = (int*)(all + most);
             Span<int> pl = new Span<int>(places, most), ph = new Span<int>(places + most, most);

@@ -393,7 +393,7 @@ public static class Path
     public static string GetFullPath(ReadOnlySpan<char> path)
     {
         Span<char> room = stackalloc char[FullPathRoom];
-        HeldMemory memory = default;
+        HeldRoom memory = default;
         try
         {
             return new string(FullPath(path, room, ref memory));
@@ -410,7 +410,7 @@ public static class Path
     // GetFullPath without a string: the text is in room, or if it doesn't fit,
     // in memory, which the caller frees (in a finally block) after its last
     // use of the text. It may also be path itself.
-    internal static ReadOnlySpan<char> FullPath(ReadOnlySpan<char> path, Span<char> room, scoped ref HeldMemory memory)
+    internal static ReadOnlySpan<char> FullPath(ReadOnlySpan<char> path, Span<char> room, scoped ref HeldRoom memory)
     {
         if (OperatingSystem.IsWindows())
             return WindowsFullPath(path, room, ref memory);
@@ -441,7 +441,7 @@ public static class Path
 
     // Windows keeps a separate current directory for each drive. Let the
     // system resolve drive-relative names and normalize ordinary paths.
-    static ReadOnlySpan<char> WindowsFullPath(ReadOnlySpan<char> path, Span<char> room, scoped ref HeldMemory memory)
+    static ReadOnlySpan<char> WindowsFullPath(ReadOnlySpan<char> path, Span<char> room, scoped ref HeldRoom memory)
     {
         Contract.Requires(!OnlySpaces(path));
         if (OnlySpaces(path))
@@ -451,7 +451,7 @@ public static class Path
         if (path.Length >= 32767)
             throw new System.IO.PathTooLongException("The path is too long.");
         Span<char> shortName = stackalloc char[260];
-        HeldMemory longName = default;
+        HeldRoom longName = default;
         try
         {
             Span<char> name = path.Length < shortName.Length ? shortName : longName.Chars(path.Length + 1);
