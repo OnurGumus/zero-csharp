@@ -315,6 +315,7 @@ namespace System.Threading.Tasks
                 {
                     Fiber.Record* f = _waiters;
                     _waiters = f->Next;
+                    Fiber.Leaves(f, Fiber.Place.Task);
                     Fiber.Wake(f, true);
                 }
             }
@@ -472,6 +473,7 @@ namespace System.Threading.Tasks
                     Fiber.RunUntil(this);
                     return;
                 }
+                Fiber.Joins(current, Fiber.Place.Task);
                 current->Next = null;
                 if (_waiters == null)
                 {

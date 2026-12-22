@@ -593,7 +593,8 @@ CSHARP_FLAGS=(--langversion preview --compiler-feature updated-memory-safety-rul
 # running every sample with it: memory an arena frees is taken away, so any
 # use of it afterwards stops the program (lib/ArenaGuard.cs). A build switch,
 # not a variable the programs read: reading one would put the guard-page code
-# in every program.
+# in every program. The fiber scheduler also checks its lists in this build
+# and with ZERO_TEST_HOOKS (Fiber.ListsChecked, lib/Fibers.cs).
 [ -z "${ZERO_GUARD_PAGES:-}" ] || CSHARP_FLAGS+=(-d ZERO_GUARD_PAGES)
 # ZERO_GUARD_OVERRUNS=1: PageProtection.Overruns, so every arena allocation
 # ends at a page without access, and an overrun stops the program
@@ -605,7 +606,8 @@ CSHARP_FLAGS=(--langversion preview --compiler-feature updated-memory-safety-rul
 [ -z "${ZERO_FIBER_WATCHDOG:-}" ] || CSHARP_FLAGS+=(-d ZERO_FIBER_WATCHDOG)
 # ZERO_TEST_HOOKS=1 builds lib/ with the hooks that samples/NetworkRaces.cs
 # uses to force one interleaving of two threads at a time (lib/TestHooks.cs).
-# Guards also uses a hook to force cleanup record allocation to fail.
+# Guards also uses hooks to force cleanup record allocation to fail, and to
+# make mistakes in the fiber scheduler.
 # Without it the hooks are not in lib/, and NetworkRaces only says so.
 [ -z "${ZERO_TEST_HOOKS:-}" ] || CSHARP_FLAGS+=(-d ZERO_TEST_HOOKS)
 

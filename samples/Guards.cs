@@ -195,6 +195,10 @@ public static class Program
             case "copy-too-short": CopyTooShort(Opaque(2)); break;
 #if ZERO_TEST_HOOKS
             case "hooks-catch-record": CatchRecord(); break;
+            case "hooks-fiber-woken-twice": FiberTestHooks.WakeTwice(); break;
+            case "hooks-fiber-woken-asleep": FiberTestHooks.WakeSleeping(); break;
+            case "hooks-fiber-woken-running": FiberTestHooks.WakeItself(); break;
+            case "hooks-fiber-ended-waiting": FiberTestHooks.EndListed(); break;
 #endif
             case "out-of-memory": OutOfMemory(); break;
             case "arena-limit": ArenaLimit(); break;
