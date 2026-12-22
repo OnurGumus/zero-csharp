@@ -289,8 +289,10 @@ static void ReadEvents(Arena eventArena, HttpClient client,
     unsafe { eventArena.Reset(); }
     if (parser != null && parser.ReconnectionInterval >= TimeSpan.Zero)
         pause = parser.ReconnectionInterval;
+    if (pause < TimeSpan.FromSeconds(1))
+        pause = TimeSpan.FromSeconds(1);   // the shortest wait we accept
     if (pause > TimeSpan.FromMinutes(1))
-        pause = TimeSpan.FromMinutes(1);   // the longest wait we accept
+        pause = TimeSpan.FromMinutes(1);   // the longest
 }
 
 static bool HandleNext(
@@ -306,20 +308,31 @@ static bool HandleNext(
             return false;
         SseItem<string> item = events.Current;
         Console.WriteLine(item.Data);
-        if (item.EventId != null)
-        {
-            if (item.EventId.Length > lastId.Capacity)
-                throw new Exception("The ID is too long.");
+        if (item.EventId != null && CanSend(item.EventId, lastId.Capacity))
             lastId.Clear().Append(item.EventId);
-        }
         return true;
     }   // the strings of this event are freed here
+}
+
+// Does the ID fit in lastId, and may an HTTP header contain it?
+static bool CanSend(string id, int longest)
+{
+    foreach (char c in id)
+        if (c < ' ' || c > '~') return false;
+    return id.Length <= longest;
 }
 ```
 
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+// Does the ID fit in lastId, and may an HTTP header contain it?
+let canSend (id: string) (longest: int) =
+    let mutable good = id.Length <= longest
+    for c in id do
+        if c < ' ' || c > '~' then good <- false
+    good
+
 [<Safety "lastId gets the characters, not the string, and never grows">]
 let handleNext (workspace: Arena)
                (events: IAsyncEnumerator<SseItem<string>>)
@@ -328,9 +341,8 @@ let handleNext (workspace: Arena)
         if events.MoveNextAsync().Result then
             let item = events.Current
             Console.WriteLine(item.Data)
-            if not (isNull item.EventId) then
-                if item.EventId.Length > lastId.Capacity then
-                    failwith "The ID is too long."
+            if not (isNull item.EventId)
+               && canSend item.EventId lastId.Capacity then
                 lastId.Clear().Append(item.EventId) |> ignore
             return true
         else
@@ -368,8 +380,10 @@ let readEvents (eventArena: Arena) (client: HttpClient)
     if not (isNull parser.Value)
        && parser.Value.ReconnectionInterval >= TimeSpan.Zero then
         pause.Value <- parser.Value.ReconnectionInterval
+    if pause.Value < TimeSpan.FromSeconds(1.0) then
+        pause.Value <- TimeSpan.FromSeconds(1.0)   // the shortest wait
     if pause.Value > TimeSpan.FromMinutes(1.0) then
-        pause.Value <- TimeSpan.FromMinutes(1.0)   // the longest wait we accept
+        pause.Value <- TimeSpan.FromMinutes(1.0)   // the longest
 
 [<Safety "only a time and the characters in lastId leave the scope">]
 let listen (work: Arena) (eventArena: Arena) (client: HttpClient)
@@ -390,7 +404,7 @@ TimeSpan pause = TimeSpan.FromSeconds(1);
 while (true)
 {
     Listen(work, eventArena, client, lastId, ref pause);
-    Task.Delay(pause).Wait();
+    Fiber.Sleep((long)pause.TotalMilliseconds);
 }
 ```
 
@@ -404,17 +418,20 @@ let lastId = StringBuilder(1000)   // the longest ID we accept
 let pause = ref (TimeSpan.FromSeconds(1.0))
 while true do
     listen work eventArena client lastId pause
-    Task.Delay(pause.Value).Wait()
+    Fiber.Sleep(int64 pause.Value.TotalMilliseconds)
 ```
 
 - **The last ID is in a `StringBuilder`**, because the string itself is freed with its event. `Append` copies the characters into
   memory that already exists. A `StringBuilder` that has to grow inside a scope would get its new memory from that scope, and
-  lose it when the scope closes. That is why the program refuses an ID that is longer than the capacity.
+  lose it when the scope closes. `CanSend` prevents that. It also refuses an ID with characters that a header can't contain. The
+  program then keeps the ID from before, and may get some events twice.
 - **Don't use `parser.LastEventId` here.** It already changes when the line with the ID arrives. If the connection breaks before
   the rest of the event, you would tell the server that you have an event that you never saw.
 - **`stop` ends the connection after 5 minutes without an event.** Without it, a connection that died silently, for example because
   the router restarted, would keep the program waiting for ever. Choose a time that is longer than the pauses of your server.
-- **`pause` is at most a minute.** The server chooses the time, and `Task.Delay` throws if it's too long.
+- **`pause` is between a second and a minute.** The server chooses the time. If it chose zero and then stopped, the loop would
+  try to connect as fast as it can.
+- **`Fiber.Sleep` waits without making an object.** `Task.Delay` makes a small one each time, here outside every scope.
 - **`Reset` empties the event arena.** If a connection breaks, `MoveNextAsync` throws, and `HandleNext` can't close its scope. What
   it made is then still in the arena.
 

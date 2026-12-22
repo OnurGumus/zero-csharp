@@ -190,6 +190,8 @@ static void Talk(string url, string text)
             if (count == buffer.Length) throw new Exception("Reply too long.");
             var part = socket.ReceiveAsync(
                 buffer.AsMemory(count), limit.Token).Result;
+            if (part.MessageType != WebSocketMessageType.Text)
+                throw new Exception("The server closed the connection.");
             count += part.Count;
             more = !part.EndOfMessage;
         }
@@ -224,6 +226,8 @@ let talk (url: string) (text: string) =
             if count = buffer.Length then failwith "Reply too long."
             let part =
                 socket.ReceiveAsync(buffer.AsMemory(count), limit.Token).Result
+            if part.MessageType <> WebSocketMessageType.Text then
+                failwith "The server closed the connection."
             count <- count + part.Count
             more <- not part.EndOfMessage
         Console.WriteLine(Encoding.UTF8.GetString(buffer, 0, count))
