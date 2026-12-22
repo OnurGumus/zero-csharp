@@ -20,6 +20,7 @@ each machine has.
   on Alpine Linux and in an empty container.
 - [Build for .NET](build-for-dotnet.html): run the same source as an ordinary .NET program, for
   example to use .NET's debugger or profilers.
+- [What is different on .NET](differences-on-dotnet.html): see what you can't test in that build.
 
 ## Build for a particular machine
 

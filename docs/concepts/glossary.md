@@ -1,6 +1,6 @@
 ---
 title: Glossary
-index: 15
+index: 16
 ---
 
 # Glossary
@@ -269,7 +269,7 @@ does without .NET. `Net` means .NET's, so you can pass them to any other .NET li
 those, the SDK uses a second compiler, NativeAOT-LLVM. It writes the program in **bitcode**, a
 form that isn't tied to one processor, and a C compiler for the machine makes the final program
 from that. The pages say "the bitcode targets" when something is true for all of these machines.
-[Targets](targets.html#the-shared-first-step) shows both ways.
+[Targets](how-each-target-is-built.html#the-shared-first-step) shows both ways.
 
 ### shadow stack
 

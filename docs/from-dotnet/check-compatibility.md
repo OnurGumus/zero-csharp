@@ -199,7 +199,7 @@ The checker can also miss things. It doesn't follow calls, so it doesn't see an 
 that your loop calls. And it counts some places twice, like line 6 above, so the number of findings isn't the number of
 changes you have to make.
 
-To be sure, [port one part of the program](port-a-dotnet-program.html) and run both versions with the same input. Include
+To be sure, [port one part of the program](port-in-parts.html) and run both versions with the same input. Include
 input that causes an error, and a loop that runs for a long time. [Your first port](first-port.html) shows what to
 compare in a small program.
 

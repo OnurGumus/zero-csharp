@@ -5,46 +5,84 @@ index: 4
 
 # Build for .NET
 
-A word counter gives 19 on a file where you expected 20. You'd like
-to stop at a breakpoint and inspect the last word in the .NET debugger.
-You can do that without maintaining a second copy of the program.
+The same project that gives you a small native program can also be built as an ordinary .NET program. You don't need a
+second copy of the code. This is useful for three things:
 
-Build with `ZeroTarget=dotnet` and feed both builds the same file.
-If both give 19, check the counting logic first. If only the native
-build gives 19, you now have a small input that exposes a difference
-between the builds.
+- **Find a bug.** You get .NET's debugger and profilers.
+- **Compare.** If the native program and the .NET program give different results, you know where to look.
+- **Share code.** A library can serve [zero programs](../../concepts/zero-mode.html) and ordinary .NET projects.
 
-Be careful what you conclude from a successful .NET run. Its garbage
-collector can keep a list alive after the point where an arena would
-have freed it in zero mode. Test memory lifetimes on the native build.
-
-```text
-                    one project, one source
-                   /                       \
-   dotnet build (zero mode)          dotnet build -p:ZeroTarget=dotnet
-          |                                   |
-   native binary, no runtime          .NET program (net11.0)
-   arenas, no garbage collector       .NET's runtime, debugger, profilers
-   Linux, macOS, Windows, Android,    Linux, macOS and Windows
-   UEFI, WebAssembly, C64, boards     any .NET project can use its libraries
-```
-
-It needs the .NET SDK 11 and runs on Linux, macOS and Windows (x64 and arm64). On macOS and
-Windows the build puts a small native library next to the program, `libzerocompat.dylib` or
-`libzerocompat.dll`: the library's files, sockets and console call Linux's C library functions, and
-it answers for them. `dotnet publish` copies it too, so there is nothing to install. A build
-without a runtime identifier has `libzerocompat.dll` for each architecture under `runtimes`, on
-Linux and macOS too, so its output also runs on Windows.
+You need the .NET SDK 11, on Linux or macOS. **On Windows** you also need a Zero SDK newer than 0.27.0. With 0.27.0 the build
+stops there with error ZERO016.
 
 ## Build and run
 
-```bash
-dotnet build -p:ZeroTarget=dotnet
-dotnet bin/Debug/net11.0/MyApp.dll
+This program counts the words in a file:
+
+```csharp no-sample
+using System;
+using System.IO;
+
+string text = File.ReadAllText(args[0]);
+int words = text.Split(' ').Length;
+Console.WriteLine($"{words} words");
 ```
 
-The target has to be known before the project's own properties are read, so pass it on the command
-line, as here, or set it in a `Directory.Build.props` next to the project:
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+open System.IO
+
+[<EntryPoint>]
+let main args =
+    let text = File.ReadAllText args[0]
+    let words = text.Split(' ').Length
+    printfn "%d words" words
+    0
+```
+
+The file `notes.txt` has five words on two lines:
+
+```text
+one two three
+four five
+```
+
+The project is called `MyApp`, and its project file has nothing special in it. Build the native program and run it:
+
+```bash
+dotnet build
+bin/Debug/zero03/MyApp notes.txt
+```
+
+```text
+4 words
+```
+
+Four is wrong. Is that a mistake in the program, or does the native build behave differently from .NET? Add
+`-p:ZeroTarget=dotnet` to build the same code for .NET:
+
+```bash
+dotnet build -p:ZeroTarget=dotnet
+dotnet bin/Debug/net11.0/MyApp.dll notes.txt
+```
+
+```text
+4 words
+```
+
+Both give 4, so the mistake is in the program: it splits the text only at spaces, and not at the end of a line. If only the
+native program had been wrong, you would have a small example of a difference between the two builds.
+
+Your editor can now debug the program like any other .NET program. [Use .NET's
+debugger](../errors/debug-a-program.html#use.nets-debugger-instead) shows how.
+
+**A good result on .NET doesn't prove that the native program is right.** .NET has a garbage collector, so it hides mistakes with
+memory. [What is different on .NET](differences-on-dotnet.html) lists what you can't test there.
+
+### Choose .NET for every build
+
+If you don't want to write `-p:ZeroTarget=dotnet` each time, put a file named `Directory.Build.props` next to the project:
 
 ```xml
 <Project>
@@ -54,201 +92,105 @@ line, as here, or set it in a `Directory.Build.props` next to the project:
 </Project>
 ```
 
-`dotnet run -p:ZeroTarget=dotnet` and the debugger in your editor work as for any .NET program.
+The project file itself is the wrong place for it, because the SDK has to know the target before it reads your project.
 
-To build the native program and the .NET one together, list both in the project with `ZeroTargets`
-(`linux-x64;dotnet`); [Build for several targets](build-for-several-targets.html) shows how, and how
-one package serves zero programs and .NET programs alike.
+To build the native program and the .NET program with one command, use `ZeroTargets` instead. [Build for several
+targets](build-for-several-targets.html) shows how.
 
-### Publish with NativeAOT
+<a id="two-modes-whose-task"></a>
 
-The library makes no code while the program runs, so the .NET build can also be published as a
-NativeAOT program, in both [modes](#two-modes-whose-task), without a trim or AOT warning from the
-library. A program that uses [fibers](../../concepts/glossary.html#fiber) (`Fiber.Run`,
-channels, `await` on the library's tasks) needs SDK 0.22.0 or later for that: with 0.21.0, a
-project that sets `PublishAot` stops at its first fiber with `PlatformNotSupportedException`,
-even under `dotnet run`.
+## Choose whose types you use
 
-```bash
-dotnet publish -c Release -p:ZeroTarget=dotnet -p:PublishAot=true
-bin/Release/net11.0/osx-arm64/publish/MyApp
-```
+Zero has its own `Task`, `Stream`, `Socket`, timers and `Console`. They have the same names as the types of .NET, which is why
+ordinary code compiles in zero mode. In a build for .NET, both kinds exist. The property
+[`ZeroDotnetTypes`](../../concepts/glossary.html#zerodotnettypes) says which ones your code gets:
 
-The folder is named after the machine's runtime identifier: `linux-x64`, `win-x64` and so on
-elsewhere.
+| | `Zero` (the default) | `Net` |
+|---|---|---|
+| `Task`, streams, sockets, `Console` | Zero's | .NET's |
+| `Task.Run` | starts a [fiber](../../concepts/glossary.html#fiber), and one fiber runs at a time | uses the thread pool, so work runs in parallel |
+| Good for | debugging, because the program behaves like the native one | libraries that other .NET code calls |
+| Works together with other .NET libraries | not if they take or return a `Task` or a stream | yes |
 
-An ordinary .NET project with `PublishAot` can also use a zero library built for .NET
-([Libraries](#libraries)), which is how [Port a .NET program](../../from-dotnet/port-a-dotnet-program.html) moves a
-program to zero mode one component at a time.
+Arenas, fibers, channels and [`Catch.Run`](../../concepts/glossary.html#catch.run) are there in both.
 
-## Two modes: whose `Task`
-
-The library has its own `Task`, streams, sockets, timers and `Console`, with the same names as
-.NET's, because that's what lets zero programs use `async` and `await`, files and sockets. On
-.NET you choose which ones a project gets, with the
-[`ZeroDotnetTypes`](../../concepts/glossary.html#zerodotnettypes) property:
-
-```text
-  ZeroDotnetTypes=Zero (the default)        ZeroDotnetTypes=Net
-  ----------------------------------        -------------------
-  the library's Task, streams, sockets      .NET's Task, streams, sockets
-  Task.Run starts a fiber                   Task.Run uses the thread pool
-  behaves as the native program does        works with any .NET library
-  libraries: F# only, for zero programs     libraries: C# or F#, for anyone
-```
-
-- **`Zero`** is the default, and the one to debug with: the program runs as it does natively, with
-  `Task.Run` starting a fiber, one fiber running at a time, and a socket letting the others run.
-  Its types aren't .NET's, though, so it can't take a `Task` from another .NET library.
-- **`Net`** gives the project .NET's own types and keeps the rest of the library: arenas' API,
-  fibers, channels, [`Catch.Run`](../../concepts/glossary.html#catch.run), collections. It's
-  further from the native program (`Task.Run` runs in parallel, for one), and it's the mode for
-  a library meant for other .NET code.
+So keep the default when you look for a bug in a program, and choose `Net` when you write a library for everyone:
 
 ```bash
 dotnet build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net
 ```
 
-## Libraries
+You can also set `ZeroDotnetTypes` in the project file.
 
-How the library reaches the program decides what can be a library:
+<a id="libraries"></a>
+
+## Make a library
+
+Whether a project can be a library depends on the language and on the types you chose:
 
 | | C# | F# |
 |---|---|---|
-| `Zero` | the library is compiled into the program; no libraries | the library is one assembly (`ZeroCSharp.Dotnet`); F# libraries for F# zero programs |
-| `Net` | the library is one assembly (`ZeroCSharp.Dotnet.Net`) | the same assembly |
+| `Zero` | no libraries, only programs | libraries for F# programs that are also built with `Zero` |
+| `Net` | libraries for every .NET project | libraries for every .NET project |
 
-C# only lets a project's own types take the place of .NET's types of the same name, so with `Zero`
-a C# program compiles the library in. F# takes a referenced assembly's type over .NET's, so F#
-projects can share one copy. With `Net` nothing in the library has a .NET type's name, and C# and
-F# projects share one copy too.
-
-The SDK adds the package itself. A library packed with `dotnet pack` lists it as a dependency, so a
-project that installs the library gets it too:
+With `Net`, the result is an ordinary .NET library. A C# console program that has never heard of Zero can use it. `dotnet pack`
+makes the package:
 
 ```bash
 dotnet pack -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net
 ```
 
-A library built with `Net` is an ordinary .NET library: a C# console app that doesn't use the zero
-SDK at all can install it and call it.
+The package names the Zero library it needs as a dependency, so a project that installs yours gets both.
 
-A program and the zero libraries it uses must be built in the same mode. A library built the
-other way would bring a second copy of the library, with its own `Arena` type and fiber
-scheduler, so the SDK stops the build (error ZERO016).
+**Use the same `ZeroDotnetTypes` in a program and in all its Zero libraries.** Otherwise the program would contain Zero's library
+twice, each with its own `Arena` type. The SDK stops such a build with error ZERO016.
 
-In F#:
+One package can serve zero programs and .NET programs together. [Make a library for zero programs and .NET
+programs](build-for-several-targets.html#make-a-library-for-zero-programs-and.net-programs) shows the project file.
 
-- With `Zero`, the library supplies `task`, `async`, `MailboxProcessor`,
-  `temporary { }` and `arena frame { }`.
-- With `Net`, use the standard FSharp.Core builders and `use scope = Temporary.Open()`
-  for shared code. The two Zero scope builders are absent.
-- `[<Safety "why">]` and `[<RequiresUnsafe>]` work in both, and so does the unsafe-call check
-  (ZERO007).
+### In F#
 
-## What's different on .NET
+- With `Zero`, you have Zero's `task`, `async`, `MailboxProcessor`, `temporary { }` and `arena frame { }`.
+- With `Net`, `task` and `async` are the ones of FSharp.Core. `temporary { }` and `arena frame { }` don't exist. Write
+  `use scope = Temporary.Open()` in code that is built for both.
+- `[<Safety "why">]` and `[<RequiresUnsafe>]` work in both, and so does the check of unsafe calls (ZERO007).
 
-The GC owns objects inside [temporary scopes](../memory/temporary-scopes.html).
-`Temporary.Open()` does nothing on this target. Run the native SDK build to
-check for escapes and reads after disposal.
+<a id="publish-with-nativeaot"></a>
 
-The program does the same things, with these exceptions:
+## Publish without the .NET runtime
 
-| | Zero mode | On .NET |
-|---|---|---|
-| Objects made with `new` | freed by an [arena](../../concepts/glossary.html#arena), or never | .NET's garbage collector frees them |
-| Arena memory (spans, buffers, scratch) | native memory, freed by the arena | the same |
-| An arena's `maxCapacity` | caps the arena and the objects made in its scope | caps the arena only |
-| A program that slowly runs out of memory | shows it | hides it |
-| `Arena.PageProtection` | on in Debug builds on a desktop | always `None` |
-| `catch`, `finally`, `using` between a throw and `Catch.Run` | skipped | run |
-| A null dereference | comes back to `Catch.Run`, except on UEFI | comes back to `Catch.Run` |
-| Fibers | one system thread takes turns | one system thread per fiber, one runs at a time |
-| `[ThreadStatic]` fields | shared by the fibers of a thread | copied to the fiber taking its turn |
-| Cryptography and TLS | the library's | .NET's |
-| Cultures | invariant; about 80 built in, carried when the program names one | invariant mode; .NET's cultures if the project opts in |
-| An object's address | stays put | moves (see [Objects move](#objects-move)) |
-
-The rows in more detail:
-
-- **Arenas don't hold objects.** `AllocateObjectsHere` has no effect: objects go to .NET's garbage
-  collector. Arena memory itself (spans, buffers, scratch) is still native memory, freed by the
-  arena.
-- **One place to look up native libraries.** .NET lets each program set one function that finds the
-  libraries its `DllImport`s name, and here the library has set it already, to find `libc`. So
-  `NativeLibrary.SetDllImportResolver` throws for the program's own assembly. Set
-  `NativeResolver.Other` to the same function instead: it's asked for every other name. (Inside
-  `#if ZERO_DOTNET`, as the native targets link their libraries when the program is built.)
-- **A budget doesn't limit objects.** An arena's `maxCapacity` caps what is allocated in the arena
-  itself, and past it an arena made with `throwOnOutOfMemory` throws `OutOfMemoryException` as in zero
-  mode. But the objects a request makes go to the garbage collector whatever their scope, so a request
-  that builds a huge list never [runs out of its budget](../errors/handle-out-of-memory.html).
-  .NET has no limit for one piece of code's objects; `GCHeapHardLimit` caps the whole process.
-- **`Arena.PageProtection` stays at `None`.** Its fault handler would take page faults away from .NET's
-  runtime, so on .NET setting it does nothing, as on a system without page protection.
-- **Memory problems don't show.** Zero mode never frees an object outside an arena, so a program can
-  slowly run out of memory natively. On .NET the collector frees those objects and hides the
-  problem. Check memory on the native targets, not here.
-- **A throw unwinds.** `catch` and `finally` blocks and `using` disposals between a throw and
-  `Catch.Run` run on .NET; zero mode jumps over them. A null dereference comes back to `Catch.Run`
-  in both, except in zero mode on UEFI (see
-  [Null references and division by zero](../errors/recover-from-errors.html#null-references-and-division-by-zero)).
-- **Fibers are threads.** Each fiber is a system thread, and only one runs at a time, so the
-  program behaves the same. A switch costs about a microsecond, and a call that blocks in .NET or the
-  system (`Thread.Sleep`) holds up the other fibers.
-- **Cryptography and TLS are .NET's.** Hashes, ciphers, certificates and `SslStream` are the
-  platform's own, not the library's. `SslStream` runs over the library's sockets.
-- **Cultures need opting in.** A program runs in .NET's invariant globalization mode, where strings
-  compare by character code as in zero mode. A program that names cultures sets
-  `InvariantGlobalization` to `false` in its project, and on Linux then needs ICU installed.
-
-### `[ThreadStatic]` fields
-
-In zero mode the fibers of a thread share its `[ThreadStatic]` fields, being that thread. On
-.NET each fiber is a thread of its own, so code written when compiling copies the fields from the
-thread giving up the turn to the one taking it. That covers the library's fields and, with the
-library's own types (`Zero`), the program's.
-
-A field is copied in one of two ways:
-
-- in a `partial` part of its type;
-- through `[UnsafeAccessor]` when its type isn't `partial` (or the field is `readonly`, an
-  auto-property's, or in a `file` class).
-
-When neither works, the build warns with ZERO024, and the field stays each fiber's own:
-
-- `[UnsafeAccessor]` can't reach a field whose type is private to its class, nor a field of a
-  struct;
-- a field whose type is a struct, other than a number, a pointer or an enum, isn't carried;
-- nor is a field of a generic class.
-
-The warning says what to change (usually: declare the type `partial`).
-
-## Objects move
-
-In zero mode an object stays where it was made, so code may keep its address. .NET's collector moves
-objects, and an address kept across a move points at other memory: the program compiles, and fails
-rarely and far from the cause. The library was changed where it did this. Your own code is yours
-to check. On .NET, don't:
-
-- keep a pointer from `Unsafe.AsPointer` to a field or an array element past the statement that uses
-  it;
-- use a pointer from `fixed` after the `fixed` block;
-- store a reference as a number (`Unsafe.As<T, nint>`) and turn it back later.
-
-To find such code, run the program with `ZERO_GC_STRESS=1` in the environment. The collector then
-moves every object every few milliseconds, so a kept address shows itself quickly:
+The program above needs an installed .NET to run. .NET can also make a single native program itself. This is called
+NativeAOT:
 
 ```bash
-ZERO_GC_STRESS=1 dotnet bin/Debug/net11.0/MyApp.dll
+dotnet publish -c Release -p:ZeroTarget=dotnet -p:PublishAot=true
+bin/Release/net11.0/osx-arm64/publish/MyApp notes.txt
 ```
 
-See also: [Write F#](../fsharp/write-fsharp.html), [Create a library](../libraries/create-a-library.html), and
-[Debug a program](../errors/debug-a-program.html).
+`osx-arm64` is a Mac with Apple Silicon. On other machines the folder is called `linux-x64`, `win-x64` and so on.
+
+This is still a .NET program, with .NET's garbage collector inside. It works with both kinds of types, and Zero's library
+causes no trim or AOT warnings.
+
+If the program uses fibers, channels or `await` on Zero's tasks, it needs SDK 0.22.0 or newer. With 0.21.0 it stops at the first
+fiber with a `PlatformNotSupportedException`.
+
+## Files next to the program
+
+- **`libzerocompat.dylib`** (macOS) or **`libzerocompat.dll`** (Windows, with an SDK newer than 0.27.0) is a small native library.
+  Zero's files, sockets and console call functions of the C library of Linux, and this file provides them on the other systems.
+  Keep it with the program. `dotnet publish` copies it for you.
+- With an SDK newer than 0.27.0, a build without a runtime identifier also has a `runtimes` folder with the Windows files. The
+  same output then runs on Windows, even if you built it on Linux or macOS.
+
+See also: [What is different on .NET](differences-on-dotnet.html), [Create a library](../libraries/create-a-library.html), and
+[Write F#](../fsharp/write-fsharp.html).
 
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-The repository's `dotnet/README.md` lists every sample check that comes out differently on
-.NET, and why.
+- In C#, a project's own types take the place of .NET types with the same name, but the types of a referenced library don't. So with
+  `Zero`, a C# program compiles the library's source into itself. F# prefers the referenced types, so F# projects use one
+  assembly, `ZeroCSharp.Dotnet`. With `Net` no name is taken twice, and both languages use `ZeroCSharp.Dotnet.Net`.
+- `dotnet/README.md` lists every sample check that comes out differently on .NET, and why.

@@ -1,6 +1,6 @@
 ---
 title: SDK properties
-index: 11
+index: 12
 ---
 
 # SDK properties
