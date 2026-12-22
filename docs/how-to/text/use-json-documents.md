@@ -161,9 +161,12 @@ memory that the other still needs, and the program crashes. So give each thread
 [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena), and don't wait for
 anything, such as the network, while the scope is open.
 
-A
-[temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check `JsonDocument` in it
-yet and stops with `ZERO036`.
+**An exception must not leave the scope.** `Parse` and `GetProperty` throw on bad input, and what the scope created
+then stays in the arena. If your program should go on after bad JSON, put the
+[`Catch.Run`](../errors/recover-from-errors.html) inside the scope and not around it.
+
+A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check `JsonDocument` in it yet
+and stops with `ZERO036`.
 
 The other examples on this page are only parts of such a function. A ⚠️ below an example says so.
 
