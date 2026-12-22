@@ -962,6 +962,72 @@ foreach (char c in " \t\r\n\v\f\0\u0085\u00a0\u2003\u3000\u2028")
         string actual = new ZeroTest.Uri(new ZeroTest.Uri("http://h/b/c"), text).AbsoluteUri;
         Check(expected == actual, $"white space {(int)c} in relative {text}: {expected} vs {actual}");
     }
+// ArraySegment, with arguments good and bad.
+string Do<T>(Func<T> run) { try { var r = run(); return r is int[] n ? string.Join(",", n) : r is System.Collections.IEnumerable e and not string ? string.Join(",", e.Cast<object>()) : r + ""; } catch (Exception e) { return e.GetType().Name; } }
+for (int from = 0; from < 2; from++)
+    for (int length = -1; length < 4; length++)
+    {
+        int[] data = { 1, 2, 3, 4, 5 };
+        var a = length < 0 ? default : new ArraySegment<int>(data, from, length);
+        var b = length < 0 ? default : new ZeroTest.ArraySegment<int>(data, from, length);
+        void Both(string what, Func<object?> x, Func<object?> y) { string e = Do(x), r = Do(y); Check(e == r, $"segment {from},{length} {what}: [{e}] vs [{r}]"); }
+        for (int at = -1; at < 5; at++)
+        {
+            int k = at;
+            Both($"[{k}]", () => a[k], () => b[k]);
+            Both($"[{k}]=", () => { var c = a; c[k] = data[Math.Clamp(from + k, 0, 4)]; return 0; }, () => { var c = b; c[k] = data[Math.Clamp(from + k, 0, 4)]; return 0; });
+            Both($"IList[{k}]", () => ((IList<int>)a)[k], () => ((IList<int>)b)[k]);
+            Both($"IList[{k}]=", () => { ((IList<int>)a)[k] = data[Math.Clamp(from + k, 0, 4)]; return 0; }, () => { ((IList<int>)b)[k] = data[Math.Clamp(from + k, 0, 4)]; return 0; });
+            Both($"IReadOnlyList[{k}]", () => ((IReadOnlyList<int>)a)[k], () => ((IReadOnlyList<int>)b)[k]);
+            Both($"Slice({k})", () => a.Slice(k), () => b.Slice(k));
+            for (int n = -1; n < 5; n++) { int m = n; Both($"Slice({k},{m})", () => a.Slice(k, m).Count, () => b.Slice(k, m).Count); }
+            foreach (int size in new[] { 0, 2, 4 })
+            {
+                Both($"CopyTo(int[{size}],{k})", () => { var t = new int[size]; a.CopyTo(t, k); return t; }, () => { var t = new int[size]; b.CopyTo(t, k); return t; });
+                Both($"ICollection.CopyTo(int[{size}],{k})", () => { var t = new int[size]; ((ICollection<int>)a).CopyTo(t, k); return t; }, () => { var t = new int[size]; ((ICollection<int>)b).CopyTo(t, k); return t; });
+            }
+            Both($"CopyTo(null,{k})", () => { a.CopyTo(null!, k); return 0; }, () => { b.CopyTo(null!, k); return 0; });
+            Both($"IndexOf({k})", () => ((IList<int>)a).IndexOf(k), () => ((IList<int>)b).IndexOf(k));
+            Both($"Contains({k})", () => ((ICollection<int>)a).Contains(k), () => ((ICollection<int>)b).Contains(k));
+        }
+        foreach (int size in new[] { -1, 0, 2, 4 })
+        {
+            Both($"CopyTo(segment {size})", () => { var t = new int[5]; a.CopyTo(size < 0 ? default : new ArraySegment<int>(t, 1, size)); return t; },
+                () => { var t = new int[5]; b.CopyTo(size < 0 ? default : new ZeroTest.ArraySegment<int>(t, 1, size)); return t; });
+            Both($"overlap {size}", () => { var t = new[] { 1, 2, 3, 4, 5, 6 }; new ArraySegment<int>(t, 0, 3).CopyTo(new ArraySegment<int>(t, 1, Math.Max(size, 0))); return t; },
+                () => { var t = new[] { 1, 2, 3, 4, 5, 6 }; new ZeroTest.ArraySegment<int>(t, 0, 3).CopyTo(new ZeroTest.ArraySegment<int>(t, 1, Math.Max(size, 0))); return t; });
+        }
+        Both("ToArray", () => a.ToArray(), () => b.ToArray());
+        Both("foreach", () => { var l = new List<int>(); foreach (int v in a) l.Add(v); return l.ToArray(); }, () => { var l = new List<int>(); foreach (int v in b) l.Add(v); return l.ToArray(); });
+        Both("GetEnumerator interface", () => ((IEnumerable<int>)a).GetEnumerator().MoveNext(), () => ((IEnumerable<int>)b).GetEnumerator().MoveNext());
+        Both("Current early", () => a.GetEnumerator().Current, () => b.GetEnumerator().Current);
+        Both("IsReadOnly", () => ((ICollection<int>)a).IsReadOnly, () => ((ICollection<int>)b).IsReadOnly);
+        Both("Add", () => { ((ICollection<int>)a).Add(1); return 0; }, () => { ((ICollection<int>)b).Add(1); return 0; });
+        Both("GetHashCode", () => a.GetHashCode() == a.GetHashCode() && (length >= 0 || a.GetHashCode() == 0), () => b.GetHashCode() == b.GetHashCode() && (length >= 0 || b.GetHashCode() == 0));
+    }
+{
+    object[] words = new string[] { "a", "b" };
+    Check(Do(() => { var t = new object[2]; new ArraySegment<object>(words).CopyTo(t); return t[1]; }) == Do(() => { var t = new object[2]; new ZeroTest.ArraySegment<object>(words).CopyTo(t); return t[1]; }), "covariant CopyTo");
+    Check(Do(() => new ArraySegment<object>(words).ToArray().Length) == Do(() => new ZeroTest.ArraySegment<object>(words).ToArray().Length), "covariant ToArray");
+}
+// One odd character in a query or fragment. .NET shows a raw '\\' as it was
+// typed, and drops an escaped space at the end of a text it normalizes.
+foreach (string piece in new[] { "a", "=", "+", "%20", "%41", "%c3%a9", "%C3", "é", "€", "\ue000", "%EE%80%80", "\"", "<", "'", "|", "^", "`", "{",
+    "\\", "%5C", "/", "?", "#", "%", "%2", "%2F", "%3f", "%23", "%25", "[", "]", "~", "😀", "%00", "%7F", "\u202e", "%E2%80%AE" })
+    foreach (string form in new[] { "https://h/p?@", "https://h/p?@z", "https://h/p?z@", "https://h/p#@", "https://h/p#z@z", "https://h/p?é@", "https://h/p?%41@" })
+    {
+        if (piece == "%20" && form is ("https://h/p?é@" or "https://h/p?%41@")) continue;
+        string address = form.Replace("@", piece);
+        var a = new Uri(address);
+        var b = new ZeroTest.Uri(address);
+        Check(a.AbsoluteUri == b.AbsoluteUri && (piece == "\\" || a.ToString() == b.ToString()), $"text of {address}: {a} vs {b}");
+        foreach (int part in new[] { (int)UriComponents.Query, (int)UriComponents.Fragment })
+            foreach (int format in new[] { 1, 2, 3 })
+            {
+                string x = a.GetComponents((UriComponents)part, (UriFormat)format), y = b.GetComponents((ZeroTest.UriComponents)part, (ZeroTest.UriFormat)format);
+                Check(x == y || (piece == "\\" && format == 3), $"component {part} format {format} of {address}: {x} vs {y}");
+            }
+    }
 Console.WriteLine($"{checks} checks passed");
 
 // zerocore's encodings take the place of a piece in its block.

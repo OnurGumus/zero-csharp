@@ -234,6 +234,9 @@ public static class Program
                 "https://host/a%C2%A0" &&
             new Uri("https://host\u00a0").Host == "host\u00a0" &&
             new Uri(there, "\u2003").AbsolutePath == "/%E2%80%83" &&
+            // A private-use character shows in a query, not in a path.
+            new Uri("https://h/\ue000?\ue000").ToString() ==
+                "https://h/%EE%80%80?\ue000" &&
             Catch.Run(() => new Uri(there, (Uri)null!)) is ArgumentNullException &&
             Catch.Run(() => new Uri(null!, there)) is ArgumentNullException;
     }

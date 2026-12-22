@@ -49,6 +49,14 @@ public readonly struct ArraySegment<T> : IList<T>, IReadOnlyList<T>, IEquatable<
         }
     }
 
+    // Through an interface, a segment without an array says so first.
+    T IList<T>.this[int index]
+    {
+        get { _ = Backing; return this[index]; }
+        set { _ = Backing; var segment = this; segment[index] = value; }
+    }
+    T IReadOnlyList<T>.this[int index] { get { _ = Backing; return this[index]; } }
+
     public ArraySegment<T> Slice(int index) => Slice(index, unchecked(Count - index));
     public ArraySegment<T> Slice(int index, int count)
     {
@@ -63,7 +71,10 @@ public readonly struct ArraySegment<T> : IList<T>, IReadOnlyList<T>, IEquatable<
     {
         _ = Backing;
         if (destination == null) throw new ArgumentNullException(nameof(destination));
-        ((ReadOnlySpan<T>)this).CopyTo(new Span<T>(destination).Slice(destinationIndex));
+        ArgumentOutOfRangeException.ThrowIfNegative(destinationIndex);
+        if (Count > destination.Length - destinationIndex)
+            throw new ArgumentException("Destination array was not long enough.");
+        ((ReadOnlySpan<T>)this).CopyTo(new Span<T>(destination, destinationIndex, Count));
     }
     public void CopyTo(ArraySegment<T> destination)
     {

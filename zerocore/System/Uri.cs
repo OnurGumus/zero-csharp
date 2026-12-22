@@ -69,7 +69,9 @@ public partial class Uri : IEquatable<Uri>
     private string Delimiter => _hasAuthority ? "://" : ":";
     private string Origin => Scheme + Delimiter + (_hasUser ? UserInfo + "@" : "") + Authority;
     public string AbsoluteUri => Origin + _path + Query + Fragment;
-    public override string ToString() => IsAbsoluteUri ? Unescape(AbsoluteUri, EscapeMode.Display) : OriginalString;
+    public override string ToString() => !IsAbsoluteUri ? OriginalString :
+        Unescape(Origin + _path, EscapeMode.Display) + Unescape(Query, EscapeMode.Display, query: true) +
+        Unescape(Fragment, EscapeMode.Display);
 
     public Uri(string uriString) : this(uriString, UriKind.Absolute) { }
     public Uri(string uriString, UriKind uriKind)

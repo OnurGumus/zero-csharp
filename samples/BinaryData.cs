@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 
@@ -41,6 +42,7 @@ public static class Program
         if (!ShortReads()) return 9;
         if (!LongStrings()) return 10;
         if (!Places()) return 11;
+        if (!Segments()) return 12;
         Console.WriteLine("PASS binary and incremental text");
         return 0;
     }
@@ -67,6 +69,19 @@ public static class Program
                 [0x61, 0, 0, 0xdc], []) == 2 &&
             Place(new UnicodeEncoding(false, false, true),
                 [0x61, 0, 0, 0xd8, 0x61, 0], []) == 4;
+    }
+
+    static bool Segments()
+    {
+        var segment = new ArraySegment<byte>([1, 2, 3], 1, 2);
+        IList<byte> list = segment, none = default(ArraySegment<byte>);
+        list[1] = 9;
+        return segment[1] == 9 && list[0] == 2 &&
+            Catch.Run(() => segment.CopyTo(new byte[3], 4))
+                is ArgumentException and not ArgumentOutOfRangeException &&
+            Catch.Run(() => segment.CopyTo(new byte[3], -1))
+                is ArgumentOutOfRangeException &&
+            Catch.Run(() => _ = none[0]) is InvalidOperationException;
     }
 
     static int Place(Encoding encoding, byte[] first, byte[] second)
