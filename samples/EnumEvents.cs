@@ -119,18 +119,33 @@ public static class Program
     union Any<T>(T, bool);
     union Log(Logged, int);
     union Nest<T>(T, Nest<(T, T)>);
+    public enum Made { Value = 1 }
+    public enum Deep { Value = 1 }
+    public enum Within { Value = 1 }
+    union Shows<T>(T, bool) { public string Show() => Value!.ToString()!; }
+    union Low(Deep, int);
+    union High(Low, bool);
+    class Outside<T>
+    {
+        public union Item(T, bool);
+        public string Show(Item item) => item.Value!.ToString()!;
+    }
+
+    static string Unwrap(object? o) => o is IUnion union ? Unwrap(union.Value) : $"{o}";
 
     static string Read<T>(Any<T> any) => any.Value!.ToString()!;
     static string Written<T>(T union) where T : IUnion => $"{union.Value}";
 
     static bool Unions()
     {
+        Shows<Made> made = Made.Value;
         Perhaps? asked = new Perhaps(Asked.Value);
         return new Either(Case.Value).Value!.ToString() == "Value" && new Own(Inner.Value).Show() == "Value" &&
             asked?.Value!.ToString() == "Value" &&
             new Pattern(Taken.Value) is { Value: var taken } && taken!.ToString() == "Value" &&
             Read(new Any<Shown>(Shown.Value)) == "Value" && Written(new Log(Logged.Value)) == "Value" &&
-            new Nest<int>(1).Value!.ToString() == "1";
+            new Nest<int>(1).Value!.ToString() == "1" && made.Show() == "Value" &&
+            Unwrap(new High(new Low(Deep.Value))) == "Value" && new Outside<Within>().Show(Within.Value) == "Value";
     }
 
     // Delegates the generated code can't name still convert to Delegate.

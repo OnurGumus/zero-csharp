@@ -89,7 +89,7 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         {
             var found = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
             // A union printed directly shows no case: it has no ToString.
-            Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), cases: !certain);
+            Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), certain ? 0 : MaxUnions);
             foreach (var t in found)
                 if (t.TypeKind != kind || !Closed(t)) continue;
                 else if (model.Compilation.IsSymbolAccessibleWithin(t, model.Compilation.Assembly) && Nameable(t))
@@ -173,11 +173,12 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                     if (method.IsStatic) Generic(method.ContainingType, method.ContainingType.TypeArguments);
                 }
                 break;
-            case BaseObjectCreationExpressionSyntax made when model.GetTypeInfo(made).Type is INamedTypeSymbol type:
+            case BaseObjectCreationExpressionSyntax creation when model.GetTypeInfo(creation).Type is INamedTypeSymbol type:
                 Generic(type, type.TypeArguments);
                 break;
         }
         Converted(context.Node);
+        if (MadeUnion(model, context.Node) is { } made) Generic(made, made.TypeArguments);
         return targets.ToArray();
     }
 
@@ -190,31 +191,43 @@ public sealed class InvocationGenerator : IIncrementalGenerator
     // The enums and delegates in a value's text: its own type, an enum?'s
     // value, the items of a tuple, a pair or a record struct, and what a
     // union's Value can be. (The compiler's own unions box a case where no
-    // code shows it. Reading a union found in a union counts by itself.)
-    static void Printed(ITypeSymbol? type, HashSet<INamedTypeSymbol> found, HashSet<ITypeSymbol> seen, bool cases)
+    // code shows it.) unions is how many unions deep to look: one can hold a
+    // larger one of its own kind, without end.
+    const int MaxUnions = 5;
+
+    static void Printed(ITypeSymbol? type, HashSet<INamedTypeSymbol> found, HashSet<ITypeSymbol> seen, int unions)
     {
         if (type is not INamedTypeSymbol t || !seen.Add(t)) return;
         if (t.TypeKind is TypeKind.Enum or TypeKind.Delegate) found.Add(t);
         else if (t.IsValueType)
         {
-            foreach (var argument in t.TypeArguments) Printed(argument, found, seen, cases);
-            if (t.IsRecord) foreach (var member in PrintedMembers(t)) Printed(member, found, seen, cases);
-            if (cases && Union(t))
+            foreach (var argument in t.TypeArguments) Printed(argument, found, seen, unions);
+            if (t.IsRecord) foreach (var member in PrintedMembers(t)) Printed(member, found, seen, unions);
+            if (unions > 0 && Union(t))
                 foreach (var constructor in t.InstanceConstructors)
-                    if (constructor.Parameters.Length == 1) Printed(constructor.Parameters[0].Type, found, seen, cases: false);
+                    if (constructor.Parameters.Length == 1) Printed(constructor.Parameters[0].Type, found, seen, unions - 1);
         }
     }
 
     static bool NeedsTable(ITypeSymbol type)
     {
         var found = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), cases: true);
+        Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), MaxUnions);
         return found.Count > 0;
     }
 
     static bool Mentions(ITypeSymbol? type, ITypeSymbol parameter) => type != null &&
         (SymbolEqualityComparer.Default.Equals(type.WithNullableAnnotation(NullableAnnotation.None), parameter) ||
-         type is INamedTypeSymbol { IsValueType: true } t && t.TypeArguments.Any(a => Mentions(a, parameter)));
+         type is INamedTypeSymbol { IsValueType: true } t && Arguments(t).Any(a => Mentions(a, parameter)));
+
+    // A type's own type arguments and those of the types it's declared in.
+    static IEnumerable<ITypeSymbol> Arguments(INamedTypeSymbol type) =>
+        type.ContainingType == null ? type.TypeArguments : type.TypeArguments.Concat(Arguments(type.ContainingType));
+
+    // The union an expression is converted to. No code shows its constructor.
+    static INamedTypeSymbol? MadeUnion(SemanticModel model, SyntaxNode node) =>
+        node is ExpressionSyntax e && model.GetTypeInfo(e) is { Type: { } from, ConvertedType: INamedTypeSymbol to } &&
+        !SymbolEqualityComparer.Default.Equals(from, to) && Union(to) ? to : null;
 
     // Whether a generic method or type can turn a value of its type parameter
     // into text, or combine two, itself or through other generic code. A
@@ -269,6 +282,7 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 }
                 if (node is BaseTypeSyntax parent && model.GetTypeInfo(parent.Type).Type is INamedTypeSymbol above &&
                     Any(above, above.TypeArguments)) return true;
+                if (MadeUnion(model, node) is { } converted && Any(converted, converted.TypeArguments)) return true;
                 // Read through IUnion, it can be any union's.
                 if (node is IdentifierNameSyntax name && UnionValue(model, name) is { } union &&
                     (!union.IsValueType || Mentions(union, parameter))) return true;
