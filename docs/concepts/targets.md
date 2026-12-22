@@ -87,8 +87,9 @@ What the columns mean:
 
 - **Files** and **Sockets** say whether you can read and write files, and use the network. A program that uses sockets on a target
   without them stops the build with a link error ([Use the network](../how-to/network/use-the-network.html#limits)).
-- **Fibers** are functions that take turns on one thread. `Task`, `async` and `await`, timers and channels need them, so a "no" here
-  means that these don't work either ([fiber](glossary.html#fiber), [Use fibers](../how-to/concurrency/use-fibers.html)).
+- **Fibers** are functions that take turns on one thread. Async methods use them to wait, and so do timers and channels. On
+  WebAssembly, the only target without fibers, timers and channels don't work, and an async method runs only [as long as it never
+  has to wait](../how-to/concurrency/use-async-and-await.html#limits) ([Use fibers](../how-to/concurrency/use-fibers.html)).
 - **Threads** means `Parallel.For` and `Task.RunOnThread` use the system's threads. Where it says
   "one thread", `Parallel.For` runs the loop on that thread and gives the same answers; on UEFI,
   a thread runs to its end when it is created

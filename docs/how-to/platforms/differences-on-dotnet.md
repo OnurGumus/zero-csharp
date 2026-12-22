@@ -67,8 +67,9 @@ blocks and the end of each `using` on the way. On .NET they all run. So a file t
 .NET, and the block never runs in the native program.
 [Recover from errors](../errors/recover-from-errors.html) shows where to put such code.
 
-A null reference inside `Catch.Run` gives you a `NullReferenceException` in both builds. The exception is
-[UEFI](../errors/recover-from-errors.html#null-references-and-division-by-zero), where it ends the program.
+A null reference inside `Catch.Run` gives you a `NullReferenceException` in both builds. [UEFI is
+different](../errors/catch-null-references.html#what-differs-by-target): there, nothing notices the null reference, and the
+program goes on with wrong data or crashes. A test on .NET doesn't show you this, so check for null yourself in such a program.
 
 ## Fibers and threads
 
