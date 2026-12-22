@@ -225,6 +225,10 @@ Zero program a `catch` block never runs.
 - `parser.ReconnectionInterval` is negative as long as the server hasn't sent a time. Zero is a real answer, and means that you
   may connect again at once.
 
+The program looks at both values only when an event arrives. A server can also send an ID or a time alone, without data. That
+isn't an event, so the program sees the new values together with the next event. If the connection ends before that, it
+connects again with the old ID and the old time, and may get some events twice.
+
 ## Stop waiting for the next event
 
 The time limit of the client, `Timeout`, ends when the server starts to answer. After that, the loop waits as long as the
