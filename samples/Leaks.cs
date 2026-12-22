@@ -177,32 +177,62 @@ public static class Program
     }
 
     // The same for the arrays collections fill while they run the caller's
-    // code: a comparer, a condition, a sequence.
+    // code: a comparer, a condition, a sequence. The report doesn't list
+    // managed arrays, so look at the most memory the program ever used:
+    // kept, the arrays of these passes would be over 200 MB.
     [MethodImpl(MethodImplOptions.NoInlining)]
     static bool RefuseItems()
     {
-        var numbers = Enumerable.Range(0, 100).ToImmutableArray();
+        var numbers = Enumerable.Range(0, 100000).ToImmutableArray();
         var list = numbers.ToImmutableList();
         var set = numbers.ToHashSet();
-        return Fails(() => numbers.RemoveAll(Refuse)) &&
-            Fails(() => numbers.Sort(static (a, b) => Fail())) &&
-            Fails(() => Broken().ToImmutableArray()) &&
-            Fails(() => list.Sort(static (a, b) => Fail())) &&
-            Fails(() => numbers.ToImmutableHashSet().SetEquals(Broken())) &&
-            Fails(() => numbers.ToFrozenSet().SetEquals(Broken())) &&
-            Fails(() => numbers.ToFrozenDictionary(n => n / 2)) &&
-            Fails(() => set.IntersectWith(Broken())) &&
-            Fails(() => set.IsSubsetOf(Broken()));
+        var immutable = numbers.ToImmutableHashSet();
+        var frozen = numbers.ToFrozenSet();
+        long before = 0;
+        for (int i = 0; i < 100; i++)
+        {
+            if (!(Fails(() => numbers.RemoveAll(Refuse)) &&
+                Fails(() => numbers.Sort(static (a, b) => Fail())) &&
+                Fails(() => Broken(50000).ToImmutableArray()) &&
+                Fails(() => list.Sort(static (a, b) => Fail())) &&
+                Fails(() => immutable.SetEquals(Broken(60))) &&
+                Fails(() => frozen.SetEquals(Broken(60))) &&
+                Fails(() => numbers.ToFrozenDictionary(n => n / 2)) &&
+                Fails(() => set.IntersectWith(Broken(60))) &&
+                Fails(() => set.IsSubsetOf(Broken(60)))))
+                return false;
+            if (i == 0) before = PeakMemory();
+        }
+        return PeakMemory() - before < 50_000_000;
     }
 
-    static bool Fails(Action action) => Catch.Run(action) != null;
+    static bool Fails(Action action) =>
+        Catch.Run(action) is InvalidOperationException or ArgumentException;
     static bool Refuse(int number) => number > 50 && Fail() == 0;
     static int Fail() => throw new InvalidOperationException();
-    static IEnumerable<int> Broken()
+    static IEnumerable<int> Broken(int count)
     {
-        for (int i = 0; i < 60; i++) yield return i;
+        for (int i = 0; i < count; i++) yield return i;
         Fail();
     }
+
+    // The most memory the program has had, in bytes; 0 on Windows.
+    static long PeakMemory()
+    {
+        if (OperatingSystem.IsWindows()) return 0;
+        Span<long> usage = stackalloc long[18]; // struct rusage, 64-bit
+        // SAFETY: rusage is 144 bytes, and ru_maxrss the long at 32.
+        unsafe
+        {
+            fixed (long* start = usage)
+                if (getrusage(0, start) != 0) return 0;
+        }
+        bool apple = OperatingSystem.IsMacOS() || OperatingSystem.IsIOS();
+        return usage[4] * (apple ? 1 : 1024);
+    }
+
+    [DllImport("libc")]
+    static extern unsafe int getrusage(int who, long* usage);
 
     static T Read<T>(byte[] text) where T : INumberBase<T> =>
         T.Parse(text, NumberStyles.Integer, null);
@@ -225,8 +255,10 @@ public static class Program
         for (int i = 0; i < 2; i++)
             Interop();
         for (int i = 0; i < 3; i++)
-            if (!RefuseNumbers() || !RefuseItems())
+            if (!RefuseNumbers())
                 return 1;
+        if (!RefuseItems())
+            return 2;
         nint name = KeepName(), title = KeepTitle();
 
         // 600 passes, 1200 Restores: one line from Grow (past 1024, not
