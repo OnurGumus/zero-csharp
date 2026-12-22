@@ -963,7 +963,15 @@ public static class Program
         Check("bytes", IPAddress.Parse("1.2.3.4").GetAddressBytes()[3] == 4);
         Check("equal", IPAddress.Parse("::1").Equals(IPAddress.IPv6Loopback));
         Check("loopback", IPAddress.IsLoopback(IPAddress.Parse("127.5.5.5")) && IPAddress.IsLoopback(IPAddress.IPv6Loopback));
-        string[] wrong = ["", "1.2.3", "1.2.3.4.5", "256.1.1.1", "1.2.3.x", ":::", "1::2::3", "12345::", "1:2:3:4:5:6:7:8:9", "1:", "fe80::1%x"];
+        // As the C library reads them: octal, hexadecimal, and fewer numbers.
+        Same("octal", IPAddress.Parse("010.0.0.1").ToString(), "8.0.0.1");
+        Same("hexadecimal", IPAddress.Parse("0x7f.1").ToString(), "127.0.0.1");
+        Same("three numbers", IPAddress.Parse("1.2.3").ToString(), "1.2.0.3");
+        Same("empty scope", IPAddress.Parse("::1%").ToString(), "::1");
+        Same("compatible", IPAddress.Parse("::1.2.3.4").ToString(), "::1.2.3.4");
+        Check("mapped loopback", IPAddress.IsLoopback(IPAddress.Parse("::ffff:127.0.0.1"))
+            && !IPAddress.IsLoopback(IPAddress.Parse("::ffff:127.0.0.2")));
+        string[] wrong = ["", "2.08.4.7", "1.2.3.4.5", "256.1.1.1", "1.2.3.x", ":::", "1::2::3", "12345::", "1:2:3:4:5:6:7:8:9", "1:", "fe80::1%x"];
         int refused = 0;
         foreach (string text in wrong)
             if (!IPAddress.TryParse(text, out _))

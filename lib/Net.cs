@@ -6,9 +6,8 @@
 //   var endpoint = new IPEndPoint(IPAddress.Loopback, 8080);   // 127.0.0.1:8080
 //   IPAddress[] found = Dns.GetHostAddresses("example.com");
 //
-// What differs from .NET: Parse takes the usual forms only (four decimal
-// numbers for IPv4; hexadecimal groups, "::" and a trailing IPv4 part for
-// IPv6, with an optional numeric %scope), and a throw ends the program
+// What differs from .NET: the %scope of an IPv6 address
+// is a number, not an interface's name, and a throw ends the program
 // unless a Catch.Run is waiting for it, so TryParse and Dns.TryGetHostAddresses are the ones to use on input that may
 // be wrong. Dns asks the system (getaddrinfo), on a thread of its own when
 // called from a fiber or async, so the other fibers and tasks run meanwhile.
@@ -118,7 +117,7 @@ public class IPAddress
     /// <summary>Whether this is an IPv6 link-local address (fe80::/10).</summary>
     public bool IsIPv6LinkLocal => _v6 != null && (_v6[0] & 0xFFC0) == 0xFE80;
 
-    /// <summary>Whether the address is a loopback one: 127.x.x.x, ::1, or ::ffff:127.x.x.x.</summary>
+    /// <summary>Whether the address is a loopback one: 127.x.x.x, ::1, or ::ffff:127.0.0.1.</summary>
     public static bool IsLoopback(IPAddress address)
     {
         if (address == null)
@@ -126,7 +125,7 @@ public class IPAddress
         if (address._v6 == null)
             return address._v4 >> 24 == 127;
         if (address.IsIPv4MappedToIPv6)
-            return address._v6[6] >> 8 == 127;
+            return address._v6[6] == 0x7F00 && address._v6[7] == 1;
         ushort[] g = address._v6;
         return g[0] == 0 && g[1] == 0 && g[2] == 0 && g[3] == 0 && g[4] == 0 && g[5] == 0 && g[6] == 0 && g[7] == 1;
     }
@@ -214,7 +213,7 @@ public class IPAddress
         address = null;
         if (ipSpan.IndexOf(':') < 0)
         {
-            if (!IpLiteral.TryParseV4(ipSpan, out uint v4))
+            if (!UriHost.TryIPv4(ipSpan, out uint v4))
                 return false;
             address = new IPAddress(v4);
             return true;
@@ -223,7 +222,8 @@ public class IPAddress
         int percent = ipSpan.IndexOf('%');
         if (percent >= 0)
         {
-            if (!TryParseDecimal(ipSpan.Slice(percent + 1), uint.MaxValue, out scope))
+            if (percent + 1 < ipSpan.Length &&
+                !TryParseDecimal(ipSpan.Slice(percent + 1), uint.MaxValue, out scope))
                 return false;
             ipSpan = ipSpan.Slice(0, percent);
         }
@@ -253,7 +253,7 @@ public class IPAddress
         }
         else
         {
-            at = IpLiteral.WriteV6(chars, _v6, IsIPv4MappedToIPv6);
+            at = IpLiteral.WriteV6(chars, _v6);
         }
         if (_v6 != null && _scopeId != 0)
         {

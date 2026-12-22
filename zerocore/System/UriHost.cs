@@ -29,7 +29,7 @@ internal static class UriHost
                         return UriHostNameType.Unknown;
                 host = host.Slice(0, scope);
             }
-            return IpLiteral.TryParseV6(host, groups, strict: true)
+            return IpLiteral.TryParseV6(host, groups)
                 ? UriHostNameType.IPv6 : UriHostNameType.Unknown;
         }
         if (char.IsAsciiDigit(host[0]) && TryIPv4(host, out address) && (!dotted || IsDotted(host, address)))
@@ -55,12 +55,27 @@ internal static class UriHost
                 char.IsControl(c)) return UriHostNameType.Unknown;
             if (++length > 63) kind = UriHostNameType.Basic;
         }
-        return kind;
+        return kind == UriHostNameType.Basic && !IsNetworkName(host) ? UriHostNameType.Unknown : kind;
+    }
+
+    // .NET's rule for a Windows network name: the first label isn't a number,
+    // and from the third on they start with a letter or a digit.
+    private static bool IsNetworkName(ReadOnlySpan<char> host)
+    {
+        bool letter = false;
+        int dots = 0;
+        for (int i = 0; i < host.Length; i++)
+        {
+            if (host[i] is '.' or '。' or '．' or '｡') dots++;
+            else if (dots == 0) letter |= !char.IsAsciiDigit(host[i]);
+            else if (dots > 1 && host[i] is ('-' or '_') && host[i - 1] is ('.' or '。' or '．' or '｡')) return false;
+        }
+        return letter;
     }
 
     // Network URIs accept one to four components in decimal, octal
     // or hexadecimal. The last one fills the remaining address bits.
-    private static bool TryIPv4(ReadOnlySpan<char> host, out uint address)
+    internal static bool TryIPv4(ReadOnlySpan<char> host, out uint address)
     {
         address = 0;
         int index = 0;
@@ -122,11 +137,9 @@ internal static class UriHost
         bool compatible = zeros && groups[4] == 0 && (groups[5] == 0 || groups[5] == 0xffff);
         loopback = compatible && groups[7] == 1 &&
             (groups[6] == 0x7f00 || (groups[5] == 0 && groups[6] == 0));
-        bool dotted = (groups[4] == 0 && groups[5] == 0x5efe) ||
-            (groups[6] != 0 && (compatible || (zeros && groups[4] == 0xffff && groups[5] == 0)));
         Span<char> text = stackalloc char[47];
         text[0] = '[';
-        int length = 1 + IpLiteral.WriteV6(text.Slice(1), groups, dotted);
+        int length = 1 + IpLiteral.WriteV6(text.Slice(1), groups);
         text[length++] = ']';
         return new string(text.Slice(0, length));
     }

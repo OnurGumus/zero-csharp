@@ -177,6 +177,8 @@ public static class Program
             Uri.CheckHostName("2001:db8::1") == UriHostNameType.IPv6 &&
             Uri.CheckHostName("0x7f000001") == UriHostNameType.IPv4 &&
             Uri.CheckHostName("example.org") == UriHostNameType.Dns &&
+            !Uri.TryCreate("http://1._tcp.example.com/", UriKind.Absolute, out _) &&
+            new Uri("http://_tcp.example.com/").HostNameType == UriHostNameType.Basic &&
             Uri.CheckHostName("[:::]") == UriHostNameType.Unknown &&
             !Uri.TryCreate("http://[1::2::3]", UriKind.Absolute, out _) &&
             !Uri.TryCreate("http://[::ffff:10.0.0.256]", UriKind.Absolute, out _) &&

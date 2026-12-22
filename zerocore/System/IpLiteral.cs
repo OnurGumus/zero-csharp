@@ -1,7 +1,8 @@
 namespace System;
 
-// Shared by Uri and IPAddress. A URI requires canonical decimal octets
-// in the dotted suffix of an IPv6 literal. IPAddress accepts leading zeros.
+// Shared by Uri and IPAddress. The dotted end of an IPv6 address takes only
+// decimal numbers without leading zeros; an IPv4 address alone takes more forms
+// (UriHost.TryIPv4).
 internal static class IpLiteral
 {
     // A non-final component takes one octet and must leave another
@@ -11,7 +12,7 @@ internal static class IpLiteral
              : (uint)part < 3 && value <= 255;
 
     // Four decimal numbers 0-255, separated by dots.
-    internal static bool TryParseV4(ReadOnlySpan<char> text, out uint address, bool strict = false)
+    internal static bool TryParseV4(ReadOnlySpan<char> text, out uint address)
     {
         address = 0;
         int parts = 0;
@@ -22,7 +23,7 @@ internal static class IpLiteral
             uint value = 0;
             while (i < text.Length && text[i] >= '0' && text[i] <= '9' && i - start < 3)
                 value = value * 10 + (uint)(text[i++] - '0');
-            if (i == start || value > 255 || (strict && i - start > 1 && text[start] == '0'))
+            if (i == start || value > 255 || (i - start > 1 && text[start] == '0'))
                 return false;
             address = address << 8 | value;
             parts++;
@@ -37,7 +38,7 @@ internal static class IpLiteral
     // Up to eight hexadecimal groups of 1-4 digits, separated by ':', with at
     // most one "::" standing for the zero groups left out, and optionally an
     // IPv4 address as the last two groups.
-    internal static bool TryParseV6(ReadOnlySpan<char> text, Span<ushort> groups, bool strict = false)
+    internal static bool TryParseV6(ReadOnlySpan<char> text, Span<ushort> groups)
     {
         if (text.Length < 2)
             return false;
@@ -67,7 +68,7 @@ internal static class IpLiteral
             if (i < text.Length && text[i] == '.')
             {
                 // The last 32 bits written as IPv4.
-                if (count > 6 || !TryParseV4(text.Slice(start), out uint v4, strict))
+                if (count > 6 || !TryParseV4(text.Slice(start), out uint v4))
                     return false;
                 groups[count++] = (ushort)(v4 >> 16);
                 groups[count++] = (ushort)v4;
@@ -151,8 +152,12 @@ internal static class IpLiteral
         return at;
     }
 
-    internal static int WriteV6(Span<char> chars, ReadOnlySpan<ushort> groups, bool dotted)
+    internal static int WriteV6(Span<char> chars, ReadOnlySpan<ushort> groups)
     {
+        // The addresses made from an IPv4 one end with it.
+        bool zeros = (groups[0] | groups[1] | groups[2] | groups[3]) == 0;
+        bool dotted = (groups[4] == 0 && groups[5] == 0x5efe) || (zeros && groups[6] != 0 &&
+            ((groups[4] == 0 && groups[5] is (0 or 0xffff)) || (groups[4] == 0xffff && groups[5] == 0)));
         int end = dotted ? 6 : 8;
         int at = 0;
         // The longest run of two or more zero groups, the first if tied,
