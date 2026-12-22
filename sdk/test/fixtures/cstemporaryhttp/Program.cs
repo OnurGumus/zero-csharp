@@ -1,3 +1,4 @@
+#if !OWN_ENCODING && !OWN_DISPOSABLE
 using System;
 using System.Net;
 using System.Net.Http;
@@ -21,7 +22,7 @@ static class Program
         return "http://127.0.0.1:" + ((IPEndPoint)Listener.LocalEndpoint).Port + "/";
     }
 
-#if ESCAPE || ASYNC_ESCAPE || TRY_ESCAPE || TRY_OUT
+#if ESCAPE || ASYNC_ESCAPE || TRY_ESCAPE || TRY_OUT || TRY_FINALLY
     static HttpResponseMessage saved;
 #elif TRY_OUTER
     static readonly HttpRequestMessage Shared = new(HttpMethod.Get, "http://127.0.0.1:1/");
@@ -39,6 +40,11 @@ static class Program
         client.TrySend(request, out saved, out _);
 #elif TRY_OUTER
         client.TrySend(Shared, out _, out _);
+#elif TRY_FINALLY
+        HttpResponseMessage last = null;
+        try { request.Headers.Add("X-Last", tag); }
+        finally { client.TrySend(request, out last, out _); }
+        saved = last;
 #endif
         if (!client.TrySend(request, out var reply, out string error))
             return string.IsNullOrEmpty(error) ? -2 : -1;
@@ -250,3 +256,4 @@ static class Program
         Console.WriteLine("C# temporary HTTP passed");
     }
 }
+#endif

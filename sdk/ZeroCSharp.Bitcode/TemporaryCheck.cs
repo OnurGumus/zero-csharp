@@ -361,7 +361,7 @@ static partial class TemporaryCheck
                     // its own state and only what the finally wrote: an early
                     // return must not unassign a local on the normal path.
                     var written = Range(final.HandlerStart, final.HandlerEnd)
-                        .Where(i => i.OpCode.Name.StartsWith("stloc")).Select(Local).ToHashSet();
+                        .Where(i => i.OpCode.Name.StartsWith("stloc") || IsTrySendOut(i)).Select(Local).ToHashSet();
                     foreach (var exit in leaving[final])
                     {
                         var state = exit.State.Copy(stack: false);
