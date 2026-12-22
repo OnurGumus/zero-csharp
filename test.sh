@@ -769,6 +769,12 @@ run_all() {
                 native|mac|win|win-arm64|ios|android) continue ;;
             esac
         fi
+        # The hooks-fiber- cases need fibers, which WebAssembly doesn't run.
+        if [[ "$name" == hooks-fiber-* ]]; then
+            case "$target" in
+                wasm|page) continue ;;
+            esac
+        fi
         # The threads- cases need threads: two of them inside a list at once.
         # WebAssembly, DOS, UEFI and the microcontrollers run on one.
         if [[ "$name" == threads-* ]]; then

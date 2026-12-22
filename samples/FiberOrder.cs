@@ -120,8 +120,45 @@ public static class Program
             await Task.Yield();
     }
 
+    // Each round's objects, Main's and its fibers', freed when it has ended:
+    // zero mode has no GC, and 20000 seeds would keep over 500 MB.
+    static readonly Arena s_objects = Arena.Create(64 * 1024, "a round's objects");
+
+    // Off while a check runs for the first time: a lambda that captures
+    // nothing is made then and kept in a static, so it can't be in the arena.
+    static bool s_freeing;
+
+    // A new fiber starts without its maker's object scope: this opens it one.
+    static void Spawn<T>(T state, Action<T> body) => Fiber.Spawn((state, body), static s =>
+    {
+        if (!s_freeing)
+        {
+            s.body(s.state);
+            return;
+        }
+        Arena.ObjectScope objects;
+        unsafe { objects = s_objects.AllocateObjectsHere(); } // SAFETY: Freed resets the arena once every fiber has ended
+        using (objects)
+            s.body(s.state);
+    });
+
+    static bool Freed(Func<bool> check)
+    {
+        bool ok;
+        Arena.ObjectScope objects;
+        unsafe { objects = s_objects.AllocateObjectsHere(); } // SAFETY: only the bool leaves
+        using (objects)
+            ok = check();
+        unsafe { s_objects.Reset(); } // SAFETY: Fiber.Run has returned, so no fiber or async method has its objects
+        return ok;
+    }
+
     static void Check(string name, Func<bool> check, int seeds, int first)
     {
+        s_freeing = false;
+        s_random = new SeededRandom(0);
+        check();
+        s_freeing = true;
         int failed = 0;
         for (int seed = first; seed < first + seeds; seed++)
         {
@@ -129,7 +166,7 @@ public static class Program
                 Out.Line($"{name}, seed {seed}");
             s_random = new SeededRandom((ulong)seed);
             FiberTestHooks.RandomOrder(~(ulong)seed); // other numbers than s_random's
-            bool ok = check();
+            bool ok = Freed(check);
             FiberTestHooks.RandomOrder(0);
             if (!ok && failed++ < 3)
                 Out.Line($"  failed: {name}, seed {seed}");
@@ -146,7 +183,7 @@ public static class Program
         var round = new Round { Channel = new FiberChannel<int>(s_random.Next(4)), Senders = s_random.Next(1, 4), Each = s_random.Next(1, 9) };
         int receivers = s_random.Next(1, 4), all = round.Senders * round.Each;
         for (int i = 0; i < receivers; i++)
-            Fiber.Spawn(round, static r =>
+            Spawn(round, static r =>
             {
                 Span<int> last = stackalloc int[4];
                 last.Fill(-1);
@@ -160,7 +197,7 @@ public static class Program
                 }
             });
         for (int i = round.Senders - 1; i >= 0; i--)
-            Fiber.Spawn((round, i), static s =>
+            Spawn((round, i), static s =>
             {
                 for (int k = 0; k < s.round.Each; k++)
                 {
@@ -180,7 +217,7 @@ public static class Program
     {
         var round = new Round { Channel = new FiberChannel<int>(s_random.Next(3)), Each = s_random.Next(1, 17) };
         for (int i = s_random.Next(1, 4); i > 0; i--)
-            Fiber.Spawn(round, static r =>
+            Spawn(round, static r =>
             {
                 while (r.Channel.Receive(out int value, r.Cancel.Token))
                 {
@@ -188,7 +225,7 @@ public static class Program
                     MaybeYield();
                 }
             });
-        Fiber.Spawn(round, static r =>
+        Spawn(round, static r =>
         {
             for (int k = 0; k < r.Each; k++)
             {
@@ -197,7 +234,7 @@ public static class Program
             }
             r.Channel.Close();
         });
-        Fiber.Spawn(round, static r =>
+        Spawn(round, static r =>
         {
             for (int i = s_random.Next(6); i > 0; i--)
                 Fiber.Yield();
@@ -214,7 +251,7 @@ public static class Program
     {
         Arena arena = Arena.Create(1024);
         var round = new Round { Pipe = new Pipe(arena, s_random.Next(1, 8)), Each = s_random.Next(1, 60) };
-        Fiber.Spawn(round, static r =>
+        Spawn(round, static r =>
         {
             Span<byte> piece = stackalloc byte[16];
             for (int at = 0; at < r.Each;)
@@ -228,7 +265,7 @@ public static class Program
             }
             r.Pipe!.Close();
         });
-        Fiber.Spawn(round, static r =>
+        Spawn(round, static r =>
         {
             Span<byte> piece = stackalloc byte[16];
             int n;
@@ -252,7 +289,7 @@ public static class Program
         var round = new Round { Pipe = new Pipe(arena, s_random.Next(1, 8)), Senders = s_random.Next(1, 4), Each = s_random.Next(1, 17) };
         int all = round.Senders * round.Each;
         for (int i = s_random.Next(1, 4); i > 0; i--)
-            Fiber.Spawn(round, static r =>
+            Spawn(round, static r =>
             {
                 Span<byte> piece = stackalloc byte[4];
                 int n;
@@ -264,7 +301,7 @@ public static class Program
                 }
             });
         for (int i = round.Senders - 1; i >= 0; i--)
-            Fiber.Spawn((round, i), static s =>
+            Spawn((round, i), static s =>
             {
                 Span<byte> piece = stackalloc byte[16];
                 for (int k = 0; k < s.round.Each; k++)
@@ -288,7 +325,7 @@ public static class Program
         var round = new Round { Gate = new SemaphoreSlim(limit) };
         for (int i = s_random.Next(1, 4); i > 0; i--)
         {
-            Fiber.Spawn(round, static r =>
+            Spawn(round, static r =>
             {
                 MaybeYield();
                 r.Gate.Wait();
@@ -299,7 +336,7 @@ public static class Program
             });
             round.Start(EnterAsync(round, i % 2 == 0));
         }
-        Fiber.Spawn(round, static r => { MaybeYield(); r.Cancel.Cancel(); });
+        Spawn(round, static r => { MaybeYield(); r.Cancel.Cancel(); });
         Fiber.Run();
         return round.AllEnded() && round.Room.Most <= limit && round.Room.Inside == 0 && round.Gate.CurrentCount == limit;
     }
@@ -325,7 +362,7 @@ public static class Program
         var round = new Round();
         int fibers = s_random.Next(2, 5);
         for (int i = 0; i < fibers; i++)
-            Fiber.Spawn(round, static r =>
+            Spawn(round, static r =>
             {
                 MaybeYield();
                 lock (r.Lock)
@@ -356,10 +393,10 @@ public static class Program
         int each = s_random.Next(1, 5);
         for (int i = 0; i < each; i++)
         {
-            Fiber.Spawn(round, static r => { MaybeYield(); int value = r.Source.Task.Result; r.Total += value; });
+            Spawn(round, static r => { MaybeYield(); int value = r.Source.Task.Result; r.Total += value; });
             round.Start(AddAsync(round));
         }
-        Fiber.Spawn(round, static r => { MaybeYield(); r.Source.SetResult(7); });
+        Spawn(round, static r => { MaybeYield(); r.Source.SetResult(7); });
         Fiber.Run();
         return round.AllEnded() && round.Total == each * 2 * 7;
     }
@@ -448,7 +485,7 @@ public static class Program
         round.Start(ReadCanceledAsync(round));
         round.Start(ReadWhenReadyAsync(round));
         round.Start(ReadAllAsync(round));
-        Fiber.Spawn(round, static r =>
+        Spawn(round, static r =>
         {
             while (r.Async.Reader.Read(out int value))
             {
@@ -458,7 +495,7 @@ public static class Program
         });
         for (int i = round.Senders - 1; i >= 0; i--)
             round.Start(WriteAsync(round, i));
-        Fiber.Spawn(round, static r => { MaybeYield(); MaybeYield(); r.Cancel.Cancel(); });
+        Spawn(round, static r => { MaybeYield(); MaybeYield(); r.Cancel.Cancel(); });
         Fiber.Run();
         return round.AllEnded() && round.Log.Once(all) && round.Async.Reader.Completion.IsCompleted;
     }
@@ -512,9 +549,9 @@ public static class Program
         var round = new Round();
         int fibers = s_random.Next(2, 6);
         for (int i = 0; i < fibers; i++)
-            Fiber.Spawn((round, i), static s => Arena.Scratch(s, Fill));
+            Spawn((round, i), static s => Arena.Scratch(s, Fill));
         for (int i = 0; i < fibers; i++)
-            Fiber.Spawn((round, i), static s =>
+            Spawn((round, i), static s =>
             {
                 var error = Catch.Run(() =>
                 {
@@ -552,10 +589,10 @@ public static class Program
         var round = new Round { Each = s_random.Next(1, 5) };
         for (int i = 0; i < round.Each; i++)
         {
-            Fiber.Spawn(round, static r => { MaybeYield(); r.Log.Expect(!Fiber.Sleep(60_000, r.Cancel.Token)); r.Total++; });
+            Spawn(round, static r => { MaybeYield(); r.Log.Expect(!Fiber.Sleep(60_000, r.Cancel.Token)); r.Total++; });
             round.Start(DelayAsync(round));
         }
-        Fiber.Spawn(round, static r => { MaybeYield(); r.Cancel.Cancel(); });
+        Spawn(round, static r => { MaybeYield(); r.Cancel.Cancel(); });
         Fiber.Run();
         return round.AllEnded() && round.Log.Ok && round.Total == round.Each * 2;
     }

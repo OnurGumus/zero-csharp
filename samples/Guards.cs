@@ -195,10 +195,11 @@ public static class Program
             case "copy-too-short": CopyTooShort(Opaque(2)); break;
 #if ZERO_TEST_HOOKS
             case "hooks-catch-record": CatchRecord(); break;
-            case "hooks-fiber-woken-twice": FiberTestHooks.WakeTwice(); break;
-            case "hooks-fiber-woken-asleep": FiberTestHooks.WakeSleeping(); break;
-            case "hooks-fiber-woken-running": FiberTestHooks.WakeItself(); break;
-            case "hooks-fiber-ended-waiting": FiberTestHooks.EndListed(); break;
+            // WebAssembly has no fibers: calling them there wouldn't link.
+            case "hooks-fiber-woken-twice" when !OperatingSystem.IsWasi(): FiberTestHooks.WakeTwice(); break;
+            case "hooks-fiber-woken-asleep" when !OperatingSystem.IsWasi(): FiberTestHooks.WakeSleeping(); break;
+            case "hooks-fiber-woken-running" when !OperatingSystem.IsWasi(): FiberTestHooks.WakeItself(); break;
+            case "hooks-fiber-ended-waiting" when !OperatingSystem.IsWasi(): FiberTestHooks.EndListed(); break;
 #endif
             case "out-of-memory": OutOfMemory(); break;
             case "arena-limit": ArenaLimit(); break;
