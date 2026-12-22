@@ -113,13 +113,13 @@
   <PropertyGroup Condition="'$(ZeroLanguage)' == 'FSharp' and '$(OutputType)' != 'Library'">
     <_ZeroDotnetAssembly>ZeroLib</_ZeroDotnetAssembly>
     <_ZeroDotnetAssembly Condition="'$(ZeroDotnetTypes)' == 'Net'">ZeroLib.Net</_ZeroDotnetAssembly>
-    <!-- .NET turns the hooks off in trimmed programs; program.xml keeps this one. -->
+    <!-- .NET turns the hooks off in trimmed programs; the TrimmerRootDescriptor below keeps this one. -->
     <StartupHookSupport Condition="'$(StartupHookSupport)' == '' and '$(PublishTrimmed)' == 'true' and '$(PublishAot)' != 'true'">true</StartupHookSupport>
   </PropertyGroup>
   <ItemGroup Condition="'$(_ZeroDotnetAssembly)' != ''">
     <RuntimeHostConfigurationOption Include="STARTUP_HOOKS" Value="$(_ZeroDotnetAssembly)" />
     <RuntimeHostConfigurationOption Include="Zero.FSharpProgram" Value="true" />
-    <TrimmerRootDescriptor Include="$(ZeroDotnetDir)compat-net/program.xml" />
+    <TrimmerRootDescriptor Include="$(ZeroDotnetDir)compat-net/$(_ZeroDotnetAssembly).program.xml" />
   </ItemGroup>
   <ItemGroup>
     <!-- lib/Gpu.cs and the tensor samples use it; zerocore has its own. -->

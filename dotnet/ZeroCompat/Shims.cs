@@ -507,6 +507,15 @@ public static class NativeResolver
     [System.Runtime.CompilerServices.ModuleInitializer]
     internal static void Register() => Register(typeof(NativeResolver).Assembly);
 
+    /// <summary>
+    /// Finds the libraries of a program's own DllImports, other than
+    /// "libc", "libm.so.6" and "*". Set it where a .NET program would call
+    /// NativeLibrary.SetDllImportResolver: .NET takes one resolver for an
+    /// assembly, and the program's has this one. Return 0 for a name to be
+    /// looked for as usual.
+    /// </summary>
+    public static DllImportResolver? Other { get; set; }
+
     /// <summary>The same for a program's own DllImports (dotnet/Sample/ZeroStartup.cs).</summary>
     public static void Register(System.Reflection.Assembly assembly)
     {
@@ -542,7 +551,7 @@ public static class NativeResolver
         NativeLibrary.SetDllImportResolver(assembly, static (name, assembly, path) =>
         {
             if (name is not ("*" or "libc" or "libm.so.6"))
-                return 0;
+                return Other is { } other ? other(name, assembly, path) : 0;
             if (OperatingSystem.IsMacOS())
             {
                 // Next to the program (the SDK copies it there), or where

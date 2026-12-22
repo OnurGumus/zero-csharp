@@ -174,6 +174,11 @@ The rows in more detail:
 - **Arenas don't hold objects.** `AllocateObjectsHere` has no effect: objects go to .NET's garbage
   collector. Arena memory itself (spans, buffers, scratch) is still native memory, freed by the
   arena.
+- **One place to look up native libraries.** .NET lets each program set one function that finds the
+  libraries its `DllImport`s name, and here the library has set it already, to find `libc`. So
+  `NativeLibrary.SetDllImportResolver` throws for the program's own assembly. Set
+  `NativeResolver.Other` to the same function instead: it's asked for every other name. (Inside
+  `#if ZERO_DOTNET`, as the native targets link their libraries when the program is built.)
 - **A budget doesn't limit objects.** An arena's `maxCapacity` caps what is allocated in the arena
   itself, and past it an arena made with `throwOnOutOfMemory` throws `OutOfMemoryException` as in zero
   mode. But the objects a request makes go to the garbage collector whatever their scope, so a request

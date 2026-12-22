@@ -5,7 +5,7 @@
 //   - .NET calls StartupHook.Initialize before Main, because the SDK names
 //     this assembly as STARTUP_HOOKS in the program's runtimeconfig.json;
 //   - NativeAOT has no startup hooks, but runs every assembly's module
-//     initializers before Main (program.xml keeps this one).
+//     initializers before Main (ZeroLib.program.xml keeps this one).
 // Only where the SDK set the switch: a plain .NET program that installed a
 // zero library keeps its console and its own imports as they are.
 internal static class StartupHook

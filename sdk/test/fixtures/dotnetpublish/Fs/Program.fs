@@ -10,6 +10,10 @@ open System.Threading.Tasks
 [<DllImport("libc")>]
 extern nativeint __errno_location()
 
+// And one from a library that only the program knows how to find.
+[<DllImport("renamed", EntryPoint = "abs")>]
+extern int absolute(int value)
+
 printfn "caf\u00e9"
 Directory.CreateDirectory "caf\u00e9.dir" |> ignore
 File.WriteAllText("caf\u00e9.dir/one.txt", "one\ntwo\n")
@@ -23,3 +27,10 @@ let work =
     }
 System.Console.WriteLine("task " + string work.Result)
 System.Console.WriteLine("own import " + (if __errno_location () <> 0n then "true" else "false"))
+NativeResolver.Other <-
+    DllImportResolver(fun name _ _ ->
+        if name <> "renamed" then 0n
+        elif System.OperatingSystem.IsWindows() then NativeLibrary.Load "ucrtbase.dll"
+        elif System.OperatingSystem.IsMacOS() then NativeLibrary.Load "/usr/lib/libSystem.dylib"
+        else NativeLibrary.Load "libc.so.6")
+System.Console.WriteLine("own library " + string (absolute -7))
