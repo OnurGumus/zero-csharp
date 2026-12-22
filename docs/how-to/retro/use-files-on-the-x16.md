@@ -12,14 +12,22 @@ page shows the usual calls, how to list a folder, and what the X16's disk does d
 ## Write and read a file
 
 ```csharp no-sample
-File.TryWriteAllText("notes.txt", "hello\n");
-File.TryAppendAllText("notes.txt", "more\n");
+static void ShowFile(string path)
+{
+    Arena arena = Arena.Create(1024);
+    if (File.TryReadAllText(arena, path, out string text))
+        Console.Write(text);
+    else
+        Console.WriteLine("Can't read the file.");
+    unsafe { arena.Destroy(); } // SAFETY: text isn't used after this.
+}
 
-Arena arena = Arena.Create(1024);
-if (File.TryReadAllText(arena, "notes.txt", out string text))
-    Console.Write(text);
-else
-    Console.WriteLine("Can't read notes.txt.");
+static void Main()
+{
+    File.TryWriteAllText("notes.txt", "hello\n");
+    File.TryAppendAllText("notes.txt", "more\n");
+    ShowFile("notes.txt");
+}
 ```
 
 ```text
@@ -27,10 +35,13 @@ hello
 more
 ```
 
-The first call makes the file, or replaces it, and the second adds a line. `TryReadAllText` makes the
-string in an [arena](../../concepts/glossary.html#arena), a block of memory that you can free all at
-once. For bytes there are `TryWriteAllBytes` and the calls in
-[Read and write files](../system/read-and-write-files.html).
+`TryWriteAllText` makes the file, or replaces it, and `TryAppendAllText` adds a line. `TryReadAllText` makes the string in an
+[arena](../../concepts/glossary.html#arena), a block of memory that you can free all at once. For bytes there are
+`TryWriteAllBytes` and the calls in [Read and write files](../system/read-and-write-files.html).
+
+**Free the text when you have used it.** The X16 has little memory, and nothing frees it for you. Without `arena.Destroy()`,
+every call of `ShowFile` would keep 1 KB or more of the heap. With it, 100 calls in the emulator left nothing behind.
+The two writing calls create no objects.
 
 **Use the calls that start with `Try`.** They return `false` when something goes wrong. `WriteAllText`,
 `AppendAllText`, `WriteAllBytes` and the `ReadAll...` calls throw an exception, as .NET's do, and on
@@ -63,21 +74,22 @@ The disk system's own way of writing a path works too: `//folder/:name` is from 
 ## List a folder
 
 ```csharp no-sample
-char[] name = new char[80];
+Span<char> name = stackalloc char[80];
 if (Disk.OpenDirectory())  // the current folder; or OpenDirectory("levels")
 {
     while (Disk.Next())
     {
         int length = Disk.CopyName(name);       // and Disk.Size, Disk.IsFolder
-        Out.Line(new ReadOnlySpan<char>(name, 0, length));
+        Out.Line(name[..length]);
     }
 }
 Disk.Command("md:levels");  // make a folder; "cd:..", "rd:levels", "r:new=old"
 ```
 
 `Disk` is a class for the X16 only. `OpenDirectory` reads the folder, and each call of `Next` moves to
-the next file or folder in it. `CopyName` copies the name into your buffer, so the loop allocates
-nothing. `Out.Line` writes a line ([Out](../../concepts/glossary.html#out-and-in)). `OpenDirectory`
+the next file or folder in it. `CopyName` copies the name into your buffer, and `stackalloc`
+makes a buffer that disappears when the method returns. So you can list folders as often as you like, and no memory is
+lost. `Out.Line` writes a line ([Out](../../concepts/glossary.html#out-and-in)). `OpenDirectory`
 returns `false` for a folder or a drive that isn't there.
 
 `Disk.Command` sends a command to the drive: `md:` makes a folder, `rd:` removes one, `cd:` goes to one
@@ -107,6 +119,12 @@ using var save = new FileStream("save.bin", FileMode.OpenOrCreate,
 
 The last argument of `FileStream` is the size of its buffer. Without it the stream takes 4 KB from the
 heap, which is a lot on this machine.
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The `FileStream` and its buffer stay on the heap, also after `Dispose`. Open one stream and keep it. To save a whole file each time, use `File.TryWriteAllBytes`, which creates nothing.
+
+</div>
 
 - **Asynchronous calls** such as `ReadAllTextAsync` need threads. A program that uses them doesn't
   build for the X16.
