@@ -393,32 +393,43 @@ let listen (work: Arena) (eventArena: Arena) (client: HttpClient)
     }   // the request, the reply and the parser are freed here
 ```
 
-Make everything that must outlive a connection once, before the loop:
+`Follow` makes everything that must outlive a connection once, before its loop. It runs in a
+[fiber](../../concepts/glossary.html#fiber), so other work in your program goes on while it waits:
 
 ```csharp no-sample
 var client = new HttpClient();
-Arena work = Arena.Create(64 * 1024);
-Arena eventArena = Arena.Create(16 * 1024);
-var lastId = new StringBuilder(1000);   // the longest ID we accept
-TimeSpan pause = TimeSpan.FromSeconds(1);
-while (true)
+Fiber.Spawn(client, Follow);
+Fiber.Run();   // runs all fibers until they have ended
+
+static void Follow(HttpClient client)
 {
-    Listen(work, eventArena, client, lastId, ref pause);
-    Fiber.Sleep((long)pause.TotalMilliseconds);
+    Arena work = Arena.Create(64 * 1024);
+    Arena eventArena = Arena.Create(16 * 1024);
+    var lastId = new StringBuilder(1000);   // the longest ID we accept
+    TimeSpan pause = TimeSpan.FromSeconds(1);
+    while (true)
+    {
+        Listen(work, eventArena, client, lastId, ref pause);
+        Fiber.Sleep((long)pause.TotalMilliseconds);
+    }
 }
 ```
 
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let follow (client: HttpClient) =
+    let work = Arena.Create(64un * 1024un)
+    let eventArena = Arena.Create(16un * 1024un)
+    let lastId = StringBuilder(1000)   // the longest ID we accept
+    let pause = ref (TimeSpan.FromSeconds(1.0))
+    while true do
+        listen work eventArena client lastId pause
+        Fiber.Sleep(int64 pause.Value.TotalMilliseconds)
+
 let client = new HttpClient()
-let work = Arena.Create(64un * 1024un)
-let eventArena = Arena.Create(16un * 1024un)
-let lastId = StringBuilder(1000)   // the longest ID we accept
-let pause = ref (TimeSpan.FromSeconds(1.0))
-while true do
-    listen work eventArena client lastId pause
-    Fiber.Sleep(int64 pause.Value.TotalMilliseconds)
+Fiber.Spawn((), fun () -> follow client) |> ignore
+Fiber.Run()   // runs all fibers until they have ended
 ```
 
 - **The last ID is in a `StringBuilder`**, because the string itself is freed with its event. `Append` copies the characters into
@@ -431,7 +442,10 @@ while true do
   the router restarted, would keep the program waiting for ever. Choose a time that is longer than the pauses of your server.
 - **`pause` is between a second and a minute.** The server chooses the time. If it chose zero and then stopped, the loop would
   try to connect as fast as it can.
-- **`Fiber.Sleep` waits without making an object.** `Task.Delay` makes a small one each time, here outside every scope.
+- **`Fiber.Sleep` waits without making an object.** `Task.Delay` makes a small one each time, here outside every scope. Call it in a
+  fiber, as here. Anywhere else it stops the whole thread, with everything that runs on it.
+- **Each feed needs its own two arenas**, because the others go on while one waits. To follow a second feed, spawn a second
+  fiber. Each `Follow` makes its own.
 - **`Reset` empties the event arena.** If a connection breaks, `MoveNextAsync` throws, and `HandleNext` can't close its scope. What
   it made is then still in the arena.
 

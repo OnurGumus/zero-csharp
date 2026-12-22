@@ -496,8 +496,10 @@ Three rules keep this safe:
   program would crash. Give each thread, and each task or fiber that sends requests, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 - **Nothing made in the scope may be used after it.** A number can leave, and a string only as a copy.
 - **An exception must not leave the scope.** `GetString` throws if there is no answer, and what the scope created then stays
-  in the arena. `TrySend` doesn't throw. For a call that can throw, put a
-  [`Catch.Run`](../errors/recover-from-errors.html) inside the scope.
+  in the arena. `TrySend` doesn't throw. For a call that can throw,
+  write a method with a [`Catch.Run`](../errors/recover-from-errors.html) and
+  call it inside the scope. It must be a method of its own: C# makes the object for a lambda's variables at the start of the
+  method, and here that would be before the scope opens. `ReadName` below shows it.
 
 ### Read JSON again and again
 

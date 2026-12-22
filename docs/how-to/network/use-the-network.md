@@ -214,7 +214,10 @@ for _ in 1 .. 3 do
 
 A call leaves nothing in memory. In a program with fibers or threads, each one that connects needs [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena),
 because the others run while this one waits. `ReadExactly` throws if the server closes the connection too early or is silent for 5 seconds, and so does
-`Connect`. If your program should go on then, put a [`Catch.Run`](../errors/recover-from-errors.html) inside the scope.
+`Connect`. If your program should go on then,
+write a method with a [`Catch.Run`](../errors/recover-from-errors.html) and
+call it inside the scope. It must be a method of its own: C# makes the object for a lambda's variables at the start of the
+method, and here that would be before the scope opens.
 
 ### Why ReadExactly, and not Read?
 
