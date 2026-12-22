@@ -190,10 +190,10 @@ number of bytes. If there is a limit, each value needs a size. Without one, `Set
 
 ## Use a cache in an HTTP server
 
-In a server you have to copy the strings and objects that you store. To see why, you need to know how the
+In a server, everything that you store in the cache must go into memory that stays. To see why, you need to know how the
 [HTTP server](../network/serve-http.html) uses memory. A native Zero program has no garbage collector. So the server puts
 everything that a request creates into one block of memory, and frees the whole block after the answer is sent. The cache
-lives longer than that. It would then point to memory that is no longer there.
+lives longer than that. If it kept an object from that block, it would later point to memory that is no longer there.
 
 The program stops at the next request that finds the key, with this message in a Debug build:
 
@@ -262,8 +262,11 @@ app.Run(5080)
 
 - Objects that you create between `ObjectAllocator.Lasting()` and the end of its block go into memory that no request
   frees. `new string(text.AsSpan())` creates such an object: a new string with the same characters.
-- **The key must be copied too.** It comes from the request, like the value. This is true even if the value is only a
-  number.
+- **The key must be copied too.** It comes from the request, like the value.
+- **A number needs `Lasting()` as well.** It needs no copy, but the cache keeps it in a small object, and that object must not
+  be in the request's memory either.
+- **`GetOrCreate` has the same rule**, because it stores the value for you. Call it inside `Lasting()`, or use `TryGetValue` and
+  `Set` as above. Inside `Lasting()`, everything that your function creates stays until the program ends, not only the result.
 
 <a id="cache-values"></a>
 
@@ -276,7 +279,7 @@ In the server above, each copy therefore stays until the program ends. That is f
 up again every ten minutes. It isn't fine for millions of different keys, because the server grows with each of them. For
 such data use a [database](databases.html).
 
-A number needs no copy, but putting it in the cache creates a small object of about 24 bytes, which also stays. Reading a value
+Putting a number in the cache creates a small object of about 24 bytes, which also stays. Reading a value
 creates nothing.
 
 The cache itself must live as long as the program part that uses it. Create it at the start of the program, as in the
