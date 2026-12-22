@@ -265,8 +265,9 @@ app.Run(5080)
 - **The key must be copied too.** It comes from the request, like the value.
 - **A number needs `Lasting()` as well.** It needs no copy, but the cache keeps it in a small object, and that object must not
   be in the request's memory either.
-- **`GetOrCreate` has the same rule**, because it stores the value for you. Call it inside `Lasting()`, or use `TryGetValue` and
-  `Set` as above. Inside `Lasting()`, everything that your function creates stays until the program ends, not only the result.
+- **Don't use `GetOrCreate` in a handler.** It stores the key that you give it, and that key comes from the request. If you make
+  a copy first, inside `Lasting()`, every request leaves one more copy behind, even when the value is in the cache already. With
+  `TryGetValue` and `Set`, as above, you make copies only when there is something new to store.
 
 <a id="cache-values"></a>
 
