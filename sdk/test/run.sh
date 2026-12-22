@@ -4425,11 +4425,12 @@ test_temporary_http() {
                 fail "$name" "$project join failure with Optimize=$opt"; return
             fi
             cases="ESCAPE ASYNC_ESCAPE DETACH TRY_ESCAPE TRY_LOOP"
-            if [ "$project" = cstemporaryhttp ]; then cases="$cases LATE STREAM SYNC_DETACH POLL TRY_OUT TRY_OUTER"; fi
+            if [ "$project" = cstemporaryhttp ]; then cases="$cases LATE STREAM SYNC_DETACH POLL TRY_OUT TRY_OUTER TRY_FINALLY OWN_ENCODING OWN_DISPOSABLE"; fi
             for case in $cases; do
                 case "$case" in
-                    ESCAPE|TRY_ESCAPE) expect='ZERO035: .*saved' ;;
+                    ESCAPE|TRY_ESCAPE|TRY_FINALLY) expect='ZERO035: .*saved' ;;
                     TRY_LOOP) expect='ZERO036: .*a loop' ;;
+                    OWN_ENCODING|OWN_DISPOSABLE) expect="ZERO035: .*field 'kept'" ;;
                     TRY_OUT) expect='ZERO036: .*ldsflda' ;;
                     TRY_OUTER) expect='ZERO036: .*TrySend on an object from outside the scope' ;;
                     ASYNC_ESCAPE)

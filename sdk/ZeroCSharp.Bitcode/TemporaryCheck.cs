@@ -254,7 +254,9 @@ static partial class TemporaryCheck
         // paths into an instruction before the instruction itself.
         var inside = body.ToHashSet();
         var arriving = new Dictionary<Op, Flow>();
-        var afterFinally = nested.ToDictionary(h => h, _ => new HashSet<Op>());
+        // Who waits for each finally: what is left to run after it, and what
+        // held where the path left the try.
+        var leaving = nested.ToDictionary(h => h, _ => new List<(ExceptionHandler[] Finals, int Next, Op End, Flow State)>());
         Flow? flow = new();
         Value? returned = null;
         // A value read before this iteration writes the slot can be
@@ -287,6 +289,16 @@ static partial class TemporaryCheck
                 if (!inside.Contains(target)) throw Unknown(method, op, "a jump out of the scope");
                 if (!arriving.TryAdd(target, state.Copy()) && !arriving[target].Join(state))
                     throw Unknown(method, op, "an unsupported stack shape");
+            }
+            // Go on to the next finally on the way to end, or to end itself.
+            void Exit(ExceptionHandler[] finals, int next, Op end, Flow state)
+            {
+                if (next < finals.Length)
+                {
+                    Arrive(finals[next].HandlerStart, state);
+                    leaving[finals[next]].Add((finals, next + 1, end, state));
+                }
+                else if (inside.Contains(end)) Arrive(end, state);
             }
             void SetLocal(int slot, Value value)
             {
@@ -338,24 +350,28 @@ static partial class TemporaryCheck
                     // Run each finally this leaves, the innermost first.
                     var finals = nested.Where(h => Within(op, h.TryStart, h.TryEnd) && !Within(end, h.TryStart, h.TryEnd))
                         .OrderBy(h => h.TryEnd.Offset - h.TryStart.Offset).ToArray();
-                    var outcome = flow.Copy(stack: false);
-                    for (int i = 0; i < finals.Length; i++)
-                    {
-                        Arrive(finals[i].HandlerStart, outcome);
-                        if (i > 0) afterFinally[finals[i - 1]].Add(finals[i].HandlerStart);
-                    }
-                    if (inside.Contains(end))
-                    {
-                        Arrive(end, outcome);
-                        if (finals.Length != 0) afterFinally[finals[^1]].Add(end);
-                    }
+                    Exit(finals, 0, end, flow.Copy(stack: false));
                     flow = null;
                     break;
                 case Code.Endfinally:
                     var final = nested.Where(h => Within(op, h.HandlerStart, h.HandlerEnd))
                         .MinBy(h => h.HandlerEnd.Offset - h.HandlerStart.Offset) ??
                         throw Unknown(method, op, "an exception handler");
-                    foreach (var next in afterFinally[final]) Arrive(next, flow.Copy(stack: false));
+                    // The finally saw all exits joined. Each one goes on with
+                    // its own state and only what the finally wrote: an early
+                    // return must not unassign a local on the normal path.
+                    var written = Range(final.HandlerStart, final.HandlerEnd)
+                        .Where(i => i.OpCode.Name.StartsWith("stloc") || IsTrySendOut(i)).Select(Local).ToHashSet();
+                    foreach (var exit in leaving[final])
+                    {
+                        var state = exit.State.Copy(stack: false);
+                        foreach (int slot in written.Where(locals.ContainsKey))
+                        {
+                            state.Locals[slot] = locals[slot];
+                            if (flow.Assigned.Contains(slot)) state.Assigned.Add(slot);
+                        }
+                        Exit(exit.Finals, exit.Next, exit.End, state);
+                    }
                     flow = null;
                     break;
                 case Code.Ldarg_0: case Code.Ldarg_1: case Code.Ldarg_2: case Code.Ldarg_3:
@@ -418,9 +434,13 @@ static partial class TemporaryCheck
                 case Code.Conv_I: case Code.Conv_I4: case Code.Conv_I8:
                 case Code.Conv_U: case Code.Conv_U4: case Code.Conv_U8:
                 case Code.Castclass: case Code.Isinst: break;
+                // A comparison, such as reply != null, gives a bool. It can leave.
+                case Code.Ceq: case Code.Cgt: case Code.Cgt_Un:
+                case Code.Clt: case Code.Clt_Un:
+                    Pop(); Pop(); stack.Push(null);
+                    break;
                 case Code.Add: case Code.Sub: case Code.Mul: case Code.Div:
-                case Code.And: case Code.Or: case Code.Xor: case Code.Ceq:
-                case Code.Cgt: case Code.Cgt_Un: case Code.Clt: case Code.Clt_Un:
+                case Code.And: case Code.Or: case Code.Xor:
                 // F# indexes a string[] with typed ldelem, C# with ldelem.ref.
                 case Code.Ldelem_Any when op.Operand is TypeReference { MetadataType: MetadataType.String }:
                 case Code.Ldelem_Ref:

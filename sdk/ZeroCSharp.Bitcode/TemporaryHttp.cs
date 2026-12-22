@@ -71,6 +71,10 @@ static partial class TemporaryCheck
     // Unoptimized F# collects the results of TrySend in this tuple.
     static bool IsReplyTuple(TypeReference type) =>
         type.FullName == $"System.Tuple`3<System.Boolean,{Response},System.String>" &&
+        FromCore(type);
+
+    // Not a type of the same name in the program, which can do anything.
+    static bool FromCore(TypeReference type) =>
         type.Scope.Name is "System.Private.CoreLib" or "System.Runtime" or "System.Runtime.Extensions";
 
     static bool IsHttpValue(MethodReference ctor) => IsReplyTuple(ctor.DeclaringType) ||
@@ -99,7 +103,8 @@ static partial class TemporaryCheck
         // Value converts from null, so spell out which null is meant.
         Value nothing = new(null);
         Value? notHttp = null;
-        if (type == "System.Text.Encoding" && call.Name == "get_UTF8") return nothing with { Known = true };
+        if (type == "System.Text.Encoding" && call.Name == "get_UTF8" && !call.HasThis &&
+            call.Parameters.Count == 0 && FromCore(call.DeclaringType)) return nothing with { Known = true };
         Value Mine(int index = 0) => inputs[index] is { Source: not null, Known: true } value ? value
             : throw Unknown(method, op, $"{call.DeclaringType.Name}.{call.Name} on an object from outside the scope");
         if (IsReplyTuple(call.DeclaringType))
@@ -110,7 +115,7 @@ static partial class TemporaryCheck
                 "get_Item3" => new(inputs[0].Source),
                 _ => notHttp
             };
-        if (type == "System.IDisposable" && call.Name == "Dispose")
+        if (type == "System.IDisposable" && call.Name == "Dispose" && Takes(call) && FromCore(call.DeclaringType))
             return inputs[0] is { Source: not null, Known: true } ? nothing : notHttp;
         if (call.DeclaringType.Scope.Name != HttpAssembly) return notHttp;
         if (type == "System.Net.Http.HttpMethod" && !call.HasThis && call.Parameters.Count == 0 &&
