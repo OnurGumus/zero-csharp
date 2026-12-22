@@ -461,7 +461,9 @@ public class BinaryReader : IDisposable
         internal int Length;            // bytes still to decode
         internal int Read;              // the bytes in Bytes
         internal Block Bytes;
-        internal char[] Text;           // on loan, Count of them used
+        // On loan, Count of them used.
+        [ScopeSafe("a StringRead is a local of one ReadString call, which gives the buffer back", nameof(Grow))]
+        internal char[] Text;
         internal int Count;
 
         internal static readonly CatchAction<StringRead> Decode = static (ref StringRead state) =>
