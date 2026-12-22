@@ -1166,8 +1166,12 @@ compile_bitcode() {
     rm -rf "$obj"
     mkdir -p "$obj"
 
+    # These targets run no [ModuleInitializer] (zerocore/Runtime/Startup.cs):
+    # leave out the names and delegates that generated ones register.
+    local defines=()
+    case "$core" in "${C64_CORE:-}" | "${CX16_CORE:-}" | "${ARM_CORE:-}") defines=(-d NO_MODULE_INITIALIZERS) ;; esac
     # BITCODE_SOURCES: a program's files instead of the sample's.
-    "$BFLAT_DIR/bflat" build-il ${BITCODE_SOURCES:-$(sample_sources "$name")} "${LIB_REFS[@]}" -r "$CORE" -O --stdlib:none "${CSHARP_FLAGS[@]}" -o "$obj/$name.dll"
+    "$BFLAT_DIR/bflat" build-il ${BITCODE_SOURCES:-$(sample_sources "$name")} "${LIB_REFS[@]}" -r "$CORE" -O --stdlib:none "${CSHARP_FLAGS[@]}" "${defines[@]}" -o "$obj/$name.dll"
 
     # --directpinvoke binds [DllImport("libc")] and ("libm.so.6") at link time,
     # to the target's C library.

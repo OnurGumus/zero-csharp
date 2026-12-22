@@ -57,10 +57,12 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 else Invoker(classes, init, type, name, "Calls" + seen.Count);
             }
             if (init.Length == 0) return;
-            spc.AddSource("ZeroInvocations.g.cs", "#nullable disable\nnamespace Zero.Generated {\n" +
+            // The C64, the X16 and the microcontrollers never run it, but would
+            // carry it: 5 KB for one enum on a Cortex-M4.
+            spc.AddSource("ZeroInvocations.g.cs", "#if !NO_MODULE_INITIALIZERS\n#nullable disable\nnamespace Zero.Generated {\n" +
                 "internal static class Invocations {\n" + classes +
                 "[global::System.Runtime.CompilerServices.ModuleInitializer]\n" +
-                "internal static void Register() {\n" + init + "}\n}\n}\n");
+                "internal static void Register() {\n" + init + "}\n}\n}\n#endif\n");
         });
     }
 

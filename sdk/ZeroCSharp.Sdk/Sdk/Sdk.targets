@@ -377,6 +377,8 @@
        and Directory.Build.targets, a ZeroTarget other than the host's is chosen. -->
   <PropertyGroup>
     <DefineConstants Condition="'$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(DefineConstants);UEFI</DefineConstants>
+    <!-- These run no [ModuleInitializer]: InvocationGenerator leaves its own out. -->
+    <DefineConstants Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16' or '$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">$(DefineConstants);NO_MODULE_INITIALIZERS</DefineConstants>
     <_ZeroRunRid>$(ZeroTarget.Replace('linux-musl-', 'linux-'))</_ZeroRunRid>
     <_ZeroMusl Condition="'$(ZeroTarget)' == 'linux-musl-x64' or '$(ZeroTarget)' == 'linux-musl-arm64'">true</_ZeroMusl>
     <_ZeroLinux Condition="'$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64' or '$(_ZeroMusl)' == 'true'">true</_ZeroLinux>
