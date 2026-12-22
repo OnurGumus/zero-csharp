@@ -5,6 +5,49 @@ namespace OrderedCollectionsSample;
 
 public static class Program
 {
+    static bool Goes<T>(IEnumerable<T> items, Action edit)
+    {
+        var loop = items.GetEnumerator();
+        loop.MoveNext();
+        edit();
+        return Catch.Run(() => loop.MoveNext()) == null;
+    }
+
+    static bool Edits()
+    {
+        var set = new SortedSet<int> { 1, 2 };
+        var map = new SortedDictionary<int, int> { [1] = 1, [2] = 2 };
+        // Any edit stops a loop, even one that changes nothing.
+        if (Goes(set, () => set.Remove(9)) || Goes(set, () => set.Add(1)) ||
+            Goes(map, () => map.Remove(9)) || Goes(map, () => map[1] = 5) ||
+            Goes(map.Keys, () => map.Add(3, 3)))
+            return false;
+        var list = new LinkedList<int>();
+        list.AddLast(1);
+        return Catch.Run(() => map.Add(1, 2)) is ArgumentException &&
+            map[1] == 5 && !Goes(list, () => list.Clear());
+    }
+
+    // Which of several equal items stays.
+    static bool Equal()
+    {
+        var any = StringComparer.OrdinalIgnoreCase;
+        var words = new SortedSet<string>(any) { "A" };
+        words.IntersectWith(["a"]);
+        string kept = words.Min!;
+        words.UnionWith(new SortedSet<string>(any) { "a", "b" });
+        return kept == "a" && words.Count == 2 && words.Min == "a";
+    }
+
+    static bool Room()
+    {
+        var heap = new PriorityQueue<int, int>(1);
+        heap.Enqueue(1, 1);
+        heap.Enqueue(2, 2);
+        return heap.EnsureCapacity(0) == 5 &&
+            new PriorityQueue<int, int>([(1, 1), (2, 2)]).EnsureCapacity(0) == 2;
+    }
+
     public static int Main()
     {
         var heap = new PriorityQueue<int, int>();
@@ -41,6 +84,9 @@ public static class Program
         var keys = map.Keys;
         map.Remove(0);
         if (keys.Count != 100 || keys.Contains(0)) return 8;
+        if (!Edits()) return 9;
+        if (!Equal()) return 10;
+        if (!Room()) return 11;
         Console.WriteLine("PASS ordered collections");
         return 0;
     }

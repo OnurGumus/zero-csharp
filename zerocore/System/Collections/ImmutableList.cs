@@ -37,27 +37,32 @@ public static class ImmutableList
 
     public static ImmutableList<T>.Builder CreateBuilder<T>() => Create<T>().ToBuilder();
     public static ImmutableList<T> ToImmutableList<T>(this IEnumerable<T> source) => CreateRange(source);
-    public static ImmutableList<T> ToImmutableList<T>(this ImmutableList<T>.Builder builder) =>
-        builder.ToImmutable();
+    public static ImmutableList<T> ToImmutableList<T>(this ImmutableList<T>.Builder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        return builder.ToImmutable();
+    }
 
+    private static IImmutableList<T> Checked<T>(IImmutableList<T> list) =>
+        list ?? throw new ArgumentNullException(nameof(list));
     public static IImmutableList<T> Replace<T>(this IImmutableList<T> list, T oldValue, T newValue) =>
-        list.Replace(oldValue, newValue, null);
+        Checked(list).Replace(oldValue, newValue, null);
     public static IImmutableList<T> Remove<T>(this IImmutableList<T> list, T value) =>
-        list.Remove(value, null);
+        Checked(list).Remove(value, null);
     public static IImmutableList<T> RemoveRange<T>(this IImmutableList<T> list, IEnumerable<T> items) =>
-        list.RemoveRange(items, null);
+        Checked(list).RemoveRange(items, null);
     public static int IndexOf<T>(this IImmutableList<T> list, T item, IEqualityComparer<T>? equalityComparer = null) =>
-        list.IndexOf(item, 0, list.Count, equalityComparer);
+        Checked(list).IndexOf(item, 0, list.Count, equalityComparer);
     public static int IndexOf<T>(this IImmutableList<T> list, T item, int index) =>
-        list.IndexOf(item, index, list.Count - index, null);
+        Checked(list).IndexOf(item, index, list.Count - index, null);
     public static int IndexOf<T>(this IImmutableList<T> list, T item, int index, int count) =>
-        list.IndexOf(item, index, count, null);
+        Checked(list).IndexOf(item, index, count, null);
     public static int LastIndexOf<T>(this IImmutableList<T> list, T item, IEqualityComparer<T>? equalityComparer = null) =>
-        list.Count == 0 ? -1 : list.LastIndexOf(item, list.Count - 1, list.Count, equalityComparer);
+        Checked(list).Count == 0 ? -1 : list.LastIndexOf(item, list.Count - 1, list.Count, equalityComparer);
     public static int LastIndexOf<T>(this IImmutableList<T> list, T item, int index) =>
-        list.LastIndexOf(item, index, index + 1, null);
+        Checked(list).Count == 0 && index == 0 ? -1 : list.LastIndexOf(item, index, index + 1, null);
     public static int LastIndexOf<T>(this IImmutableList<T> list, T item, int index, int count) =>
-        list.LastIndexOf(item, index, count, null);
+        Checked(list).LastIndexOf(item, index, count, null);
 }
 
 // Store each item in the key field and address nodes only by position.
@@ -308,12 +313,20 @@ public sealed class ImmutableList<T> : IImmutableList<T>, IList<T>, IList
             if (match(this[i])) return i;
         return -1;
     }
-    public int FindLastIndex(Predicate<T> match) => FindLastIndex(Count - 1, Count, match);
-    public int FindLastIndex(int startIndex, Predicate<T> match) => FindLastIndex(startIndex, startIndex + 1, match);
+    public int FindLastIndex(Predicate<T> match)
+    {
+        ArgumentNullException.ThrowIfNull(match);
+        return IsEmpty ? -1 : FindLastIndex(Count - 1, Count, match);
+    }
+    public int FindLastIndex(int startIndex, Predicate<T> match)
+    {
+        ArgumentNullException.ThrowIfNull(match);
+        return IsEmpty && startIndex == 0 ? -1 : FindLastIndex(startIndex, startIndex + 1, match);
+    }
     public int FindLastIndex(int startIndex, int count, Predicate<T> match)
     {
         ArgumentNullException.ThrowIfNull(match);
-        if (IsEmpty && startIndex == -1 && count == 0) return -1;
+        if (IsEmpty && startIndex == 0 && count == 0) return -1;
         CheckBackward(startIndex, count);
         for (int i = startIndex; i > startIndex - count; i--)
             if (match(this[i])) return i;
@@ -326,8 +339,8 @@ public sealed class ImmutableList<T> : IImmutableList<T>, IList<T>, IList
     {
         ArgumentNullException.ThrowIfNull(array);
         CheckRange(index, count);
-        if ((uint)arrayIndex > (uint)array.Length) throw new ArgumentOutOfRangeException(nameof(arrayIndex));
-        if (count > array.Length - arrayIndex) throw new ArgumentException();
+        if ((uint)arrayIndex > (uint)array.Length || count > array.Length - arrayIndex)
+            throw new ArgumentOutOfRangeException(nameof(arrayIndex));
         if (count == Count) _root?.CopyKeys(array, arrayIndex);
         else for (int i = 0; i < count; i++) array[arrayIndex + i] = this[index + i];
     }
@@ -413,7 +426,8 @@ public sealed class ImmutableList<T> : IImmutableList<T>, IList<T>, IList
             if (_index < _list.Count) _index++;
             return _index < _list.Count;
         }
-        public void Reset() => this = _builder == null ? _list.GetEnumerator() : _builder.GetEnumerator();
+        // Back to the items the loop started with, as in .NET.
+        public void Reset() => this = new(_list, _builder);
         public void Dispose() { }
     }
 
@@ -448,9 +462,11 @@ public sealed class ImmutableList<T> : IImmutableList<T>, IList<T>, IList
         public bool Remove(T item) => Remove(item, null);
         public bool Remove(T item, IEqualityComparer<T>? equalityComparer)
         {
-            int before = Count;
-            using (_home.Enter()) Update(ToImmutable().Remove(item, equalityComparer));
-            return Count != before;
+            // A loop over the builder goes on if nothing was removed.
+            int index = _value.IndexOf(item, 0, Count, equalityComparer);
+            if (index < 0) return false;
+            RemoveAt(index);
+            return true;
         }
         public int RemoveAll(Predicate<T> match)
         {
@@ -486,11 +502,16 @@ public sealed class ImmutableList<T> : IImmutableList<T>, IList<T>, IList
         }
         public void RemoveRange(int index, int count)
         {
-            using (_home.Enter()) Update(ToImmutable().RemoveRange(index, count));
+            using (_home.Enter())
+            {
+                var next = ToImmutable().RemoveRange(index, count);
+                if (count != 0) Update(next);
+            }
         }
         public void RemoveRange(IEnumerable<T> items, IEqualityComparer<T>? equalityComparer = null)
         {
-            using (_home.Enter()) Update(ToImmutable().RemoveRange(items, equalityComparer));
+            ArgumentNullException.ThrowIfNull(items);
+            foreach (T item in items) Remove(item, equalityComparer);
         }
         public void Replace(T oldValue, T newValue, IEqualityComparer<T>? equalityComparer = null)
         {
@@ -524,7 +545,8 @@ public sealed class ImmutableList<T> : IImmutableList<T>, IList<T>, IList
         public int IndexOf(T item, int index) => _value.IndexOf(item, index, Count - index, null);
         public int IndexOf(T item, int index, int count) => _value.IndexOf(item, index, count, null);
         public int LastIndexOf(T item) => ToImmutable().LastIndexOf(item);
-        public int LastIndexOf(T item, int index) => ToImmutable().LastIndexOf(item, index, index + 1, null);
+        public int LastIndexOf(T item, int index) =>
+            Count == 0 && index == 0 ? -1 : ToImmutable().LastIndexOf(item, index, index + 1, null);
         public int LastIndexOf(T item, int index, int count) => ToImmutable().LastIndexOf(item, index, count, null);
         public bool Contains(T value) =>
             _value.Contains(value);

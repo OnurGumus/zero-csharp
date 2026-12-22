@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Linq;
 
 namespace ImmutableCollectionsSample;
 
@@ -258,6 +259,83 @@ public static class Program
         return small;
     }
 
+    // An array that was never initialized: AsSpan is empty, the rest refuses.
+    static bool Uninitialized()
+    {
+        ImmutableArray<int> none = default;
+        var one = ImmutableArray.Create(1);
+        var target = new int[2];
+        return none.AsSpan().IsEmpty && none.Clear().Length == 0 &&
+            one.AddRange(none, 1).Length == 1 &&
+            Catch.Run(() => none.ToArray()) is NullReferenceException &&
+            Catch.Run(() => none.CopyTo(target)) is NullReferenceException &&
+            Catch.Run(() => none.CopyTo(target, 1)) is NullReferenceException &&
+            Catch.Run(() => none.CopyTo(target.AsSpan())) is NullReferenceException &&
+            Catch.Run(() => none.CopyTo(0, target, 0, 0)) is NullReferenceException &&
+            Catch.Run(() => none.LastIndexOf(1, 0, 0)) is NullReferenceException &&
+            Catch.Run(() => one.AddRange(none)) is NullReferenceException &&
+            Catch.Run(() => one.Clear().InsertRange(0, none)) is NullReferenceException &&
+            Catch.Run(() => one.ToBuilder().AddRange(none)) is NullReferenceException &&
+            Catch.Run(() => one.RemoveRange(none)) is ArgumentNullException &&
+            Catch.Run(() => ImmutableArray.CreateRange<int>(none)) is InvalidOperationException;
+    }
+
+    // The views and searches of a map follow its own comparers.
+    static bool Views()
+    {
+        var any = StringComparer.OrdinalIgnoreCase;
+        var menu = ImmutableDictionary.Create<string, string>(any, any)
+            .Add("Tea", "small");
+        IDictionary<string, string> map = menu, edits = menu.ToBuilder();
+        // A builder's keys are a copy, compared as strings are.
+        var keys = edits.Keys;
+        edits.Add("Soup", "big");
+        if (!map.Keys.Contains("TEA") || !map.Values.Contains("SMALL") ||
+            keys.Count != 1 || keys.Contains("TEA") || !keys.Contains("Tea") ||
+            menu.SetItem("Tea", "SMALL") != menu) return false;
+        // Looking for a null key is up to the comparer; storing one isn't.
+        var plain = ImmutableDictionary.CreateBuilder<string, int>();
+        plain["a"] = 1;
+        return !plain.ContainsKey(null!) && !plain.Remove(null!) &&
+            Catch.Run(() => menu.ToBuilder().ContainsKey(null!))
+                is ArgumentNullException &&
+            Catch.Run(() => plain.GetValueOrDefault(null!, 1))
+                is ArgumentNullException &&
+            Catch.Run(() => plain[null!] = 2) is ArgumentNullException;
+    }
+
+    static bool ArrayBuilders()
+    {
+        var grown = ImmutableArray.CreateBuilder<int>(0);
+        grown.Insert(0, 3);
+        if (grown.MoveToImmutable()[0] != 3) return false;
+        // The condition sees the builder as it was, until all are asked.
+        ImmutableArray<int> start = [1, 1, 2, 1, 2];
+        var builder = start.ToBuilder();
+        builder.RemoveAll(x => x == builder[0]);
+        if (builder.Count != 2 || builder[0] != 2) return false;
+        builder = start.ToBuilder();
+        Catch.Run(() => builder.RemoveAll(x => x == 2 ? throw new Exception() : x > 0));
+        return builder.Count == 5 &&
+            Catch.Run(() => builder[5] = 1) is IndexOutOfRangeException;
+    }
+
+    // An edit that finds nothing to do lets a loop over a list go on.
+    static bool ListEdits()
+    {
+        var list = ImmutableList.Create(1, 2, 3).ToBuilder();
+        bool Goes(Action edit)
+        {
+            var loop = list.GetEnumerator();
+            loop.MoveNext();
+            edit();
+            return Catch.Run(() => loop.MoveNext()) == null;
+        }
+        return Goes(() => list.Remove(9)) && Goes(() => list.RemoveRange([9])) &&
+            !Goes(() => list[0] = 1) && !Goes(() => list.Add(4)) &&
+            list.Count == 4;
+    }
+
     public static int Main()
     {
         if (!BulkMemory()) return 6;
@@ -268,6 +346,10 @@ public static class Program
         if (!BuilderEdits()) return 7;
         if (!CopyKeys()) return 5;
         if (!LiveArray()) return 8;
+        if (!Uninitialized()) return 9;
+        if (!Views()) return 10;
+        if (!ArrayBuilders()) return 11;
+        if (!ListEdits()) return 12;
         Console.WriteLine("PASS immutable collections");
         return 0;
     }

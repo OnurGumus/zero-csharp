@@ -105,8 +105,11 @@ public static class ImmutableHashSet
         return Create(equalityComparer).Union(source);
     }
 
-    public static ImmutableHashSet<T> ToImmutableHashSet<T>(this ImmutableHashSet<T>.Builder builder) =>
-        builder.ToImmutable();
+    public static ImmutableHashSet<T> ToImmutableHashSet<T>(this ImmutableHashSet<T>.Builder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        return builder.ToImmutable();
+    }
 }
 
 [CollectionBuilder(typeof(ImmutableHashSet), nameof(ImmutableHashSet.Create))]
@@ -264,8 +267,8 @@ public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySe
     void ICollection<T>.CopyTo(T[] array, int arrayIndex)
     {
         ArgumentNullException.ThrowIfNull(array);
-        if ((uint)arrayIndex > (uint)array.Length) throw new ArgumentOutOfRangeException(nameof(arrayIndex));
-        if (Count > array.Length - arrayIndex) throw new ArgumentException();
+        if ((uint)arrayIndex > (uint)array.Length || Count > array.Length - arrayIndex)
+            throw new ArgumentOutOfRangeException(nameof(arrayIndex));
         foreach (var item in this) array[arrayIndex++] = item;
     }
 

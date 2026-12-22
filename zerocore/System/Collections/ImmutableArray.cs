@@ -19,14 +19,20 @@ public readonly partial struct ImmutableArray<T> : IReadOnlyList<T>, IList<T>, I
     public ref readonly T ItemRef(int index) => ref _items[index];
     public ReadOnlySpan<T> AsSpan() => new(_items);
     public ReadOnlySpan<T> AsSpan(int start, int length) => new(_items, start, length);
-    public T[] ToArray() => AsSpan().ToArray();
+    // AsSpan is empty for an array that was never initialized; copying it throws.
+    private ReadOnlySpan<T> Initialized { get { _ = _items.Length; return new(_items); } }
+    public T[] ToArray() => Initialized.ToArray();
     public void CopyTo(T[] destination) => CopyTo(destination, 0);
     public void CopyTo(T[] destination, int destinationIndex)
     {
+        var source = Initialized;
         ArgumentNullException.ThrowIfNull(destination);
-        AsSpan().CopyTo(new Span<T>(destination).Slice(destinationIndex));
+        if (destinationIndex < 0) throw new ArgumentOutOfRangeException(nameof(destinationIndex));
+        if (source.Length > destination.Length - destinationIndex)
+            throw new ArgumentException("Destination array was not long enough.", nameof(destination));
+        source.CopyTo(new Span<T>(destination, destinationIndex, source.Length));
     }
-    public void CopyTo(Span<T> destination) => AsSpan().CopyTo(destination);
+    public void CopyTo(Span<T> destination) => Initialized.CopyTo(destination);
     public bool Contains(T item) => IndexOf(item) >= 0;
     public int IndexOf(T item) => IndexOf(item, 0, Length, null);
 
@@ -37,8 +43,13 @@ public readonly partial struct ImmutableArray<T> : IReadOnlyList<T>, IList<T>, I
     public static bool operator !=(ImmutableArray<T> left, ImmutableArray<T> right) => !left.Equals(right);
 
     public Enumerator GetEnumerator() => new(_items);
-    IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
-    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    // Through an interface, an array that was never initialized is an invalid
+    // operation, and not a null reference.
+    private ImmutableArray<T> Boxed => _items == null
+        ? throw new InvalidOperationException("This operation cannot be performed on a default instance of ImmutableArray<T>.")
+        : this;
+    IEnumerator<T> IEnumerable<T>.GetEnumerator() => Boxed.GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => Boxed.GetEnumerator();
 
     public struct Enumerator : IEnumerator<T>
     {
@@ -56,12 +67,12 @@ public readonly partial struct ImmutableArray<T> : IReadOnlyList<T>, IList<T>, I
         public void Dispose() { }
     }
 
-    int IReadOnlyCollection<T>.Count => Length;
-    int ICollection<T>.Count => Length;
-    int ICollection.Count => Length;
+    int IReadOnlyCollection<T>.Count => Boxed.Length;
+    int ICollection<T>.Count => Boxed.Length;
+    int ICollection.Count => Boxed.Length;
     bool ICollection.IsSynchronized => true;
     object ICollection.SyncRoot => throw new NotSupportedException();
-    void ICollection.CopyTo(Array array, int index) => CopyItemsTo(array, index);
+    void ICollection.CopyTo(Array array, int index) => Boxed.CopyItemsTo(array, index);
 
     internal void CopyItemsTo(Array array, int index)
     {
@@ -77,7 +88,8 @@ public readonly partial struct ImmutableArray<T> : IReadOnlyList<T>, IList<T>, I
         ((Array)_items).CopyItemsTo(array, index);
     }
     bool ICollection<T>.IsReadOnly => true;
-    T IList<T>.this[int index] { get => this[index]; set => throw new NotSupportedException(); }
+    T IReadOnlyList<T>.this[int index] => Boxed[index];
+    T IList<T>.this[int index] { get => Boxed[index]; set => throw new NotSupportedException(); }
     void IList<T>.Insert(int index, T item) => throw new NotSupportedException();
     void IList<T>.RemoveAt(int index) => throw new NotSupportedException();
     void ICollection<T>.Add(T item) => throw new NotSupportedException();

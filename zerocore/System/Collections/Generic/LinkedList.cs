@@ -115,7 +115,11 @@ public class LinkedList<T> : ICollection<T>, IReadOnlyCollection<T>, IHasCollect
         Remove(node);
         return true;
     }
-    public void Clear() { while (First != null) Remove(First); }
+    public void Clear()
+    {
+        while (First != null) Remove(First);
+        _version++;
+    }
     public void CopyTo(T[] array, int index)
     {
         ArgumentNullException.ThrowIfNull(array);
@@ -126,8 +130,9 @@ public class LinkedList<T> : ICollection<T>, IReadOnlyCollection<T>, IHasCollect
     bool ICollection<T>.IsReadOnly => false;
     void ICollection<T>.Add(T item) => AddLast(item);
     public Enumerator GetEnumerator() => new(this);
-    IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
-    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    IEnumerator<T> IEnumerable<T>.GetEnumerator() =>
+        Count == 0 ? ((IEnumerable<T>)Array.Empty<T>()).GetEnumerator() : GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => ((IEnumerable<T>)this).GetEnumerator();
 
     public struct Enumerator : IEnumerator<T>
     {
@@ -142,10 +147,12 @@ public class LinkedList<T> : ICollection<T>, IReadOnlyCollection<T>, IHasCollect
             Current = default!;
         }
         public T Current { get; private set; }
-        object? IEnumerator.Current => Current;
+        private bool _on;
+        object? IEnumerator.Current => _on ? Current : throw new InvalidOperationException();
         public bool MoveNext()
         {
             if (_version != _list._version) throw new InvalidOperationException();
+            _on = _next != null;
             if (_next == null) return false;
             Current = _next.Value;
             _next = _next.Next;
@@ -155,6 +162,7 @@ public class LinkedList<T> : ICollection<T>, IReadOnlyCollection<T>, IHasCollect
         {
             if (_version != _list._version) throw new InvalidOperationException();
             _next = _list.First;
+            _on = false;
             Current = default!;
         }
         public void Dispose() { }

@@ -42,7 +42,8 @@ public static class ImmutableArray
     public static ImmutableArray<T> CreateRange<T>(IEnumerable<T> items)
     {
         ArgumentNullException.ThrowIfNull(items);
-        if (items is ImmutableArray<T> existing) return existing;
+        if (items is ImmutableArray<T> existing)
+            return existing.IsDefault ? throw new InvalidOperationException() : existing;
         if (items is ICollection<T> collection)
         {
             if (collection.Count == 0) return Create<T>();
@@ -51,16 +52,20 @@ public static class ImmutableArray
             return new(result);
         }
         var builder = CreateBuilder<T>();
-        builder.AddRange(items);
+        builder.Read(items);
         return builder.DrainToImmutable();
     }
 
     public static ImmutableArray<T>.Builder CreateBuilder<T>(int initialCapacity = 8) => new(initialCapacity);
-    public static ImmutableArray<T> ToImmutableArray<T>(this IEnumerable<T> items) => CreateRange(items);
+    public static ImmutableArray<T> ToImmutableArray<T>(this IEnumerable<T> items) =>
+        items is ImmutableArray<T> existing ? existing : CreateRange(items);
     public static ImmutableArray<T> ToImmutableArray<T>(this ReadOnlySpan<T> items) => Create<T>(items);
     public static ImmutableArray<T> ToImmutableArray<T>(this Span<T> items) => Create<T>(items);
-    public static ImmutableArray<T> ToImmutableArray<T>(this ImmutableArray<T>.Builder builder) =>
-        builder.ToImmutable();
+    public static ImmutableArray<T> ToImmutableArray<T>(this ImmutableArray<T>.Builder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        return builder.ToImmutable();
+    }
 
     public static int BinarySearch<T>(this ImmutableArray<T> array, T value, IComparer<T>? comparer = null) =>
         BinarySearch(array, 0, array.Length, value, comparer);
@@ -70,14 +75,15 @@ public static class ImmutableArray
     {
         if (!CollectionBounds.Fits(array.Length, index, length)) throw new ArgumentOutOfRangeException();
         comparer ??= Comparer<T>.Default;
-        int end = index + length;
-        while (index < end)
+        // Array.BinarySearch's probes: they decide which of several equal items it finds.
+        int last = index + length - 1;
+        while (index <= last)
         {
-            int mid = index + ((end - index) >> 1);
+            int mid = index + ((last - index) >> 1);
             int order = comparer.Compare(array[mid], value);
             if (order == 0) return mid;
             if (order < 0) index = mid + 1;
-            else end = mid;
+            else last = mid - 1;
         }
         return ~index;
     }
@@ -101,11 +107,13 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
     }
 
     public int LastIndexOf(T item) => IsEmpty ? -1 : LastIndexOf(item, Length - 1);
-    public int LastIndexOf(T item, int startIndex) => LastIndexOf(item, startIndex, startIndex + 1);
+    public int LastIndexOf(T item, int startIndex) =>
+        IsEmpty && startIndex == 0 ? -1 : LastIndexOf(item, startIndex, startIndex + 1);
     public int LastIndexOf(T item, int startIndex, int count, IEqualityComparer<T>? equalityComparer = null)
     {
+        int length = Length;
         if (startIndex == 0 && count == 0) return -1;
-        if ((uint)startIndex >= (uint)Length) throw new ArgumentOutOfRangeException(nameof(startIndex));
+        if ((uint)startIndex >= (uint)length) throw new ArgumentOutOfRangeException(nameof(startIndex));
         if ((uint)count > (uint)(startIndex + 1)) throw new ArgumentOutOfRangeException(nameof(count));
         equalityComparer ??= EqualityComparer<T>.Default;
         for (int i = startIndex; i > startIndex - count; i--)
@@ -115,8 +123,9 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
 
     public void CopyTo(int sourceIndex, T[] destination, int destinationIndex, int length)
     {
+        var source = Initialized;
         ArgumentNullException.ThrowIfNull(destination);
-        AsSpan(sourceIndex, length).CopyTo(new Span<T>(destination, destinationIndex, length));
+        source.Slice(sourceIndex, length).CopyTo(new Span<T>(destination, destinationIndex, length));
     }
 
     public ImmutableArray<T> Slice(int start, int length) =>
@@ -147,15 +156,20 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
     public ImmutableArray<T> AddRange(ImmutableArray<T> items) => InsertRange(Length, items);
     public ImmutableArray<T> AddRange(params T[] items) => InsertRange(Length, items);
     public ImmutableArray<T> AddRange(params ReadOnlySpan<T> items) => InsertRange(Length, items);
-    public ImmutableArray<T> AddRange(T[] items, int length) => AddRange(new ReadOnlySpan<T>(items, 0, length));
-    public ImmutableArray<T> AddRange(ImmutableArray<T> items, int length) => AddRange(items.AsSpan(0, length));
+    public ImmutableArray<T> AddRange(T[] items, int length)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        return AddRange(new ReadOnlySpan<T>(items, 0, length));
+    }
+    public ImmutableArray<T> AddRange(ImmutableArray<T> items, int length) =>
+        AddRange(items.IsDefault ? default : items.AsSpan(0, length));
     public ImmutableArray<T> InsertRange(int index, IEnumerable<T> items)
     {
         if ((uint)index > (uint)Length) throw new ArgumentOutOfRangeException(nameof(index));
         return InsertRange(index, ImmutableArray.CreateRange(items));
     }
     public ImmutableArray<T> InsertRange(int index, ImmutableArray<T> items) =>
-        IsEmpty && index == 0 ? items : InsertRange(index, items.AsSpan());
+        IsEmpty && index == 0 && !items.IsDefault ? items : InsertRange(index, items.Initialized);
     public ImmutableArray<T> InsertRange(int index, params T[] items)
     {
         ArgumentNullException.ThrowIfNull(items);
@@ -195,7 +209,7 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
     }
 
     public ImmutableArray<T> RemoveRange(ImmutableArray<T> items, IEqualityComparer<T>? equalityComparer = null) =>
-        RemoveRange(items.AsSpan(), equalityComparer);
+        RemoveRange(items._items, equalityComparer);
     public ImmutableArray<T> RemoveRange(T[] items, IEqualityComparer<T>? equalityComparer = null)
     {
         ArgumentNullException.ThrowIfNull(items);
@@ -261,27 +275,31 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
     IImmutableList<T> IImmutableList<T>.Clear() =>
         Clear();
     IImmutableList<T> IImmutableList<T>.Add(T value) =>
-        Add(value);
+        Boxed.Add(value);
     IImmutableList<T> IImmutableList<T>.AddRange(IEnumerable<T> items) =>
-        AddRange(items);
+        Boxed.AddRange(items);
     IImmutableList<T> IImmutableList<T>.Insert(int index, T item) =>
-        Insert(index, item);
+        Boxed.Insert(index, item);
     IImmutableList<T> IImmutableList<T>.InsertRange(int index, IEnumerable<T> items) =>
-        InsertRange(index, items);
+        Boxed.InsertRange(index, items);
     IImmutableList<T> IImmutableList<T>.Remove(T value, IEqualityComparer<T>? equalityComparer) =>
-        Remove(value, equalityComparer);
+        Boxed.Remove(value, equalityComparer);
     IImmutableList<T> IImmutableList<T>.RemoveAll(Predicate<T> match) =>
-        RemoveAll(match);
+        Boxed.RemoveAll(match);
     IImmutableList<T> IImmutableList<T>.RemoveRange(IEnumerable<T> items, IEqualityComparer<T>? equalityComparer) =>
-        RemoveRange(items, equalityComparer);
+        Boxed.RemoveRange(items, equalityComparer);
     IImmutableList<T> IImmutableList<T>.RemoveRange(int index, int count) =>
-        RemoveRange(index, count);
+        Boxed.RemoveRange(index, count);
     IImmutableList<T> IImmutableList<T>.RemoveAt(int index) =>
-        RemoveAt(index);
+        Boxed.RemoveAt(index);
     IImmutableList<T> IImmutableList<T>.SetItem(int index, T value) =>
-        SetItem(index, value);
+        Boxed.SetItem(index, value);
     IImmutableList<T> IImmutableList<T>.Replace(T oldValue, T newValue, IEqualityComparer<T>? equalityComparer) =>
-        Replace(oldValue, newValue, equalityComparer);
+        Boxed.Replace(oldValue, newValue, equalityComparer);
+    int IImmutableList<T>.IndexOf(T item, int index, int count, IEqualityComparer<T>? equalityComparer) =>
+        Boxed.IndexOf(item, index, count, equalityComparer);
+    int IImmutableList<T>.LastIndexOf(T item, int index, int count, IEqualityComparer<T>? equalityComparer) =>
+        Boxed.LastIndexOf(item, index, count, equalityComparer);
 
     public Builder ToBuilder()
     {
@@ -306,7 +324,15 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
                 while (Count < value) _list.Add(default!);
             }
         }
-        public T this[int index] { get => _list[index]; set => _list[index] = value; }
+        public T this[int index]
+        {
+            get => (uint)index < (uint)Count ? _list[index] : throw new IndexOutOfRangeException();
+            set
+            {
+                if ((uint)index >= (uint)Count) throw new IndexOutOfRangeException();
+                _list[index] = value;
+            }
+        }
         bool ICollection<T>.IsReadOnly => false;
         public ImmutableArray<T> ToImmutable() => Count == 0 ? Empty : new(ToArray());
         public ImmutableArray<T> MoveToImmutable()
@@ -340,9 +366,26 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
             EnsureCapacity(checked(Count + 1));
             _list.Add(item);
         }
-        public void AddRange(IEnumerable<T> items) => _list.AddRange(items);
-        public void AddRange(ImmutableArray<T> items) => AddRange(items.AsSpan());
-        public void AddRange(Builder items) => _list.AddRange(items._list);
+        internal void Read(IEnumerable<T> items) => _list.AddRange(items);
+        // Grow before List does: it grows by other steps, and MoveToImmutable
+        // works only if the capacity is what .NET's would be.
+        public void AddRange(IEnumerable<T> items)
+        {
+            ArgumentNullException.ThrowIfNull(items);
+            if (items is ICollection<T> known)
+            {
+                EnsureCapacity(checked(Count + known.Count));
+                _list.AddRange(items);
+            }
+            else foreach (var item in Settled(items)) Add(item);
+        }
+        public void AddRange(ImmutableArray<T> items) => AddRange(items.Initialized);
+        public void AddRange(Builder items)
+        {
+            ArgumentNullException.ThrowIfNull(items);
+            EnsureCapacity(checked(Count + items.Count));
+            _list.AddRange(items._list);
+        }
         public void AddRange(params T[] items)
         {
             ArgumentNullException.ThrowIfNull(items);
@@ -353,16 +396,46 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
             EnsureCapacity(checked(Count + items.Length));
             _list.AddRange(items);
         }
-        public void AddRange(T[] items, int length) => AddRange(new ReadOnlySpan<T>(items, 0, length));
-        public void AddRange(ImmutableArray<T> items, int length) => AddRange(items.AsSpan(0, length));
-        public void Insert(int index, T item) => _list.Insert(index, item);
-        public void InsertRange(int index, IEnumerable<T> items) =>
+        public void AddRange(T[] items, int length)
+        {
+            ArgumentNullException.ThrowIfNull(items);
+            AddRange(new ReadOnlySpan<T>(items, 0, length));
+        }
+        public void AddRange(ImmutableArray<T> items, int length) =>
+            AddRange(items.IsDefault ? default : items.AsSpan(0, length));
+        public void Insert(int index, T item)
+        {
+            CheckIndex(index);
+            EnsureCapacity(checked(Count + 1));
+            _list.Insert(index, item);
+        }
+        private void CheckIndex(int index)
+        {
+            if ((uint)index > (uint)Count) throw new ArgumentOutOfRangeException(nameof(index));
+        }
+        private void CheckRange(int index, int length)
+        {
+            CheckIndex(index);
+            if ((uint)length > (uint)(Count - index)) throw new ArgumentOutOfRangeException(nameof(length));
+        }
+        public void InsertRange(int index, IEnumerable<T> items)
+        {
+            CheckIndex(index);
+            items = Settled(items);
+            if (items is ICollection<T> known) EnsureCapacity(checked(Count + known.Count));
             // List knows how to insert itself.
-            _list.InsertRange(index, items is Builder builder ? builder._list : Settled(items));
+            _list.InsertRange(index, items is Builder builder ? builder._list : items);
+        }
         // A query over this builder would meet the edits made while it is read.
         private static IEnumerable<T> Settled(IEnumerable<T> items) =>
             items is null or ICollection<T> ? items! : new List<T>(items);
-        public void InsertRange(int index, ImmutableArray<T> items) => _list.InsertRange(index, items.AsSpan());
+        public void InsertRange(int index, ImmutableArray<T> items)
+        {
+            CheckIndex(index);
+            var added = items.Initialized;
+            EnsureCapacity(checked(Count + added.Length));
+            _list.InsertRange(index, added);
+        }
         public int IndexOf(T item) => _list.IndexOf(item);
         public int IndexOf(T item, int startIndex, IEqualityComparer<T>? equalityComparer = null) =>
             IndexOf(item, startIndex, Count - startIndex, equalityComparer);
@@ -384,8 +457,27 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
             return true;
         }
         public void RemoveAt(int index) => _list.RemoveAt(index);
-        public void RemoveAll(Predicate<T> match) => _list.RemoveAll(match);
-        public void RemoveRange(int index, int length) => _list.RemoveRange(index, length);
+        public void RemoveAll(Predicate<T> match)
+        {
+            ArgumentNullException.ThrowIfNull(match);
+            // Ask about every item before moving any: match may read this
+            // builder, or throw.
+            var found = new List<int>();
+            for (int i = 0; i < Count; i++) if (match(_list[i])) found.Add(i);
+            if (found.Count == 0) return;
+            int kept = found[0], next = 0;
+            for (int i = kept; i < Count; i++)
+            {
+                if (next < found.Count && found[next] == i) next++;
+                else _list[kept++] = _list[i];
+            }
+            _list.RemoveRange(kept, Count - kept);
+        }
+        public void RemoveRange(int index, int length)
+        {
+            CheckRange(index, length);
+            _list.RemoveRange(index, length);
+        }
         public void RemoveRange(IEnumerable<T> items, IEqualityComparer<T>? equalityComparer = null)
         {
             ArgumentNullException.ThrowIfNull(items);
@@ -400,7 +492,11 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
         public void Reverse() => _list.Reverse();
         public void Sort() => _list.Sort();
         public void Sort(IComparer<T>? comparer) => _list.Sort(comparer);
-        public void Sort(int index, int count, IComparer<T>? comparer) => _list.Sort(index, count, comparer);
+        public void Sort(int index, int count, IComparer<T>? comparer)
+        {
+            CheckRange(index, count);
+            _list.Sort(index, count, comparer);
+        }
         public void Sort(Comparison<T> comparison) => _list.Sort(comparison);
         // Sees every edit of the builder, as in .NET: it isn't List's, which
         // stops after one.

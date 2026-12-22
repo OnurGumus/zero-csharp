@@ -18,9 +18,9 @@ public static class ImmutableSortedSet
     public static ImmutableSortedSet<T> Create<T>(params ReadOnlySpan<T> items) => Create(null, items);
     public static ImmutableSortedSet<T> Create<T>(IComparer<T>? comparer, params ReadOnlySpan<T> items)
     {
-        var result = Create(comparer);
-        foreach (var item in items) result = result.Add(item, edit: true);
-        return result.Freeze();
+        var buffer = new List<T>(items.Length);
+        buffer.AddRange(items);
+        return Create(comparer).Fill(buffer);
     }
 
     public static ImmutableSortedSet<T> CreateRange<T>(IEnumerable<T> items) => items.ToImmutableSortedSet();
@@ -120,9 +120,40 @@ public sealed class ImmutableSortedSet<T> :
     public ImmutableSortedSet<T> Union(IEnumerable<T> other)
     {
         ArgumentNullException.ThrowIfNull(other);
+        if (other is Builder builder) other = builder.ToImmutable();
+        if (other is ImmutableSortedSet<T> set && set.KeyComparer == KeyComparer)
+        {
+            if (set.IsEmpty) return this;
+            if (IsEmpty) return set;
+            if (set.Count > Count) return set.Union(this);
+        }
+        // Many items for the size of this set: sort them all, as .NET does.
+        // That decides which of several equal items stays.
+        if (IsEmpty || (other is ICollection<T> known && 3 * ((long)Count + known.Count) > 20L * Count))
+        {
+            var buffer = new List<T>();
+            if (!IsEmpty) buffer.AddRange(this);
+            buffer.AddRange(other);
+            return Fill(buffer);
+        }
         var result = this;
         foreach (var item in other) result = result.Add(item, edit: true);
         return result.Freeze();
+    }
+
+    // The items of buffer, which it empties: the first one of each equal run.
+    internal ImmutableSortedSet<T> Fill(List<T> buffer)
+    {
+        if (buffer.Count == 0) return this;
+        var items = new Span<T>(buffer._items, 0, buffer.Count);
+        ArraySortHelper.Sort(items, KeyComparer);
+        int kept = 1;
+        for (int i = 1; i < items.Length; i++)
+            if (KeyComparer.Compare(items[i], items[i - 1]) != 0) items[kept++] = items[i];
+        var root = ImmutableTree<T, byte>.FromSpan(items.Slice(0, kept));
+        buffer.Clear();
+        buffer.Capacity = 0;
+        return new(root, KeyComparer);
     }
     public ImmutableSortedSet<T> Except(IEnumerable<T> other)
     {
@@ -229,8 +260,8 @@ public sealed class ImmutableSortedSet<T> :
     void ICollection<T>.CopyTo(T[] array, int arrayIndex)
     {
         ArgumentNullException.ThrowIfNull(array);
-        if ((uint)arrayIndex > (uint)array.Length) throw new ArgumentOutOfRangeException(nameof(arrayIndex));
-        if (Count > array.Length - arrayIndex) throw new ArgumentException();
+        if ((uint)arrayIndex > (uint)array.Length || Count > array.Length - arrayIndex)
+            throw new ArgumentOutOfRangeException(nameof(arrayIndex));
         _root?.CopyKeys(array, arrayIndex);
     }
 
@@ -305,7 +336,7 @@ public sealed class ImmutableSortedSet<T> :
         public Enumerator GetEnumerator() => new(ToImmutable(), this);
         // Only a loop over the builder itself stops after an edit, as in .NET.
         IEnumerator<T> IEnumerable<T>.GetEnumerator() => ToImmutable().GetEnumerator();
-        IEnumerator IEnumerable.GetEnumerator() => ToImmutable().GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
         bool ICollection<T>.IsReadOnly => false;
         void ICollection<T>.CopyTo(T[] array, int arrayIndex) =>
             ((ICollection<T>)ToImmutable()).CopyTo(array, arrayIndex);
@@ -350,7 +381,9 @@ public sealed class ImmutableSortedSet<T> :
         }
         public void ExceptWith(IEnumerable<T> other)
         {
-            using (_home.Enter()) Update(ToImmutable().Except(other));
+            ArgumentNullException.ThrowIfNull(other);
+            if (other is Builder builder) other = builder.ToImmutable();
+            foreach (T item in other) Remove(item);
         }
         public void SymmetricExceptWith(IEnumerable<T> other)
         {

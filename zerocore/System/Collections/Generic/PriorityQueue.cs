@@ -18,23 +18,42 @@ public class PriorityQueue<TElement, TPriority>
         Comparer = comparer ?? Comparer<TPriority>.Default;
     }
     public PriorityQueue(IEnumerable<(TElement Element, TPriority Priority)> items,
-        IComparer<TPriority>? comparer = null) : this(0, comparer) => EnqueueRange(items);
+        IComparer<TPriority>? comparer = null) : this(0, comparer)
+    {
+        if (items is ICollection<(TElement Element, TPriority Priority)> known) _heap.Capacity = known.Count;
+        EnqueueRange(items);
+    }
 
     public void Clear() => _heap.Clear();
-    public int EnsureCapacity(int capacity) => _heap.EnsureCapacity(capacity);
+    public int EnsureCapacity(int capacity)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(capacity);
+        // At least four more, as in .NET.
+        if (Capacity < capacity)
+            _heap.Capacity = Capacity > int.MaxValue / 2 - 4 ? capacity :
+                Math.Max(capacity, Math.Max(Capacity * 2, Capacity + 4));
+        return Capacity;
+    }
     public void TrimExcess() => _heap.TrimExcess();
     public void Enqueue(TElement element, TPriority priority)
     {
         int index = Count;
-        _heap.Add((element, priority));
+        Append(element, priority);
         Up(index);
+    }
+    private void Append(TElement element, TPriority priority)
+    {
+        if (Count == Capacity) EnsureCapacity(checked(Count + 1));
+        _heap.Add((element, priority));
     }
     public void EnqueueRange(IEnumerable<(TElement Element, TPriority Priority)> items)
     {
         ArgumentNullException.ThrowIfNull(items);
+        if (items is ICollection<(TElement Element, TPriority Priority)> known)
+            EnsureCapacity(checked(Count + known.Count));
         if (Count == 0)
         {
-            _heap.AddRange(items);
+            foreach (var item in items) Append(item.Element, item.Priority);
             for (int i = (Count - 2) >> 2; i >= 0; i--) Down(i);
         }
         else foreach (var item in items) Enqueue(item.Element, item.Priority);
@@ -42,6 +61,7 @@ public class PriorityQueue<TElement, TPriority>
     public void EnqueueRange(IEnumerable<TElement> elements, TPriority priority)
     {
         ArgumentNullException.ThrowIfNull(elements);
+        if (elements is ICollection<TElement> known) EnsureCapacity(checked(Count + known.Count));
         foreach (var element in elements) Enqueue(element, priority);
     }
     private void Up(int index)

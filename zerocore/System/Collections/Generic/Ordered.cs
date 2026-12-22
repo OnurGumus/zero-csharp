@@ -10,7 +10,20 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
     public IComparer<T> Comparer { get; }
     public SortedSet() : this((IComparer<T>?)null) { }
     public SortedSet(IComparer<T>? comparer) => Comparer = comparer ?? Comparer<T>.Default;
-    public SortedSet(IEnumerable<T> collection, IComparer<T>? comparer = null) : this(comparer) => UnionWith(collection);
+    public SortedSet(IEnumerable<T> collection, IComparer<T>? comparer = null) : this(comparer)
+    {
+        ArgumentNullException.ThrowIfNull(collection);
+        _items.AddRange(collection);
+        if (Count < 2 || (collection is SortedSet<T> set && SameOrder(set))) return;
+        // As in .NET, the sort decides which of several equal items stays: the
+        // first of each run.
+        _items.Sort(Comparer);
+        int kept = 1;
+        for (int i = 1; i < Count; i++)
+            if (Comparer.Compare(_items[i], _items[i - 1]) != 0) _items[kept++] = _items[i];
+        _items.RemoveRange(kept, Count - kept);
+    }
+    private bool SameOrder(SortedSet<T> other) => Comparer == other.Comparer || Comparer.Equals(other.Comparer);
     public int Count => _items.Count;
     public T? Min => Count == 0 ? default : _items[0];
     public T? Max => Count == 0 ? default : _items[Count - 1];
@@ -19,6 +32,8 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
     public bool Add(T item)
     {
         int i = _items.BinarySearch(item, Comparer);
+        // It ends a loop over the set even if it changes nothing, as in .NET.
+        _items._version++;
         if (i >= 0) return false;
         _items.Insert(~i, item);
         return true;
@@ -32,7 +47,9 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
     }
     public bool Remove(T item)
     {
+        if (Count == 0) return false;
         int i = _items.BinarySearch(item, Comparer);
+        _items._version++;
         if (i < 0) return false;
         _items.RemoveAt(i);
         return true;
@@ -41,21 +58,39 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
     public void UnionWith(IEnumerable<T> other)
     {
         ArgumentNullException.ThrowIfNull(other);
-        foreach (var item in other) Add(item);
+        if (Count == 0 && other is SortedSet<T> || ReferenceEquals(this, other)) _items._version++;
+        if (ReferenceEquals(this, other)) return;
+        // .NET merges a large enough sorted set, whose items then take the
+        // place of equal ones.
+        bool merge = other is SortedSet<T> set && set.Count > Count / 2 && SameOrder(set);
+        foreach (var item in other)
+        {
+            int i = _items.BinarySearch(item, Comparer);
+            if (i < 0) _items.Insert(~i, item);
+            else if (merge) _items[i] = item;
+        }
     }
     public void ExceptWith(IEnumerable<T> other)
     {
         ArgumentNullException.ThrowIfNull(other);
+        if (Count == 0) return;
         if (ReferenceEquals(this, other)) { Clear(); return; }
-        foreach (var item in other) Remove(item);
+        foreach (var item in other) if (Contains(item)) Remove(item);
     }
     public void IntersectWith(IEnumerable<T> other)
     {
-        var keep = new SortedSet<T>(other, Comparer);
-        for (int i = Count - 1; i >= 0; i--) if (!keep.Contains(_items[i])) _items.RemoveAt(i);
+        ArgumentNullException.ThrowIfNull(other);
+        if (Count == 0 || ReferenceEquals(this, other)) return;
+        // The other's items stay, not the equal ones of this set.
+        var keep = new List<T>();
+        foreach (var item in other) if (Contains(item)) keep.Add(item);
+        Clear();
+        foreach (var item in keep) Add(item);
     }
     public void SymmetricExceptWith(IEnumerable<T> other)
     {
+        ArgumentNullException.ThrowIfNull(other);
+        if (Count == 0) { UnionWith(other); return; }
         if (ReferenceEquals(this, other)) { Clear(); return; }
         foreach (var item in Distinct(other))
             if (!Remove(item)) Add(item);
@@ -108,7 +143,7 @@ public class SortedDictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOn
     public SortedDictionary(IDictionary<TKey, TValue> dictionary, IComparer<TKey>? comparer = null) : this(comparer)
     {
         ArgumentNullException.ThrowIfNull(dictionary);
-        foreach (var pair in dictionary) Add(pair.Key, pair.Value);
+        foreach (var pair in dictionary) AddNew(pair);
     }
     public int Count => _items.Count;
     public ICollection<TKey> Keys => new KeyView(this);
@@ -116,12 +151,16 @@ public class SortedDictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOn
     IEnumerable<TKey> IReadOnlyDictionary<TKey, TValue>.Keys => Keys;
     IEnumerable<TValue> IReadOnlyDictionary<TKey, TValue>.Values => Values;
     bool ICollection<KeyValuePair<TKey, TValue>>.IsReadOnly => false;
-    void ICollection<KeyValuePair<TKey, TValue>>.Add(KeyValuePair<TKey, TValue> item) => Add(item.Key, item.Value);
-    private bool ContainsPair(KeyValuePair<TKey, TValue> item) =>
-        TryGetValue(item.Key, out var v) && EqualityComparer<TValue>.Default.Equals(v, item.Value);
+    // These three leave a null key to the comparer, as in .NET.
+    void ICollection<KeyValuePair<TKey, TValue>>.Add(KeyValuePair<TKey, TValue> item) => AddNew(item);
+    private bool ContainsPair(KeyValuePair<TKey, TValue> item)
+    {
+        int i = Search(item.Key);
+        return i >= 0 && EqualityComparer<TValue>.Default.Equals(_items[i].Value, item.Value);
+    }
     bool ICollection<KeyValuePair<TKey, TValue>>.Contains(KeyValuePair<TKey, TValue> item) => ContainsPair(item);
     bool ICollection<KeyValuePair<TKey, TValue>>.Remove(KeyValuePair<TKey, TValue> item) =>
-        ContainsPair(item) && Remove(item.Key);
+        ContainsPair(item) && RemoveAt(Search(item.Key));
     public void CopyTo(KeyValuePair<TKey, TValue>[] array, int index) => _items.CopyTo(array, index);
     public bool ContainsValue(TValue value)
     {
@@ -135,7 +174,9 @@ public class SortedDictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOn
         public int Count => owner.Count;
         public bool IsReadOnly => true;
         public abstract bool Contains(T item);
-        public abstract IEnumerator<T> GetEnumerator();
+        protected abstract T Part(KeyValuePair<TKey, TValue> pair);
+        public IEnumerator<T> GetEnumerator() => Count == 0
+            ? ((IEnumerable<T>)Array.Empty<T>()).GetEnumerator() : new Reader(this);
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
         public void CopyTo(T[] array, int arrayIndex)
         {
@@ -147,27 +188,37 @@ public class SortedDictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOn
         public void Add(T item) => throw new NotSupportedException();
         public bool Remove(T item) => throw new NotSupportedException();
         public void Clear() => throw new NotSupportedException();
+
+        // Watches for a change from here on, not from the first MoveNext.
+        private sealed class Reader(View<T> view) : IEnumerator<T>
+        {
+            private List<KeyValuePair<TKey, TValue>>.Enumerator _pairs = view.owner.GetEnumerator();
+            public T Current => view.Part(_pairs.Current);
+            object? IEnumerator.Current => view.Part((KeyValuePair<TKey, TValue>)((IEnumerator)_pairs).Current!);
+            public bool MoveNext() => _pairs.MoveNext();
+            public void Reset() => Restart(ref _pairs);
+            private static void Restart<E>(ref E pairs) where E : IEnumerator => pairs.Reset();
+            public void Dispose() { }
+        }
     }
     private sealed class KeyView(SortedDictionary<TKey, TValue> map) : View<TKey>(map)
     {
         public override bool Contains(TKey item) => owner.ContainsKey(item);
-        public override IEnumerator<TKey> GetEnumerator()
-        {
-            foreach (var pair in owner._items) yield return pair.Key;
-        }
+        protected override TKey Part(KeyValuePair<TKey, TValue> pair) => pair.Key;
     }
     private sealed class ValueView(SortedDictionary<TKey, TValue> map) : View<TValue>(map)
     {
         public override bool Contains(TValue item) => owner.ContainsValue(item);
-        public override IEnumerator<TValue> GetEnumerator()
-        {
-            foreach (var pair in owner._items) yield return pair.Value;
-        }
+        protected override TValue Part(KeyValuePair<TKey, TValue> pair) => pair.Value;
     }
 
     private int Find(TKey key)
     {
         if (key is null) throw new ArgumentNullException(nameof(key));
+        return Search(key);
+    }
+    private int Search(TKey key)
+    {
         int low = 0, high = Count - 1;
         while (low <= high)
         {
@@ -181,7 +232,8 @@ public class SortedDictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOn
     }
     public TValue this[TKey key]
     {
-        get => TryGetValue(key, out var value) ? value : throw new KeyNotFoundException();
+        get => TryGetValue(key, out var value) ? value :
+            throw new KeyNotFoundException("The given key '" + key + "' was not present in the dictionary.");
         set
         {
             int i = Find(key);
@@ -191,14 +243,27 @@ public class SortedDictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOn
     }
     public void Add(TKey key, TValue value)
     {
-        if (!TryAdd(key, value)) throw new ArgumentException("An item with the same key has already been added.");
+        if (key is null) throw new ArgumentNullException(nameof(key));
+        AddNew(new(key, value));
+    }
+    private void AddNew(KeyValuePair<TKey, TValue> item)
+    {
+        if (!Insert(item))
+            throw new ArgumentException("An item with the same key has already been added. Key: " + item);
+    }
+    private bool Insert(KeyValuePair<TKey, TValue> item)
+    {
+        int i = Search(item.Key);
+        // It ends a loop even if it changes nothing, as in .NET.
+        _items._version++;
+        if (i >= 0) return false;
+        _items.Insert(~i, item);
+        return true;
     }
     public bool TryAdd(TKey key, TValue value)
     {
-        int i = Find(key);
-        if (i >= 0) return false;
-        _items.Insert(~i, new(key, value));
-        return true;
+        if (key is null) throw new ArgumentNullException(nameof(key));
+        return Insert(new(key, value));
     }
     public bool ContainsKey(TKey key) => Find(key) >= 0;
     public bool TryGetValue(TKey key, [MaybeNullWhen(false)] out TValue value)
@@ -209,13 +274,20 @@ public class SortedDictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOn
     }
     public bool Remove(TKey key)
     {
-        int i = Find(key);
+        return RemoveAt(Find(key));
+    }
+    private bool RemoveAt(int i)
+    {
+        if (Count == 0) return false;
+        _items._version++;
         if (i < 0) return false;
         _items.RemoveAt(i);
         return true;
     }
     public void Clear() => _items.Clear();
     public List<KeyValuePair<TKey, TValue>>.Enumerator GetEnumerator() => _items.GetEnumerator();
-    IEnumerator<KeyValuePair<TKey, TValue>> IEnumerable<KeyValuePair<TKey, TValue>>.GetEnumerator() => GetEnumerator();
-    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    IEnumerator<KeyValuePair<TKey, TValue>> IEnumerable<KeyValuePair<TKey, TValue>>.GetEnumerator() => Count == 0
+        ? ((IEnumerable<KeyValuePair<TKey, TValue>>)Array.Empty<KeyValuePair<TKey, TValue>>()).GetEnumerator()
+        : GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => ((IEnumerable<KeyValuePair<TKey, TValue>>)this).GetEnumerator();
 }

@@ -129,7 +129,7 @@ public sealed class ImmutableSortedDictionary<TKey, TValue> :
         if (keyComparer == KeyComparer)
             return valueComparer == ValueComparer ? this : new(_root, keyComparer, valueComparer);
         var result = new ImmutableSortedDictionary<TKey, TValue>(null, keyComparer, valueComparer);
-        return IsEmpty ? result : result.AddRange(this);
+        return IsEmpty ? result : result.PutAll(this, false, false);
     }
 
     public ImmutableSortedDictionary<TKey, TValue> Add(TKey key, TValue value) => Put(key, value, false);
@@ -151,14 +151,16 @@ public sealed class ImmutableSortedDictionary<TKey, TValue> :
         return this;
     }
 
-    internal ImmutableSortedDictionary<TKey, TValue> Put(TKey key, TValue value, bool overwrite, bool edit = false)
+    internal ImmutableSortedDictionary<TKey, TValue> Put(TKey key, TValue value, bool overwrite, bool edit = false,
+        bool fill = false)
     {
         int rank = Find(key);
         if (rank >= 0)
         {
-            if (ValueComparer.Equals(_root!.At(rank).Value, value)) return this;
+            if (!(fill && overwrite) && ValueComparer.Equals(_root!.At(rank).Value, value)) return this;
             if (!overwrite) throw new ArgumentException(
                 "An element with the same key but a different value already exists. Key: '" + key + "'");
+            if (fill) key = _root!.At(rank).Key;
         }
         return With(ImmutableTree<TKey, TValue>.Put(_root, rank, key, value, 0, edit), edit);
     }
@@ -185,8 +187,22 @@ public sealed class ImmutableSortedDictionary<TKey, TValue> :
     private ImmutableSortedDictionary<TKey, TValue> PutRange(IEnumerable<KeyValuePair<TKey, TValue>> pairs, bool overwrite)
     {
         ArgumentNullException.ThrowIfNull(pairs);
+        if (!IsEmpty) return PutAll(pairs, overwrite, false);
+        if (pairs is Builder builder) pairs = builder.ToImmutable();
+        if (pairs is ImmutableSortedDictionary<TKey, TValue> other)
+            return other.WithComparers(KeyComparer, ValueComparer);
+        // .NET fills an empty dictionary through a SortedDictionary: it keeps the
+        // first of several equal keys, and refuses them in a dictionary's items.
+        var result = PutAll(pairs, overwrite, true);
+        if (pairs is IDictionary<TKey, TValue> map && map.Count != result.Count)
+            throw new ArgumentException("An item with the same key has already been added.");
+        return result;
+    }
+    private ImmutableSortedDictionary<TKey, TValue> PutAll(IEnumerable<KeyValuePair<TKey, TValue>> pairs,
+        bool overwrite, bool fill)
+    {
         var result = this;
-        foreach (var pair in pairs) result = result.Put(pair.Key, pair.Value, overwrite, edit: true);
+        foreach (var pair in pairs) result = result.Put(pair.Key, pair.Value, overwrite, edit: true, fill);
         return result.Freeze();
     }
 
@@ -213,22 +229,24 @@ public sealed class ImmutableSortedDictionary<TKey, TValue> :
     {
         get { foreach (var pair in this) yield return pair.Value; }
     }
-    private ImmutableArray<TKey> CopyKeys()
+    private TKey[] CopyKeys()
     {
         var keys = new TKey[Count];
         _root?.CopyKeys(keys, 0);
-        return new(keys);
+        return keys;
     }
-    private ImmutableArray<TValue> CopyValues()
+    private TValue[] CopyValues()
     {
         var values = new TValue[Count];
         int i = 0;
         foreach (var pair in this) values[i++] = pair.Value;
-        return new(values);
+        return values;
     }
 
-    ICollection<TKey> IDictionary<TKey, TValue>.Keys => CopyKeys();
-    ICollection<TValue> IDictionary<TKey, TValue>.Values => CopyValues();
+    private DictionaryItems<TKey> KeyItems => new(CopyKeys(), ContainsKey);
+    private DictionaryItems<TValue> ValueItems => new(CopyValues(), ContainsValue);
+    ICollection<TKey> IDictionary<TKey, TValue>.Keys => KeyItems;
+    ICollection<TValue> IDictionary<TKey, TValue>.Values => ValueItems;
     TValue IDictionary<TKey, TValue>.this[TKey key]
     {
         get => this[key];
@@ -246,15 +264,15 @@ public sealed class ImmutableSortedDictionary<TKey, TValue> :
     void ICollection<KeyValuePair<TKey, TValue>>.CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex)
     {
         ArgumentNullException.ThrowIfNull(array);
-        if ((uint)arrayIndex > (uint)array.Length) throw new ArgumentOutOfRangeException(nameof(arrayIndex));
-        if (Count > array.Length - arrayIndex) throw new ArgumentException();
+        if ((uint)arrayIndex > (uint)array.Length || Count > array.Length - arrayIndex)
+            throw new ArgumentOutOfRangeException(nameof(arrayIndex));
         foreach (var item in this) array[arrayIndex++] = item;
     }
 
     bool IDictionary.IsReadOnly => true;
     bool IDictionary.IsFixedSize => true;
-    ICollection IDictionary.Keys => CopyKeys();
-    ICollection IDictionary.Values => CopyValues();
+    ICollection IDictionary.Keys => KeyItems;
+    ICollection IDictionary.Values => ValueItems;
     object? IDictionary.this[object key]
     {
         get => this[(TKey)key];
@@ -269,8 +287,8 @@ public sealed class ImmutableSortedDictionary<TKey, TValue> :
     void ICollection.CopyTo(Array array, int index)
     {
         ArgumentNullException.ThrowIfNull(array);
-        if ((uint)index > (uint)array.Length) throw new ArgumentOutOfRangeException(nameof(index));
-        if (Count > array.Length - index) throw new ArgumentException();
+        if ((uint)index > (uint)array.Length || Count > array.Length - index)
+            throw new ArgumentOutOfRangeException(nameof(index));
         if (array is DictionaryEntry[] entries)
         {
             foreach (var pair in this) entries[index++] = new DictionaryEntry(pair.Key, pair.Value);

@@ -87,11 +87,49 @@ public static class ImmutableDictionary
     }
 
     public static ImmutableDictionary<TKey, TValue> ToImmutableDictionary<TKey, TValue>(
-        this ImmutableDictionary<TKey, TValue>.Builder builder) where TKey : notnull =>
-        builder.ToImmutable();
+        this ImmutableDictionary<TKey, TValue>.Builder builder) where TKey : notnull
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        return builder.ToImmutable();
+    }
 
     public static bool Contains<TKey, TValue>(this IImmutableDictionary<TKey, TValue> dictionary,
-        TKey key, TValue value) where TKey : notnull => dictionary.Contains(new(key, value));
+        TKey key, TValue value) where TKey : notnull
+    {
+        ArgumentNullException.ThrowIfNull(dictionary);
+        ArgumentNullException.ThrowIfNull(key);
+        return dictionary.Contains(new(key, value));
+    }
+}
+
+// The keys or values of an immutable dictionary, in its order. Contains asks
+// the dictionary, whose comparers decide what is equal.
+internal sealed class DictionaryItems<T>(T[] items, Func<T, bool> contains) : ICollection<T>, ICollection
+{
+    public int Count => items.Length;
+    public bool IsReadOnly => true;
+    public bool Contains(T item) => contains(item);
+    public void CopyTo(T[] array, int arrayIndex)
+    {
+        ArgumentNullException.ThrowIfNull(array);
+        if ((uint)arrayIndex > (uint)array.Length || Count > array.Length - arrayIndex)
+            throw new ArgumentOutOfRangeException(nameof(arrayIndex));
+        foreach (T item in items) array[arrayIndex++] = item;
+    }
+    void ICollection.CopyTo(Array array, int index)
+    {
+        ArgumentNullException.ThrowIfNull(array);
+        if ((uint)index > (uint)array.Length || Count > array.Length - index)
+            throw new ArgumentOutOfRangeException(nameof(index));
+        new ImmutableArray<T>(items).CopyItemsTo(array, index);
+    }
+    public void Add(T item) => throw new NotSupportedException();
+    public bool Remove(T item) => throw new NotSupportedException();
+    public void Clear() => throw new NotSupportedException();
+    bool ICollection.IsSynchronized => true;
+    object ICollection.SyncRoot => this;
+    public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)items).GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }
 
 [CollectionBuilder(typeof(ImmutableDictionary), nameof(ImmutableDictionary.CreateRangeWithOverwrite))]
@@ -117,26 +155,44 @@ public sealed class ImmutableDictionary<TKey, TValue> :
 
     public int Count => _root?.Count ?? 0;
     public bool IsEmpty => _root == null;
-    public TValue this[TKey key] => TryGetValue(key, out var value) ? value :
+    public TValue this[TKey key]
+    {
+        get
+        {
+            ArgumentNullException.ThrowIfNull(key);
+            return ValueOf(key);
+        }
+    }
+    internal TValue ValueOf(TKey key) => Read(key, out var value) ? value :
         throw new KeyNotFoundException("The given key '" + key + "' was not present in the dictionary.");
 
-    private int Find(TKey key, out int hash)
+    // Only the dictionary's own members refuse a null key. Its builder, Contains
+    // and RemoveRange ask the comparer about it, as in .NET.
+    internal int Find(TKey key, out int hash)
     {
-        ArgumentNullException.ThrowIfNull(key);
         hash = KeyComparer.GetHashCode(key);
         return ImmutableTree<TKey, TValue>.Find(_root, key, hash, KeyComparer);
     }
 
-    public bool ContainsKey(TKey key) => Find(key, out _) >= 0;
+    public bool ContainsKey(TKey key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return Find(key, out _) >= 0;
+    }
     public bool ContainsValue(TValue value)
     {
         foreach (var pair in this) if (ValueComparer.Equals(pair.Value, value)) return true;
         return false;
     }
     public bool Contains(KeyValuePair<TKey, TValue> pair) =>
-        TryGetValue(pair.Key, out var value) && ValueComparer.Equals(value, pair.Value);
+        Read(pair.Key, out var value) && ValueComparer.Equals(value, pair.Value);
 
     public bool TryGetKey(TKey equalKey, out TKey actualKey)
+    {
+        ArgumentNullException.ThrowIfNull(equalKey);
+        return ReadKey(equalKey, out actualKey);
+    }
+    internal bool ReadKey(TKey equalKey, out TKey actualKey)
     {
         int rank = Find(equalKey, out _);
         actualKey = rank < 0 ? equalKey : _root!.At(rank).Key;
@@ -144,6 +200,11 @@ public sealed class ImmutableDictionary<TKey, TValue> :
     }
 
     public bool TryGetValue(TKey key, out TValue value)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return Read(key, out value);
+    }
+    internal bool Read(TKey key, out TValue value)
     {
         int rank = Find(key, out _);
         value = rank < 0 ? default! : _root!.At(rank).Value;
@@ -188,6 +249,7 @@ public sealed class ImmutableDictionary<TKey, TValue> :
 
     internal ImmutableDictionary<TKey, TValue> Put(TKey key, TValue value, bool overwrite, bool edit = false)
     {
+        ArgumentNullException.ThrowIfNull(key);
         int rank = Find(key, out int hash);
         if (rank >= 0)
         {
@@ -200,6 +262,11 @@ public sealed class ImmutableDictionary<TKey, TValue> :
 
     public ImmutableDictionary<TKey, TValue> Remove(TKey key)
     {
+        ArgumentNullException.ThrowIfNull(key);
+        return Without(key);
+    }
+    internal ImmutableDictionary<TKey, TValue> Without(TKey key)
+    {
         int rank = Find(key, out _);
         return rank < 0 ? this : Count == 1 ? Clear() : new(_root!.Remove(rank), KeyComparer, ValueComparer);
     }
@@ -208,7 +275,7 @@ public sealed class ImmutableDictionary<TKey, TValue> :
     {
         ArgumentNullException.ThrowIfNull(keys);
         var result = this;
-        foreach (var key in keys) result = result.Remove(key);
+        foreach (var key in keys) result = result.Without(key);
         return result;
     }
 
@@ -240,25 +307,26 @@ public sealed class ImmutableDictionary<TKey, TValue> :
     IImmutableDictionary<TKey, TValue> IImmutableDictionary<TKey, TValue>.SetItems(IEnumerable<KeyValuePair<TKey, TValue>> items) =>
         SetItems(items);
 
-    public IEnumerable<TKey> Keys => CopyKeys();
-    public IEnumerable<TValue> Values => CopyValues();
-    private ImmutableArray<TKey> CopyKeys()
+    public IEnumerable<TKey> Keys => new ImmutableArray<TKey>(CopyKeys());
+    public IEnumerable<TValue> Values => new ImmutableArray<TValue>(CopyValues());
+    private TKey[] CopyKeys()
     {
         var keys = new TKey[Count];
         int i = 0;
         foreach (var pair in this) keys[i++] = pair.Key;
-        return new(keys);
+        return keys;
     }
-    private ImmutableArray<TValue> CopyValues()
+    private TValue[] CopyValues()
     {
         var values = new TValue[Count];
         int i = 0;
         foreach (var pair in this) values[i++] = pair.Value;
-        return new(values);
+        return values;
     }
 
-    ICollection<TKey> IDictionary<TKey, TValue>.Keys => CopyKeys();
-    ICollection<TValue> IDictionary<TKey, TValue>.Values => CopyValues();
+    ICollection<TKey> IDictionary<TKey, TValue>.Keys => new DictionaryItems<TKey>(CopyKeys(), ContainsKey);
+    ICollection<TValue> IDictionary<TKey, TValue>.Values =>
+        new DictionaryItems<TValue>(CopyValues(), ContainsValue);
     TValue IDictionary<TKey, TValue>.this[TKey key]
     {
         get => this[key];
@@ -276,8 +344,8 @@ public sealed class ImmutableDictionary<TKey, TValue> :
     void ICollection<KeyValuePair<TKey, TValue>>.CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex)
     {
         ArgumentNullException.ThrowIfNull(array);
-        if ((uint)arrayIndex > (uint)array.Length) throw new ArgumentOutOfRangeException(nameof(arrayIndex));
-        if (Count > array.Length - arrayIndex) throw new ArgumentException();
+        if ((uint)arrayIndex > (uint)array.Length || Count > array.Length - arrayIndex)
+            throw new ArgumentOutOfRangeException(nameof(arrayIndex));
         foreach (var item in this) array[arrayIndex++] = item;
     }
 
@@ -370,20 +438,25 @@ public sealed class ImmutableDictionary<TKey, TValue> :
         // Read as the loop goes on, as in .NET: an edit stops the loop.
         public IEnumerable<TKey> Keys { get { foreach (var pair in this) yield return pair.Key; } }
         public IEnumerable<TValue> Values { get { foreach (var pair in this) yield return pair.Value; } }
-        ICollection<TKey> IDictionary<TKey, TValue>.Keys => ToImmutable().CopyKeys();
-        ICollection<TValue> IDictionary<TKey, TValue>.Values => ToImmutable().CopyValues();
+        ICollection<TKey> IDictionary<TKey, TValue>.Keys =>
+            new ImmutableArray<TKey>(ToImmutable().CopyKeys());
+        ICollection<TValue> IDictionary<TKey, TValue>.Values =>
+            new ImmutableArray<TValue>(ToImmutable().CopyValues());
         public TValue this[TKey key]
         {
-            get => _value[key];
+            get => _value.ValueOf(key);
             set { using (_home.Enter()) Update(_value.Put(key, value, true, edit: true)); }
         }
-        public bool ContainsKey(TKey key) => _value.ContainsKey(key);
+        public bool ContainsKey(TKey key) => _value.Find(key, out _) >= 0;
         public bool ContainsValue(TValue value) => ToImmutable().ContainsValue(value);
         public bool Contains(KeyValuePair<TKey, TValue> item) => _value.Contains(item);
-        public bool TryGetValue(TKey key, out TValue value) => _value.TryGetValue(key, out value);
-        public bool TryGetKey(TKey equalKey, out TKey actualKey) => _value.TryGetKey(equalKey, out actualKey);
-        public TValue GetValueOrDefault(TKey key, TValue defaultValue = default!) =>
-            TryGetValue(key, out var value) ? value : defaultValue;
+        public bool TryGetValue(TKey key, out TValue value) => _value.Read(key, out value);
+        public bool TryGetKey(TKey equalKey, out TKey actualKey) => _value.ReadKey(equalKey, out actualKey);
+        public TValue GetValueOrDefault(TKey key, TValue defaultValue = default!)
+        {
+            ArgumentNullException.ThrowIfNull(key);
+            return TryGetValue(key, out var value) ? value : defaultValue;
+        }
 
         public void Add(TKey key, TValue value)
         {
@@ -393,7 +466,7 @@ public sealed class ImmutableDictionary<TKey, TValue> :
         public bool Remove(TKey key)
         {
             int before = Count;
-            using (_home.Enter()) Update(ToImmutable().Remove(key));
+            using (_home.Enter()) Update(ToImmutable().Without(key));
             return Count != before;
         }
         public bool Remove(KeyValuePair<TKey, TValue> item) => Contains(item) && Remove(item.Key);

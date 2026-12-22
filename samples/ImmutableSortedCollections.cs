@@ -99,11 +99,43 @@ public static class Program
             Catch.Run(() => iterator.MoveNext()) is InvalidOperationException;
     }
 
+    // Which of several equal items or keys stays.
+    static bool Equals()
+    {
+        var any = StringComparer.OrdinalIgnoreCase;
+        var words = ImmutableSortedSet.Create(any, "tea", "TEA");
+        KeyValuePair<string, int>[] pairs = [new("a", 1), new("A", 2)];
+        var map = ImmutableSortedDictionary.Create<string, int>(any)
+            .SetItems(pairs);
+        IDictionary<string, int> view = map;
+        return words.Count == 1 && words[0] == "tea" &&
+            map.Count == 1 && map["a"] == 2 && view.Keys.Contains("A") &&
+            Catch.Run(() => ImmutableSortedDictionary.CreateRange(any, pairs))
+                is ArgumentException;
+    }
+
+    static bool Loops()
+    {
+        var builder = ImmutableSortedSet.Create(1, 2).ToBuilder();
+        // Of the two interfaces, .NET stops only the older one's loop.
+        IEnumerable<int> typed = builder;
+        IEnumerable untyped = builder;
+        var old = typed.GetEnumerator();
+        var live = untyped.GetEnumerator();
+        builder.Add(3);
+        int count = 0;
+        while (old.MoveNext()) count++;
+        return count == 2 && builder.Count == 3 &&
+            Catch.Run(() => live.MoveNext()) is InvalidOperationException;
+    }
+
     public static int Main()
     {
         if (!Builders()) return 1;
         if (!Sets()) return 2;
         if (!Dictionaries()) return 3;
+        if (!Equals()) return 4;
+        if (!Loops()) return 5;
         Console.WriteLine("PASS immutable sorted collections");
         return 0;
     }
