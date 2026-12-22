@@ -135,6 +135,10 @@ Each statement gets its own command. What the calls do:
   zero, in the order in which the query names them.
 - **`using`** (`use` in F#) closes the connection, the commands and the reader at the end.
 
+This program does its work once and ends. `using` closes things, but it doesn't free their memory. If your
+program keeps running, open the connection once and write each statement as a function that
+[frees what it creates](#free-what-a-statement-creates).
+
 <a id="bind-a-value"></a>
 
 ## Pass values as parameters
@@ -166,6 +170,14 @@ insert.ExecuteNonQuery() |> ignore
 
 `Prepare()` lets the database read the statement once and use it again.
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each run leaves about 370 bytes: the result, and copies of the values, which are
+kept beside the command. For a long import, make the command inside an [object scope](#free-what-a-statement-creates),
+run it for a few hundred rows, and start again with a new scope.
+
+</div>
+
 <a id="run-a-query"></a>
 
 ## Get a single value
@@ -189,6 +201,68 @@ let items = unbox<int64> (count.ExecuteScalar())
 
 The result is an `object`, so you cast it. SQLite's integers always come back as `long`, also when
 the value would fit in an `int`.
+
+## Free what a statement creates
+
+A zero program has no garbage collector. The command, its parameters and the result of the query above stay in
+memory until the program ends, about 500 bytes each time. In a server that counts the items for every
+visitor, they add up.
+
+So run the statement in an **object scope**. While the scope is open, new objects go into an
+[arena](../../concepts/glossary.html#arena), a block of memory that you make once. When it closes, they are all
+freed, and the next call uses the same memory:
+
+```csharp no-sample
+static long CountItems(Arena work, SqliteConnection db)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only a number leaves the block.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        using var count = db.CreateCommand();
+        count.CommandText = "SELECT count(*) FROM items";
+        return (long)count.ExecuteScalar();
+    }   // the command and its result are freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+[<Safety "only a number leaves the scope">]
+let countItems (work: Arena) (db: SqliteConnection) =
+    arena work {
+        use count = db.CreateCommand()
+        count.CommandText <- "SELECT count(*) FROM items"
+        return unbox<int64> (count.ExecuteScalar())
+    }   // the command and its result are freed here
+```
+
+Make the arena where you open the connection, and pass both to every call:
+
+```csharp no-sample
+Arena work = Arena.Create(16 * 1024);   // made once
+Console.WriteLine(CountItems(work, db));
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let work = Arena.Create(16un * 1024un)   // made once
+printfn "%d" (countItems work db)
+```
+
+We called it 100 times, and the heap grew 0 bytes. An `INSERT` with parameters and a transaction work in the same
+way.
+
+- **The connection stays outside.** Open it once, before the first scope, because it lives longer.
+- **A number can leave the function.** To return a string, copy it out: `return scope.CopyOut(reader.GetString(0));`
+  in C#. In F#, `return` copies it.
+- **One call at a time for each arena.** Give each thread, and each task or fiber that can wait in the
+  middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+- A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check a command in it and
+  stops with `ZERO036`.
 
 ## Read a column that can be null
 
@@ -256,6 +330,14 @@ tx.Commit()
 - Use these methods, and not `BEGIN` or `COMMIT` in the SQL text. A transaction inside another one,
   and savepoints, are not supported.
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** A transaction with one command leaves about 1.8 KB. Put all of it, from
+`BeginTransaction` to `Commit`, in a function with an [object scope](#free-what-a-statement-creates). Open the connection
+outside.
+
+</div>
+
 The argument of `BeginTransaction` is the **isolation level**. It says how much this transaction sees
 of what other connections change at the same time. If you leave it out, you get the database's
 default: `Serializable` for SQLite and `ReadCommitted` for PostgreSQL. SQLite has only one level,
@@ -316,6 +398,13 @@ let answer = unbox<int> (cmd.ExecuteScalar())
 
 An `int` comes back as an `int` here, and not as a `long`.
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** As with SQLite, open the connection once, and run each command in a function with an
+[object scope](#free-what-a-statement-creates).
+
+</div>
+
 The connection string can have these options: Host, Port, Database, Username, Password, SSL Mode,
 Root Certificate and Application Name. Write the values without quotes. `libpq` checks the password
 and encrypts the connection.
@@ -337,6 +426,15 @@ long count = (long)await cmd.ExecuteScalarAsync();
 
 Wait for one call to finish before you start the next one on the same connection, and use a
 connection from one thread only.
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** With SQLite, a command with one async call leaves about 630 bytes. An object scope can't
+free them, because it must not stay open across an `await`. With SQLite, use the methods without `Async` in an
+[object scope](#free-what-a-statement-creates). You lose nothing, because the async ones don't let other work run either.
+In a handler of the [HTTP server](../network/serve-http.html), the server frees everything after each request.
+
+</div>
 
 The two databases differ in what happens while you wait. With PostgreSQL, other async work in your
 program continues, and a call waits for at most 30 seconds. With SQLite, the call reads the file
@@ -371,6 +469,14 @@ let error =
 if not (isNull error) then
     printfn "%s" error.Message // no such table: item
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The command, the function and the exception stay, about 650 bytes. Put the
+`Catch.Run` inside an [object scope](#free-what-a-statement-creates), and not around it: an exception that leaves the scope
+also leaves its objects in the arena.
+
+</div>
 
 When `Catch.Run`, or an async method, ends this way, the readers opened inside it are closed and its
 unfinished transactions are rolled back. When the code ends normally, `using` or `use` does this work,

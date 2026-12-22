@@ -73,6 +73,13 @@ match Catch.Run(fun () ->
 | error -> raise error
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The text of the file stays in memory, and so does the exception when the file is
+missing. In a loop, free them as in [Free a whole report](first-port.html#free-a-whole-report).
+
+</div>
+
 ### Most of reflection is missing
 
 Code that looks at types while the program runs, such as `GetProperties()` or `Activator.CreateInstance`,
