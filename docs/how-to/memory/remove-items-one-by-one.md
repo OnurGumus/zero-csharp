@@ -1,6 +1,6 @@
 ---
 title: Remove items one by one
-index: 17
+index: 18
 ---
 
 # Remove items one by one

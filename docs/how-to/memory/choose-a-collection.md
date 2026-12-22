@@ -1,6 +1,6 @@
 ---
 title: Choose a collection
-index: 12
+index: 13
 ---
 
 # Choose a collection

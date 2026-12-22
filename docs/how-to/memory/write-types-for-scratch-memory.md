@@ -1,6 +1,6 @@
 ---
 title: Write types for scratch memory
-index: 11
+index: 12
 ---
 
 # Write types for scratch memory

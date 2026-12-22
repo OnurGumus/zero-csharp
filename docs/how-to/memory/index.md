@@ -24,7 +24,10 @@ build. Go on to the others when it doesn't fit.
 | What you want to do | Guide |
 |---|---|
 | Make lists and strings in a loop, and keep only a number or a string from each round | [Reclaim temporary objects in a loop](temporary-scopes.html) |
+| Use a loop, a dictionary or a lambda in such work, with a build newer than SDK 0.27.0 | [Use loops, dictionaries and lambdas in a temporary scope](temporary-scopes-newer.html) |
 | Do the same when the work has an `await` in it | [Keep temporary objects across an await](temporary-async.html) |
+| Wait for a file, a time or a web server in such work | [Wait for files, timers and web requests in a handler](temporary-async-waits.html) |
+| The build stops with `ZERO035` or `ZERO036` | [Fix errors ZERO035 and ZERO036](fix-temporary-scope-errors.html) |
 | Free the objects of code that the first guide's check refuses, such as code that fills a `Dictionary` | [Run ordinary .NET code in an arena](run-dotnet-code-in-an-arena.html) |
 | Keep one object that changes all the time, such as the state of a game, without keeping its old versions | [Keep a value that changes for the whole run](keep-a-value-that-changes.html) |
 | Find what still points at an object after its memory was freed | [Fix objects that outlive their scope](fix-objects-that-outlive-a-scope.html) |

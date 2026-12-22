@@ -1,6 +1,6 @@
 ---
 title: Keep a string
-index: 15
+index: 16
 ---
 
 # Keep a string

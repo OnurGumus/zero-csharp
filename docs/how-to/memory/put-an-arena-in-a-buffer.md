@@ -1,6 +1,6 @@
 ---
 title: Put an arena in your own buffer
-index: 8
+index: 9
 ---
 
 # Put an arena in your own buffer
