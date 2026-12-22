@@ -32,8 +32,18 @@ for source in "${sources[@]}"; do
         s/Number.AsSpan\(([a-z]+)\)/\1.AsSpan()/g
         /\[ScopeSafe|_home|void IHasCollectionHome/d
         s/[:,] IHasCollectionHome$//
+        s/_items\._version\+\+;/_items.Changed();/
     ' "$root/$source" > "$work/$(basename "$source")"
 done
+# .NET's List hides its version. Setting its length, even to what it is, is an edit.
+cat > "$work/ListChange.cs" <<'EOF'
+namespace ZeroTest;
+internal static class ListChange
+{
+    internal static void Changed<T>(this List<T> list) =>
+        System.Runtime.InteropServices.CollectionsMarshal.SetCount(list, list.Count);
+}
+EOF
 cat > "$work/check.csproj" <<'PROJ'
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
