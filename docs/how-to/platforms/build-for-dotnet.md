@@ -25,12 +25,16 @@ have freed it in zero mode. Test memory lifetimes on the native build.
           |                                   |
    native binary, no runtime          .NET program (net11.0)
    arenas, no garbage collector       .NET's runtime, debugger, profilers
-   Linux, macOS, Windows, Android,    macOS and Linux
+   Linux, macOS, Windows, Android,    Linux, macOS and Windows
    UEFI, WebAssembly, C64, boards     any .NET project can use its libraries
 ```
 
-It needs the .NET SDK 11 and runs on macOS and Linux. Windows isn't supported yet: there the
-build stops with error ZERO016.
+It needs the .NET SDK 11 and runs on Linux, macOS and Windows (x64 and arm64). On macOS and
+Windows the build puts a small native library next to the program, `libzerocompat.dylib` or
+`libzerocompat.dll`: the library's files, sockets and console call Linux's C library functions, and
+it answers for them. `dotnet publish` copies it too, so there is nothing to install. A build
+without a runtime identifier has `libzerocompat.dll` for each architecture under `runtimes`, on
+Linux and macOS too, so its output also runs on Windows.
 
 ## Build and run
 
@@ -170,6 +174,11 @@ The rows in more detail:
 - **Arenas don't hold objects.** `AllocateObjectsHere` has no effect: objects go to .NET's garbage
   collector. Arena memory itself (spans, buffers, scratch) is still native memory, freed by the
   arena.
+- **One place to look up native libraries.** .NET lets each program set one function that finds the
+  libraries its `DllImport`s name, and here the library has set it already, to find `libc`. So
+  `NativeLibrary.SetDllImportResolver` throws for the program's own assembly. Set
+  `NativeResolver.Other` to the same function instead: it's asked for every other name. (Inside
+  `#if ZERO_DOTNET`, as the native targets link their libraries when the program is built.)
 - **A budget doesn't limit objects.** An arena's `maxCapacity` caps what is allocated in the arena
   itself, and past it an arena made with `throwOnOutOfMemory` throws `OutOfMemoryException` as in zero
   mode. But the objects a request makes go to the garbage collector whatever their scope, so a request

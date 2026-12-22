@@ -254,7 +254,9 @@ public static class Program
         File.Delete(notProgram);
         bool systemError = OperatingSystem.IsWindows()
             ? bad is Win32Exception { NativeErrorCode: 193 or 216 } windowsBad
+#if !ZERO_DOTNET_BCL // .NET's own Process words it as the system does
                 && bad.Message.EndsWith("Windows error " + windowsBad.NativeErrorCode.ToString())
+#endif
             : bad is Win32Exception { NativeErrorCode: 13 };
         Check("not a program: the system's error", systemError);
         if (!systemError)

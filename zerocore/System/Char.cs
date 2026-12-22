@@ -16,7 +16,7 @@ namespace System
     //
     // The (string s, int index) overloads read a surrogate pair at index as
     // the character it encodes, as .NET does: char.IsLetter("𐐀", 0) is true.
-    public unsafe struct Char : IEquatable<char>, IComparable<char>, IComparable
+    public unsafe partial struct Char : IEquatable<char>, IComparable<char>, IComparable
     {
         public const char MaxValue = (char)0xFFFF;
         public const char MinValue = (char)0;

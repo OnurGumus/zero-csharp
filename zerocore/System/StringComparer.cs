@@ -138,8 +138,15 @@ namespace System
     }
 
     /// <summary>Compares strings by a culture's CompareInfo and CompareOptions.</summary>
-    public sealed class CultureAwareComparer : StringComparer
+    public sealed class CultureAwareComparer : StringComparer, IAlternateEqualityComparer<ReadOnlySpan<char>, string>
     {
+        bool IAlternateEqualityComparer<ReadOnlySpan<char>, string>.Equals(ReadOnlySpan<char> alternate, string? other) =>
+            other != null && Info.Compare(alternate, Number.AsSpan(other), _options) == 0;
+        int IAlternateEqualityComparer<ReadOnlySpan<char>, string>.GetHashCode(ReadOnlySpan<char> alternate) =>
+            Info.GetHashCode(alternate, _options);
+        string IAlternateEqualityComparer<ReadOnlySpan<char>, string>.Create(ReadOnlySpan<char> alternate) =>
+            new string(alternate);
+
         private const CompareOptions ValidOptions = CompareOptions.IgnoreCase | CompareOptions.IgnoreSymbols | CompareOptions.IgnoreNonSpace
             | CompareOptions.IgnoreKanaType | CompareOptions.IgnoreWidth | CompareOptions.NumericOrdering | CompareOptions.StringSort;
 
@@ -200,8 +207,16 @@ namespace System
     }
 
     /// <summary>Compares strings ordinally, char by char (ignoring case by upper case, as .NET).</summary>
-    public class OrdinalComparer : StringComparer
+    public class OrdinalComparer : StringComparer, IAlternateEqualityComparer<ReadOnlySpan<char>, string>
     {
+        bool IAlternateEqualityComparer<ReadOnlySpan<char>, string>.Equals(ReadOnlySpan<char> alternate, string? other) =>
+            other != null && (_ignoreCase ? TextCasing.EqualsIgnoreCase(alternate, Number.AsSpan(other)) :
+                TextCasing.CompareOrdinal(alternate, Number.AsSpan(other)) == 0);
+        int IAlternateEqualityComparer<ReadOnlySpan<char>, string>.GetHashCode(ReadOnlySpan<char> alternate) =>
+            _ignoreCase ? TextCasing.GetHashCode(alternate, true) : string.GetHashCode(alternate);
+        string IAlternateEqualityComparer<ReadOnlySpan<char>, string>.Create(ReadOnlySpan<char> alternate) =>
+            new string(alternate);
+
         private readonly bool _ignoreCase;
 
         internal OrdinalComparer(bool ignoreCase) => _ignoreCase = ignoreCase;

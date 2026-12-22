@@ -11,7 +11,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- bflat's Roslyn: it must read the C# that zerocore and lib/ are written in. -->
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
     <ProjectReference Include="../ZeroCSharp.Json/ZeroCSharp.Json.csproj" />
     <ProjectReference Include="../ZeroCSharp.Xml/ZeroCSharp.Xml.csproj" />
     <ProjectReference Include="../ZeroCSharp.Shapes/ZeroCSharp.Shapes.csproj" />

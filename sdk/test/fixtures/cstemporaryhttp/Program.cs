@@ -34,9 +34,8 @@ static class Program
         using var scope = Temporary.Open();
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Add("X-Tag", tag.Trim());
-#if TRY_LOOP
         for (int i = 0; i < 2; i++) request.Headers.Add("X-Try", tag);
-#elif TRY_OUT
+#if TRY_OUT
         client.TrySend(request, out saved, out _);
 #elif TRY_OUTER
         client.TrySend(Shared, out _, out _);

@@ -59,14 +59,17 @@ static class ProcessNative
     [DllImport("libc")] static unsafe extern int sigemptyset(void* set);
     [DllImport("libc")] static unsafe extern int sigaddset(void* set, int signal);
     [DllImport("libc", EntryPoint = "fcntl")] static unsafe extern int LinuxFcntl(int fd, int command, int argument);
-    [DllImport("*", EntryPoint = "ZeroFcntl")] static unsafe extern int NativeFcntl(int fd, int command, int argument);
+    // The helper library's own functions, through NativeResolver as "libc":
+    // NativeAOT links a "*" import into the program, where they aren't.
+    [DllImport("libc", EntryPoint = "ZeroFcntl")] static unsafe extern int NativeFcntl(int fd, int command, int argument);
     static unsafe int ZeroFcntl(int fd, int command, int argument)
     {
         unsafe { return OperatingSystem.IsLinux() ? LinuxFcntl(fd, command, argument) : NativeFcntl(fd, command, argument); } // SAFETY: plain numbers
     }
-    static int ZeroSpawn(byte* commandLine, byte* environment, byte* directory, int* stdio, int flags, int* exitFd, int* windowsError) => -1;
-    static int ZeroExitCode(int exitFd, int* code) => -1;
-    static int ZeroTerminate(int exitFd, int code) => -1;
+    // libzerocompat.dll's: only called where Windows is true.
+    [DllImport("libc")] static unsafe extern int ZeroSpawn(byte* commandLine, byte* environment, byte* directory, int* stdio, int flags, int* exitFd, int* windowsError);
+    [DllImport("libc")] static unsafe extern int ZeroExitCode(int exitFd, int* code);
+    [DllImport("libc")] static unsafe extern int ZeroTerminate(int exitFd, int code);
 #else
     [DllImport("libc")] static unsafe extern int fork();
     [DllImport("libc")] static unsafe extern int execve(byte* path, byte** argv, byte** envp);

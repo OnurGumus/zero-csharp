@@ -41,6 +41,11 @@ namespace System
         string ToString(string? format, IFormatProvider? formatProvider);
     }
 
+    public interface IUtf8SpanFormattable
+    {
+        bool TryFormat(Span<byte> utf8Destination, out int bytesWritten, ReadOnlySpan<char> format, IFormatProvider? provider);
+    }
+
     // The same, written into a span instead of a new string.
     public interface ISpanFormattable : IFormattable
     {
@@ -50,6 +55,15 @@ namespace System
 
 namespace System.Collections.Generic
 {
+    /// <summary>Compare an alternate key directly. Create materializes a key for storage.</summary>
+    public interface IAlternateEqualityComparer<in TAlternate, T>
+        where TAlternate : allows ref struct where T : allows ref struct
+    {
+        bool Equals(TAlternate? alternate, T? other);
+        int GetHashCode(TAlternate alternate);
+        T Create(TAlternate alternate);
+    }
+
     public interface IEqualityComparer<in T>
     {
         bool Equals(T? x, T? y);
@@ -108,7 +122,9 @@ namespace System.Collections.Generic
         }
 
         [Intrinsic]
-        private static EqualityComparer<T> Create() => new ObjectEqualityComparer<T>();
+        private static EqualityComparer<T> Create() => typeof(T) == typeof(string)
+            ? (EqualityComparer<T>)(object)new StringEqualityComparer()
+            : new ObjectEqualityComparer<T>();
 
         public abstract bool Equals(T? x, T? y);
 
@@ -127,8 +143,16 @@ namespace System.Collections.Generic
         public override int GetHashCode(T obj) => obj == null ? 0 : obj.GetHashCode();
     }
 
-    public sealed class StringEqualityComparer : EqualityComparer<string>
+    public sealed class StringEqualityComparer : EqualityComparer<string>,
+        IAlternateEqualityComparer<ReadOnlySpan<char>, string>
     {
+        bool IAlternateEqualityComparer<ReadOnlySpan<char>, string>.Equals(ReadOnlySpan<char> alternate, string? other) =>
+            other != null && Globalization.TextCasing.CompareOrdinal(alternate, Number.AsSpan(other)) == 0;
+        int IAlternateEqualityComparer<ReadOnlySpan<char>, string>.GetHashCode(ReadOnlySpan<char> alternate) =>
+            string.GetHashCode(alternate);
+        string IAlternateEqualityComparer<ReadOnlySpan<char>, string>.Create(ReadOnlySpan<char> alternate) =>
+            new string(alternate);
+
         public override bool Equals(string? x, string? y) => string.Equals(x, y);
 
         public override int GetHashCode(string obj) => obj == null ? 0 : obj.GetHashCode();

@@ -174,7 +174,7 @@ public static class Program
         Same("a default element", "InvalidOperationException: Operation is not valid due to the current state of the object.",
             Doc("1", e => default(JsonElement).GetRawText()));
         JsonElement stale = default;
-        Same("after Dispose", "ObjectDisposedException: Cannot access a disposed object.\nObject name: 'JsonDocument'.",
+        Same("after Dispose", "ObjectDisposedException: Cannot access a disposed object." + Environment.NewLine + "Object name: 'JsonDocument'.",
             Doc("[1]", e => { stale = e; }) == "ok" ? Doc("2", _ => stale.GetArrayLength()) : "the first Parse failed");
         Same("comments kept", "ArgumentOutOfRangeException: Comments cannot be stored in a JsonDocument, only the Skip and Disallow comment handling modes are supported. (Parameter 'value')",
             Doc("1", _ => new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Allow }));

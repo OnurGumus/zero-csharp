@@ -375,6 +375,7 @@ static int stat_windows(const char *path, unsigned char *out, int follow)
 }
 
 IMPORT Handle CreateFileW(const wchar *name, u32 access, u32 share, void *security, u32 creation, u32 flags, Handle model);
+IMPORT u64 GetTickCount64(void);
 typedef struct {
     u32 attributes;
     FileTime created, accessed, written;
@@ -594,6 +595,22 @@ static char *env_buffer(u64 size)
     TlsSetValue(env_key, buffer);
     return buffer ? buffer->text : 0;
 }
+
+#ifdef ZERO_DOTNET_COMPAT
+// For dotnet/native/compat-win.c's getenv, which keeps the value elsewhere:
+// .NET makes its threads without run_thread, so nothing would call the key's
+// destructor when one of them ends.
+void free_thread_environment(void)
+{
+    if (__atomic_load_n(&env_key_state, __ATOMIC_ACQUIRE) != 2)
+        return;
+    void *buffer = TlsGetValue(env_key);
+    if (buffer) {
+        TlsSetValue(env_key, 0);
+        free_env_buffer(buffer);
+    }
+}
+#endif
 
 int ZeroSetEnvironment(const wchar *name, const wchar *value)
 {
@@ -1274,6 +1291,20 @@ int __wrap_setsockopt(int s, int level, int name, const void *value, unsigned le
     return setsockopt((Socket)(unsigned)s, level, name, value, (int)length) == 0 ? 0 : set_errno_from_winsock();
 }
 
+// Whether the socket's connect failed. An error from WSAPoll alone doesn't say
+// so: a connection made and then reset has one too, but also a connect time.
+static int connect_failed(int s)
+{
+    struct { Socket fd; short events, revents; } entry = { (Socket)(unsigned)s, 0x10, 0 }; // POLLWRNORM
+    WINSOCK(int, WSAPoll, (void *, u32, int));
+    if (WSAPoll(&entry, 1, 0) <= 0 || !(entry.revents & 1)) // POLLERR
+        return 0;
+    WINSOCK(int, getsockopt, (Socket, int, int, void *, int *));
+    u32 seconds = 0;
+    int size = 4;
+    return getsockopt((Socket)(unsigned)s, 0xFFFF, 0x700C, &seconds, &size) == 0 && seconds == 0xFFFFFFFF; // SO_CONNECT_TIME
+}
+
 int __wrap_getsockopt(int s, int level, int name, void *value, int *length)
 {
     if (level == 1 && name == 13 && *length >= 8) {
@@ -1295,6 +1326,19 @@ int __wrap_getsockopt(int s, int level, int name, void *value, int *length)
     WINSOCK(int, getsockopt, (Socket, int, int, void *, int *));
     if (getsockopt((Socket)(unsigned)s, level, name, value, length) != 0)
         return set_errno_from_winsock();
+    // How a connect turned out (lib/Sockets.cs). WSAPoll can report that it
+    // failed a moment before SO_ERROR says why: 0 then would read as success.
+    // Wait for the reason. A socket that did connect never waits here.
+    if (level == 0xFFFF && name == 0x1007 && *(int *)value == 0 && connect_failed(s)) {
+        u64 until = GetTickCount64() + 100;
+        do {
+            Sleep(1);
+            if (getsockopt((Socket)(unsigned)s, level, name, value, length) != 0)
+                return set_errno_from_winsock();
+        } while (*(int *)value == 0 && GetTickCount64() < until);
+        if (*(int *)value == 0)
+            *(int *)value = -1; // failed, no reason given: EIO below
+    }
     // SO_ERROR holds a Winsock error: Linux's number for it.
     if (level == 0xFFFF && name == 0x1007 && *(int *)value != 0) {
         int e = *(int *)value;
@@ -1615,7 +1659,6 @@ IMPORT int UpdateProcThreadAttribute(void *list, u32 flags, u64 attribute, void 
 IMPORT void DeleteProcThreadAttributeList(void *list);
 IMPORT wchar *GetEnvironmentStringsW(void);
 IMPORT int FreeEnvironmentStringsW(wchar *strings);
-IMPORT u64 GetTickCount64(void);
 IMPORT i64 _get_osfhandle(int fd);
 
 #define HANDLE_FD_BASE 0x40000000

@@ -166,6 +166,38 @@ the array `Hits` in it, and `TestData` is a helper of this sample that creates t
 
 `Interlocked` also has `Add`, `Decrement`, `Exchange` and `CompareExchange`, as in .NET.
 
+<a id="update-a-shared-snapshot"></a>
+
+## Replace a collection that several threads read
+
+**This needs a newer build than SDK 0.27.0.**
+
+An [immutable collection](../memory/choose-a-collection.html#keep-a-collection-that-nobody-can-change)
+never changes, so any number of threads can read it. A change makes a new version, which you put into
+the same variable. But two threads can start from the same version. Each adds its own order, and the
+version that is stored last replaces the other one, with its order in it.
+
+`ImmutableInterlocked` notices that. If another thread was faster, it makes the change again, on that
+thread's version:
+
+```csharp no-sample
+var counts = ImmutableDictionary<string, int>.Empty;
+Parallel.For(0, 1000, i =>
+    ImmutableInterlocked.AddOrUpdate(
+        ref counts, "tea", 1, static (_, n) => n + 1));
+Console.WriteLine(counts["tea"]);     // 1000
+```
+
+The first number, 1, is stored if "tea" isn't there yet. The function gets the old count and returns
+the new one. It can run several times for one change, so don't print or save anything in it.
+`ImmutableInterlocked.Update` does the same for any change to an immutable collection. In F#, pass
+`&counts` and write the function as `System.Func<string, int, int>(fun _ n -> n + 1)`.
+
+Each version takes memory, also one that was thrown away, and zero mode frees none of it before the
+program ends. So use this for data that changes now and then. For a counter, use `Interlocked`. Don't
+make a new version inside a temporary scope or an arena that is freed while another thread can still
+read it.
+
 <a id="lock-shared-data"></a>
 
 ## Lock data that several threads change

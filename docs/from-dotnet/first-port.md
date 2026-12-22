@@ -283,16 +283,16 @@ characters.
 ### Where to open the scope
 
 Open it **inside** the loop. If you open it before the loop, all 1,000 copies stay until the loop is over, which
-is the problem we wanted to solve. The build doesn't accept it in any case. It can't check a scope that contains
-a loop, and it stops with this error:
+is the problem we wanted to solve. In our program the build stops you, if only by accident. The scope is then still
+open at the line after the loop that measures the heap, and the build can't check that call:
 
 ```text
-error ZERO036: Program.Main IL_01a7: cannot verify temporary scope through
-br.s. Move it outside the scope or use an explicit arena.
+error ZERO036: Program.Main IL_01d4: cannot verify temporary scope through
+GC.GetTotalAllocatedBytes. Move it outside the scope or use an explicit arena.
 ```
 
-`br.s` is the compiler's name for the jump back to the start of the loop. In F# the message names another jump,
-`blt.s`.
+Without such a line the program builds and is correct. It only uses more memory, and the build doesn't warn you.
+(SDK 0.27.0 can't check a scope that contains a loop, so it always stops with `ZERO036`.)
 
 The build also stops if a temporary object could still be used after its scope has ended, for example because you
 store the copy in a static field `s_last`:
@@ -303,7 +303,7 @@ through field 's_last'. Keep it local or copy it to longer-lived storage.
 ```
 
 Keep the scope small. If you put the whole word counter inside, with its file reading and sorting, you get
-`ZERO036` too, because the build can't check all of those calls. In our program the file doesn't change, so we
+error `ZERO036`, because the build can't check all of those calls. In our program the file doesn't change, so we
 read it once, before the loop.
 [When the SDK refuses a scope](../how-to/memory/temporary-scopes.html#when-the-sdk-refuses-a-scope) lists what
 works inside a scope and what to do with the rest.

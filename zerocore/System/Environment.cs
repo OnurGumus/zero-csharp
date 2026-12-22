@@ -106,15 +106,15 @@ namespace System
                     // A Unix path reached by relative steps can exceed PATH_MAX.
                     for (int room = 512; ; room *= 2)
                     {
-                        void* block = Platform.calloc((nuint)(sizeof(nint) + room), 1);
+                        void* block = Platform.calloc((nuint)(sizeof(CatchFrames.Held) + room), 1);
                         if (block == null)
                             throw new OutOfMemoryException();
-                        byte* path = (byte*)block + sizeof(nint);
+                        byte* path = (byte*)block + sizeof(CatchFrames.Held);
                         if (Platform.getcwd(path, (nuint)room) != null)
                         {
                             // A throw during decoding skips finally blocks. The
                             // catch frame owns the allocation until the string exists.
-                            CatchFrame* owner = CatchFrames.Own(block);
+                            CatchFrame* owner = CatchFrames.Own((CatchFrames.Held*)block);
                             string directory = FromCString(path);
                             CatchFrames.Disown(owner, block);
                             Platform.free(block);

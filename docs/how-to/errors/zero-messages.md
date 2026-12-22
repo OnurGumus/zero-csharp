@@ -72,6 +72,7 @@ shows how to change that.
 | ZERO019 | The JSON generator can't handle a member of a type. (See also [below](#numbers-with-two-meanings).) | [Serialize JSON](../text/serialize-json.html#options) |
 | ZERO020 (error or warning) | The XML generator can't handle a member or a type. As a warning: the type given to `XmlSerializer` isn't known when the program is built. | [Serialize XML](../text/serialize-xml.html#building-it) |
 | ZERO027 (error) | The build can't write a [type shape](../libraries/walk-a-type-without-reflection.html), or in F# the shape is used in the same file that declares its type. | [In F#](../libraries/walk-a-type-without-reflection.html#in-f) |
+| ZERO038 (warning) | A `private` or `file` enum or delegate can't be named by the generated code. The enum prints its number, and adding a second handler to the delegate throws. Make the type `internal`. (In a native library, on the C64, on the Commander X16 and on microcontrollers that doesn't help.) | [The language](../../concepts/limits.html#the-language) |
 | ZERO034 | A setting of `ZeroReflection` isn't valid, or the program asks reflection for something the build can't provide. | [When it doesn't work](../libraries/use-reflection.html#when-it-doesnt-work) |
 
 ## Numbers with two meanings

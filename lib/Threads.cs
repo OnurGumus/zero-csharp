@@ -305,6 +305,9 @@ public static partial class Parallel
     static unsafe void* Worker(void* job)
     {
         unsafe { Work((Job*)job); }
+#if ZERO_DOTNET
+        System.Runtime.Platform.EndThread(); // the scratch arena, as the thread's end does in zero mode
+#endif
         return null;
     }
 

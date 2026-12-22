@@ -221,9 +221,9 @@ You may have seen `temporary { ... }` or `use scope = Temporary.Open()` on
 [another page](../memory/temporary-scopes.html). They free memory in the same way, and need neither an
 arena nor `[<Safety>]`, because the build itself proves that nothing leaves the block.
 
-The price is that the block may contain only code the build can prove. In F# that is little. With SDK 0.27.0,
-a list, `List.map`, a loop, an `if` or `sprintf` inside such a block stops the build. The list `[ 1 .. 100 ]`
-in our example gives:
+The price is that the block may contain only code the build can prove. An `if` and a `while` loop are fine, but
+an F# list, `List.map` or `sprintf` inside such a block stops the build. (SDK 0.27.0 refuses an `if` and a loop too.) The list `[ 1 .. 100 ]` in our example
+gives:
 
 ```text
 error ZERO036: Program.sumOfRound IL_0014: cannot verify temporary scope
@@ -231,7 +231,7 @@ through OperatorIntrinsics.RangeInt32. Move it outside the scope or use an
 explicit arena.
 ```
 
-Use a temporary scope for straight code that fills a `ResizeArray` or an array and returns a number, and
+Use a temporary scope for code that fills a `ResizeArray` or an array and returns a number, and
 `arena` for everything else. The builder `temporary { ... }` copies a returned string for you, and
 `Temporary.Open()` doesn't. With optimization off, use the
 [`use` form](../memory/temporary-scopes.html#f-with-optimization-off): the compiler can put the body of the

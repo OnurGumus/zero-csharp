@@ -126,15 +126,12 @@ Put the line back before continuing.
 ## Where should I open it?
 
 Open it **inside** the loop body or in a helper called once per iteration,
-as above. The second line below illustrates what would stay live if
-all 1,000 lists shared one scope. The native SDK can reject a loop
-inside `Temporary.Open()` with `ZERO036` because it cannot verify the
-jump back to the start of the loop. An `if` inside the scope is fine in
-builds newer than SDK 0.27.0.
+as above. If all 1,000 lists share one scope, their storage stays live
+until the entire loop finishes.
 
 ```text
 One scope per order    [make list, count, close] [make list, count, close]
-One scope (conceptual) [make list, count,        make list, count, ... close]
+One scope              [make list, count,        make list, count, ... close]
 ```
 
 You don't need a scope for the menu you load once and keep for the whole
@@ -142,6 +139,303 @@ day. If the kitchen needs an order after the till has counted it, the
 scope above ends too soon. Keep that order in longer-lived storage or
 finish using it before closing the scope. Putting its reference in a
 queue doesn't copy the dishes.
+
+## Loop over one temporary array
+
+**This needs a newer build than SDK 0.27.0.**
+
+Count the distinct digits in an array. For `[1, 2, 1, 0]` the result
+is `3`. An input outside the range 0 through 9 ends the scan with `-1`.
+Open one scope around the loop because every iteration needs the same
+array of flags. Only the count or error code leaves the scope.
+
+<!-- sample: sdk/test/fixtures/cstemporary/Program.cs temporary-loop -->
+```csharp
+static int CountDigits(int[] digits)
+{
+    using var scope = Temporary.Open();
+    var seen = new bool[10];
+    int count = 0;
+    for (int i = 0; i < digits.Length; i++)
+    {
+        int digit = digits[i];
+        if (digit < 0 || digit > 9) return -1;
+        if (seen[digit]) continue;
+        seen[digit] = true;
+        count++;
+    }
+    return count;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/fstemporary/Program.fs temporary-loop -->
+```fsharp no-check reason="Built and run by sdk/test/run.sh temporary"
+let countDigits (digits: int[]) =
+    use scope = Temporary.Open()
+    let seen: bool[] = Array.zeroCreate 10
+    let mutable count = 0
+    let mutable i = 0
+    while i < digits.Length && count >= 0 do
+        let digit = digits.[i]
+        if digit < 0 || digit > 9 then count <- -1
+        elif not seen.[digit] then
+            seen.[digit] <- true
+            count <- count + 1
+        i <- i + 1
+    count
+```
+
+The scope closes even on an early return. If you allocate a new array on every
+iteration instead, opening the scope outside the loop keeps **all** of
+those arrays until the loop ends. Put the scope inside the loop when
+each iteration can release its own work.
+
+## Reuse an arena you own
+
+**This needs a newer build than SDK 0.27.0.**
+
+If a worker already has an arena, pass it to `Temporary.Open(arena)`.
+The native SDK checks the same lifetime rules as `Temporary.Open()`.
+
+Suppose each packet needs a table of the byte values it contains.
+For the bytes `0, 255, 0, 42`, the count is three. The next packet
+needs a fresh table, but the worker can reuse the same arena.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/ArenaRound.cs round -->
+```csharp
+static int CountDistinct(Arena arena, byte[] input)
+{
+    using var round = Temporary.Open(arena);
+    var seen = new bool[256];
+    int count = 0;
+    foreach (byte value in input)
+    {
+        if (seen[value]) continue;
+        seen[value] = true;
+        count++;
+    }
+    return count;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydocs/ArenaRound.fs round -->
+```fsharp no-check reason="The temporary_arena SDK test runs the C# and F# workers"
+let countDistinct (arena: Arena) (input: byte[]) =
+    use round = Temporary.Open(arena)
+    let seen: bool[] = Array.zeroCreate 256
+    let mutable count = 0
+    for value in input do
+        let index = int value
+        if not seen.[index] then
+            seen.[index] <- true
+            count <- count + 1
+    count
+```
+
+Opening the scope saves the arena's position. Closing it restores that
+position and the previous allocator. The caller still owns the arena.
+
+```text
+Before the call    [worker data]|
+During the call    [worker data]|[seen table]
+After the call     [worker data]|                 count = 3
+```
+
+Give each active worker its own arena. Call the helper **inside** the
+task or fiber. Close the round before yielding, awaiting, or starting
+another worker. While the round is open, leave older collections in
+that arena unchanged and let the scope handle reclamation. The owner
+can [destroy the arena](../../concepts/glossary.html#reset-and-destroy)
+when the worker finishes.
+
+When a native `Catch.Run` catches a failure outside the round, Zero
+preserves the exception before reclaiming the round. If the caller was
+already allocating in that same arena, the exception copy goes on the
+heap so that rewinding the arena leaves it valid.
+
+Use the parameterless overload when Zero should supply the storage.
+For operations the SDK cannot verify, [`OpenObjectScope()`](run-dotnet-code-in-an-arena.html)
+lets you manage the lifetime yourself. On .NET the GC owns the objects
+in both forms of `Temporary.Open`.
+
+## Count the digits of a large number
+
+**This needs a newer build than SDK 0.27.0.**
+
+The factorial of 100 has 158 decimal digits. To count them, multiply the
+integers from 2 through 100 and measure the length of the decimal string.
+Only the count needs to survive the call.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/ArenaRound.cs factorial -->
+```csharp
+static int FactorialDigits(Arena arena, int n)
+{
+    using var round = Temporary.Open(arena);
+    BigInteger product = BigInteger.One;
+    for (int i = 2; i <= n; i++)
+        product *= i;
+    return product.ToString().Length;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydocs/ArenaRound.fs factorial -->
+```fsharp no-check reason="The temporary_arena SDK test runs both factorial examples"
+let factorialDigits (arena: Arena) (n: int) =
+    use round = Temporary.Open(arena)
+    let mutable product = 1I
+    for i = 2 to n do
+        product <- product * bigint i
+    product.ToString().Length
+```
+
+In C#, import `System.Numerics` for `BigInteger`. F# calls the same type
+`bigint`. Although it is a value type, copying it can share its digit array.
+Returning `product` or saving it in an older array would leave a reference
+to reclaimed storage. The native SDK rejects either with `ZERO035`.
+
+The scope surrounds the whole multiplication loop because each step needs
+the preceding product. Its intermediate arrays and the final string are
+reclaimed together. If you have no arena to reuse, `Temporary.Open()`
+works here too.
+
+You can also use comparisons, powers, shifts, decimal string parsing
+with the default provider, and parameterless `ToString()` and
+`ToByteArray()`. Keep the resulting strings and byte arrays in the scope.
+A custom format provider can run user code, so the checker rejects
+parsing with one. It also rejects calls with output parameters such as
+`TryParse` and `DivRem`.
+
+## Build a query and keep its length
+
+**This needs a newer build than SDK 0.27.0.**
+
+Suppose a request needs a count in its query string. Build the dictionary,
+the query and the URI inside the scope. The path and query `/a?n=2` have
+six characters. The caller can use that length after the scope closes.
+
+<!-- sample: sdk/test/fixtures/cstemporary/Program.cs temporary-builders -->
+```csharp
+static int RequestLength()
+{
+    using var scope = Temporary.Open();
+    var counts = new Dictionary<string, int>();
+    counts.Add("n", 1);
+    counts["n"]++;
+    if (!counts.TryGetValue("n", out int n)) return -1;
+    var text = new StringBuilder().Append("n=").Append(n);
+    var url = new UriBuilder("https", "example.org");
+    url.Path = "/a";
+    url.Query = text.ToString();
+    return url.Uri.PathAndQuery.Length;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/fstemporary/Program.fs temporary-builders -->
+```fsharp no-check reason="Built and run by sdk/test/run.sh temporary"
+let requestLength () =
+    use scope = Temporary.Open()
+    let counts = Dictionary<string, int>()
+    counts.Add("n", 1)
+    counts.["n"] <- counts.["n"] + 1
+    let mutable n = 0
+    if not (counts.TryGetValue("n", &n)) then -1
+    else
+        let text = StringBuilder().Append("n=").Append(n)
+        let url = UriBuilder("https", "example.org")
+        url.Path <- "/a"
+        url.Query <- text.ToString()
+        url.Uri.PathAndQuery.Length
+```
+
+The synchronous checker recognizes these operations on objects made in
+the scope.
+
+- Use a `Dictionary` with string or primitive numeric, character or Boolean
+  keys and the default comparer. You can add, update, look up and remove
+  entries. For `TryGetValue`, pass a local as the output. Treat a reference
+  read from the dictionary as temporary, even if you think it came from
+  outside the scope.
+- For a local `Dictionary<string, int>`, get an alternate lookup with
+  `GetAlternateLookup<ReadOnlySpan<char>>()`. Pass it and a slice of a
+  string to `CollectionsMarshal.GetValueRefOrAddDefault` to update a count
+  in place. With `GetValueRefOrNullRef`, check `Unsafe.IsNullRef` before
+  using the result. Finish the update before another call and before
+  leaving the scope. The checker rejects a saved ref across a call that
+  might move the entries, even through another name for the dictionary.
+- Chain `StringBuilder` calls with strings, characters and primitive values.
+  The object overload of `Append` can run user code through `ToString()`,
+  so the checker rejects it.
+- Set `UriBuilder` properties and read `Uri` inside the scope. Reading
+  `Uri` can cache a new object on the builder. Use a builder created in
+  the scope for this step.
+
+The checker rejects a mutation if the receiver might belong to the
+caller. For example, putting an older builder in a new dictionary and
+reading it back does not make the builder safe to grow in this scope.
+
+## Use a lambda before closing the scope
+
+**This needs a newer build than SDK 0.27.0.**
+
+The C# helper `SumPair` calls its callback twice and returns `16`. The
+callback captures `cells`, so keeping it after disposal would also keep
+a reference to the freed array. In the F# example the predicate captures
+a threshold. `countAbove 4` returns `3` because the readings above four
+are 6, 8 and 10.
+
+<!-- sample: sdk/test/fixtures/cstemporary/Program.cs temporary-callback -->
+```csharp
+static int SumPair(Func<int, int> read) => read(0) + read(1);
+
+static int ReadPair()
+{
+    using (Temporary.Open())
+    {
+        var cells = new int[2];
+        cells[0] = 7;
+        cells[1] = 9;
+        return SumPair(i => cells[i]);
+    }
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/fstemporary/Program.fs temporary-callback -->
+```fsharp no-check reason="Built and run by sdk/test/run.sh temporary"
+let countAbove (limit: int) =
+    use scope = Temporary.Open()
+    let readings = Array.init 6 (fun i -> i * 2)
+    let high = readings |> Array.filter (fun x -> x > limit)
+    high.Length
+```
+
+In C#, use an explicit `using` block for this pattern. With a `using var`
+declaration, C# can create the object holding the captures before
+`Temporary.Open()`. Capturing a method parameter alongside the array can
+also put both values in an older object. Assigning the temporary array to
+that object can trigger `ZERO035`.
+
+The synchronous checker follows local `Func` and `Action` delegates
+and single-argument F# functions. It checks the function body even
+when F# keeps it as a separate object. Supported array calls include
+`Array.init`, `map`, `filter`, `where`, `iter`, `exists` and `forall`.
+A callback can return an array to be used inside the scope. Storing
+it in an older array, or saving one of its temporary elements outside
+the scope, fails the lifetime check.
+
+If the target comes from an unknown caller or a branch can choose
+different functions, the checker reports `ZERO036`. Saving a new delegate
+in a static field can trigger `ZERO035`, including when the compiler
+caches a noncapturing lambda. Keep callbacks local to the round.
 
 ## Decide what can leave
 
@@ -286,10 +580,33 @@ the smallest part of the work that produces the value you need.
 | Call an API with an `Arena` argument | Supply an arena that lives as long as its results. `Temporary.Open()` doesn't return an `Arena`. |
 | Wait for work to finish | Close the synchronous scope before the wait or use a [temporary async handler](temporary-async.html) for supported work. |
 
+In a synchronous scope you can construct a `System.Uri` and return its
+`Port`. Use strings such as `uri.Host` or the result of `GetComponents`
+inside the scope. Even an older URI can produce a new string when you
+read a property.
+
+The checker also follows simple class constructors in the same assembly.
+A new object can keep the URI in a field for the rest of the round.
+If the constructor saves `this` in a static field, the object could
+outlive the round. The same risk applies if it writes the URI into an
+older object, even when it reaches that object through its own field.
+
 | Build error | What happened | What to change |
 |---|---|---|
 | `ZERO035` | A reference could outlive its scope. For example, a helper saved the list in a static field. | Keep the list local and save its count. |
 | `ZERO036` | The SDK couldn't verify an operation. For example, printing an object can call its own `ToString()`. | Pass a supported value such as a string or integer directly. Move unsupported calls outside the scope. |
+
+The synchronous checker follows both sides of a branch and checks
+loop iterations until the possible lifetimes stop changing. For example,
+if a variable starts with an older array and receives a temporary array
+at the end of the loop, saving it to a static field on the next iteration
+can trigger `ZERO035`. The checker considers both paths even if the inputs
+you normally use take only one of them.
+
+`ZERO036` means the lifetime is unresolved. A `catch` block and calls with
+unknown effects can still cause it. A manual arena makes you
+responsible for checking every use, including on the first call when
+a helper may populate a cache. [Check for stale references](catch-arena-mistakes.html).
 
 A smaller scope only reclaims the work inside it. [Measure the whole loop](test-memory-usage.html)
 after you move anything out. In [Your first port](../../from-dotnet/first-port.html#step-2-free-each-round),

@@ -7,7 +7,14 @@ namespace System.Text
     // lib's StrBuilder builds strings in an arena instead.
     public sealed unsafe class StringBuilder
     {
-        private char[] _chars = new char[16];
+        // A char[] makes the compiler expect boxed chars, so formatting an int
+        // in the same program needs interface dispatch: 3 KB on a C64.
+        private struct Unit
+        {
+            internal char Value;
+        }
+
+        private Unit[] _chars = new Unit[16];
         private int _length;
 
         private const string IndexOutOfRange = "Index was out of range. Must be non-negative and less than or equal to the size of the collection.";
@@ -20,7 +27,7 @@ namespace System.Text
             {
                 ArgumentOutOfRangeException.ThrowIfNegative(value);
                 Grow(value);
-                new Span<char>(_chars, _length, Math.Max(value - _length, 0)).Clear();
+                Part(_chars, _length, Math.Max(value - _length, 0)).Clear();
                 _length = value;
             }
         }
@@ -34,6 +41,12 @@ namespace System.Text
             return _chars.Length;
         }
 
+        // SAFETY: a Unit is one char, and the span's constructor checks the range.
+        private static Span<char> Part(Unit[] chars, int start, int length) =>
+            System.Runtime.InteropServices.MemoryMarshal.CreateSpan(
+                ref System.Runtime.CompilerServices.Unsafe.As<Unit, char>(ref System.Runtime.InteropServices.MemoryMarshal.GetReference(
+                    new Span<Unit>(chars, start, length))), length);
+
         // Without EnsureCapacity's check, whose message would bring in number
         // formatting: Append is all a C64 program's string.Format needs.
         private void Grow(int capacity)
@@ -44,7 +57,7 @@ namespace System.Text
                 // capacity past it is more than an array can hold.
                 int doubled = _chars.Length > System.Runtime.RuntimeExports.ArrayMaxLength / 2
                     ? System.Runtime.RuntimeExports.ArrayMaxLength : _chars.Length * 2;
-                char[] bigger = new char[Math.Max(capacity, doubled)];
+                Unit[] bigger = new Unit[Math.Max(capacity, doubled)];
                 for (int i = 0; i < _length; i++)
                     bigger[i] = _chars[i];
                 _chars = bigger;
@@ -64,19 +77,19 @@ namespace System.Text
             {
                 if ((uint)index >= (uint)_length)
                     throw new IndexOutOfRangeException();
-                return _chars[index];
+                return _chars[index].Value;
             }
             set
             {
                 if ((uint)index >= (uint)_length)
                     throw new ArgumentOutOfRangeException(nameof(index), "Index was out of range. Must be non-negative and less than the size of the collection.");
-                _chars[index] = value;
+                _chars[index].Value = value;
             }
         }
 
         public StringBuilder() { }
 
-        public StringBuilder(int capacity) => _chars = new char[capacity < 16 ? 16 : capacity];
+        public StringBuilder(int capacity) => _chars = new Unit[capacity < 16 ? 16 : capacity];
 
         public StringBuilder(string value) => Append(value);
 
@@ -89,7 +102,7 @@ namespace System.Text
         {
             if (_length == _chars.Length)
                 Grow(_length + 1);
-            _chars[_length++] = value;
+            _chars[_length++].Value = value;
             return this;
         }
 
@@ -146,8 +159,8 @@ namespace System.Text
             if ((uint)index > (uint)_length)
                 throw new ArgumentOutOfRangeException(nameof(index), IndexOutOfRange);
             Grow(_length + value.Length);
-            new ReadOnlySpan<char>(_chars, index, _length - index).CopyTo(new Span<char>(_chars, index + value.Length, _length - index));
-            value.CopyTo(new Span<char>(_chars, index, value.Length));
+            Part(_chars, index, _length - index).CopyTo(Part(_chars, index + value.Length, _length - index));
+            value.CopyTo(Part(_chars, index, value.Length));
             _length += value.Length;
             return this;
         }
@@ -187,7 +200,7 @@ namespace System.Text
             if (length > _length - startIndex)
                 throw new ArgumentOutOfRangeException(nameof(length), IndexOutOfRange);
             int tail = _length - startIndex - length;
-            new ReadOnlySpan<char>(_chars, startIndex + length, tail).CopyTo(new Span<char>(_chars, startIndex, tail));
+            Part(_chars, startIndex + length, tail).CopyTo(Part(_chars, startIndex, tail));
             _length -= length;
             return this;
         }
@@ -198,8 +211,8 @@ namespace System.Text
         {
             CheckRange(startIndex, count);
             for (int i = startIndex; i < startIndex + count; i++)
-                if (_chars[i] == oldChar)
-                    _chars[i] = newChar;
+                if (_chars[i].Value == oldChar)
+                    _chars[i].Value = newChar;
             return this;
         }
 
@@ -240,9 +253,9 @@ namespace System.Text
             int newLength = checked(length + matches * (put.Length - find.Length));
             int shift = Math.Max(newLength - length, 0);
             Grow(newLength);
-            char[] chars = _chars;
+            Unit[] chars = _chars;
             if (shift > 0)
-                new ReadOnlySpan<char>(chars, 0, length).CopyTo(new Span<char>(chars, shift, length));
+                Part(chars, 0, length).CopyTo(Part(chars, shift, length));
 
             int read = 0;
             int written = 0;
@@ -254,22 +267,22 @@ namespace System.Text
                     scan++;
                     continue;
                 }
-                new ReadOnlySpan<char>(chars, shift + read, scan - read).CopyTo(new Span<char>(chars, written, scan - read));
+                Part(chars, shift + read, scan - read).CopyTo(Part(chars, written, scan - read));
                 written += scan - read;
-                put.CopyTo(new Span<char>(chars, written, put.Length));
+                put.CopyTo(Part(chars, written, put.Length));
                 written += put.Length;
                 read = scan = scan + find.Length;
                 found++;
             }
-            new ReadOnlySpan<char>(chars, shift + read, length - read).CopyTo(new Span<char>(chars, written, length - read));
+            Part(chars, shift + read, length - read).CopyTo(Part(chars, written, length - read));
             _length = newLength;
             return this;
         }
 
-        private static bool Matches(char[] chars, int at, ReadOnlySpan<char> find)
+        private static bool Matches(Unit[] chars, int at, ReadOnlySpan<char> find)
         {
             for (int i = 0; i < find.Length; i++)
-                if (chars[at + i] != find[i])
+                if (chars[at + i].Value != find[i])
                     return false;
             return true;
         }
@@ -425,7 +438,7 @@ namespace System.Text
             string result = string.Allocate(_length);
             ref char target = ref result.FirstChar;
             for (int i = 0; i < _length; i++)
-                System.Runtime.CompilerServices.Unsafe.Add(ref target, i) = _chars[i];
+                System.Runtime.CompilerServices.Unsafe.Add(ref target, i) = _chars[i].Value;
             return result;
         }
 
@@ -436,7 +449,7 @@ namespace System.Text
             if (startIndex > _length - length)
                 throw new ArgumentOutOfRangeException(nameof(length), "Index and length must refer to a location within the string.");
             string result = string.Allocate(length);
-            new ReadOnlySpan<char>(_chars, startIndex, length).CopyTo(new Span<char>(ref result.FirstChar, length));
+            Part(_chars, startIndex, length).CopyTo(new Span<char>(ref result.FirstChar, length));
             return result;
         }
     }
