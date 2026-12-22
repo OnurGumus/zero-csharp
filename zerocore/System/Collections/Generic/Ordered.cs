@@ -60,6 +60,14 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
         ArgumentNullException.ThrowIfNull(other);
         if (Count == 0 && other is SortedSet<T> || ReferenceEquals(this, other)) _items._version++;
         if (ReferenceEquals(this, other)) return;
+        if (Count == 0 && other is SortedSet<T>)
+        {
+            // Sorted first, which decides which of several equal items stays.
+            var items = Distinct(other);
+            _items.AddRange(items.Used);
+            items.Free();
+            return;
+        }
         // .NET merges a large enough sorted set, whose items then take the
         // place of equal ones.
         bool merge = other is SortedSet<T> set && set.Count > Count / 2 && SameOrder(set);

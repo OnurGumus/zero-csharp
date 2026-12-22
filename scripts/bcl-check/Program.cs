@@ -811,6 +811,44 @@ foreach (int sign in new[] { -1, 1 })
 
 var heap = new PriorityQueue<int, int>();
 var zeroHeap = new ZeroTest.PriorityQueue<int, int>();
+// A sorted set against another collection. Items have a mark, so that which of
+// several equal ones stays shows too; the comparers call different keys equal.
+var marks = new Random(2718);
+var orders = new IComparer<(int Key, int Mark)>[] { Order(100), Order(7), Order(1) };
+static IComparer<(int Key, int Mark)> Order(int keys) =>
+    Comparer<(int Key, int Mark)>.Create((a, b) => (a.Key % keys).CompareTo(b.Key % keys));
+for (int i = 0; i < 40 * iterations; i++)
+{
+    (int, int)[] Items() => Enumerable.Range(0, marks.Next(marks.Next(40) + 1))
+        .Select(_ => (marks.Next(marks.Next(50) + 1), marks.Next())).ToArray();
+    var order = orders[marks.Next(3)];
+    var (mine, theirs) = (Items(), Items());
+    if (marks.Next(4) == 0) theirs = mine.Take(marks.Next(mine.Length + 1)).Concat(theirs.Take(marks.Next(3))).ToArray();
+    var net = new SortedSet<(int, int)>(mine, order);
+    var zero = new ZeroTest.SortedSet<(int, int)>(mine, order);
+    Check(net.SequenceEqual(zero), "SortedSet items");
+    // An array, a sequence without a count, or a sorted set.
+    int kind = marks.Next(4);
+    var other = kind == 3 ? orders[marks.Next(3)] : order;
+    IEnumerable<(int, int)> netOther = kind == 0 ? theirs : kind == 1 ? theirs.Where(_ => true) : new SortedSet<(int, int)>(theirs, other);
+    IEnumerable<(int, int)> zeroOther = kind == 0 ? theirs : kind == 1 ? theirs.Where(_ => true) : new ZeroTest.SortedSet<(int, int)>(theirs, other);
+    if (marks.Next(20) == 0) (netOther, zeroOther) = (net, zero);
+    Check(net.IsSubsetOf(netOther) == zero.IsSubsetOf(zeroOther), "SortedSet.IsSubsetOf");
+    Check(net.IsProperSubsetOf(netOther) == zero.IsProperSubsetOf(zeroOther), "SortedSet.IsProperSubsetOf");
+    Check(net.IsSupersetOf(netOther) == zero.IsSupersetOf(zeroOther), "SortedSet.IsSupersetOf");
+    Check(net.IsProperSupersetOf(netOther) == zero.IsProperSupersetOf(zeroOther), "SortedSet.IsProperSupersetOf");
+    Check(net.SetEquals(netOther) == zero.SetEquals(zeroOther), "SortedSet.SetEquals");
+    Check(net.Overlaps(netOther) == zero.Overlaps(zeroOther), "SortedSet.Overlaps");
+    int operation = marks.Next(4), before = net.Count;
+    switch (operation)
+    {
+        case 0: net.UnionWith(netOther); zero.UnionWith(zeroOther); break;
+        case 1: net.IntersectWith(netOther); zero.IntersectWith(zeroOther); break;
+        case 2: net.ExceptWith(netOther); zero.ExceptWith(zeroOther); break;
+        default: net.SymmetricExceptWith(netOther); zero.SymmetricExceptWith(zeroOther); break;
+    }
+    Check(net.SequenceEqual(zero), $"SortedSet after operation {operation} on {before} items, other kind {kind}");
+}
 var set = new SortedSet<int>();
 var zeroSet = new ZeroTest.SortedSet<int>();
 var map = new SortedDictionary<int, int>();
