@@ -125,8 +125,8 @@ one of two things, depending on when they take their memory:
 | a step of the query | `OrderBy`, `ThenBy`, `Order`, `Distinct`, `DistinctBy`, `Join`, `GroupJoin` | each time the query runs | throws an `OutOfMemoryException` |
 | the end of a query | `GroupBy`, `CountBy`, `AggregateBy`, `ToLookup`, `ToHashSet`, `ToDictionary`, `ToList` | once, at the call | returns a result whose `IsCreated` is `false` |
 
-The second kind doesn't throw, and a failed result looks like an empty one. So if the arena has a limit, look
-at `IsCreated` before you use the result.
+A failed result of the second kind looks like an empty one. So if the arena has a limit, look at `IsCreated`
+before you use the result. Or make the arena with `throwOnOutOfMemory: true`. Then the second kind throws too.
 [Limit how much memory an arena uses](limit-an-arena.html) shows how to set a limit.
 
 An operator of the second kind does its work once. You can read its result as often as you like, and nothing

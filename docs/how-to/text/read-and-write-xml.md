@@ -118,8 +118,14 @@ made up `p2`. .NET's writer does the same.
 
 ## Read some values
 
-The reader goes through the document from start to end and keeps only the piece it is on. So it needs
-the same small amount of memory for a document of any size.
+The reader goes through the document from start to end and keeps only the piece it is on. So the reader
+itself needs the same small amount of memory for a document of any size.
+
+The strings that you take from it are extra. `Value`, `GetAttribute` and `ReadElementContentAsString` make a
+new string each time, and in [zero mode](../../concepts/glossary.html#zero-mode) a string stays in memory
+until the program ends, unless you free it with an arena. Reading 200,000 short titles took about 13 MB,
+measured on a Mac with SDK 0.27.0. `ReadElementContentAsInt` and the other number methods
+also make a string first, and leave about 40 bytes for each number. So take only the values you need.
 
 Usually you move to the element you want, and then read the values inside it in their order. The
 example reads this document, which is in the string `library`:
