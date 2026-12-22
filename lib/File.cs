@@ -1121,12 +1121,8 @@ public partial struct File
         {
             case FileError.NotFound:
                 // As .NET: the file is to blame only if its directory is there.
-                if (!creating)
-                {
-                    ReadOnlySpan<char> directory = Path.GetDirectoryName(full.AsSpan());
-                    if (!hasCalls || directory.IsEmpty || Directory.Exists(directory))
-                        return Missing(full);
-                }
+                if (!creating && (!hasCalls || DirectoryExists(full)))
+                    return Missing(full);
                 return new System.IO.DirectoryNotFoundException(string.Concat("Could not find a part of the path '", full, "'."));
             case FileError.NotADirectory:
                 return new System.IO.DirectoryNotFoundException(string.Concat("Could not find a part of the path '", full, "'."));
@@ -1150,6 +1146,15 @@ public partial struct File
             default:
                 return new System.IO.IOException(string.Concat("The file '", full, "' couldn't be read or written."));
         }
+    }
+
+    // Whether the directory the path is in exists. (A method of its own, so
+    // that Failure fits in a bank of the Commander X16's memory.)
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static bool DirectoryExists(string path)
+    {
+        ReadOnlySpan<char> directory = Path.GetDirectoryName(path.AsSpan());
+        return directory.IsEmpty || Directory.Exists(directory);
     }
 
     // Whether the path is past what the system takes: a name of more than 255
