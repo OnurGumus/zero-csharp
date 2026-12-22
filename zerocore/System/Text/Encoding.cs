@@ -198,7 +198,8 @@ namespace System.Text
 
         public int GetByteCount(char* chars, int count)
         {
-            CheckPointer(chars, nameof(chars), count, nameof(count));
+            CheckPointer(chars, nameof(chars), count);
+            CheckCount(count, nameof(count));
             return Counted(Encode(chars, count, null, -1));
         }
 
@@ -209,12 +210,12 @@ namespace System.Text
         }
 
         // More bytes than an int holds (from 0x40000000 UTF-16 characters, or
-        // 0x2AAAAAAB that UTF-8 makes 3 bytes each). .NET throws a plain
-        // ArgumentException for UTF-8, and its count wraps for UTF-32.
-        private static int Counted(int count)
+        // 0x2AAAAAAB that UTF-8 makes 3 bytes each). .NET has a different
+        // exception for UTF-8, and its count wraps for UTF-32.
+        private int Counted(int count)
         {
             if (count < 0)
-                Fail(Failure.TooManyChars, nameof(count));
+                Fail(CodePage == 65001 ? Failure.Overflow : Failure.TooManyChars, nameof(count));
             return count;
         }
 
@@ -232,8 +233,10 @@ namespace System.Text
 
         public int GetBytes(char* chars, int charCount, byte* bytes, int byteCount)
         {
-            CheckPointer(chars, nameof(chars), charCount, nameof(charCount));
-            CheckPointer(bytes, nameof(bytes), byteCount, nameof(byteCount));
+            CheckPointer(chars, nameof(chars), charCount);
+            CheckPointer(bytes, nameof(bytes), byteCount);
+            CheckCount(charCount, nameof(charCount));
+            CheckCount(byteCount, nameof(byteCount));
             return Written(Encode(chars, charCount, bytes, byteCount), "bytes");
         }
 
@@ -298,7 +301,8 @@ namespace System.Text
 
         public int GetCharCount(byte* bytes, int count)
         {
-            CheckPointer(bytes, nameof(bytes), count, nameof(count));
+            CheckPointer(bytes, nameof(bytes), count);
+            CheckCount(count, nameof(count));
             return Decode(bytes, count, null, -1);
         }
 
@@ -318,8 +322,10 @@ namespace System.Text
 
         public int GetChars(byte* bytes, int byteCount, char* chars, int charCount)
         {
-            CheckPointer(bytes, nameof(bytes), byteCount, nameof(byteCount));
-            CheckPointer(chars, nameof(chars), charCount, nameof(charCount));
+            CheckPointer(bytes, nameof(bytes), byteCount);
+            CheckPointer(chars, nameof(chars), charCount);
+            CheckCount(byteCount, nameof(byteCount));
+            CheckCount(charCount, nameof(charCount));
             return Written(Decode(bytes, byteCount, chars, charCount), "chars");
         }
 
@@ -376,7 +382,8 @@ namespace System.Text
 
         public string GetString(byte* bytes, int byteCount)
         {
-            CheckPointer(bytes, nameof(bytes), byteCount, nameof(byteCount));
+            CheckPointer(bytes, nameof(bytes), byteCount);
+            CheckCount(byteCount, nameof(byteCount));
             int length = Decode(bytes, byteCount, null, -1);
             if (length == 0)
                 return "";
@@ -462,7 +469,7 @@ namespace System.Text
         // Wrong arguments throw as in .NET, with its parameter names, so that
         // Catch.Run can go on after them. .NET words some of the messages
         // differently from one encoding to another: these are UTF-8's.
-        private protected enum Failure { Null, Negative, Range, Index, TooManyChars, TooManyBytes, TooSmall }
+        private protected enum Failure { Null, Negative, Range, Index, TooManyChars, TooManyBytes, Overflow, TooSmall }
 
         // The exceptions are only in programs with a Catch.Run
         // (ArgumentFailure).
@@ -477,6 +484,7 @@ namespace System.Text
                 case Failure.TooSmall: ArgumentFailure.Stop(RuntimeFailure.Argument, "Encoding: the destination is too small"); break;
                 case Failure.TooManyChars:
                 case Failure.TooManyBytes:
+                case Failure.Overflow:
                     ArgumentFailure.Stop(RuntimeFailure.ArgumentOutOfRange, "Encoding: the number of bytes doesn't fit in an int"); break;
                 default: ArgumentFailure.Stop(RuntimeFailure.ArgumentOutOfRange, "Encoding: an index or count is out of range"); break;
             }
@@ -493,6 +501,7 @@ namespace System.Text
                 "Too many characters. The resulting number of bytes is larger than what can be returned as an int."),
             Failure.TooManyBytes => new ArgumentOutOfRangeException(name,
                 "Too many bytes. The resulting number of chars is larger than what can be returned as an int."),
+            Failure.Overflow => new ArgumentException("Conversion buffer overflow."),
             _ => new ArgumentException(name == "bytes"
                 ? "The output byte buffer is too small to contain the encoded data."
                 : "The output char buffer is too small to contain the decoded characters.", name),
@@ -528,12 +537,17 @@ namespace System.Text
         }
 
         // A null pointer with a count of 0 is an empty span's: allowed here.
-        private static void CheckPointer(void* pointer, string name, int count, string countName)
+        // Pointers are checked before counts, as in .NET.
+        private static void CheckPointer(void* pointer, string name, int count)
         {
-            if (count < 0)
-                Fail(Failure.Negative, countName);
             if (pointer == null && count != 0)
                 Fail(Failure.Null, name);
+        }
+
+        private static void CheckCount(int count, string name)
+        {
+            if (count < 0)
+                Fail(Failure.Negative, name);
         }
 
         private static void CheckRange(int length, string name, int index, string indexName, int count, string countName)
