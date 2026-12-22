@@ -308,7 +308,8 @@ When the scope closes, the arena is as full as it was before:
 The arena still belongs to you, and you free it when you don't need it any more. While the scope is open:
 
 - **Don't change collections that were in the arena before.**
-- **Don't use `await`.** Close the scope before an `await`, and before you let another fiber run.
+- **Don't use `await`.** Close the scope before an `await`, and before you let another fiber run. In C#, put the scope in a
+  function that isn't `async`.
 - **Use one arena for each worker.** If several threads or fibers do such work, each needs its own.
 
 If the code throws and a `Catch.Run` outside the scope catches it, you can still use the exception. It is copied before the memory is

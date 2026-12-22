@@ -14,6 +14,14 @@ before an `await`. For code that waits, use **`Temporary.AsyncHandler`**. You gi
 For each call, it keeps the function's objects until the function has finished, also during the waits, and
 then frees them all together. The build checks that nothing uses them later.
 
+<div class="lang-text" data-lang="csharp">
+
+If your function doesn't need the same objects before and after an `await`, a temporary scope is enough. Put it in an
+ordinary function, and call that from your async function. The build refuses a scope written directly in an `async`
+method, even if it closes before the `await`.
+
+</div>
+
 It needs SDK 0.27.0 or later, and a target that has [fibers](../concurrency/use-fibers.html), the light
 threads on which async code runs here. WebAssembly doesn't have them. The handler is still **experimental**:
 it accepts only a small set of operations, which this page lists. If all the work with the list can happen

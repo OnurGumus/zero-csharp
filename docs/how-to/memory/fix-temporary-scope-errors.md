@@ -65,6 +65,7 @@ scope](temporary-scopes.html#use-an-object-scope-instead) shows a complete examp
 | `Console.WriteLine` | `Console.WriteLine`, or `InterpolatedHandler..ctor` for `$"..."` | Print after the scope, or use a [newer build](temporary-scopes.html#process-text-inside-a-scope) |
 | `File.ReadAllText` and other file calls | the name of the call | [Read into a buffer](../system/read-and-write-files.html#where-the-strings-and-arrays-live) |
 | `Task.Run`, `Fiber.Spawn` | the name of the call | Start the work after the scope has closed |
+| A scope directly in an `async` method, or in top-level code that uses `await` | `a nonstandard Dispose` | Put the scope in a function that isn't `async`, and call it |
 | `Temporary.Open()` without `using` | `an unpaired Open` | Write `using var scope = Temporary.Open();` |
 
 </div>
@@ -77,7 +78,7 @@ scope](temporary-scopes.html#use-an-object-scope-instead) shows a complete examp
 | `for` over a `ResizeArray`, also with the scope inside the loop | `nested exception handlers` | Open the scope in a function of its own, and call that from the loop. This loop contains a hidden `try` |
 | `-n`, `byte n`, `float n` | `neg`, `conv.u1`, `conv.r8` | Write `0 - n`. Do the conversions before or after the scope |
 | `text = "Tea"` | `String.Equals` | Compare before or after the scope |
-| Five or more strings joined with `+` in one expression | `String.Concat` | Join up to four, and add the rest in the next line |
+| Five or more strings joined with `+` in one expression | `stelem.any`, or `String.Concat` in a newer build | Join up to four, and add the rest in the next line |
 | `if`, `match`, and conditions joined with "and" (`&&`) or "or" | `brfalse.s`, `ble.s`, `brtrue.s` and similar | Decide before or after the scope |
 | `a > b`, `a % b` | `cgt`, `rem` | Take `a` out and do it after the scope |
 | A list: `[ 1; 2; 3 ]`, `[ 1 .. 10 ]`, `ResizeArray [ "Tea" ]` | `` FSharpList`1.get_Empty ``, `OperatorIntrinsics.RangeInt32` | Make an empty `ResizeArray` and call `Add` |
@@ -87,7 +88,7 @@ scope](temporary-scopes.html#use-an-object-scope-instead) shows a complete examp
 | `items[0]` on a `ResizeArray` | `` List`1.get_Item `` | Use an array of numbers |
 | `Dictionary<_, _>()`, or a class of your own | `` Dictionary`2..ctor ``, `Dish..ctor`. `.ctor` means the constructor | |
 | `sprintf`, `printfn`, `string n`, `$"{n} dishes"` | `` PrintfFormat`5..ctor ``, `box` | Print after the scope |
-| An array of strings written out with its items | `stelem.any` | Make an empty `ResizeArray` and call `Add` |
+| An array of strings written out with its items | `stelem.any`, the same name as for a long `+` | Make an empty `ResizeArray` and call `Add` |
 | Reading one item of an array of strings, `names[0]` | `ldelem.any` | Read it before the scope, and use the value inside. A newer build accepts it |
 | `try`, or a second scope inside the first | `nested exception handlers` | Close the first scope before you open the second |
 | `items.Add` on a list from outside the scope | `growth of an outer list` | Add to it after the scope |

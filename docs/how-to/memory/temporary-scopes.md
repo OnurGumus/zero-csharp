@@ -620,7 +620,8 @@ without `await`, and returns only when it has finished, is fine if the build acc
 Starting other work in a scope, with `Task.Run` or `Fiber.Spawn`, is refused with `ZERO036`, because closing the
 scope doesn't wait for that work to finish.
 
-- If you can wait first, do that, and then call the function with the scope.
+- If you can wait first, do that, and then call the function with the scope. In C#, the scope must be in a function
+  that isn't `async`. If your program uses `await` in its top-level code, that code counts as `async` too.
 - If another task needs the count, close the scope and pass on the number.
 - If the same list must exist before and after an `await`, use a [temporary async
   handler](temporary-async.html). It keeps the objects until your async function has finished.
