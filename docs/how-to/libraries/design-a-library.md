@@ -1,6 +1,6 @@
 ---
 title: Design a library for zero programs
-index: 7
+index: 9
 ---
 
 # Design a library for zero programs

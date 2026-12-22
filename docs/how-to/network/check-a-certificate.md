@@ -1,6 +1,6 @@
 ---
 title: Check a certificate
-index: 13
+index: 18
 ---
 
 # Check a certificate
@@ -9,7 +9,7 @@ A certificate is a small file that says "this public key belongs to www.example.
 shows how to read one, and how to find out whether you can trust it.
 
 You rarely need this for ordinary connections. [`SslStream`](use-https.html) and
-[`HttpClient`](../libraries/optional-libraries.html#http-and-https) check the server's certificate
+[`HttpClient`](use-httpclient.html) check the server's certificate
 for you. Use the classes here if you get a certificate in another way, for example with a signed
 file. They are .NET's, from `System.Security.Cryptography.X509Certificates`.
 

@@ -96,7 +96,7 @@ namespace System.Runtime
         private static extern void ZeroCatchJump(void* saved);
 
         // A handler may have stopped malloc halfway through.
-        private static bool InHandler()
+        internal static bool InHandler()
         {
 #if WASM && INTERRUPTS
             return Platform.zero_in_interrupt() != 0;
@@ -370,7 +370,7 @@ namespace System.Runtime
         {
             internal static ExceptionSlot NullReference, IndexOutOfRange, Overflow,
                 DivideByZero, ArrayTypeMismatch, InvalidCast, ArgumentOutOfRange,
-                ArgumentNull, Argument;
+                ArgumentNull, Argument, Format;
         }
 
         // Both cores can get here first. Install each word only once,
@@ -407,6 +407,8 @@ namespace System.Runtime
                 MethodTable.Of<ArgumentOutOfRangeException>(), nameof(ArgumentOutOfRangeException)),
             RuntimeFailure.ArgumentNull => Reserved(ref InterruptErrors.ArgumentNull,
                 MethodTable.Of<ArgumentNullException>(), nameof(ArgumentNullException)),
+            RuntimeFailure.Format => Reserved(ref InterruptErrors.Format,
+                MethodTable.Of<FormatException>(), nameof(FormatException)),
             _ => Reserved(ref InterruptErrors.Argument,
                 MethodTable.Of<ArgumentException>(), nameof(ArgumentException)),
         };

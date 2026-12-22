@@ -141,7 +141,7 @@ An error that isn't your program's fault, such as a missing file, is an ordinary
 
 | In .NET you write | What happens here | Write instead |
 |---|---|---|
-| `HttpClient` | Compile error until you add a package | The [ZeroCSharp.Http](../how-to/libraries/optional-libraries.html#http-and-https) package. It holds each request and response in memory as a whole, and keeps up to four idle connections per handler |
+| `HttpClient` | Compile error until you add a package | The [ZeroCSharp.Http](../how-to/network/use-httpclient.html) package. It reads a whole answer into memory unless you [read it in pieces](../how-to/network/download-large-files.html), and keeps up to four idle connections per handler |
 
 Some targets have no files or no network at all. [Targets](targets.html#what-works-where) says
 which.

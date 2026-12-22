@@ -46,7 +46,7 @@ namespace System.Globalization
         public static UnicodeCategory GetUnicodeCategory(int codePoint)
         {
             if ((uint)codePoint > 0x10FFFF)
-                Environment.FailFast("CharUnicodeInfo.GetUnicodeCategory: not a code point");
+                ArgumentFailure.OutOfRange(nameof(codePoint));
             return UnicodeData.GetCategory(codePoint);
         }
 
@@ -142,9 +142,9 @@ namespace System.Globalization
         internal static int CodePointAt(string s, int index)
         {
             if (s == null)
-                Environment.FailFast("ArgumentNullException: s");
+                ArgumentFailure.Null(nameof(s));
             if ((uint)index >= (uint)s.Length)
-                Environment.FailFast("ArgumentOutOfRangeException: index");
+                ArgumentFailure.OutOfRange(nameof(index));
             char c = s[index];
             if (c >= 0xD800 && c <= 0xDBFF && index + 1 < s.Length)
             {

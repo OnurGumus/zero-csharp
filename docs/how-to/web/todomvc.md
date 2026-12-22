@@ -1,6 +1,6 @@
 ---
 title: Build a full-stack todo list
-index: 5
+index: 6
 ---
 
 # Build a full-stack todo list

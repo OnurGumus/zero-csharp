@@ -1,6 +1,6 @@
 ---
 title: Use SQLite or PostgreSQL
-index: 4
+index: 6
 ---
 
 # Use SQLite or PostgreSQL

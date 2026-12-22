@@ -132,7 +132,7 @@ wrap32-format-scope-array|Out of memory
 big-concat-too-long|Out of memory
 big-format-too-long|Unhandled exception: Specified argument was out of the range of valid values.
 big-date-too-long|Unhandled exception: Destination is too short.
-byte-count-too-large|Encoding.GetByteCount: the number of bytes doesn't fit in an int
+byte-count-too-large|the number of bytes doesn't fit in an int
 random-max|Unhandled exception: maxValue ('-1') must be a non-negative value.
 random-range|Unhandled exception: Specified argument was out of the range of valid values. (Parameter 'minValue')
 random-max64|Unhandled exception: maxValue ('-1') must be a non-negative value.

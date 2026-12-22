@@ -13,10 +13,14 @@ is different.
 
 - [Read and write files](read-and-write-files.html): save text or bytes to a file, add to it, and
   read it back.
+- [Copy, move and delete files](copy-move-and-delete-files.html), and find out a file's size and date.
+- [Read a large file in pieces](read-large-files.html): use one small buffer for a file of any size.
+- [Read and write files with async and await](read-files-with-async.html): let other tasks run while
+  the disk works.
 - [Work with paths and directories](work-with-paths-and-directories.html): split and join file
   paths, and create, list and delete directories.
-- [Use streams](use-streams.html): work through a large file a piece at a time, or change a few
-  bytes in the middle.
+- [Use streams](use-streams.html): change a few bytes in the middle of a file, or write a method that
+  accepts any source of bytes.
 
 ## Command-line tools
 

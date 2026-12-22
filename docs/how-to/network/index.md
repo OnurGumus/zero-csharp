@@ -8,9 +8,6 @@ index: 5
 These pages show how a program answers web requests, talks to other programs over the network, and
 protects its data.
 
-**To fetch a web page or call a web API**, use `HttpClient`. It is described with the other
-packages, in [HTTP and HTTPS](../libraries/optional-libraries.html#http-and-https).
-
 ## Write a web server
 
 - [Serve an HTTP API](serve-http.html): answer requests with text or JSON. Start here.
@@ -24,6 +21,21 @@ packages, in [HTTP and HTTPS](../libraries/optional-libraries.html#http-and-http
   piece at a time.
 - [Set limits for the HTTP server](configure-the-http-server.html): serve more clients at once,
   accept larger requests, and see why a request was refused.
+
+## Get something from a web server
+
+- [Send HTTP requests](use-httpclient.html): fetch a page, read JSON and send data with `HttpClient`.
+  Start here.
+- [Change how HttpClient works](configure-httpclient.html): keep cookies, follow redirects, and ask for
+  compressed answers.
+- [Download a large file](download-large-files.html): save an answer piece by piece, with little memory.
+- [Read server-sent events](read-server-sent-events.html): print each piece of news when the server
+  sends it.
+- [Connect to a WebSocket](connect-to-a-websocket.html): send and receive messages over a connection
+  that stays open.
+
+For code that runs in a web page, see [Use HttpClient on a web
+page](../web/use-httpclient-on-a-web-page.html).
 
 ## Use a protocol of your own
 

@@ -256,9 +256,9 @@ static class Specs
         return BinaryPrimitives.ReadUInt16LittleEndian(s) == (s[0] | s[1] << 8);
     }
 
-    // Too short: it must stop the program (FailFast), not read past the end.
+    // Too short: it must throw, not read past the end.
     // Only zerocore's code runs here, so only its own check can fail it.
-    [ProveFails("calls FailFast")]
+    [ProveFails("throws")]
     static bool ReadInt32BigEndianTooShort(ReadOnlySpan<byte> s)
     {
         Prove.Assume(s.Length < 4);
@@ -300,7 +300,7 @@ static class Specs
     }
 
     // docs:prove-fails
-    [ProveFails("calls FailFast")]
+    [ProveFails("throws")]
     static bool WriteInt32BigEndianTooShort(Span<byte> s, int v)
     {
         Prove.Assume(s.Length < 4);

@@ -32,15 +32,14 @@ namespace System.Text
 
         public override int GetMaxByteCount(int charCount)
         {
-            if (charCount < 0 || charCount >= 0x7FFFFFFF / 4)
-                Environment.FailFast("ArgumentOutOfRangeException: charCount");
+            CheckMax(charCount, 0x7FFFFFFF / 4, Failure.TooManyChars, nameof(charCount));
             return (charCount + 1) * 4;
         }
 
         public override int GetMaxCharCount(int byteCount)
         {
             if (byteCount < 0)
-                Environment.FailFast("ArgumentOutOfRangeException: byteCount");
+                Fail(Failure.Negative, nameof(byteCount));
             return byteCount / 2 + 2;
         }
 

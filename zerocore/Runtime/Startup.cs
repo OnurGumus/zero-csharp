@@ -370,6 +370,7 @@ namespace Internal.Runtime.CompilerHelpers
         ArgumentNull,
         Argument,
         DataMisaligned,
+        Format, // only from interrupt handlers: elsewhere the caller makes the exception itself
     }
 
     // What compiled code calls where .NET throws: an index past an array's

@@ -1,6 +1,6 @@
 ---
 title: Create a library
-index: 6
+index: 8
 ---
 
 # Create a library that several programs use

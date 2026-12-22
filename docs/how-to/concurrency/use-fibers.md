@@ -227,7 +227,7 @@ be `1 1 1 2 2 2 3 3 3`, because each fiber would finish before the next one star
 | `Fiber.Sleep`, `Fiber.Yield` | A long loop without `Fiber.Yield` |
 | `Send` and `Receive` on a [channel](use-channels.html), `Read` and `Write` on a pipe | Reading a file with the ordinary calls |
 | Reading from and writing to a [socket](../network/use-the-network.html) | Reading a line from the keyboard |
-| The file calls that [end in `Async`](../system/read-and-write-files.html#without-blocking) | A C function that sleeps or waits |
+| The file calls that [end in `Async`](../system/read-files-with-async.html) | A C function that sleeps or waits |
 | Waiting for [another program](../system/start-programs.html) to end | |
 | `await`, `Wait()` and `.Result` on a task | |
 | Waiting for a [`lock`](protect-shared-data.html#locks-between-fibers) that another fiber holds | |

@@ -276,6 +276,45 @@ namespace System
         }
     }
 
+    // Wrong arguments a caller may pass on from outside (a visitor's text, a
+    // packet cut short), so that Catch.Run can go on after them. As in
+    // RangeFailure, a program without a Catch.Run stops with the short line
+    // and doesn't carry the exceptions (some 3 KB on the C64). An interrupt
+    // or signal handler must not allocate: there ThrowHelpers.Fail throws an
+    // exception made beforehand, if anything can catch it, or stops.
+    internal static class ArgumentFailure
+    {
+        // Can a Catch.Run get an exception made here? Ask s_throw != null
+        // first, in the method that makes it: only then does the compiler
+        // leave the exception out of a program without a Catch.Run.
+        internal static bool MayAllocate => !System.Runtime.CatchFrames.InHandler();
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        internal static void Null(string paramName)
+        {
+            bool caught;
+            unsafe { caught = System.Runtime.CatchFrames.s_throw != null; } // SAFETY: only compared with null
+            if (caught && MayAllocate)
+                throw new ArgumentNullException(paramName);
+            Stop(Internal.Runtime.CompilerHelpers.RuntimeFailure.ArgumentNull, "ArgumentNullException");
+        }
+
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        internal static void OutOfRange(string paramName)
+        {
+            bool caught;
+            unsafe { caught = System.Runtime.CatchFrames.s_throw != null; } // SAFETY: only compared with null
+            if (caught && MayAllocate)
+                throw new ArgumentOutOfRangeException(paramName);
+            Stop(Internal.Runtime.CompilerHelpers.RuntimeFailure.ArgumentOutOfRange, "ArgumentOutOfRangeException");
+        }
+
+        // Where no exception can be made: an interrupt handler's own Catch.Run
+        // still gets one of the reserved ones.
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        internal static void Stop(Internal.Runtime.CompilerHelpers.RuntimeFailure failure, string line) => Internal.Runtime.CompilerHelpers.ThrowHelpers.Fail(failure, line);
+    }
+
     public class ArgumentOutOfRangeException : ArgumentException
     {
         public ArgumentOutOfRangeException() : base("Specified argument was out of the range of valid values.") { }

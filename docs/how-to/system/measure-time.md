@@ -1,6 +1,6 @@
 ---
 title: Measure how long something takes
-index: 7
+index: 10
 ---
 
 # Measure how long something takes

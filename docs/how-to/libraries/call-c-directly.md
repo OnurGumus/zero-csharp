@@ -1,6 +1,6 @@
 ---
 title: Call a C function
-index: 9
+index: 11
 ---
 
 # Call a C function
