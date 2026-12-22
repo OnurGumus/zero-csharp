@@ -139,7 +139,7 @@ A browser connects again by itself. Here your program has to do it. The server c
   The server decides whether it does.
 - The server can say how long you should wait before you connect again.
 
-The parser keeps both, as `LastEventId` and `ReconnectionInterval`. This program connects three times:
+You find the ID in `item.EventId`, and the time in `parser.ReconnectionInterval`. This program connects three times:
 
 ```csharp no-sample
 using System;
@@ -166,9 +166,9 @@ for (int attempt = 0; attempt < 3; attempt++)
         await foreach (var item in parser.EnumerateAsync())
         {
             Console.WriteLine(item.Data);
-            if (parser.LastEventId != "")
-                lastId = parser.LastEventId;
-            if (parser.ReconnectionInterval > TimeSpan.Zero)
+            if (item.EventId != null)
+                lastId = item.EventId;
+            if (parser.ReconnectionInterval >= TimeSpan.Zero)
                 pause = parser.ReconnectionInterval;
         }
     });
@@ -204,9 +204,9 @@ let listen () =
         let parser = SseParser.Create(stream)
         for item in parser.Enumerate() do
             Console.WriteLine(item.Data)
-            if parser.LastEventId <> "" then
-                lastId.Value <- parser.LastEventId
-            if parser.ReconnectionInterval > TimeSpan.Zero then
+            if not (isNull item.EventId) then
+                lastId.Value <- item.EventId
+            if parser.ReconnectionInterval >= TimeSpan.Zero then
                 pause.Value <- parser.ReconnectionInterval
     match Catch.result work with
     | Ok () -> printfn "ended"
@@ -220,7 +220,10 @@ for attempt in 1 .. 3 do
 `Catch.RunAsync` in C# and `Catch.result` in F# give you the exception if the connection fails, so the loop can go on. In a native
 Zero program a `catch` block never runs.
 
-`ReconnectionInterval` is negative as long as the server hasn't sent a time. That is why the program compares it with zero.
+- `item.EventId` is `null` if the event has no ID. The program then keeps the ID from before. An empty ID is something else: with
+  it, the server says that you should forget the old one.
+- `parser.ReconnectionInterval` is negative as long as the server hasn't sent a time. Zero is a real answer, and means that you
+  may connect again at once.
 
 ## Stop waiting for the next event
 

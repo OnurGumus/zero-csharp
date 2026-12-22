@@ -5,9 +5,9 @@ index: 10
 
 # Download a large file
 
-`GetStringAsync` and `GetByteArrayAsync` keep the whole answer in memory, and they refuse an answer of more than 16 MiB. For a
-large file, read the answer in small pieces and write each piece to the disk. The program then needs only one small buffer, for a
-file of any size.
+`GetString` and `GetByteArray`, and their `Async` versions, keep the whole answer in memory, and they refuse an answer of more than
+16 MiB. For a large file, read the answer in small pieces and write each piece to the disk. The program then needs only one small
+buffer, for a file of any size.
 
 This page uses `HttpClient`. [Send HTTP requests](use-httpclient.html#add-the-package) shows how to add the package.
 
@@ -22,12 +22,12 @@ using System.Net.Http;
 
 const string url = "http://127.0.0.1:5080/big";
 using var client = new HttpClient();
-using var stream = await client.GetStreamAsync(url);
+using var stream = client.GetStream(url);
 using var file = File.Create("big.bin");
 var buffer = new byte[16384];
 long total = 0;
 int count;
-while ((count = await stream.ReadAsync(buffer)) > 0)
+while ((count = stream.Read(buffer, 0, buffer.Length)) > 0)
 {
     file.Write(buffer, 0, count);
     total += count;
@@ -44,21 +44,20 @@ open System.Net.Http
 
 let url = "http://127.0.0.1:5080/big"
 
-let download = task {
+let download () =
     use client = new HttpClient()
-    use! (stream: Stream) = client.GetStreamAsync(url)
+    use stream = client.GetStream(url)
     use file = File.Create("big.bin")
     let buffer: byte[] = Array.zeroCreate 16384
     let mutable total = 0L
-    let mutable reading = true
-    while reading do
-        let! (count: int) = stream.ReadAsync(buffer.AsMemory())
+    let mutable count = stream.Read(buffer, 0, buffer.Length)
+    while count > 0 do
         file.Write(buffer, 0, count)
         total <- total + int64 count
-        reading <- count > 0
+        count <- stream.Read(buffer, 0, buffer.Length)
     printfn "saved %d bytes" total
-}
-download.Wait()
+
+download ()
 ```
 
 For a file of three million bytes it prints:
@@ -67,17 +66,49 @@ For a file of three million bytes it prints:
 saved 3000000 bytes
 ```
 
-`GetStreamAsync` returns as soon as the server has started to answer. The content is still on its way. Each `ReadAsync` waits
-for the next piece, puts it in `buffer`, and returns how many bytes it got. 0 means the end.
+`GetStream` returns as soon as the server has started to answer. The content is still on its way. Each `Read` waits for the next
+piece, puts it in `buffer`, and returns how many bytes it got. 0 means the end.
 
 Use only the first `count` bytes of the buffer. The rest is left over from an earlier piece.
 
-If the status is an error, such as 404, `GetStreamAsync` throws an `HttpRequestException`. [Handle a server that can't be
+If the status is an error, such as 404, `GetStream` throws an `HttpRequestException`. [Handle a server that can't be
 reached](use-httpclient.html#handle-a-server-that-cant-be-reached) shows how to handle it.
+
+`GetStream` doesn't exist in .NET. If you also [build the program for .NET](../platforms/build-for-dotnet.html), use
+`GetStreamAsync` as in the next section.
+
+## Let other tasks run during the download
+
+The program above does nothing else until the file is there. If other tasks must go on, change two lines, in an `async` method:
+
+```csharp no-sample
+using var stream = await client.GetStreamAsync(url);
+// ...
+while ((count = await stream.ReadAsync(buffer)) > 0)
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let copy (client: HttpClient) (url: string) (file: Stream) = task {
+    use! (stream: Stream) = client.GetStreamAsync(url)
+    let buffer: byte[] = Array.zeroCreate 16384
+    let mutable reading = true
+    while reading do
+        let! (count: int) = stream.ReadAsync(buffer.AsMemory())
+        file.Write(buffer, 0, count)
+        reading <- count > 0
+}
+```
+
+**This version uses more memory for a larger file.** Each `ReadAsync` creates a few small objects, and a native Zero program has no
+garbage collector that would remove them. With SDK 0.27.0 on a Mac, a download of 400 MB left 27 MB behind, in pieces of 4 KB.
+The version without `await` used 22 KB for the same file. So use `await` for a download only when something else has to run at the
+same time. [Keep an async loop from using more memory](../concurrency/async-memory.html) explains why this happens.
 
 ## Look at the status and headers first
 
-`GetStreamAsync` gives you only the content. If you also need the status or a header, or want to send a POST, get the response
+`GetStream` and `GetStreamAsync` give you only the content. If you also need the status or a header, or want to send a POST, get the response
 and open the stream from it. The argument `ResponseHeadersRead` is important. Without it, `GetAsync` reads the whole content into
 memory before it returns.
 
@@ -105,7 +136,7 @@ let look (client: HttpClient) (url: string) = task {
 ## Stop when the server is silent
 
 `client.Timeout` ends when the headers have arrived. After that, a server that stops sending would let your program wait for ever.
-Pass a `CancellationToken` to each read. It is a signal to stop, here after 30 seconds without a new piece:
+Use the version with `await`, and pass a `CancellationToken` to each read. It is a signal to stop, here after 30 seconds without a new piece:
 
 ```csharp no-sample
 using var stop = new CancellationTokenSource();

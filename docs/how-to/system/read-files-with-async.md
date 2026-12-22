@@ -152,6 +152,11 @@ let countBytes (path: string) = task {
 `ReadAsync` returns the number of bytes it put in the buffer, and 0 at the end of the file. The same buffer is used
 for each read, so handle its contents before the next `ReadAsync`.
 
+Each `ReadAsync` also creates a few small objects, about 300 bytes together, which stay in memory until the program ends.
+For a file of 400 MB, this function left 1.9 MB behind (measured with SDK 0.27.0 on a Mac). A larger buffer means fewer reads,
+and so fewer of these objects. If the memory must not grow at all, [read the file without
+`await`](read-large-files.html).
+
 **One operation at a time.** Await each call on a `FileStream` before you make the next one. A second call while one
 is running ends the program, and so does `Dispose`. Two different streams can work at the same time.
 
@@ -210,7 +215,7 @@ reading in pieces lets you cancel sooner.
 The array from `ReadAllBytesAsync` and the string from `ReadAllTextAsync` are new objects. A native Zero program has no
 garbage collector, so they normally stay in memory until the program ends. If you read files again and again:
 
-- Read in pieces into one buffer, as in `CountBytesAsync`.
+- Read in pieces into one buffer, as in `CountBytesAsync`. This leaves only the small objects of each read behind.
 - Or let a [temporary async handler](../memory/temporary-async.html#save-an-order-and-print-the-ticket) free
   everything that one round created. File calls in such a handler need a build newer than SDK 0.27.0.
 

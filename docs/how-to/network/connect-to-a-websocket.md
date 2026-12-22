@@ -78,8 +78,12 @@ The example above assumes that the reply comes in one piece. That isn't certain.
 the server can send it in parts. Then each `ReceiveAsync` gives you the next part, and `EndOfMessage` is `true` for the last one.
 
 This version collects the parts, and turns them into text only when it has all of them. That order is important, because a letter
-such as `é` has two bytes, and they can arrive in different parts. The program also offers two *subprotocols*, which are
-explained below. `url` in C# and `endpoint` in F# is the address:
+such as `é` has two bytes, and they can arrive in different parts. The program also offers two *subprotocols*, names for
+message formats, which are [explained below](#agree-on-a-subprotocol).
+
+**The server from the first example doesn't choose a subprotocol**, so this program would stop with
+`No echo protocol selected.` Replace the server's `/ws` route with the one in [Agree on a message
+format](use-websockets.html#choose-a-subprotocol), which chooses `echo.v1`. `url` in C# and `endpoint` in F# is the address:
 
 <!-- sample: sdk/test/fixtures/websocket/Program.cs wsclient -->
 ```csharp no-check reason="Built by the http_server SDK test with the NuGet packages"
