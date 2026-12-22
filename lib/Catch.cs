@@ -94,6 +94,10 @@ public static class CatchTestHooks
 {
     // Guards can exhaust cleanup records without exhausting the process.
     public static bool FailRecordAllocation;
+    // How many more it still gives while FailRecordAllocation is on.
+    public static int RecordsLeft;
+    // How many have been allocated.
+    public static int RecordsMade;
 }
 #endif
 
@@ -680,6 +684,12 @@ public static partial class Catch
         internal uint Uses;
     }
 
+    /// <summary>A record made before the handle it's for, by Reserve.</summary>
+    internal struct Reservation
+    {
+        internal unsafe OpenHandle* Handle;  // null: no Catch.Run
+    }
+
     // As with locks, a program that catches but never tracks a handle
     // can leave the list operations out entirely.
     static unsafe delegate*<CatchFrame*, bool, void> s_handlesAfter;
@@ -713,7 +723,10 @@ public static partial class Catch
         // Null until the first Catch.Run.
         internal static Tracker? s_instance;
 
-        internal abstract unsafe Ticket Track(nint value, delegate*<nint, void> close, delegate*<nint, void> wake);
+        internal abstract unsafe Ticket Track(nint value, delegate*<nint, void> close, delegate*<nint, void> wake, OpenHandle* reserved);
+        internal abstract bool Reserve(out Reservation record);
+        internal abstract void Release(Reservation record);
+        internal abstract Exception NoMemory();
 #if !ZERO_DOTNET
         internal abstract Ticket TrackTemporary(Arena memory);
 #endif
@@ -727,9 +740,41 @@ public static partial class Catch
     {
         internal static readonly RunTracker Instance = new RunTracker();
 
-        internal override unsafe Ticket Track(nint value, delegate*<nint, void> close, delegate*<nint, void> wake)
+        internal override unsafe Ticket Track(nint value, delegate*<nint, void> close, delegate*<nint, void> wake, OpenHandle* reserved)
         {
-            unsafe { return Catch.Track(value, close, wake); } // SAFETY: Opened's caller's
+            unsafe { return Catch.Track(value, close, wake, reserved); } // SAFETY: Opened's caller's
+        }
+
+        internal override bool Reserve(out Reservation record)
+        {
+            record = default;
+            unsafe
+            {
+                // SAFETY: from here on the record is the caller's alone, until
+                // it gives it to Opened or Release.
+                if (Listing(CatchFrames.Innermost) == null)
+                    return true;
+                record.Handle = Rent();
+                return record.Handle != null;
+            }
+        }
+
+        internal override void Release(Reservation record)
+        {
+            unsafe
+            {
+                // SAFETY: Reserve's record, in no list yet.
+                Lock();
+                record.Handle->Next = s_spare;
+                s_spare = record.Handle;
+                Unlock();
+            }
+        }
+
+        internal override Exception NoMemory()
+        {
+            RuntimeExports.ThrowOutOfMemoryIfCaught(); // needs no memory for it
+            return new OutOfMemoryException();
         }
 
 #if !ZERO_DOTNET
@@ -768,16 +813,50 @@ public static partial class Catch
     /// and Closing. <paramref name="wake"/>, if given, is called when a
     /// Catch.Run takes the handle to close while it's in use (Using), so
     /// that what waits on it gives up; the last DoneUsing then closes it.
+    /// Without memory for the record the program ends, as it's too late to
+    /// fail: what can fail makes the record first (Reserve), and passes it.
     /// </summary>
-    internal static unsafe Ticket Opened(nint value, delegate*<nint, void> close, delegate*<nint, void> wake = null)
+    internal static unsafe Ticket Opened(nint value, delegate*<nint, void> close, delegate*<nint, void> wake = null, Reservation reserved = default)
     {
         Tracker? tracker = Tracker.s_instance;
         unsafe
         {
             // SAFETY: close closes value, as Track needs.
-            return tracker == null ? default : tracker.Track(value, close, wake);
+            return tracker == null ? default : tracker.Track(value, close, wake, reserved.Handle);
         }
     }
+
+    /// <summary>
+    /// Before opening something: makes the record Opened will need, so that
+    /// running out of memory for it is found while nothing is open yet, and
+    /// no file made or emptied. False if there's no memory; otherwise pass
+    /// the record to Opened, or to Release if the open fails. (The caller has
+    /// the record itself: a spare one left in the list could go to another
+    /// thread or fiber.) Outside any Catch.Run it needs none, and is true.
+    /// </summary>
+    internal static bool Reserve(out Reservation record)
+    {
+        record = default;
+        Tracker? tracker = Tracker.s_instance;
+        return tracker == null || tracker.Reserve(out record);
+    }
+
+    /// <summary>Gives back a record that nothing was opened for.</summary>
+    internal static void Release(Reservation record)
+    {
+        unsafe
+        {
+            // SAFETY: a record came from a Tracker, so there is one.
+            if (record.Handle != null)
+                Tracker.s_instance!.Release(record);
+        }
+    }
+
+    /// <summary>
+    /// What a call throws that has no other way to say that Reserve failed.
+    /// Null, and no code, in a program without a Catch.Run, where it can't.
+    /// </summary>
+    internal static Exception? NoMemory() => Tracker.s_instance?.NoMemory();
 
     /// <summary>
     /// The owner has put a new handle in place of the old one (a socket
@@ -805,7 +884,7 @@ public static partial class Catch
     }
 
     static unsafe Ticket Track(nint value, delegate*<nint, void> close, delegate*<nint, void> wake,
-        bool deferred = false, CatchFrame* temporaryFrame = null)
+        OpenHandle* reserved = null, bool deferred = false, CatchFrame* temporaryFrame = null)
     {
         unsafe
         {
@@ -817,7 +896,7 @@ public static partial class Catch
                 return default;
             // The resource is already open. Throwing here would skip its
             // cleanup just as surely as returning an empty ticket.
-            OpenHandle* handle = Rent();
+            OpenHandle* handle = reserved != null ? reserved : Rent();
             if (handle == null)
                 Environment.FailFast("Catch.Run: out of memory tracking cleanup");
             s_handlesAfter = &HandlesAfter;
@@ -1010,7 +1089,7 @@ public static partial class Catch
         unsafe
         {
 #if ZERO_TEST_HOOKS
-            if (CatchTestHooks.FailRecordAllocation)
+            if (CatchTestHooks.FailRecordAllocation && CatchTestHooks.RecordsLeft-- <= 0)
                 return null;
 #endif
             // SAFETY: the spare list owns these records until removed.
@@ -1019,7 +1098,12 @@ public static partial class Catch
             if (handle != null)
                 s_spare = handle->Next;
             Unlock();
-            return handle != null ? handle : (OpenHandle*)calloc(1, (nuint)sizeof(OpenHandle));
+            if (handle != null)
+                return handle;
+#if ZERO_TEST_HOOKS
+            CatchTestHooks.RecordsMade++;
+#endif
+            return (OpenHandle*)calloc(1, (nuint)sizeof(OpenHandle));
         }
     }
 

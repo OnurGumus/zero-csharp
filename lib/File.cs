@@ -117,12 +117,23 @@ public partial struct File
     static File Open(ReadOnlySpan<char> path, char how)
     {
         Span<byte> name = stackalloc byte[FileSystem.PathRoom(path, MaxPath)];
-        if (!ToCPath(path, name))
+        if (!ToCPath(path, name) || !Catch.Reserve(out Catch.Reservation record))
             return default;
-        return OpenC(name, how, false);
+        return Opened(OpenC(name, how, false), record);
     }
 
-    static File OpenC(Span<byte> name, char how, bool exclusive, bool plus = false)
+    // What OpenC opened, or nothing, with the record made for it before.
+    static File Opened(nint stream, Catch.Reservation record)
+    {
+        if (stream == 0)
+        {
+            Catch.Release(record);
+            return default;
+        }
+        unsafe { return new File { _stream = stream, _ticket = Catch.Opened(stream, &CloseHandle, null, record) }; } // SAFETY: CloseHandle closes what fopen gave
+    }
+
+    static nint OpenC(Span<byte> name, char how, bool exclusive, bool plus = false)
     {
         // C's mode: r, w or a; + to read and write both; b for no newline
         // translation on Windows; x to fail if the file exists.
@@ -138,15 +149,9 @@ public partial struct File
         unsafe
         {
             // SAFETY: both are null-terminated; fopen only reads them.
-            // CloseHandle closes what fopen gave.
             fixed (byte* n = name)
             fixed (byte* m = mode)
-            {
-                File file = new File { _stream = fopen(n, m) };
-                if (file._stream != 0)
-                    file._ticket = Catch.Opened(file._stream, &CloseHandle);
-                return file;
-            }
+                return fopen(n, m);
         }
     }
 
@@ -168,8 +173,14 @@ public partial struct File
             error = FileError.AlreadyExists;
             return default;
         }
+        // Before fopen, which may make the file, or empty it.
+        if (!Catch.Reserve(out Catch.Reservation record))
+        {
+            error = FileError.OutOfMemory;
+            return default;
+        }
         FileSystem.ClearError();
-        File file = OpenC(name, how, exclusive, plus);
+        File file = Opened(OpenC(name, how, exclusive, plus), record);
         error = file.IsOpen ? FileError.None : FileSystem.LastError();
         // A directory: Linux and macOS open one for reading, Windows says
         // access denied. Either way, say what it is.
@@ -361,11 +372,11 @@ public partial struct File
             return !path.IsEmpty && !Path.IsSeparator(path[^1])
                 && FileSystem.EntryStatus(path, out FileSystem.Status status) == FileError.None
                 && !status.IsDirectory;
-        File file = OpenRead(path);
-        if (!file.IsOpen)
-            return false;
-        unsafe { file.Close(); } // SAFETY: file is local and not used again.
-        return true;
+        Span<byte> name = stackalloc byte[FileSystem.PathRoom(path, MaxPath)];
+        nint stream = ToCPath(path, name) ? OpenC(name, 'r', false) : 0;
+        if (stream != 0)
+            CloseHandle(stream);
+        return stream != 0;
     }
 
     /// <summary>
@@ -560,11 +571,17 @@ public partial struct File
             {
                 // SAFETY: both buffers hold any stat layout (FileSystem.Stat).
                 // The names are terminated. Only fdopen takes ownership of fd.
+                if (!Catch.Reserve(out Catch.Reservation record))
+                {
+                    error = FileError.OutOfMemory;
+                    return default;
+                }
                 byte* src = stackalloc byte[256];
                 byte* dst = stackalloc byte[256];
                 if (__fxstat64(version, fileno(source), src) != 0)
                 {
                     error = FileSystem.LastError();
+                    Catch.Release(record);
                     return default;
                 }
                 uint permissions = *(uint*)(src + modeAt) & 0x1ff; // rwx for user, group and other
@@ -574,6 +591,7 @@ public partial struct File
                 if (fd < 0)
                 {
                     error = FileSystem.LastError();
+                    Catch.Release(record);
                     return default;
                 }
                 if (__fxstat64(version, fd, dst) != 0)
@@ -591,12 +609,13 @@ public partial struct File
                         if (stream != 0)
                         {
                             error = FileError.None;
-                            return new File { _stream = stream, _ticket = Catch.Opened(stream, &CloseHandle) };
+                            return Opened(stream, record);
                         }
                     }
                     error = FileSystem.LastError();
                 }
                 close(fd);
+                Catch.Release(record);
                 return default;
             }
         }
@@ -1113,6 +1132,8 @@ public partial struct File
     // to be the reason when reading.
     internal static Exception Failure(string path, FileError error, bool creating)
     {
+        if (error == FileError.OutOfMemory && Catch.NoMemory() is Exception noMemory)
+            return noMemory;
         bool hasCalls = FileSystem.HasCalls;
         string full = FullPaths ? Path.GetFullPath(path) : path;
         if (error == FileError.Other && !hasCalls && !creating && !Exists(path))

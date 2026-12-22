@@ -245,7 +245,8 @@ jobs:
         run: ./test.sh
       # ZERO_TEST_HOOKS lets NetworkRaces force cross-thread closes and
       # Guards and Leaks fail a cleanup allocation without exhausting the
-      # machine: Guards stops, the calls in Leaks need none and go on.
+      # machine: opening a scope stops the program (Guards), opening a file or
+      # a socket fails before anything is opened (Leaks).
       - name: Test socket close races and cleanup allocation failure
         working-directory: zero-csharp
         env:

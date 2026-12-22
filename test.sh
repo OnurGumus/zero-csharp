@@ -49,7 +49,7 @@ set -euo pipefail
 # the targets bflat builds (native, --mac, --ios, --win, --android, --uefi).
 # The bitcode builds (WebAssembly, DOS, the C64, the microcontrollers) don't
 # take it, as they don't take SortingRoot's switch.
-# ZERO_TEST_HOOKS=1 (build.sh) enables the hooks- cases in Guards and
+# ZERO_TEST_HOOKS=1 (build.sh) enables the hooks- cases in Guards and Leaks and
 # the races in NetworkRaces. Without it only NetworkRaces' exit code is checked.
 # ZERO_GUARD_OVERRUNS=1 (build.sh) includes guard pages: the skips below for
 # ZERO_GUARD_PAGES apply to it too.

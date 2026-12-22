@@ -153,14 +153,19 @@ public static class Directory
 
         internal Reader(string full)
         {
+            if (!Catch.Reserve(out Catch.Reservation record))
+                throw Catch.NoMemory()!;
             DirectoryEntries entries = Enumerate(full);
             if (entries.Error != FileError.None)
+            {
+                Catch.Release(record);
                 throw File.Failure(full, entries.Error, true);
+            }
             unsafe
             {
                 // SAFETY: ownership passes to this reader until Dispose or a throw.
                 _state = (nint)entries.State;
-                _ticket = Catch.Opened(_state, &Close);
+                _ticket = Catch.Opened(_state, &Close, null, record);
             }
         }
 
@@ -326,7 +331,7 @@ public static class Directory
             byte* state = (byte*)calloc(1, DirectoryEntries.StateSize);
             if (state == null)
             {
-                entries.Error = FileError.Other;
+                entries.Error = FileError.OutOfMemory;
                 return entries;
             }
             var name = new Span<byte>(state + DirectoryEntries.PathAt, FileSystem.PathBytes);
