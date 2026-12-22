@@ -91,7 +91,7 @@ public static class Program
             if (s_trace)
                 Out.Line($"{name}, seed {seed}");
             s_random = new SeededRandom((ulong)seed);
-            FiberTestHooks.RandomOrder((ulong)seed);
+            FiberTestHooks.RandomOrder(~(ulong)seed); // other numbers than s_random's
             bool ok = check();
             FiberTestHooks.RandomOrder(0);
             if (!ok && failed++ < 3)
@@ -207,6 +207,41 @@ public static class Program
         return round.Log.Ok && round.Total == round.Each;
     }
 
+    // Several fibers at each end of a pipe: their pieces may mix, but every
+    // byte arrives once, and Close wakes every reader that waits.
+    static bool SharedPipes()
+    {
+        Arena arena = Arena.Create(1024);
+        var round = new Round { Pipe = new Pipe(arena, s_random.Next(1, 8)), Senders = s_random.Next(1, 4), Each = s_random.Next(1, 17) };
+        int all = round.Senders * round.Each;
+        for (int i = s_random.Next(1, 4); i > 0; i--)
+            Fiber.Spawn(round, static r =>
+            {
+                Span<byte> piece = stackalloc byte[4];
+                int n;
+                while ((n = r.Pipe!.Read(piece.Slice(0, s_random.Next(1, 5)))) > 0)
+                {
+                    for (int k = 0; k < n; k++)
+                        r.Log.Add(piece[k]);
+                    MaybeYield();
+                }
+            });
+        for (int i = round.Senders - 1; i >= 0; i--)
+            Fiber.Spawn((round, i), static s =>
+            {
+                Span<byte> piece = stackalloc byte[16];
+                for (int k = 0; k < s.round.Each; k++)
+                    piece[k] = (byte)(s.i * s.round.Each + k);
+                MaybeYield();
+                s.round.Log.Ok &= s.round.Pipe!.Write(piece.Slice(0, s.round.Each));
+                if (--s.round.Senders == 0)
+                    s.round.Pipe!.Close();
+            });
+        Fiber.Run();
+        unsafe { arena.Destroy(); } // SAFETY: as in Pipes
+        return round.Log.Once(all);
+    }
+
     static void Enter(Round r)
     {
         r.Inside++;
@@ -304,6 +339,33 @@ public static class Program
         int value = await r.Source.Task; // not in the +=, which reads Total first
         r.Total += value;
         await MaybeYieldAsync();
+    }
+
+    // Async methods that block (Result) instead of awaiting, while the one
+    // they wait for is itself an async method that is ready to go on.
+    static bool BlockingInAsync()
+    {
+        var round = new Round { Each = s_random.Next(1, 5) };
+        for (int i = 0; i < round.Each; i++)
+            _ = BlockAsync(round);
+        _ = CompleteAsync(round);
+        Fiber.Run();
+        return round.Total == round.Each * 7;
+    }
+
+    static async Task BlockAsync(Round r)
+    {
+        await Task.Yield(); // leaves Main, which has yet to start CompleteAsync
+        await MaybeYieldAsync();
+        int value = r.Source.Task.Result;
+        r.Total += value;
+        await MaybeYieldAsync();
+    }
+
+    static async Task CompleteAsync(Round r)
+    {
+        await MaybeYieldAsync();
+        r.Source.SetResult(7);
     }
 
     // Task.Run, WhenAll and WhenAny over methods that end in any order.
@@ -512,9 +574,11 @@ public static class Program
         Check("Channels", Channels, seeds, first);
         Check("Receives given up", CanceledReceives, seeds, first);
         Check("Pipes", Pipes, seeds, first);
+        Check("Pipes with many readers and writers", SharedPipes, seeds, first);
         Check("Semaphores", Semaphores, seeds, first);
         Check("Locks", Locks, seeds, first);
         Check("Waiters on one task", Waiters, seeds, first);
+        Check("Async methods that block", BlockingInAsync, seeds, first);
         Check("Task.Run, WhenAll, WhenAny", Tasks, seeds, first);
         Check("System.Threading.Channels", AsyncChannels, seeds, first);
         Check("Scratch and Catch.Run", OwnState, seeds, first);

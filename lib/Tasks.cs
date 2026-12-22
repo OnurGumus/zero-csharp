@@ -2126,7 +2126,7 @@ namespace System.Runtime.CompilerServices
                         continue;
                     }
 #if ZERO_TEST_HOOKS
-                    if (FiberOrder.Random)
+                    if (FiberOrder.t_random)
                         box = BringForward(box);
 #endif
                     t_readyHead = box.NextReady;

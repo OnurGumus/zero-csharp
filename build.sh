@@ -608,8 +608,9 @@ CSHARP_FLAGS=(--langversion preview --compiler-feature updated-memory-safety-rul
 # ZERO_TEST_HOOKS=1 builds lib/ with the hooks that samples/NetworkRaces.cs
 # uses to force one interleaving of two threads at a time (lib/TestHooks.cs).
 # Guards also uses hooks to force cleanup record allocation to fail, and to
-# make mistakes in the fiber scheduler.
-# Without it the hooks are not in lib/, and NetworkRaces only says so.
+# make mistakes in the fiber scheduler, and FiberOrder to run fibers in random
+# orders. Without it the hooks are not in lib/, and NetworkRaces and FiberOrder
+# only say so.
 [ -z "${ZERO_TEST_HOOKS:-}" ] || CSHARP_FLAGS+=(-d ZERO_TEST_HOOKS)
 
 # ZERO_STACK_CHECK=1 builds the C64's, DOS's and the microcontrollers'

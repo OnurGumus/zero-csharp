@@ -50,7 +50,8 @@ set -euo pipefail
 # The bitcode builds (WebAssembly, DOS, the C64, the microcontrollers) don't
 # take it, as they don't take SortingRoot's switch.
 # ZERO_TEST_HOOKS=1 (build.sh) enables the hooks- cases in Guards and
-# the races in NetworkRaces. Without it only NetworkRaces' exit code is checked.
+# the races in NetworkRaces, and FiberOrder's random orders. Without it only
+# the exit codes of NetworkRaces and FiberOrder are checked.
 # ZERO_GUARD_OVERRUNS=1 (build.sh) includes guard pages: the skips below for
 # ZERO_GUARD_PAGES apply to it too.
 [ -z "${ZERO_GUARD_OVERRUNS:-}" ] || export ZERO_GUARD_PAGES=1
@@ -702,7 +703,7 @@ run_all() {
             echo "$out" | grep -E '^ *(failed:|FAIL )' | head -10 | sed 's/^/       /' || true
             echo "$out" | tail -5 | sed 's/^/       /'
             failures=$((failures + 1))
-        elif { [ "$name" = NetworkRaces ] && [ -z "${ZERO_TEST_HOOKS:-}" ]; } || [[ "$TIMED" == *" $name "* ]] || { { [ "$target" = wasm ] || [ "$target" = page ] || [ "$target" = dos ] || [ "$target" = pico2 ] || [ "$target" = r4 ] || [ "$target" = riscv ]; } && [[ "$POINTER_SIZED" == *" $name "* ]]; }; then
+        elif { { [ "$name" = NetworkRaces ] || [ "$name" = FiberOrder ]; } && [ -z "${ZERO_TEST_HOOKS:-}" ]; } || [[ "$TIMED" == *" $name "* ]] || { { [ "$target" = wasm ] || [ "$target" = page ] || [ "$target" = dos ] || [ "$target" = pico2 ] || [ "$target" = r4 ] || [ "$target" = riscv ]; } && [[ "$POINTER_SIZED" == *" $name "* ]]; }; then
             echo "ok   $name (exit code only)"
         elif [ "$mode" = update ]; then
             mkdir -p "$EXPECTED"

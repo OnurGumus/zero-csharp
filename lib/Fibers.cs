@@ -1304,7 +1304,7 @@ public static partial class Fiber
         {
             // SAFETY: live fibers' records.
 #if ZERO_TEST_HOOKS
-            if (FiberOrder.Random)
+            if (FiberOrder.t_random)
                 BringForward(s);
 #endif
             Record* f = s->RunHead;
@@ -2016,7 +2016,11 @@ public static class FiberTestHooks
     // that can go on, in an order that depends only on the seed, instead of
     // first come, first served. 0: in the usual order again. A program with
     // no timers, input or output does the same each time with the same seed.
-    public static void RandomOrder(ulong seed) => FiberOrder.t_state = seed;
+    public static void RandomOrder(ulong seed)
+    {
+        FiberOrder.t_random = seed != 0;
+        FiberOrder.t_numbers = new SeededRandom(seed);
+    }
 
     static readonly Action<int> s_endListed = static _ => Fiber.Joins(Fiber.CurrentRecord, Fiber.Place.Channel);
 
@@ -2052,20 +2056,11 @@ public static class FiberTestHooks
 // a [ThreadStatic] field makes its reads fail to compile for Windows.
 static class FiberOrder
 {
-    [ThreadStatic] internal static ulong t_state;
+    [ThreadStatic] internal static bool t_random;
+    [ThreadStatic] internal static SeededRandom t_numbers;
 
-    internal static bool Random => t_state != 0;
-
-    // A number from 0 to count - 1, by SplitMix64 (which can reach 0: then 1).
-    internal static int Pick(int count)
-    {
-        ulong z = t_state += 0x9E3779B97F4A7C15;
-        if (t_state == 0)
-            t_state = 1;
-        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
-        z = (z ^ (z >> 27)) * 0x94D049BB133111EB;
-        z ^= z >> 31;
-        return count <= 1 ? 0 : (int)(z % (ulong)count);
-    }
+    // A number from 0 to count - 1. With nothing to choose it takes none from
+    // the generator, so how often an idle thread looks doesn't matter.
+    internal static int Pick(int count) => count < 2 ? 0 : t_numbers.Next(count);
 }
 #endif
