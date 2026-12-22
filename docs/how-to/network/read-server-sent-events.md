@@ -179,6 +179,8 @@ for (int attempt = 0; attempt < 3; attempt++)
         }
     });
     Console.WriteLine(error == null ? "ended" : error.Message);
+    if (pause > TimeSpan.FromMinutes(1))
+        pause = TimeSpan.FromMinutes(1);   // the longest wait we accept
     await Task.Delay(pause);
 }
 ```
@@ -220,6 +222,8 @@ let listen () =
 
 for attempt in 1 .. 3 do
     listen ()
+    if pause.Value > TimeSpan.FromMinutes(1.0) then
+        pause.Value <- TimeSpan.FromMinutes(1.0)   // the longest wait we accept
     Task.Delay(pause.Value).Wait()
 ```
 
@@ -243,106 +247,149 @@ connects again with the old ID and the old time, and may get some events twice.
 
 ### Reconnect without leaking
 
-This version frees each event with `PrintNext` [from above](#free-the-memory-of-each-event), and everything else that belongs to
-a connection when the connection ends. It needs two arenas, one for the events and one for the connections, and doesn't use
-`await`, because a scope can't stay open across one:
+This version frees each event as soon as it's printed, and everything else that belongs to a connection when the connection
+ends. It needs two arenas, one for the events and one for the connections, and doesn't use `await`, because a scope can't stay
+open across one:
 
 ```csharp no-sample
-// Reads one connection until it ends. Returns the last ID.
-static string Listen(Arena work, Arena eventArena, HttpClient client,
-                     string lastId, ref TimeSpan pause)
+static void Listen(Arena work, Arena eventArena, HttpClient client,
+                   StringBuilder lastId, ref TimeSpan pause)
 {
     Arena.ObjectScope scope;
-    // SAFETY: only a time and the copied ID leave the block.
+    // SAFETY: only a time and the characters in lastId leave the block.
     unsafe { scope = work.OpenObjectScope(); }
     using (scope)
-        return scope.CopyOut(
-            ReadEvents(eventArena, client, lastId, ref pause));
+        ReadEvents(eventArena, client, lastId, ref pause);
 }   // the request, the reply and the parser are freed here
 
-static string ReadEvents(Arena eventArena, HttpClient client,
-                         string lastId, ref TimeSpan pause)
+static void ReadEvents(Arena eventArena, HttpClient client,
+                       StringBuilder lastId, ref TimeSpan pause)
 {
+    TimeSpan limit = TimeSpan.FromMinutes(5);
+    using var stop = new CancellationTokenSource();
     HttpResponseMessage reply = null;
     SseParser<string> parser = null;
     Exception error = Catch.Run(() =>
     {
         var request = new HttpRequestMessage(
             HttpMethod.Get, "http://127.0.0.1:5080/countdown");
-        if (lastId != "")
-            request.Headers.Add("Last-Event-ID", lastId);
+        if (lastId.Length > 0)
+            request.Headers.Add("Last-Event-ID", lastId.ToString());
         reply = client.Send(
             request, HttpCompletionOption.ResponseHeadersRead);
         reply.EnsureSuccessStatusCode();
         parser = SseParser.Create(reply.Content.ReadAsStream());
-        var events = parser.Enumerate().GetEnumerator();
-        while (PrintNext(eventArena, events)) { }
+        var events = parser.EnumerateAsync(stop.Token).GetAsyncEnumerator();
+        do stop.CancelAfter(limit);   // start again for each event
+        while (HandleNext(eventArena, events, lastId));
     });
     Console.WriteLine(error == null ? "ended" : error.Message);
     reply?.Dispose();   // after an error too
     // SAFETY: nobody uses an event, or the exception, after this.
     unsafe { eventArena.Reset(); }
-    if (parser == null)
-        return lastId;
-    if (parser.ReconnectionInterval >= TimeSpan.Zero)
+    if (parser != null && parser.ReconnectionInterval >= TimeSpan.Zero)
         pause = parser.ReconnectionInterval;
-    return parser.LastEventId;
+    if (pause > TimeSpan.FromMinutes(1))
+        pause = TimeSpan.FromMinutes(1);   // the longest wait we accept
+}
+
+static bool HandleNext(
+    Arena arena, IAsyncEnumerator<SseItem<string>> events,
+    StringBuilder lastId)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: lastId gets the characters, not the string, and never grows.
+    unsafe { scope = arena.OpenObjectScope(); }
+    using (scope)
+    {
+        if (!events.MoveNextAsync().Result)
+            return false;
+        SseItem<string> item = events.Current;
+        Console.WriteLine(item.Data);
+        if (item.EventId != null)
+        {
+            if (item.EventId.Length > lastId.Capacity)
+                throw new Exception("The ID is too long.");
+            lastId.Clear().Append(item.EventId);
+        }
+        return true;
+    }   // the strings of this event are freed here
 }
 ```
 
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "lastId gets the characters, not the string, and never grows">]
+let handleNext (workspace: Arena)
+               (events: IAsyncEnumerator<SseItem<string>>)
+               (lastId: StringBuilder) =
+    arena workspace {
+        if events.MoveNextAsync().Result then
+            let item = events.Current
+            Console.WriteLine(item.Data)
+            if not (isNull item.EventId) then
+                if item.EventId.Length > lastId.Capacity then
+                    failwith "The ID is too long."
+                lastId.Clear().Append(item.EventId) |> ignore
+            return true
+        else
+            return false
+    }   // the strings of this event are freed here
+
 [<Safety "nobody uses an event, or the exception, after the Reset">]
-let readEvents (eventArena: Arena) (client: HttpClient) (lastId: string)
-               (pause: TimeSpan ref) =
+let readEvents (eventArena: Arena) (client: HttpClient)
+               (lastId: StringBuilder) (pause: TimeSpan ref) =
+    let limit = TimeSpan.FromMinutes(5.0)
+    use stop = new CancellationTokenSource()
     let reply: HttpResponseMessage ref = ref null
     let parser: SseParser<string> ref = ref null
     let work () =
         let request =
             new HttpRequestMessage(
                 HttpMethod.Get, "http://127.0.0.1:5080/countdown")
-        if lastId <> "" then
-            request.Headers.Add("Last-Event-ID", lastId)
+        if lastId.Length > 0 then
+            request.Headers.Add("Last-Event-ID", lastId.ToString())
         reply.Value <-
             client.Send(request, HttpCompletionOption.ResponseHeadersRead)
         reply.Value.EnsureSuccessStatusCode() |> ignore
         parser.Value <- SseParser.Create(reply.Value.Content.ReadAsStream())
-        let events = parser.Value.Enumerate().GetEnumerator()
-        while printNext eventArena events do ()
+        let events =
+            parser.Value.EnumerateAsync(stop.Token).GetAsyncEnumerator()
+        stop.CancelAfter(limit)
+        while handleNext eventArena events lastId do
+            stop.CancelAfter(limit)   // start again for each event
     match Catch.result work with
     | Ok () -> Console.WriteLine("ended")
     | Error e -> Console.WriteLine(e.Message)
     if not (isNull reply.Value) then
         reply.Value.Dispose()   // after an error too
     eventArena.Reset()
-    if isNull parser.Value then
-        lastId
-    else
-        if parser.Value.ReconnectionInterval >= TimeSpan.Zero then
-            pause.Value <- parser.Value.ReconnectionInterval
-        parser.Value.LastEventId
+    if not (isNull parser.Value)
+       && parser.Value.ReconnectionInterval >= TimeSpan.Zero then
+        pause.Value <- parser.Value.ReconnectionInterval
+    if pause.Value > TimeSpan.FromMinutes(1.0) then
+        pause.Value <- TimeSpan.FromMinutes(1.0)   // the longest wait we accept
 
-// Reads one connection until it ends. Returns the last ID.
-[<Safety "only a time and the copied ID leave the scope">]
+[<Safety "only a time and the characters in lastId leave the scope">]
 let listen (work: Arena) (eventArena: Arena) (client: HttpClient)
-           (lastId: string) (pause: TimeSpan ref) =
+           (lastId: StringBuilder) (pause: TimeSpan ref) =
     arena work {
-        return readEvents eventArena client lastId pause
+        readEvents eventArena client lastId pause
     }   // the request, the reply and the parser are freed here
 ```
 
-The loop keeps only the ID and the time:
+Make everything that must outlive a connection once, before the loop:
 
 ```csharp no-sample
 var client = new HttpClient();
 Arena work = Arena.Create(64 * 1024);
 Arena eventArena = Arena.Create(16 * 1024);
-string lastId = "";
+var lastId = new StringBuilder(1000);   // the longest ID we accept
 TimeSpan pause = TimeSpan.FromSeconds(1);
 while (true)
 {
-    lastId = Listen(work, eventArena, client, lastId, ref pause);
+    Listen(work, eventArena, client, lastId, ref pause);
     Task.Delay(pause).Wait();
 }
 ```
@@ -353,19 +400,23 @@ while (true)
 let client = new HttpClient()
 let work = Arena.Create(64un * 1024un)
 let eventArena = Arena.Create(16un * 1024un)
+let lastId = StringBuilder(1000)   // the longest ID we accept
 let pause = ref (TimeSpan.FromSeconds(1.0))
-let mutable lastId = ""
 while true do
-    lastId <- listen work eventArena client lastId pause
+    listen work eventArena client lastId pause
     Task.Delay(pause.Value).Wait()
 ```
 
-- **`parser.LastEventId` and `parser.ReconnectionInterval`** are what the server sent last, so the program doesn't have to look
-  at each event for them.
-- **The ID leaves the scope as a copy**, with `CopyOut` in C# and `return` in F#. This copy is all that a connection leaves in
-  memory.
-- **`Reset` empties the event arena.** If a connection breaks, `MoveNext` throws, and `PrintNext` can't close its scope. What it
-  made is then still in the arena.
+- **The last ID is in a `StringBuilder`**, because the string itself is freed with its event. `Append` copies the characters into
+  memory that already exists. A `StringBuilder` that has to grow inside a scope would get its new memory from that scope, and
+  lose it when the scope closes. That is why the program refuses an ID that is longer than the capacity.
+- **Don't use `parser.LastEventId` here.** It already changes when the line with the ID arrives. If the connection breaks before
+  the rest of the event, you would tell the server that you have an event that you never saw.
+- **`stop` ends the connection after 5 minutes without an event.** Without it, a connection that died silently, for example because
+  the router restarted, would keep the program waiting for ever. Choose a time that is longer than the pauses of your server.
+- **`pause` is at most a minute.** The server chooses the time, and `Task.Delay` throws if it's too long.
+- **`Reset` empties the event arena.** If a connection breaks, `MoveNextAsync` throws, and `HandleNext` can't close its scope. What
+  it made is then still in the arena.
 
 ## Stop waiting for the next event
 

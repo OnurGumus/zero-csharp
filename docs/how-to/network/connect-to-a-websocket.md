@@ -183,9 +183,17 @@ static void Talk(string url, string text)
             WebSocketMessageType.Text, true, limit.Token)
             .GetAwaiter().GetResult();
         var buffer = new byte[128];
-        var part = socket.ReceiveAsync(buffer.AsMemory(), limit.Token).Result;
-        if (!part.EndOfMessage) throw new Exception("Reply too long.");
-        Console.WriteLine(Encoding.UTF8.GetString(buffer, 0, part.Count));
+        int count = 0;
+        bool more = true;
+        while (more)   // a reply can arrive in parts
+        {
+            if (count == buffer.Length) throw new Exception("Reply too long.");
+            var part = socket.ReceiveAsync(
+                buffer.AsMemory(count), limit.Token).Result;
+            count += part.Count;
+            more = !part.EndOfMessage;
+        }
+        Console.WriteLine(Encoding.UTF8.GetString(buffer, 0, count));
         socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye",
             limit.Token).Wait();
     });
@@ -210,9 +218,15 @@ let talk (url: string) (text: string) =
                          WebSocketMessageType.Text, true, limit.Token)
             .GetAwaiter().GetResult()
         let buffer: byte[] = Array.zeroCreate 128
-        let part = socket.ReceiveAsync(buffer.AsMemory(), limit.Token).Result
-        if not part.EndOfMessage then failwith "Reply too long."
-        Console.WriteLine(Encoding.UTF8.GetString(buffer, 0, part.Count))
+        let mutable count = 0
+        let mutable more = true
+        while more do   // a reply can arrive in parts
+            if count = buffer.Length then failwith "Reply too long."
+            let part =
+                socket.ReceiveAsync(buffer.AsMemory(count), limit.Token).Result
+            count <- count + part.Count
+            more <- not part.EndOfMessage
+        Console.WriteLine(Encoding.UTF8.GetString(buffer, 0, count))
         socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye",
                           limit.Token).Wait()
     match Catch.result work with

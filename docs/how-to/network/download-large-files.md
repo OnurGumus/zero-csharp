@@ -101,6 +101,8 @@ static long Download(Arena work, HttpClient client, string name)
 
 static long Save(HttpClient client, string name)
 {
+    TimeSpan limit = TimeSpan.FromSeconds(30);
+    using var stop = new CancellationTokenSource();
     Stream stream = null;
     long total = 0;
     Exception error = Catch.Run(() =>
@@ -108,9 +110,11 @@ static long Save(HttpClient client, string name)
         stream = client.GetStream("http://127.0.0.1:5080/" + name);
         using var file = File.Create(name);
         var buffer = new byte[16384];
-        int count;
-        while ((count = stream.Read(buffer, 0, buffer.Length)) > 0)
+        while (true)
         {
+            stop.CancelAfter(limit);   // start again for each piece
+            int count = stream.ReadAsync(buffer, stop.Token).Result;
+            if (count == 0) break;
             file.Write(buffer, 0, count);
             total += count;
         }
@@ -126,17 +130,22 @@ static long Save(HttpClient client, string name)
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
 let save (client: HttpClient) (name: string) =
+    let limit = TimeSpan.FromSeconds(30.0)
+    use stop = new CancellationTokenSource()
     let stream: Stream ref = ref null
     let work () =
         stream.Value <- client.GetStream("http://127.0.0.1:5080/" + name)
         use file = File.Create(name)
         let buffer: byte[] = Array.zeroCreate 16384
+        let read () =
+            stop.CancelAfter(limit)   // start again for each piece
+            stream.Value.ReadAsync(buffer.AsMemory(), stop.Token).Result
         let mutable total = 0L
-        let mutable count = stream.Value.Read(buffer, 0, buffer.Length)
+        let mutable count = read ()
         while count > 0 do
             file.Write(buffer, 0, count)
             total <- total + int64 count
-            count <- stream.Value.Read(buffer, 0, buffer.Length)
+            count <- read ()
         total
     let saved = Catch.result work
     if not (isNull stream.Value) then
@@ -181,9 +190,9 @@ throw skips `using`, so it wouldn't close `stream`. That is why `stream` is decl
 in every case. `Catch.Run` closes the file by itself. Keep the `Catch.Run` in a function of its own, called in the scope, so
 that everything it makes is freed too.
 
-`Save` waits for ever if the server stops in the middle of a file. [Stop when the server is silent](#stop-when-the-server-is-silent)
-shows a time limit. In `Save`, write `stream.ReadAsync(buffer, stop.Token).AsTask().Result` for the read. Each read then makes
-small objects, which stay in the arena until the scope closes.
+`stop`, a `CancellationTokenSource` from `System.Threading`, ends the download if no new piece arrives for 30 seconds. Without it, a server that stops in the middle of a file would
+let the program wait for ever. It's declared outside `Catch.Run` for the same reason as `stream`: its timer must be stopped
+before the scope frees its memory, after an error too.
 
 ## Let other tasks run during the download
 
