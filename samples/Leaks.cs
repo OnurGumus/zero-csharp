@@ -178,45 +178,71 @@ public static class Program
 
     // The same for the arrays collections fill while they run the caller's
     // code: a comparer, a condition, a sequence. The report doesn't list
-    // managed arrays, so look at the most memory the program ever used:
-    // kept, the arrays of these passes would be over 200 MB.
+    // managed arrays, so each case runs often enough that its arrays, if
+    // kept, are 20 MB or more, and fails if the program's peak rises by 10.
     [MethodImpl(MethodImplOptions.NoInlining)]
     static bool RefuseItems()
     {
-        var numbers = Enumerable.Range(0, 100000).ToImmutableArray();
+        var numbers = Enumerable.Range(0, Items).ToImmutableArray();
         var list = numbers.ToImmutableList();
         var set = numbers.ToHashSet();
         var immutable = numbers.ToImmutableHashSet();
         var frozen = numbers.ToFrozenSet();
-        long before = 0;
-        for (int i = 0; i < 100; i++)
-        {
-            if (!(Fails(() => numbers.RemoveAll(Refuse)) &&
-                Fails(() => numbers.Sort(static (a, b) => Fail())) &&
-                Fails(() => Broken(50000).ToImmutableArray()) &&
-                Fails(() => list.Sort(static (a, b) => Fail())) &&
-                Fails(() => immutable.SetEquals(Broken(60))) &&
-                Fails(() => frozen.SetEquals(Broken(60))) &&
-                Fails(() => numbers.ToFrozenDictionary(n => n / 2)) &&
-                Fails(() => set.IntersectWith(Broken(60))) &&
-                Fails(() => set.IsSubsetOf(Broken(60)))))
-                return false;
-            if (i == 0) before = PeakMemory();
-        }
-        return PeakMemory() - before < 50_000_000;
+        // One bool per item, or one int; the frozen dictionary has three arrays.
+        const int bools = 250, ints = 60, tables = 20;
+        return Frees("ImmutableArray.RemoveAll", bools, () => numbers.RemoveAll(static n => n == Items - 1 && Fail() == 0))
+            & Frees("ImmutableArray.RemoveRange", ints, () => numbers.RemoveRange(Broken(Items / 5)))
+            & Frees("ImmutableArray.Sort", ints, () => numbers.Sort(DisorderThenFail))
+            & Frees("ToImmutableArray", 2 * ints, static () => Broken(1).ToImmutableArray())
+            & Frees("ImmutableList.Sort", ints, () => list.Sort(DisorderThenFail))
+            & Frees("ImmutableHashSet.SetEquals", bools, () => immutable.SetEquals(Broken(1000)))
+            & Frees("FrozenSet.SetEquals", bools, () => frozen.SetEquals(Broken(1000)))
+            & Frees("ToFrozenDictionary", tables, () => numbers.ToFrozenDictionary(static n => n < Items - 1 ? n : 0))
+            & Frees("HashSet.IntersectWith", bools, () => set.IntersectWith(Broken(1000)))
+            & Frees("HashSet.SymmetricExceptWith", bools, () => set.SymmetricExceptWith(Broken(1000)))
+            & Frees("HashSet.IsSubsetOf", bools, () => set.IsSubsetOf(Broken(1000)));
     }
 
-    static bool Fails(Action action) =>
-        Catch.Run(action) is InvalidOperationException or ArgumentException;
-    static bool Refuse(int number) => number > 50 && Fail() == 0;
-    static int Fail() => throw new InvalidOperationException();
-    static IEnumerable<int> Broken(int count)
+    const int Items = 100_000;
+
+    static bool Frees(string name, int times, Action action)
     {
-        for (int i = 0; i < count; i++) yield return i;
+        long before = PeakMemory();
+        for (int i = 0; i < times; i++)
+        {
+            s_compared = false;
+            if (Catch.Run(action) is InvalidOperationException or ArgumentException)
+                continue;
+            Console.WriteLine(name + " didn't throw");
+            return false;
+        }
+        long kept = PeakMemory() - before;
+        if (kept >= 10_000_000)
+            Console.WriteLine(name + " kept " + kept + " bytes");
+        return kept < 10_000_000;
+    }
+
+    static int Fail() => throw new InvalidOperationException();
+
+    // ImmutableArray.Sort copies the items only once two are out of order.
+    static bool s_compared;
+    static int DisorderThenFail(int a, int b)
+    {
+        if (s_compared) Fail();
+        s_compared = true;
+        return 1;
+    }
+
+    // Every step-th item, so that a mark is written in each page of an
+    // array of them: memory never written isn't the program's yet.
+    static IEnumerable<int> Broken(int step)
+    {
+        for (int i = 0; i < Items; i += step) yield return i;
         Fail();
     }
 
-    // The most memory the program has had, in bytes; 0 on Windows.
+    // The most memory the program has had, in bytes; 0 on Windows, where
+    // these cases check only that the calls throw.
     static long PeakMemory()
     {
         if (OperatingSystem.IsWindows()) return 0;
