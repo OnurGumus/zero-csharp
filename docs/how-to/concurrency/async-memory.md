@@ -174,9 +174,11 @@ foreach (string name in new[] { "news", "weather" })
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+open System
+
 let work = Arena.Create(4096un)
 for name in [ "news"; "weather" ] do
-    printfn "%d" (countLetters work name)     // 9, then 12
+    Console.WriteLine(countLetters work name)     // 9, then 12
 ```
 
 After the first few calls, a hundred more leave nothing on the heap. Without the scope, each call of

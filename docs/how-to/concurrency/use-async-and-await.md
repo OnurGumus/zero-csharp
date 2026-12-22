@@ -197,9 +197,11 @@ for (int i = 0; i < 3; i++)
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+open System
+
 let work = Arena.Create(16un * 1024un)
 for i in 1 .. 3 do
-    printfn "%s" (loadBoth work)     // news page, weather page
+    Console.WriteLine(loadBoth work)     // news page, weather page
 ```
 
 Now only the copied text stays, 68 bytes per call. If you print it inside the scope instead of

@@ -277,7 +277,7 @@ let printLabels () =
     for box in 1 .. 3 do
         labels.Add(batch.Sprintf "Box %d of 3" box) |> ignore
     for label in labels do
-        printfn "%s" label
+        Console.WriteLine(label)
     batch.Reset()
 
 printLabels ()

@@ -12,6 +12,10 @@ page shows the usual calls, how to list a folder, and what the X16's disk does d
 ## Write and read a file
 
 ```csharp no-sample
+File.TryWriteAllText("notes.txt", "hello\n");
+File.TryAppendAllText("notes.txt", "more\n");
+ShowFile("notes.txt");
+
 static void ShowFile(string path)
 {
     Arena arena = Arena.Create(1024);
@@ -20,13 +24,6 @@ static void ShowFile(string path)
     else
         Console.WriteLine("Can't read the file.");
     unsafe { arena.Destroy(); } // SAFETY: text isn't used after this.
-}
-
-static void Main()
-{
-    File.TryWriteAllText("notes.txt", "hello\n");
-    File.TryAppendAllText("notes.txt", "more\n");
-    ShowFile("notes.txt");
 }
 ```
 

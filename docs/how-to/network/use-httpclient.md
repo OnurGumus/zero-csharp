@@ -473,7 +473,7 @@ let lengthOf (workspace: Arena) (client: HttpClient) (url: string) =
 let client = new HttpClient()
 let replies = Arena.Create(64un * 1024un)
 for round in 1 .. 3 do
-    printfn "%d" (lengthOf replies client "https://example.com/")
+    Console.WriteLine(lengthOf replies client "https://example.com/")
 printfn "Arena bytes in use: %d" replies.Used
 client.Dispose()
 ```

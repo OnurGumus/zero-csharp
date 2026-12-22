@@ -207,7 +207,7 @@ for (int i = 0; i < 100; i++)
 ```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
 let work = Arena.Create(128un * 1024un)
 for _ in 1 .. 100 do
-    printfn "%d" (countBytesIn work "big.tmp")
+    Console.WriteLine(countBytesIn work "big.tmp")
 ```
 
 100 calls left 0 bytes on the heap. **`.Result` waits for the task, and your other tasks go on meanwhile**, as with `await`. The
