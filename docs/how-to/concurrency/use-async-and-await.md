@@ -209,6 +209,9 @@ returning it, nothing stays.
   other async methods still run in the meantime.
 - **Both tasks must be done before the scope closes.** `WhenAll` makes sure of that, even if one of
   them fails.
+- **If a task can fail, catch the error inside the scope**, with
+  `Catch.Run(() => Task.WhenAll(news, weather).Wait())`. An exception that leaves the scope leaves the
+  scope's objects in the arena.
 - **Calls that use the same arena must run one after another.** If two calls overlap, the first to end
   frees memory that the other still needs, and the program crashes. Give each task, fiber or thread
   that calls the function [an arena of its own](async-memory.html#wait-inside-an-object-scope).

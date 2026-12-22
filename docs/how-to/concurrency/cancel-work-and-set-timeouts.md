@@ -247,6 +247,8 @@ A hundred calls leave nothing on the heap.
   across an `await`.
 - Don't use `WaitAsync` or `WhenAny` for a timeout inside the scope. They give up while the work goes
   on, and it would then use freed memory.
+- If the request itself can fail, look at `page.IsFaulted` before you read `page.Result`. Otherwise the
+  exception leaves the scope, and the scope's objects stay in the arena.
 - Calls that use the same arena must run one after another, or the program crashes. Give each task,
   fiber or thread that calls the function
   [an arena of its own](async-memory.html#wait-inside-an-object-scope).

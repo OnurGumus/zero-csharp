@@ -182,7 +182,7 @@ for name in [ "news"; "weather" ] do
 After the first few calls, a hundred more leave nothing on the heap. Without the scope, each call of
 this small function leaves about 300 bytes in C# and about 660 in F#.
 
-Three rules keep this safe:
+Five rules keep this safe:
 
 - **All the work must end inside the scope.** Work that is still running would go on with memory that
   is gone. If you start several tasks, wait for all of them with `Task.WhenAll(...).Wait()` before you
@@ -195,6 +195,15 @@ Three rules keep this safe:
   [each thread needs one](protect-shared-data.html#give-each-thread-its-own-arena).
 - **Only numbers and copies may leave.** To return a text, copy it out with `scope.CopyOut(text)`. In
   F#, `return` makes the copy.
+- **Catch errors inside the scope.** If the work can fail, wait for it with
+  `Catch.Run(() => page.Wait())` in the block (`Catch.Run(fun () -> page.Wait())` in F#), and use the
+  exception there. With a `Catch.Run` around the whole function, the scope's objects stay in the arena
+  after every error, and the arena grows.
+- **In C#, don't create a lambda that uses no variables inside the scope**, such as `() => 6 * 7`. The
+  compiler makes it at its first use and
+  [keeps it for the whole program](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope).
+  If that first use is inside a scope, the lambda is freed with it, and the program crashes later. Keep
+  such a lambda in a `static readonly` field instead.
 
 Here two calls overlap, so each has its own arena. `Task.Run` gives each call a fiber to wait on:
 
