@@ -173,8 +173,13 @@ public static class Program
         IEnumerator<Plain> IEnumerable<Plain>.GetEnumerator() => _cards.GetEnumerator();
     }
 
+    public enum Held { Value = 1 }
+    union Holds<T>(T, Held);
+    union Row(Holds<List<List<int[][][]>>>, int);
+
     static bool Deeper()
     {
+        if (Unwrap(new Row(new Holds<List<List<int[][][]>>>(Held.Value))) != "Value") return false;
         object?[] hand = [.. new Hand()];
         var grown = new Grows<int, List<List<List<List<List<List<List<int>>>>>>>>(Grown.Value);
         if (hand[0]!.ToString() != "Value" || grown.Value!.ToString() != "Value") return false;
