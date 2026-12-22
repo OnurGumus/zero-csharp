@@ -20,6 +20,8 @@ to do.
   in C# or F#. Start here if you want to see how a click reaches your code.
 - [Keep a page's state in C#](keep-page-state-in-csharp.html) builds a board with cards that
   you can drag. JavaScript draws it, and C# holds the cards and the rules.
+- [Use HttpClient on a web page](use-httpclient-on-a-web-page.html) gets data from the server
+  while the page is open.
 - [Show the page before the module loads](prerender-a-page.html) writes the first view into the
   HTML when you build, so that visitors don't wait in front of an empty page.
 

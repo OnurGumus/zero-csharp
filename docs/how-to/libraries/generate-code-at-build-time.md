@@ -1,6 +1,6 @@
 ---
 title: Generate code from a file
-index: 12
+index: 14
 ---
 
 # Generate code from a file at build time

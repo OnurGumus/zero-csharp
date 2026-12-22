@@ -1,6 +1,6 @@
 ---
 title: Use network sockets
-index: 8
+index: 13
 ---
 
 # Use network sockets
@@ -8,7 +8,7 @@ index: 8
 This page shows how two programs exchange bytes over the network. You will write a client that sends
 a message, and a server that answers many clients at the same time. You need this for a protocol of
 your own, or for one that has no library here. For web requests, use
-[`HttpClient`](../libraries/optional-libraries.html#http-and-https), and for a web server see
+[`HttpClient`](use-httpclient.html), and for a web server see
 [Serve an HTTP API](serve-http.html).
 
 The classes are .NET's, from `System.Net` and `System.Net.Sockets`: `TcpClient`, `TcpListener`,

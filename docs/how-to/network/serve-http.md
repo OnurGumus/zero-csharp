@@ -300,7 +300,8 @@ copying it.
 
 The arena in the example only grows. For data that also gets deleted, use a
 [database](../libraries/databases.html) or the
-[memory cache](../libraries/optional-libraries.html#cache-values).
+[memory cache](../libraries/cache-values.html#use-a-cache-in-an-http-server). In the cache, too, you
+have to store copies, as with `names` above. It also doesn't free the memory of a value that it removes.
 
 The handlers themselves, and the variables they use, must live as long as the server. This is
 automatic if you create them in your main program, as in the examples.
@@ -349,7 +350,7 @@ server, because they share it.
   how large a request can be, and what it refuses.
 
 To send requests from a Zero program, use
-[`HttpClient`](../libraries/optional-libraries.html#http-and-https).
+[`HttpClient`](use-httpclient.html).
 
 ## Limits
 

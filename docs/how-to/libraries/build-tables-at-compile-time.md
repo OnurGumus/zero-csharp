@@ -1,6 +1,6 @@
 ---
 title: Build tables at compile time
-index: 11
+index: 13
 ---
 
 # Build a table while the program is compiled

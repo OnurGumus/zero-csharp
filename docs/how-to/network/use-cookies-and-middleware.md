@@ -196,4 +196,4 @@ Browsers check these prefixes too. A cookie named `__Host-...` can only have bee
 set by exactly this host, over HTTPS.
 
 See also: [Protect routes](protect-routes.html), and [Keep cookies across
-requests](../libraries/optional-libraries.html#keep-cookies-across-requests) for the client side.
+requests](configure-httpclient.html#keep-cookies) for the client side.

@@ -1,6 +1,6 @@
 ---
 title: Use streams
-index: 3
+index: 5
 ---
 
 # Use streams
@@ -318,7 +318,7 @@ waits for data, other tasks can run. How that happens depends on the stream:
 
 | Stream | What happens in an async call |
 |---|---|
-| `FileStream` | another thread does the read or write, and your other tasks run meanwhile ([Read and write files](read-and-write-files.html#without-blocking)) |
+| `FileStream` | another thread does the read or write, and your other tasks run meanwhile ([Read and write files](read-files-with-async.html)) |
 | `NetworkStream` | the task waits until data arrives, and nothing is blocked ([Use sockets with async](../network/use-async-sockets.html)) |
 | the input or output of another program | other tasks run while this one waits, if the call runs in a [fiber](../../concepts/glossary.html#fiber), a small thread that the program switches itself |
 | `MemoryStream` | there is nothing to wait for, so the call finishes at once |

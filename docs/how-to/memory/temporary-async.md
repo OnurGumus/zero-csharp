@@ -223,7 +223,7 @@ saving it to await later gives `ZERO036`. In F#, use `let!` for reads and
 
 Canceling the handler waits for its work to finish. A write can still
 reach disk even if the caller receives a cancellation error.
-For streaming, see [Read and write files](../system/read-and-write-files.html#without-blocking).
+For streaming, see [Read and write files](../system/read-files-with-async.html#read-a-large-file-in-pieces).
 
 ## Wait for a timer
 

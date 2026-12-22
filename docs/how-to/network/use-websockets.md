@@ -8,7 +8,7 @@ index: 5
 A WebSocket is a connection on which both sides can send messages at any time. Use one for a chat or
 a game. This page shows how to accept WebSockets in the [HTTP server](serve-http.html). To connect
 to one from a Zero program, see [Connect to a
-WebSocket](../libraries/optional-libraries.html#connect-to-a-websocket). If only the server sends
+WebSocket](connect-to-a-websocket.html). If only the server sends
 messages, [server-sent events](send-server-sent-events.html) are simpler.
 
 You need the [HTTP server package](serve-http.html), `ZeroCSharp.HttpServer`, 0.26.0 or later.

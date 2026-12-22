@@ -1,6 +1,6 @@
 ---
 title: Add C or assembly to a project
-index: 10
+index: 12
 ---
 
 # Add C or assembly to a project

@@ -46,7 +46,7 @@ In a native program nothing collects garbage, so you decide when memory is freed
 ## [Network and security](network/index.html)
 
 - [Serve an HTTP API](network/serve-http.html).
-- [Send requests with HttpClient](libraries/optional-libraries.html#http-and-https).
+- [Send requests with HttpClient](network/use-httpclient.html).
 - [Let users sign in](network/protect-routes.html), and protect the routes that need it.
 - [Use network sockets](network/use-the-network.html) for other protocols.
 
