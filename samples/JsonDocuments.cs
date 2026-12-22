@@ -29,14 +29,11 @@ public static class Program
     // docs:end
 
     // docs:free
-    // Made once, used by every call.
-    static readonly Arena s_work = Arena.Create(16 * 1024);
-
-    static string City(string json)
+    static string City(Arena work, string json)
     {
         Arena.ObjectScope scope;
         // SAFETY: only the copied string leaves the block.
-        unsafe { scope = s_work.OpenObjectScope(); }
+        unsafe { scope = work.OpenObjectScope(); }
         using (scope)
         {
             using JsonDocument order = JsonDocument.Parse(json);
@@ -183,8 +180,14 @@ public static class Program
         }
 
         // docs:free-use
-        Console.WriteLine(City("{\"id\":7,\"address\":{\"city\":\"Oslo\"}}"));
-        Console.WriteLine(City("{\"id\":8,\"address\":{\"city\":\"Rome\"}}"));
+        Arena work = Arena.Create(16 * 1024);
+        string[] orders =
+        {
+            "{\"id\":7,\"address\":{\"city\":\"Oslo\"}}",
+            "{\"id\":8,\"address\":{\"city\":\"Rome\"}}",
+        };
+        foreach (string order in orders)
+            Console.WriteLine(City(work, order));
         // docs:end
 
         // A default JsonElement is Undefined.

@@ -90,19 +90,16 @@ each request, message or file. Zero has no garbage collector, so each document a
 would stay in memory until the program ends. Even a document with one name in it leaves about 340 bytes.
 
 So read a document in a function that opens an **object scope**. While the scope is open, new objects go into
-an [arena](../../concepts/glossary.html#arena), a block of memory that you made before. When it closes, they
-are all freed, and the next call uses the same memory:
+an [arena](../../concepts/glossary.html#arena), a block of memory that the caller made before. When it closes,
+they are all freed, and the next call uses the same memory:
 
 <!-- sample: samples/JsonDocuments.cs free -->
 ```csharp
-// Made once, used by every call.
-static readonly Arena s_work = Arena.Create(16 * 1024);
-
-static string City(string json)
+static string City(Arena work, string json)
 {
     Arena.ObjectScope scope;
     // SAFETY: only the copied string leaves the block.
-    unsafe { scope = s_work.OpenObjectScope(); }
+    unsafe { scope = work.OpenObjectScope(); }
     using (scope)
     {
         using JsonDocument order = JsonDocument.Parse(json);
@@ -117,11 +114,8 @@ static string City(string json)
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
 open System.Text.Json
 
-// Made once, used by every call.
-let work = Arena.Create(16un * 1024un)
-
 [<Safety "only the copied string leaves the scope">]
-let city (json: string) =
+let city (work: Arena) (json: string) =
     arena work {
         use order = JsonDocument.Parse(json)
         let address = order.RootElement.GetProperty("address")
@@ -129,19 +123,29 @@ let city (json: string) =
     }   // the document and its strings are freed here
 ```
 
-Call it as often as you like:
+Make the arena once, before the loop:
 
 <!-- sample: samples/JsonDocuments.cs free-use -->
 ```csharp
-Console.WriteLine(City("{\"id\":7,\"address\":{\"city\":\"Oslo\"}}"));
-Console.WriteLine(City("{\"id\":8,\"address\":{\"city\":\"Rome\"}}"));
+Arena work = Arena.Create(16 * 1024);
+string[] orders =
+{
+    "{\"id\":7,\"address\":{\"city\":\"Oslo\"}}",
+    "{\"id\":8,\"address\":{\"city\":\"Rome\"}}",
+};
+foreach (string order in orders)
+    Console.WriteLine(City(work, order));
 ```
 
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-printfn "%s" (city """{"id":7,"address":{"city":"Oslo"}}""")
-printfn "%s" (city """{"id":8,"address":{"city":"Rome"}}""")
+let work = Arena.Create(16un * 1024un)
+let orders =
+    [| """{"id":7,"address":{"city":"Oslo"}}"""
+       """{"id":8,"address":{"city":"Rome"}}""" |]
+for order in orders do
+    printfn "%s" (city work order)
 ```
 
 ```text
@@ -150,7 +154,14 @@ Rome
 ```
 
 The document can't leave the function, because its memory is gone then. A number can. A string must be copied
-out first: `CopyOut` does that in C#, and `return` in F#. Only these copies stay in memory. A
+out first: `CopyOut` does that in C#, and `return` in F#. Only these copies stay in memory.
+
+**Calls that use the same arena must run one after another.** If two calls overlap, the first one to end frees
+memory that the other still needs, and the program crashes. So give each thread
+[an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena), and don't wait for
+anything, such as the network, while the scope is open.
+
+A
 [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check `JsonDocument` in it
 yet and stops with `ZERO036`.
 
