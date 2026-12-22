@@ -565,6 +565,8 @@ public static class Program
             sending = udp.Client!.SendToAsync(bytes, six).AsTask();
             Check("SendToAsync's task", sending.IsFaulted);
             Check("SendToAsync", Unsupported(await Catch.RunAsync(async () => await sending)));
+            udp.Client.Close();
+            Check("UdpClient.Connect, closed", Catch.Run(() => udp.Connect("127.0.0.1", six.Port)) is ObjectDisposedException);
         }
         Section("Wrong address family");
     }

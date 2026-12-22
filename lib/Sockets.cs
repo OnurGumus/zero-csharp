@@ -523,7 +523,11 @@ public partial class Socket : IDisposable
         foreach (IPAddress address in addresses)
         {
             if (!TryToIP(new IPEndPoint(address, port), out IPEndPoint? target))
+            {
+                if (Number < 0)
+                    error = SocketError.OperationAborted; // closed since
                 continue;
+            }
             if (tried && (error = Renew()) != SocketError.Success)
                 return false;
             tried = true;
@@ -1259,6 +1263,7 @@ public partial class UdpClient : IDisposable
     /// </summary>
     public void Connect(string hostname, int port)
     {
+        _ = OpenSocket.Fd; // throws if the socket is closed
         if (!OpenSocket.TryConnect(hostname, port, out SocketError error))
             throw new SocketException((int)(error == SocketError.AddressFamilyNotSupported ? SocketError.NotConnected : error));
     }

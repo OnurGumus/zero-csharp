@@ -585,7 +585,11 @@ public partial class Socket
         foreach (IPAddress address in addresses)
         {
             if (!TryToIP(new IPEndPoint(address, port), out IPEndPoint? target))
+            {
+                if (Number < 0)
+                    error = SocketError.OperationAborted; // closed since
                 continue;
+            }
             // A new socket after a failed try (see Renew).
             if (tried && (error = Renew()) != SocketError.Success)
                 throw new SocketException((int)error);
