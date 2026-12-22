@@ -134,6 +134,11 @@ static partial class Program
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
         string url = "http://127.0.0.1:" + app.Port;
         Check(client.GetStringAsync(url + "/hello").Result == "hello", "adapter lifetime");
+        // The same server by its IPv4 address written as an IPv6 one.
+        using (var both = new TcpClient())
+            if (both.Client.AddressFamily == AddressFamily.InterNetworkV6)
+                Check(client.GetStringAsync("http://[::ffff:127.0.0.1]:" + app.Port + "/hello").Result == "hello",
+                    "mapped address");
         Check(client.GetStringAsync(url + "/test/abc").Result == "abc", "route lifetime");
         app.Stop();
         running.Wait();
