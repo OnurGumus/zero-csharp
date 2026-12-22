@@ -165,11 +165,9 @@ Console.WriteLine($"sum {SumNumbers(work)}");     // sum 55
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-open System
-
 let work = Arena.Create(16un * 1024un)     // once, before any loop
-Console.Write("sum ")
-Console.WriteLine(sumNumbers work)     // sum 55
+System.Console.Write("sum ")
+System.Console.WriteLine(sumNumbers work)     // sum 55
 ```
 
 A hundred calls leave nothing on the heap.

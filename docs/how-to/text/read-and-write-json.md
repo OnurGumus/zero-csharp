@@ -327,6 +327,9 @@ static int BornIn(ReadOnlySpan<byte> document)
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System
+open System.Text.Json
+
 let bornIn (document: byte[]) =
     let mutable reader = Utf8JsonReader(document)
     let mutable born = 0
@@ -350,8 +353,6 @@ Console.WriteLine(BornIn("{\"name\":\"Alan\",\"born\":1912}"u8));
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-open System
-
 Console.WriteLine(bornIn """{"name":"Alan","born":1912}"""B)
 ```
 
