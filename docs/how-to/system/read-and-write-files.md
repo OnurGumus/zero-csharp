@@ -5,17 +5,17 @@ index: 1
 
 # Read and write files
 
-You need to save two messages and read them back as two separate lines.
-Two easy mistakes can spoil the result. A second write can replace
-the entire file. An append can join the messages into one line if the
-first one has no line ending.
+You want to save some text in a file, add to it later, and read it back. This page shows how to do that
+with the same `File` class as in .NET. It also shows what to do when a file isn't there, and which .NET
+methods you have to replace with something else.
 
-## A whole file at once
+<a id="a-whole-file-at-once"></a>
 
-In a [new Zero project](../../get-started/install-with-dotnet.html),
-replace `Program.cs` or `Program.fs` with this program. Run `dotnet run`
-in a directory where you can create `messages.txt`. **Each run replaces
-that file.** See [which targets support files](#on-each-target).
+## Write two lines and read them back
+
+In a [new Zero project](../../get-started/install-with-dotnet.html), replace the contents of `Program.cs` or
+`Program.fs` with this program. **It replaces the file `messages.txt`** in the folder where you run it, so
+make sure that you don't have a file with that name there.
 
 <!-- sample: sdk/test/fixtures/temporarydocs/Messages.cs write -->
 ```csharp
@@ -41,94 +41,219 @@ for line in File.ReadAllLines(Name) do
     Console.WriteLine(line)
 ```
 
-Open `messages.txt` and compare it with the terminal. Both show two lines.
+Start it with `dotnet run`:
 
 ```text
 naïve café
 snow ☃ and a clef 𝄞
 ```
 
-`WriteAllText` starts the file over. `AppendAllText` adds the second
-message. Each `\n` marks a line ending. `ReadAllLines` reads the entire
-file into an array before the loop starts, then the loop prints each line.
+The program makes three calls:
 
-<details class="lesson">
-<summary>What happens if you remove the first <code>\n</code>?</summary>
+- `WriteAllText` creates the file. If the file is already there, its old contents are lost.
+- `AppendAllText` adds text at the end and keeps what was there. It also creates the file if there is none.
+- `ReadAllLines` reads the whole file and gives you an array with one string for each line.
 
-The file still contains both messages. The reader now sees just one line,
-starting with `naïve cafésnow`. Appending text adds exactly the characters
-you supply. It doesn't insert a separator for you.
+**Each `\n` ends a line, and you have to write it yourself.** `AppendAllText` adds exactly the characters
+that you give it. Without the first `\n`, both messages would be on one line, and `ReadAllLines` would return
+one string that starts with `naïve cafésnow`.
 
-</details>
+A name without a folder, such as `messages.txt`, means a file in the current directory. That is the folder
+where you started the program.
 
-For a single string including the line endings, use `ReadAllText`. For the
-original bytes, use `ReadAllBytes`. `WriteAllText` and `AppendAllText` take
-a string or a `ReadOnlySpan<char>`. `WriteAllBytes` takes a `byte[]` or a
-`ReadOnlySpan<byte>`. `File.Exists` tests for a file and `File.Delete`
-removes it.
+## Choose the right call
 
-Text is read and written as .NET's `File` does it:
+These methods read or write a whole file at once:
 
-- Text is UTF-8 on disk and UTF-16 in a string, as with `Console` and
-  [`In`](../../concepts/glossary.html#out-and-in).
-- A read takes UTF-8, unless the file starts with a byte order mark for UTF-16 or UTF-32, as
-  .NET's `StreamReader` does. The mark isn't part of the text.
-- Bytes that aren't UTF-8 read as U+FFFD, the replacement character, as they do with `In`.
-- `ReadAllLines` ends a line at `\n`, `\r` or `\r\n`.
-- Text is written as UTF-8 without a mark.
-
-To make sense of a binary file's bytes, `BinaryPrimitives` reads numbers out of them in either byte
-order: `BinaryPrimitives.ReadUInt32LittleEndian(header[4..])` (see
-[Binary formats](../../concepts/bits-and-bytes.html#binary-formats-hex-and-base64)).
-
-## Where the strings and arrays live
-
-For a settings file you read once at startup, keep the ordinary
-`ReadAllText` call. In native Zero the string stays on the default heap
-until exit. Reading the file again every second would leave a new
-string there on every read.
-
-**Can I put the read inside `Temporary.Open()`?** The native SDK currently
-reports [`ZERO036`](../memory/temporary-scopes.html#when-the-sdk-refuses-a-scope)
-for `File.ReadAllText`, `ReadAllLines` and `ReadAllBytes`, even if you
-return only the length. The checker can't verify those calls. An
-ordinary block around the read doesn't reclaim the result either.
-
-| What you need | How to read it |
+| What you want | Call |
 |---|---|
-| One file at startup | Use the whole-file calls above. |
-| Just a count or a search result from a large file | [Read in chunks](#an-open-file) and reuse one buffer. |
-| A fresh copy of all the lines on each reload | Open an [object scope](../memory/run-dotnet-code-in-an-arena.html) for the read and all uses of the lines. Close it before the next reload. |
-| Text or bytes in storage you already manage | Pass that arena to `TryReadAllText` or `TryReadAllBytes`. Release the storage after the last use. |
+| Replace a file with text | `File.WriteAllText(path, text)` |
+| Add text at the end | `File.AppendAllText(path, text)` |
+| Read all the text as one string | `File.ReadAllText(path)` |
+| Read the lines into an array | `File.ReadAllLines(path)` |
+| Replace a file with bytes | `File.WriteAllBytes(path, bytes)` |
+| Read all the bytes | `File.ReadAllBytes(path)` |
+| Find out whether a file is there | `File.Exists(path)` |
+| Delete a file | `File.Delete(path)` |
 
-For a separate calculation on text you've already read, use a
-[temporary scope](../../concepts/strings.html#use-a-string-for-one-iteration)
-when the SDK can check the work. It reclaims new strings made during the
-calculation. The input file's contents still belong to the caller.
+There is no `File.WriteAllLines`. Join the lines yourself, and add the last line ending:
+
+```csharp no-sample
+string[] fruit = { "apple", "pear" };
+File.WriteAllText("fruit.txt", string.Join("\n", fruit) + "\n");
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let fruit = [| "apple"; "pear" |]
+File.WriteAllText("fruit.txt", String.Join("\n", fruit) + "\n")
+```
+
+If you read bytes, you often need the numbers in them. `BinaryPrimitives` gets them out, for example with
+`BinaryPrimitives.ReadUInt32LittleEndian(bytes)`. See
+[Read and write numbers in a binary format](../../concepts/bits-and-bytes.html#binary-formats-hex-and-base64).
+
+<a id="an-open-file"></a>
+
+## Write or read one line at a time
+
+A program that writes a log, or reads a long file, works with one line after another. `StreamWriter` and
+`StreamReader` do that. They have one difference from .NET: **the constructors don't take a file name.** If you
+write `new StreamReader("log.txt")`, the C# build stops with this error:
+
+```text
+error CS1503: Argument 1: cannot convert from 'string' to 'System.IO.Stream'
+```
+
+Open the file first, and pass what you get:
+
+| In .NET | Here |
+|---|---|
+| `new StreamReader("log.txt")` or `File.OpenText("log.txt")` | `new StreamReader(File.OpenRead("log.txt"))` |
+| `new StreamWriter("log.txt")` or `File.CreateText("log.txt")` | `new StreamWriter(File.Create("log.txt"))` |
+| `new StreamWriter("log.txt", append: true)` or `File.AppendText("log.txt")` | `new StreamWriter(File.OpenAppend("log.txt"))` |
+
+This program writes two lines, adds a third one, and then prints the file:
+
+```csharp no-sample
+using System;
+using System.IO;
+
+using (var writer = new StreamWriter(File.Create("log.txt")))
+{
+    writer.WriteLine("one");
+    writer.WriteLine("two");
+}
+
+using (var writer = new StreamWriter(File.OpenAppend("log.txt")))
+    writer.WriteLine("three");
+
+using (var reader = new StreamReader(File.OpenRead("log.txt")))
+{
+    string line;
+    while ((line = reader.ReadLine()) != null)
+        Console.WriteLine(line);
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+open System
+open System.IO
+
+let writeLog () =
+    use writer = new StreamWriter(File.Create("log.txt"))
+    writer.WriteLine("one")
+    writer.WriteLine("two")
+
+let addToLog () =
+    use writer = new StreamWriter(File.OpenAppend("log.txt"))
+    writer.WriteLine("three")
+
+let printLog () =
+    use reader = new StreamReader(File.OpenRead("log.txt"))
+    let mutable line = reader.ReadLine()
+    while not (isNull line) do
+        Console.WriteLine(line)
+        line <- reader.ReadLine()
+
+writeLog ()
+addToLog ()
+printLog ()
+```
+
+```text
+one
+two
+three
+```
+
+`using` in C# and `use` in F# are important here. The writer collects text in memory and writes it out in larger
+pieces. At the end of the `using` block it writes the rest and closes the file. Without that, the last lines can
+be missing. Closing the writer or the reader also closes the file under it.
+
+`ReadLine` returns `null` when there are no more lines. It creates a new string for each line. For a very large
+file, [read into one buffer](read-large-files.html) instead, because a native Zero program normally keeps every
+string until it ends. [Where the strings and arrays live](#where-the-strings-and-arrays-live) explains this.
+
+<a id="if-the-file-isnt-there"></a>
+<a id="when-something-goes-wrong"></a>
 
 ## If the file isn't there
 
-When a whole-file call fails, it throws what .NET throws, with .NET's messages:
+A call that fails throws the same exception as in .NET:
 
 | Exception | When |
 |---|---|
 | `FileNotFoundException` | the file isn't there |
 | `DirectoryNotFoundException` | a directory on the way isn't there |
-| `UnauthorizedAccessException` | the program may not use the file, or it is a directory |
+| `UnauthorizedAccessException` | the program may not use the file, or the name belongs to a directory |
 | `IOException` | anything else |
 
-In native Zero a throw ends the program unless [`Catch.Run`](../errors/recover-from-errors.html)
-is waiting for it. If a simple yes or no is enough, the `Try` methods
-return `false` on failure. `TryReadAllText` also returns `false` if the
-arena can't hold the result.
+The message contains the full path, for example `Could not find file '/home/ann/shop/settings.txt'.`
 
-A file preview shows how much text a file contains. The file could
-disappear between listing the directory and opening the file.
-Return `-1` for a failed read so you can tell it apart from an empty
-file, which has length `0`.
+**A `catch` block doesn't help here.** In a native Zero program a `catch` block never runs, and an exception ends
+the program. `Catch.Run` takes its place: it runs your code and gives you the exception as a value, or `null` if
+there was none. In F#, `Catch.result` returns `Ok` or `Error`. This example reads its settings, and uses a default
+if there is no file yet:
 
-Add this code to the end of the first program and run it again. Choose
-a name for the second file that doesn't exist in your directory.
+```csharp no-sample
+using System;
+using System.IO;
+
+Exception error = Catch.Run(
+    () => File.ReadAllText("settings.txt"), out string settings);
+if (error is FileNotFoundException)
+    settings = "volume=5";      // no file yet: use the default
+else if (error != null)
+    throw error;                // another problem: don't hide it
+Console.WriteLine(settings);
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+open System
+open System.IO
+
+let settings =
+    match Catch.result (fun () -> File.ReadAllText("settings.txt")) with
+    | Ok text -> text
+    | Error (:? FileNotFoundException) -> "volume=5" // no file yet
+    | Error e -> raise e // another problem: don't hide it
+Console.WriteLine(settings)
+```
+
+Without a file, this prints `volume=5`. [Recover from errors](../errors/recover-from-errors.html) says more about
+`Catch.Run`.
+
+`File.Exists` before the read is shorter, but another program can delete the file between the two calls. Handle
+the exception if that can happen.
+
+### Get true or false instead of an exception
+
+If you only want to know whether a write worked, use `TryWriteAllText`, `TryAppendAllText` or
+`TryWriteAllBytes`. They return `false` on failure and never throw:
+
+```csharp no-sample
+if (!File.TryWriteAllText("settings.txt", "volume=7"))
+    Console.WriteLine("not saved");
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+if not (File.TryWriteAllText("settings.txt", "volume=7")) then
+    Console.WriteLine("not saved")
+```
+
+There is a `TryReadAllText` too, but it needs one more argument: an [arena](../../concepts/glossary.html#arena).
+An arena is a block of memory that you create, fill, and free with one call. The text of the file goes into it.
+
+This function returns the length of a file's text, or -1 if it can't read the file. An empty file has the length
+0, so -1 can't be mistaken for one. Add it to the end of the first program on this page:
 
 <!-- sample: sdk/test/fixtures/temporarydocs/Messages.cs read -->
 ```csharp
@@ -165,287 +290,133 @@ Console.WriteLine(messageLength Name)
 Console.WriteLine(messageLength "missing.txt")
 ```
 
-After the two messages you should see two more lines.
+After the two messages, the program now prints two numbers:
 
 ```text
 32
 -1
 ```
 
-Why 32? `Length` counts UTF-16 code units, including both newlines.
-The musical clef takes two units. The first line takes 11 units including
-its newline and the second takes 21. Remove the first newline from
-the write and the first number drops to 31.
+`Arena.Create(4096)` makes an arena of 4096 bytes, which grows if the file needs more. `arena.Destroy()` frees the
+text, so the function reads the length before that line. `Destroy` needs `unsafe` in C#, and `[<Safety "...">]` on
+the function in F#, because the compiler can't check that nobody uses the text afterwards. The comment says why
+that is true here ([more about both](../../concepts/glossary.html#unsafe-and-safety-comments)).
 
-**Why an arena for a number?** `TryReadAllText` takes an `Arena`
-argument for the string it creates. `Temporary.Open()` returns a scope
-and doesn't expose an arena. Read the length before calling `Destroy`.
-The caller can still print that integer after the string is gone.
+The length is 32 because it counts UTF-16 units, as `Length` always does in .NET. Each line ending is one unit, and
+the clef `𝄞` is two.
 
-For many files you can create the arena once and
-[reset it](../../concepts/glossary.html#reset-and-destroy) between reads.
-`TryReadAllBytes` returns a span over the arena's bytes. It requires
-`unsafe` because the span can outlive the storage. See
-[When something goes wrong](#when-something-goes-wrong) if you need
-to know why a call failed.
+`TryReadAllText` also returns `false` if the arena can't hold the text. `TryReadAllBytes` does the same for
+bytes. It gives you a view of the bytes in the arena, so calling it needs `unsafe` too.
 
-## List a directory
+To learn *why* something failed without an exception, use the calls that return a `FileError`. See
+[Find out why a call failed](copy-move-and-delete-files.html#when-something-goes-wrong).
 
-For a file picker that needs to keep all the paths, `Directory.GetFiles`
-and `GetDirectories` return arrays. A listing of `logs` can include
-`logs/today.txt`. The native SDK also reports `ZERO036` for these two
-calls inside `Temporary.Open()`.
+<a id="where-the-strings-and-arrays-live"></a>
+<a id="list-a-directory"></a>
 
-If you only need a count, [walk the directory once](work-with-paths-and-directories.html#list-a-directory)
-with `Directory.Enumerate`. It reuses a buffer for each entry's name.
-Read the name before advancing. Copy only the names you want to keep.
+## Read the same file again and again
 
-## Copy, move and look at a file
+A native Zero program has no garbage collector. The strings and arrays that `ReadAllText`, `ReadAllLines` and
+`ReadAllBytes` create stay in memory until the program ends. If you read a file once at the start, this doesn't
+matter. If you read it every second, the program grows with every read. Reading a file with three short lines uses
+about 620 bytes each time (measured with `ReadAllLines` and SDK 0.27.0 on a Mac).
 
-The next examples use a separate directory. Start with a file named
-`dirs.tmp/notes.txt` containing `notes\n` and an empty folder named
-`dirs.tmp/logs`. After the two calls, the original and `logs/moved.txt`
-should both contain the same six bytes. `copy.txt` should be gone.
+To free them, read inside an **object scope**. While the scope is open, new objects go into an arena. When it
+closes, they are all freed, and the next round uses the same memory:
 
-`File.Copy` copies a file's bytes, and `File.Move` moves or renames it. Neither replaces a file
-that's already there unless you pass `overwrite: true`:
+```csharp no-sample
+using System;
+using System.IO;
 
-<!-- sample: samples/Directories.cs copy-move -->
-```csharp
-// Copy and Move refuse to replace a file unless told to overwrite.
-File.Copy("dirs.tmp/notes.txt", "dirs.tmp/copy.txt");
-File.Move("dirs.tmp/copy.txt", "dirs.tmp/logs/moved.txt");
+File.WriteAllText("words.txt", "one\ntwo\nthree\n");
+Arena fileArena = Arena.Create(4096);
+for (int round = 1; round <= 3; round++)
+    Console.WriteLine(CountLines(fileArena, "words.txt"));
+Console.WriteLine($"Arena bytes in use: {fileArena.Used}");
+
+static int CountLines(Arena arena, string path)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only the count leaves the block.
+    unsafe { scope = arena.OpenObjectScope(); }
+    using (scope)
+    {
+        string[] lines = File.ReadAllLines(path);
+        return lines.Length;
+    }   // the array and its strings are freed here
+}
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Files.fs copy-move -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Copy and Move refuse to replace a file unless told to overwrite.
-File.Copy("dirs.tmp/notes.txt", "dirs.tmp/copy.txt")
-File.Move("dirs.tmp/copy.txt", "dirs.tmp/logs/moved.txt")
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+open System
+open System.IO
+
+[<Safety "only the count leaves the scope">]
+let countLines (workspace: Arena) (path: string) =
+    arena workspace {
+        let lines = File.ReadAllLines(path)
+        return lines.Length
+    }   // the array and its strings are freed here
+
+File.WriteAllText("words.txt", "one\ntwo\nthree\n")
+let fileArena = Arena.Create(4096un)
+for round in 1 .. 3 do
+    printfn "%d" (countLines fileArena "words.txt")
+printfn "Arena bytes in use: %d" fileArena.Used
 ```
-
-`Move` renames when it can. Between file systems, where a rename can't go, it copies the file and
-then deletes the original. The span overloads return a `FileError`
-([below](#when-something-goes-wrong)).
-
-Construct a `FileInfo` to check a file's size or last write time:
-
-<!-- sample: samples/Directories.cs info -->
-```csharp
-var info = new FileInfo("dirs.tmp/notes.txt");
-long bytes = info.Length;
-DateTime written = info.LastWriteTimeUtc;
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Files.fs info -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let info = FileInfo("dirs.tmp/notes.txt")
-let bytes = info.Length
-let written = info.LastWriteTimeUtc
-```
-
-- `Exists` is false for a missing file, and reading its `Length` throws `FileNotFoundException`.
-- A `FileInfo` keeps what it read the first time. Call `Refresh()` to pick up changes after
-  that.
-- For a snapshot without allocating an object, `File.GetInfo(path, out FileStatus status)` returns
-  a `FileError` and fills in `Length`, `IsDirectory` and `LastWriteUnixMilliseconds`.
-- Metadata, `Copy` and `Move` work where directories do ([On each target](#on-each-target)).
-
-## An open file
-
-A file too big to read at once is read and written piece by piece. With a string path,
-`File.Create` returns a read/write `FileStream` and `File.OpenRead` a read-only one.
-`File.OpenAppend` opens a write-only stream at the end. Use `using` in C# or `use` in F# to close
-the stream and write out its buffer; [Use streams](use-streams.html) shows how.
-
-Use a disposable test file here. This example overwrites `messages.txt`
-using the `Path` or `Name` from the first program.
-
-For a lightweight handle, pass a span instead of a string. A `File` handle shares its open file
-with every copy. `Read` fills a span you provide, so a large file can be read in pieces without
-allocating:
-
-<!-- sample: samples/Files.cs open -->
-```csharp
-File file = File.Create(Path.AsSpan());
-if (!file.IsOpen)
-    return;
-file.Write("0123456789");
-file.Write("abcdef"u8);
-Console.WriteLine($"Wrote {file.Length} bytes");
-
-file.Seek(4);
-file.Write("--");
-unsafe { file.Close(); } // SAFETY: file isn't used after this.
-
-File input = File.OpenRead(Path.AsSpan());
-Span<byte> chunk = stackalloc byte[6];
-int count;
-while ((count = input.Read(chunk)) > 0)
-    Console.WriteLine($"{count} bytes at {input.Position - count}");
-unsafe { input.Close(); } // SAFETY: input isn't used after this.
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Files.fs open -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// A file is a handle to close: [<Safety>] says why nothing uses it after.
-[<Safety "file isn't used after Close">]
-let writeDigits () =
-    let file = File.Create(Name.AsSpan())
-    if file.IsOpen then
-        file.Write("0123456789") |> ignore
-        file.Write(ReadOnlySpan<byte>("abcdef"B)) |> ignore
-        printfn "Wrote %d bytes" file.Length
-        file.Seek(4L) |> ignore
-        file.Write("--") |> ignore
-        file.Close()
-
-[<Safety "input isn't used after Close">]
-let readInChunks () =
-    let input = File.OpenRead(Name.AsSpan())
-    let chunk: byte[] = Array.zeroCreate 6
-    let mutable count = input.Read(Span<byte>(chunk))
-    while count > 0 do
-        printfn "%d bytes at %d" count (input.Position - int64 count)
-        count <- input.Read(Span<byte>(chunk))
-    input.Close()
-
-writeDigits ()
-readInChunks ()
-```
-
-That prints:
 
 ```text
-Wrote 16 bytes
-6 bytes at 0
-6 bytes at 6
-4 bytes at 12
+3
+3
+3
+Arena bytes in use: 0
 ```
 
-The file now holds `0123--6789abcdef`: the `Seek` and the second `Write` overwrote two digits in
-place.
+Do everything that needs the lines inside the scope, and let only the result out. Here that is a number. To take a
+string out, you have to copy it first. [Run ordinary .NET code in an
+arena](../memory/run-dotnet-code-in-an-arena.html) shows how.
 
-- `Seek` moves to a byte position from the start, `Position` says where the next read or write
-  happens, and `Length` is the file's size.
-- `Write` takes bytes, or text, which it encodes as UTF-8.
-- F# writes `"abcdef"B` for C#'s `"abcdef"u8`, and passes `&error` where C# writes `out error`.
+**`Temporary.Open()` doesn't work for this.** A [temporary scope](../../concepts/glossary.html#temporary-scope) also
+frees objects at the end of a block, but the SDK has to check the code in it, and it can't check these calls. The
+build stops with [`ZERO036`](../memory/temporary-scopes.html#when-the-sdk-refuses-a-scope) for `ReadAllText`,
+`ReadAllLines` and `ReadAllBytes`, and also for `Directory.GetFiles` and `Directory.GetDirectories`. You can still
+work on the text in a temporary scope: read the file before you open the scope.
 
-Close each file you open: closing writes out what is buffered, and a program can only have so many
-files open. `Close` is `unsafe` for the same reason `Arena.Reset` is: every copy of the handle
-still points at the closed file. The `SAFETY` comment says why it can't be used afterwards
-([unsafe and SAFETY comments](../../concepts/glossary.html#unsafe-and-safety-comments)). In F#,
-the `[<Safety "...">]` attribute on the function says it, or the build warns (ZERO007).
+## How text is stored in the file
 
-## Without blocking
+- **Writing** always uses UTF-8, without a byte order mark. That is a few extra bytes at the start of a file which
+  some programs use to say how the text is stored.
+- **Reading** expects UTF-8. If the file starts with a byte order mark for UTF-16 or UTF-32, `ReadAllText` and
+  `ReadAllLines` use that instead, as in .NET. The mark doesn't appear in the text.
+- **Bytes that aren't valid UTF-8** become `U+FFFD`, the replacement character `�`.
+- **A line ends** at `\n`, `\r` or `\r\n`, so `ReadAllLines` can read files from Windows too.
 
-A read from a slow disk or a network drive blocks its thread, and with it every
-[fiber](../../concepts/glossary.html#fiber) on the thread. (A fiber is one of many functions
-taking turns on one thread; the library's `async` methods run on them.) The async methods don't
-block:
+You can't choose another encoding in `ReadAllText` or `WriteAllText`. To write one, pass it to a `StreamWriter`; see
+[Use streams](use-streams.html#read-and-write-text).
 
-- `File.ReadAllBytesAsync`, `ReadAllTextAsync`, `WriteAllBytesAsync`, `WriteAllTextAsync` and
-  `AppendAllTextAsync`
-- `FileStream`'s `ReadAsync`, `WriteAsync`, `FlushAsync` and `DisposeAsync`
+## What's different from .NET
 
-Try a round trip in an async method in C# or a `task { ... }` in F#.
-In C#, set `string name = "tasks.tmp";` and `byte[] data = "0123456789"u8.ToArray();`.
-Both examples replace `tasks.tmp`. After the read, `back` should hold
-the ten bytes you wrote.
+If one of these stops your build, use the replacement:
 
-<!-- sample: samples/Tasks.cs files -->
-```csharp
-// The write and the read run on another thread; this async
-// method waits, and the others run meanwhile.
-await File.WriteAllBytesAsync(name, data);
-byte[] back = await File.ReadAllBytesAsync(name);
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Fibers.fs files -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// The write and the read run on another thread; this task waits, and
-// the others run meanwhile.
-do! File.WriteAllBytesAsync("tasks.tmp", "0123456789"B)
-let! back = File.ReadAllBytesAsync("tasks.tmp")
-```
-
-Keep the input buffer alive until the write finishes. A synchronous
-`Temporary.Open()` must close before an `await`. The bytes in `back` are
-a new array. For repeated reads into the same space, use `FileStream.ReadAsync`
-with a buffer you keep until each read completes.
-
-If you process a whole file on each pass, a
-[temporary async handler](../memory/temporary-async.html#save-an-order-and-print-the-ticket)
-can reclaim the file contents and the strings you create from them
-after each pass. This needs a native SDK build with checked async file
-calls. Await each operation directly inside the handler.
-
-Handing a job to the I/O thread and back costs some microseconds, more than reading a few cached
-KB. So the async calls pay off for big reads and writes, slow disks and network drives, and the
-blocking calls stay faster for small files on a local disk. A `FileStream`'s buffer still gathers
-small reads and writes, and those need no thread.
-
-Some things differ from .NET:
-
-- **No threads.** Where there are no threads (DOS, UEFI, microcontrollers, WebAssembly), the calls
-  block, as `Read` and `Write` do, and their tasks are done when they return.
-- **One at a time.** A `FileStream` runs one operation at a time. Another call, or `Dispose`,
-  while one runs ends the program.
-- **Tokens.** A token is checked when an operation starts. A read already running can't be
-  stopped.
-- **Failures.** A file that can't be opened throws an `IOException`, which faults the task and
-  ends the program unless a `Catch.Run` catches it (see
-  [Recover from errors](../errors/catch-errors-in-async-code.html#async-code)). Open with
-  `FileStream.TryOpen`, or check `File.Exists`, where that can happen.
-
-## When something goes wrong
-
-Each kind of call reports a failure in its own way:
-
-| Call | On failure |
+| Not available | Write instead |
 |---|---|
-| a string overload (`ReadAllText`, `Copy`, ...) | throws, as [above](#if-the-file-isnt-there) |
-| a `Try` whole-file call | returns false |
-| `File.Delete` with a string | succeeds if the file is already gone and the parent directory exists |
-| `File.Delete` with a span | returns false when it can't delete the file |
-| a `File` handle that couldn't open its file | `IsOpen` is false, `Read` returns 0, `Position` and `Length` return -1 |
+| `new StreamReader(path)`, `new StreamWriter(path)` | open the file first, [as above](#write-or-read-one-line-at-a-time) |
+| `File.ReadLines` | a `StreamReader` and `ReadLine`, or `File.ReadAllLines` for a small file |
+| `File.WriteAllLines`, `File.AppendAllLines` | `string.Join` and `WriteAllText` or `AppendAllText`, [as above](#choose-the-right-call) |
+| `File.ReadAllLinesAsync` | `File.ReadAllTextAsync`, and then `Split` |
+| `File.Open(path, mode)` | `new FileStream(path, mode)` |
+| `File.OpenWrite(path)` | `new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write)` |
+| `File.GetLastWriteTimeUtc(path)` | `new FileInfo(path).LastWriteTimeUtc` |
+| `File.SetLastWriteTime`, `File.GetAttributes`, `File.Replace` | nothing similar yet |
 
-To find out why, use the forms that return a `FileError`: `None`, `NotFound`, `AccessDenied`,
-`AlreadyExists`, `NotEmpty`, `NotADirectory`, `IsADirectory`, `InvalidPath`, `NoSpace` or `Other`:
+<a id="on-each-target"></a>
 
-<!-- sample: samples/Directories.cs errors -->
-```csharp
-// OpenRead, Create and OpenAppend can say why they failed.
-File file = File.OpenRead("dirs.tmp/none", out FileError error);
-// file.IsOpen is false, and error is FileError.NotFound
-```
+## Where files work
 
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Files.fs errors -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// OpenRead, Create and OpenAppend can say why they failed.
-let mutable error = FileError.None
-let missing = File.OpenRead("dirs.tmp/none", &error)
-// missing.IsOpen is false, and error is FileError.NotFound
-```
-
-- `OpenRead`, `Create` and `OpenAppend` take an `out FileError`.
-- `OpenRead` also refuses a directory, which the C library would otherwise open on Linux and
-  macOS.
-- `CreateNew` creates a file only if nothing has the name yet, so no other program can create it
-  in between.
-- `File.Remove` is `Delete` with a reason.
-
-## On each target
+You can build one program for several systems, called [targets](../../concepts/glossary.html#target). Not all of
+them have files:
 
 | Target | Files | Directories | What differs |
 |---|---|---|---|
@@ -457,49 +428,53 @@ let missing = File.OpenRead("dirs.tmp/none", &error)
 | UEFI | on the volume it was loaded from | no | Paths start at the root of that volume; `/` and `\` both work |
 | Pico 2, Uno R4, RISC-V | in QEMU, or with a debugger attached | no | Files are the host's, through [semihosting](../../concepts/glossary.html#semihosting) |
 | Pico 2, the real board | no | no | Opening a file fails |
-| Commander X16 | yes | yes | On its SD card: four files open at once, no asynchronous functions; see [Build for the Commander X16](../retro/use-files-on-the-x16.html) |
+| Commander X16 | yes | yes | On its SD card: four files open at once, no asynchronous functions; see [Use files on the X16](../retro/use-files-on-the-x16.html) |
 | C64 | no | no | A program that uses `File` or `Directory` fails to link, so you find out at build time |
 
-A program built for .NET has files too ([What works where](../../concepts/targets.html#what-works-where)).
+A program [built for .NET](../platforms/build-for-dotnet.html) uses files as any .NET program does.
 
-Where a target has files but no directories (DOS, UEFI and the microcontrollers):
+Some targets in the table have files but no directories: DOS, UEFI and the microcontrollers. On these:
 
-- Directories, `File.GetInfo`, `Copy`, `Move` and the `FileError` forms aren't there yet. A
-  program that uses them still builds, each call fails with a `FileError`, and a listing has no
-  entries.
-- `File.Exists` says whether the file can be opened for reading.
-- The system gives no reason for a failure: a file that isn't there throws
-  `FileNotFoundException`, anything else `IOException`.
-- There is no buffering underneath: each `Read` or `Write` is one call to DOS, the firmware or the
-  host, so read and write in large pieces.
+- Copying, moving, `FileInfo` and `File.GetInfo` don't work yet. Your program still builds, but each of these calls
+  fails. A listing of a directory is empty.
+- `File.Exists` tells you whether the file can be opened for reading.
+- The system doesn't say why a call failed. If the file isn't there you get `FileNotFoundException`, and
+  `IOException` for everything else. A `FileError` is usually `Other`.
+- Each `Read` or `Write` of a [file handle](read-large-files.html) is one call to DOS, the firmware or the debugger. Read and
+  write in large pieces there.
 
-See also: the [`File` reference](../../reference/file.html), and [Read input](../text/read-input.html)
-for standard input.
+<a id="copy-move-and-look-at-a-file"></a>
+<a id="without-blocking"></a>
+
+## Where to go next
+
+- [Copy, move and delete files](copy-move-and-delete-files.html), and find out a file's size and date.
+- [Read a large file in pieces](read-large-files.html) with one small buffer.
+- [Read and write files with async and await](read-files-with-async.html), so that other tasks can run meanwhile.
+- [Use streams](use-streams.html): change a few bytes in the middle of a file, or write a method that accepts any
+  source of bytes.
+- [Work with paths and directories](work-with-paths-and-directories.html): list the files in a directory.
+- [Read input](../text/read-input.html): read what a user types or another program sends.
+
+See also the [`File` reference](../../reference/file.html).
 
 ## How it works
 
-`File` calls the C library's `fopen`, `fread`, `fwrite`, `fseeko`, `ftello`, `fclose` and
-`remove`. They are the system's own on Linux, macOS, Windows, Android and WebAssembly. The library
-supplies them itself on DOS, UEFI and the Commander X16, and on the microcontrollers picolibc's
-pass each call to the host.
+`File` calls the functions for files of the system's C library, such as `fopen`, `fread` and `fwrite`. On Linux,
+macOS, Windows, Android and WebAssembly, that library belongs to the system. DOS, UEFI and the Commander X16 have
+none, so Zero brings its own versions. On microcontrollers, the functions of a small C library called picolibc
+pass each call to the computer that is connected.
 
-Directories, `File.GetInfo`, `Copy`, `Move` and the `FileError` forms need more of the system:
-`opendir` and `readdir64`, `mkdir`, `rmdir`, `rename`, `stat`, `getcwd` and `chdir`. Linux's are
-used directly. On macOS, Windows, Android and WebAssembly the library translates where the C
-library differs, and on the Commander X16 it does them with the KERNAL.
-
-A file can't be waited on the way a socket can, because the system calls a file always ready, then
-blocks in the read. Hence the I/O thread for the async calls. Each thread that uses them gets one
-I/O thread, started by its first call. The I/O thread runs the jobs in order and, when they're
-done, wakes `Fiber.Run` through a pipe that it polls along with the sockets.
+Copying, moving, `FileInfo` and directories need more functions, such as `rename`, `stat` and `opendir`. Linux has all
+of them. For macOS, Windows, Android and WebAssembly, the library translates where the system's version is
+different. On the Commander X16 it uses the KERNAL, the machine's built-in system.
 
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself.
 
-- The code is in `lib/File.cs`. Run `sdk/test/run.sh temporary_docs` for the two
-  message examples. See `samples/Files.cs` for file handles and `samples/Directories.cs`
-  for copy, move, info and errors.
+- The code is in `lib/File.cs`, and in `lib/TextStreams.cs` for the readers and writers. Run
+  `sdk/test/run.sh temporary_docs` for the first example and `MessageLength`.
 - The C functions come from `dos/runtime.c`, `efi/machine.c` and `cx16/runtime.c` on DOS, UEFI
   and the Commander X16. On the microcontrollers picolibc's go through `arm/semihost.c` to the
   host. A program built for a real Pico 2 (`arm/rp2350.c`) has no files.

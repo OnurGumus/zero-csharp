@@ -1,6 +1,6 @@
 ---
 title: Work with paths and directories
-index: 2
+index: 6
 ---
 
 # Work with paths and directories

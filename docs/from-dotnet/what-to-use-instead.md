@@ -87,8 +87,8 @@ runs for a long time, put the work in a [temporary scope](../how-to/memory/tempo
 | In .NET | Here | More |
 |---|---|---|
 | `File.ReadAllText`, `WriteAllText`, `ReadAllLines`, `Exists` | The same. There are also `Try...` forms that return `false` instead of throwing | [A whole file](../how-to/system/read-and-write-files.html#a-whole-file-at-once) |
-| `File.OpenRead`, `File.Create` | The same with a `string` path. With a span as the path you get the library's own `File` type | [An open file](../how-to/system/read-and-write-files.html#an-open-file) |
-| `FileInfo`, `DirectoryInfo` | The basic information about a file, `Refresh` and `Delete` | [Look at a file](../how-to/system/read-and-write-files.html#copy-move-and-look-at-a-file) |
+| `File.OpenRead`, `File.Create` | The same with a `string` path. With a span as the path you get the library's own `File` type | [An open file](../how-to/system/read-large-files.html) |
+| `FileInfo`, `DirectoryInfo` | The basic information about a file, `Refresh` and `Delete` | [Look at a file](../how-to/system/copy-move-and-delete-files.html) |
 | `Directory.CreateDirectory`, `Delete`, `Move` | The same with a `string` path. With a span as the path they return a `FileError` instead of throwing | [Create directories](../how-to/system/work-with-paths-and-directories.html#create-and-delete-directories) |
 | `EnumerateFiles`, `EnumerateDirectories`, `GetFiles`, `GetDirectories` | The same, but for one directory only, not its subdirectories | [List a directory](../how-to/system/work-with-paths-and-directories.html#list-a-directory) |
 | `Path.GetFileName`, `GetExtension`, `GetDirectoryName`, `GetPathRoot` | The same, for strings and spans | [Parts of a path](../how-to/system/work-with-paths-and-directories.html#the-parts-of-a-path) |
@@ -109,12 +109,12 @@ runs for a long time, put the work in a [temporary scope](../how-to/memory/tempo
 | ASP.NET Core Minimal APIs | The package `ZeroCSharp.HttpServer`. You write the routes yourself and list the types you send as JSON | [Serve an HTTP API](../how-to/network/serve-http.html) |
 | Cookie and bearer authentication | The package `ZeroCSharp.Authentication`. Sessions kept in memory, a check of tokens that you write, and rules per route | [Protect routes](../how-to/network/protect-routes.html) |
 | `Results.ServerSentEvents` | The package `ZeroCSharp.HttpServer`. Sends strings or `SseItem<string>` values | [Server-sent events](../how-to/network/send-server-sent-events.html) |
-| `ClientWebSocket` | The package `ZeroCSharp.Http`. `ws://` and `wss://`, with the address as a string | [Connect to a WebSocket](../how-to/libraries/optional-libraries.html#connect-to-a-websocket) |
-| `HttpClient` | The package `ZeroCSharp.Http`. HTTP/1.1. On a web page it uses the browser's `fetch` | [HTTP and HTTPS](../how-to/libraries/optional-libraries.html#http-and-https) |
-| `System.IO.Compression` | The package `ZeroCSharp.Compression`. DEFLATE, gzip, zlib and classic ZIP | [Compression](../how-to/libraries/optional-libraries.html#compression-and-zip-files) |
+| `ClientWebSocket` | The package `ZeroCSharp.Http`. `ws://` and `wss://`, with the address as a string | [Connect to a WebSocket](../how-to/network/connect-to-a-websocket.html) |
+| `HttpClient` | The package `ZeroCSharp.Http`. HTTP/1.1. On a web page it uses the browser's `fetch` | [Send HTTP requests](../how-to/network/use-httpclient.html) |
+| `System.IO.Compression` | The package `ZeroCSharp.Compression`. DEFLATE, gzip, zlib and classic ZIP | [Compress data](../how-to/libraries/compress-data.html) |
 | `Microsoft.Extensions.Configuration` | The package `ZeroCSharp.Configuration`. Startup settings from memory, JSON, the environment and arguments | [Configuration](../how-to/libraries/configuration.html) |
 | `Microsoft.Extensions.Logging` | The package `ZeroCSharp.Logging`. Its own API: one line of JSON per message, with typed fields and log levels | [Structured logging](../how-to/libraries/structured-logging.html) |
-| `Microsoft.Extensions.Caching.Memory` | The package `ZeroCSharp.MemoryCache`. Expiration, size limits and eviction | [Cache values](../how-to/libraries/optional-libraries.html#cache-values) |
+| `Microsoft.Extensions.Caching.Memory` | The package `ZeroCSharp.MemoryCache`. Expiration, size limits and eviction | [Cache values](../how-to/libraries/cache-values.html) |
 | `SHA256.HashData`, `HMACSHA256.HashData`, `AesGcm`, `RandomNumberGenerator` | The same | [Use cryptography](../how-to/network/use-cryptography.html) |
 | Blazor WebAssembly | A WebAssembly module that the page calls, some tens of kilobytes | [Make web components](../how-to/web/make-web-components.html) |
 | WinForms, WPF, MAUI | Nothing similar. The SDL 3 library can open a window to draw in | [Make a game window](../how-to/platforms/make-a-game-window.html) |

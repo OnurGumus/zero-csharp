@@ -1,6 +1,6 @@
 ---
 title: Use random numbers
-index: 8
+index: 11
 ---
 
 # Use random numbers

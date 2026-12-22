@@ -266,7 +266,7 @@ uses `Catch.Run` doesn't contain any of it.
 
 ### Network and other programs
 
-In a web page, [HttpClient](../libraries/optional-libraries.html#webassembly-pages) works,
+In a web page, [HttpClient](use-httpclient-on-a-web-page.html) works,
 because it uses the browser's `fetch`. A module in the terminal has no `fetch`, so it can't
 make requests. Sockets and [starting other programs](../system/start-programs.html) work in
 neither.

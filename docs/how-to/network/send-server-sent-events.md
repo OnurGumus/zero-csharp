@@ -149,7 +149,7 @@ Close the `EventSource` after the last event. When a connection ends, the browse
 itself and your countdown would start from the beginning.
 
 A Zero program can receive events too. See
-[Read server-sent events](../libraries/optional-libraries.html#read-server-sent-events).
+[Read server-sent events](read-server-sent-events.html).
 
 ## Set an ID, or the time before a reconnect
 

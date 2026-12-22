@@ -1,6 +1,6 @@
 ---
 title: Show the page before the module loads
-index: 4
+index: 5
 ---
 
 # Show the page before the module loads

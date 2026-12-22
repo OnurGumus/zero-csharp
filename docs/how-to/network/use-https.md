@@ -1,6 +1,6 @@
 ---
 title: Connect with TLS (HTTPS)
-index: 11
+index: 16
 ---
 
 # Connect with TLS (HTTPS)
@@ -10,7 +10,7 @@ the server. TLS prevents this. It encrypts the data, and the server has to prove
 certificate. HTTPS is HTTP sent over TLS.
 
 **If you only want to fetch a web page or call a web API, use `HttpClient`** from the
-[`ZeroCSharp.Http`](../libraries/optional-libraries.html#http-and-https) package. It does everything
+[`ZeroCSharp.Http`](use-httpclient.html) package. It does everything
 on this page for you. Read on if you need TLS for another protocol, or full control over the bytes.
 
 ## Open an encrypted connection

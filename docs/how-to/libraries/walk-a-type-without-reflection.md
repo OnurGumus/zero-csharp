@@ -1,6 +1,6 @@
 ---
 title: Print or hash an object
-index: 13
+index: 15
 ---
 
 # Print or hash an object without reflection

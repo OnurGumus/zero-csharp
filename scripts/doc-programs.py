@@ -46,6 +46,11 @@ PACKAGES = {
     'Microsoft.AspNetCore.Builder': 'ZeroCSharp.HttpServer',
     'Microsoft.AspNetCore.Authentication': 'ZeroCSharp.Authentication',
     'Microsoft.Data.Sqlite': 'ZeroCSharp.Data.Sqlite',
+    'Microsoft.Extensions.Caching.Memory': 'ZeroCSharp.MemoryCache',
+    'System.IO.Compression': 'ZeroCSharp.Compression',
+    'System.Net.Http': 'ZeroCSharp.Http',
+    'System.Net.ServerSentEvents': 'ZeroCSharp.Http',
+    'System.Net.WebSockets': 'ZeroCSharp.Http',
     'ZeroScript': 'ZeroCSharp.Script',
 }
 PROPERTIES = {

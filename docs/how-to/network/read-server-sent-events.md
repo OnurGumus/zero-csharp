@@ -1,0 +1,272 @@
+---
+title: Read server-sent events
+index: 11
+---
+
+# Read server-sent events
+
+Some servers send news as it happens: a new price, the progress of a job, or the words of an AI model one after another. They
+often use **server-sent events** for this. Your program sends one request, and the server doesn't finish its answer. It
+adds a small piece of text, an event, each time something is new. This page shows how to read these events as they arrive.
+
+You need the package `ZeroCSharp.Http` 0.26.0 or later. [Send HTTP requests](use-httpclient.html#add-the-package) shows how
+to add it. This is for native programs. On a web page, you would get all events together when the server ends its answer.
+
+## Print each event
+
+You need a server that sends events. The [countdown example](send-server-sent-events.html) is one: it sends 3, 2 and 1.
+Start it, and then run this program in a second terminal. `url` is the address of the events, for example
+`"http://127.0.0.1:5080/countdown"`. Import `System.Net.Http` and `System.Net.ServerSentEvents`:
+
+<!-- sample: sdk/test/fixtures/sse/Program.cs sseclient -->
+```csharp no-check reason="Built by the http_server SDK test with the NuGet packages"
+using var client = new HttpClient();
+using var stream = await client.GetStreamAsync(url);
+var parser = SseParser.Create(stream);
+await foreach (var item in parser.EnumerateAsync())
+    Console.WriteLine(item.EventType + " " + item.Data);
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/httpserverfs/Program.fs sseclient -->
+```fsharp no-check reason="Built by the http_server SDK test with the NuGet packages"
+use client = new HttpClient()
+use stream = client.GetStreamAsync(url).Result
+let parser = SseParser.Create(stream)
+for item in parser.Enumerate() do
+    Console.WriteLine(item.EventType + " " + item.Data)
+```
+
+The lines appear one after another, a second apart:
+
+```text
+tick 3
+tick 2
+tick 1
+```
+
+- `GetStreamAsync` returns when the server starts to answer. It doesn't wait for the end, which may never come.
+- `SseParser.Create` makes a parser, an object that turns the bytes of the stream into events.
+- The loop waits for the next event. It ends when the server ends the answer.
+- `EventType` is the name that the server gave the event. If it gave none, the name is `message`. `Data` is the text. If the
+  server sent several lines of data for one event, there is a line break between them.
+
+You can go through the events of a parser only once. For a new connection, make a new parser.
+
+## Free the memory of each event
+
+A native Zero program has no garbage collector, so the strings of all events stay in memory until the program ends. For a feed that
+runs for days, that is too much. Handle each event in an **object scope**: new objects then go into an
+[arena](../../concepts/glossary.html#arena), a block of memory that is freed as a whole after each event.
+
+For this you call `MoveNext` yourself, because a `foreach` or `for` loop gives you no place to put the scope:
+
+```csharp no-sample
+using System;
+using System.Collections.Generic;
+using System.Net.Http;
+using System.Net.ServerSentEvents;
+
+using var client = new HttpClient();
+using var stream =
+    client.GetStream("http://127.0.0.1:5080/countdown");
+using var events = SseParser.Create(stream).Enumerate().GetEnumerator();
+Arena eventArena = Arena.Create(16 * 1024);
+while (PrintNext(eventArena, events)) { }
+Console.WriteLine($"Arena bytes in use: {eventArena.Used}");
+
+static bool PrintNext(
+    Arena arena, IEnumerator<SseItem<string>> events)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: the event is printed here, and nobody keeps it.
+    unsafe { scope = arena.OpenObjectScope(); }
+    using (scope)
+    {
+        if (!events.MoveNext())
+            return false;
+        Console.WriteLine(events.Current.Data);
+        return true;
+    }   // the strings of this event are freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+open System
+open System.Collections.Generic
+open System.Net.Http
+open System.Net.ServerSentEvents
+
+[<Safety "the event is printed here, and nobody keeps it">]
+let printNext (workspace: Arena) (events: IEnumerator<SseItem<string>>) =
+    arena workspace {
+        if events.MoveNext() then
+            Console.WriteLine(events.Current.Data)
+            return true
+        else
+            return false
+    }   // the strings of this event are freed here
+
+let client = new HttpClient()
+let stream = client.GetStream("http://127.0.0.1:5080/countdown")
+let events = SseParser.Create(stream).Enumerate().GetEnumerator()
+let eventArena = Arena.Create(16un * 1024un)
+while printNext eventArena events do ()
+printfn "Arena bytes in use: %d" eventArena.Used
+stream.Dispose()
+client.Dispose()
+```
+
+```text
+3
+2
+1
+Arena bytes in use: 0
+```
+
+The client, the stream, the parser and the arena are created outside the scope, because they are needed for all events.
+[Run ordinary .NET code in an arena](../memory/run-dotnet-code-in-an-arena.html) explains object scopes, and how to keep a string
+from one.
+
+## Connect again after the connection is lost
+
+A browser connects again by itself. Here your program has to do it. The server can help with two values:
+
+- An event can have an **ID**. Send the last one that you saw in the header `Last-Event-ID`, and the server can continue after it.
+  The server decides whether it does.
+- The server can say how long you should wait before you connect again.
+
+You find the ID in `item.EventId`, and the time in `parser.ReconnectionInterval`. This program connects three times:
+
+```csharp no-sample
+using System;
+using System.Net.Http;
+using System.Net.ServerSentEvents;
+using System.Threading.Tasks;
+
+using var client = new HttpClient();
+string lastId = "";
+TimeSpan pause = TimeSpan.FromSeconds(1);
+for (int attempt = 0; attempt < 3; attempt++)
+{
+    Exception error = await Catch.RunAsync(async () =>
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, "http://127.0.0.1:5080/countdown");
+        if (lastId != "")
+            request.Headers.Add("Last-Event-ID", lastId);
+        using var reply = await client.SendAsync(
+            request, HttpCompletionOption.ResponseHeadersRead);
+        reply.EnsureSuccessStatusCode();
+        using var stream = await reply.Content.ReadAsStreamAsync();
+        var parser = SseParser.Create(stream);
+        await foreach (var item in parser.EnumerateAsync())
+        {
+            Console.WriteLine(item.Data);
+            if (item.EventId != null)
+                lastId = item.EventId;
+            if (parser.ReconnectionInterval >= TimeSpan.Zero)
+                pause = parser.ReconnectionInterval;
+        }
+    });
+    Console.WriteLine(error == null ? "ended" : error.Message);
+    await Task.Delay(pause);
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+open System
+open System.Net.Http
+open System.Net.ServerSentEvents
+open System.Threading.Tasks
+
+let client = new HttpClient()
+let lastId = ref ""
+let pause = ref (TimeSpan.FromSeconds(1.0))
+
+// Reads one connection until it ends. Prints the reason if it fails.
+let listen () =
+    let work () =
+        use request =
+            new HttpRequestMessage(
+                HttpMethod.Get, "http://127.0.0.1:5080/countdown")
+        if lastId.Value <> "" then
+            request.Headers.Add("Last-Event-ID", lastId.Value)
+        use reply =
+            client.Send(request, HttpCompletionOption.ResponseHeadersRead)
+        reply.EnsureSuccessStatusCode() |> ignore
+        use stream = reply.Content.ReadAsStream()
+        let parser = SseParser.Create(stream)
+        for item in parser.Enumerate() do
+            Console.WriteLine(item.Data)
+            if not (isNull item.EventId) then
+                lastId.Value <- item.EventId
+            if parser.ReconnectionInterval >= TimeSpan.Zero then
+                pause.Value <- parser.ReconnectionInterval
+    match Catch.result work with
+    | Ok () -> printfn "ended"
+    | Error e -> printfn "%s" e.Message
+
+for attempt in 1 .. 3 do
+    listen ()
+    Task.Delay(pause.Value).Wait()
+```
+
+`Catch.RunAsync` in C# and `Catch.result` in F# give you the exception if the connection fails, so the loop can go on. In a native
+Zero program a `catch` block never runs.
+
+- `item.EventId` is `null` if the event has no ID. The program then keeps the ID from before. An empty ID is something else: with
+  it, the server says that you should forget the old one.
+- `parser.ReconnectionInterval` is negative as long as the server hasn't sent a time. Zero is a real answer, and means that you
+  may connect again at once.
+
+The program looks at both values only when an event arrives. A server can also send an ID or a time alone, without data. That
+isn't an event, so the program sees the new values together with the next event. If the connection ends before that, it
+connects again with the old ID and the old time, and may get some events twice.
+
+## Stop waiting for the next event
+
+The time limit of the client, `Timeout`, ends when the server starts to answer. After that, the loop waits as long as the
+server is silent. To stop it yourself, pass a `CancellationToken`, the usual signal of .NET for this, to `EnumerateAsync`:
+
+```csharp no-sample
+using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+await foreach (var item in parser.EnumerateAsync(stop.Token))
+    Console.WriteLine(item.Data);
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let listen (parser: SseParser<string>) = task {
+    use stop = new CancellationTokenSource(TimeSpan.FromMinutes(5.0))
+    let events = parser.EnumerateAsync(stop.Token).GetAsyncEnumerator()
+    let mutable reading = true
+    while reading do
+        let! (more: bool) = events.MoveNextAsync()
+        if more then Console.WriteLine(events.Current.Data)
+        reading <- more
+}
+```
+
+After five minutes, the loop throws an `OperationCanceledException`.
+
+## Limits
+
+- One line, and the data of one event, can be at most 16 MiB. Above that, the parser throws an `IOException`.
+- An event that isn't complete when the connection ends is left out.
+- To read the data as something else than a string, pass a function as the second argument of `SseParser.Create`. It gets the
+  event type and the bytes. The bytes may be used only inside this function.
+- In a program [built for .NET](../platforms/build-for-dotnet.html), use .NET's own `SseParser`. The code is the same.
+
+See also: [Send server-sent events](send-server-sent-events.html).
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself. The code is in `sdk/ZeroCSharp.Http/SseParser.cs`, and
+`sdk/test/run.sh http_server` tests it.
