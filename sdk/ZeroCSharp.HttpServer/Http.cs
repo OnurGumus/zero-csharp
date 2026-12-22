@@ -39,6 +39,23 @@ public sealed partial class HttpContext
     public WebSocketManager WebSockets => new(this);
 }
 
+/// <summary>Headers, query or route values by name, ignoring case. As in ASP.NET Core, a name
+/// that isn't there reads as null, and setting null removes the name.</summary>
+public sealed class HttpValues : Dictionary<string, string>
+{
+    internal HttpValues() : base(StringComparer.OrdinalIgnoreCase) { }
+
+    public new string this[string name]
+    {
+        get => TryGetValue(name, out string value) ? value : null;
+        set
+        {
+            if (value == null) Remove(name);
+            else base[name] = value;
+        }
+    }
+}
+
 public sealed class HttpRequest : IHasCollectionHome
 {
     CollectionHome _home = CollectionHome.Here();
@@ -54,9 +71,9 @@ public sealed class HttpRequest : IHasCollectionHome
     public string Method { get; }
     public string RawTarget { get; }
     public string Path { get; }
-    public Dictionary<string, string> RouteValues { get; } = new(StringComparer.OrdinalIgnoreCase);
-    public Dictionary<string, string> Query { get; } = new(StringComparer.OrdinalIgnoreCase);
-    public Dictionary<string, string> Headers { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HttpValues RouteValues { get; } = new();
+    public HttpValues Query { get; } = new();
+    public HttpValues Headers { get; } = new();
     RequestCookies _cookies;
     public RequestCookies Cookies
     {
@@ -135,7 +152,7 @@ public sealed class HttpResponse : IHasCollectionHome
         Connection = connection;
     }
 
-    public Dictionary<string, string> Headers { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HttpValues Headers { get; } = new();
     ResponseCookies _cookies;
     public ResponseCookies Cookies
     {
@@ -241,8 +258,9 @@ public static partial class Results
         public byte[] Content => content;
     }
 
+    /// <summary>Sends text as UTF-8. Null sends an empty body, as in ASP.NET Core.</summary>
     public static IResult Text(string content, string contentType = "text/plain; charset=utf-8",
-        int statusCode = 200) => new Reply(statusCode, contentType, Encoding.UTF8.GetBytes(content));
+        int statusCode = 200) => new Reply(statusCode, contentType, Encoding.UTF8.GetBytes(content ?? ""));
 
     public static IResult Bytes(byte[] contents, string contentType = "application/octet-stream") =>
         new Reply(200, contentType, contents);

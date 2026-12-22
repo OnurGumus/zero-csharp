@@ -22,7 +22,8 @@ Use `RunAsync(0)` for a system-assigned port, read `app.Port`, then call
 
 Use `MapGet`, `MapPost`, `MapPut`, `MapPatch`, `MapDelete` or `Map` with a
 method name. GET and POST also take handlers returning `Task<IResult>`.
-Read headers, query parameters and route values on `ctx.Request`. Use
+Read headers, query parameters and route values on `ctx.Request`. One that
+the client didn't send reads as null, for example `ctx.Request.Query["q"]`. Use
 `Results.Text`, `Results.Bytes` or `Results.Json` to send a response.
 `ReadFromJson` and `Results.Json` take source-generated `JsonTypeInfo<T>`.
 
