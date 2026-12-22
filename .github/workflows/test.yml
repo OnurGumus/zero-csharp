@@ -254,7 +254,10 @@ jobs:
           ZERO_TEST_HOOKS: 1
         run: |
           ./build.sh NetworkRaces Guards Leaks
-          bin/Leaks
+          bin/Leaks > bin/Leaks.raw 2>&1 || { cat bin/Leaks.raw; exit 1; }
+          # Traces differ with every build: one line each, as in test.sh.
+          awk '/^(at \+0x|   at )/ { if (!t) print "   at ..."; t = 1; next } { t = 0; print }' bin/Leaks.raw > bin/Leaks.out
+          diff bin/Leaks.out tests/expected/Leaks.txt
           bin/NetworkRaces | tee bin/NetworkRaces.out
           diff bin/NetworkRaces.out tests/expected/NetworkRaces.txt
           if bin/Guards hooks-catch-record > bin/Guards.out 2>&1; then
