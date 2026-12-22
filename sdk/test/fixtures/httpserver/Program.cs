@@ -470,6 +470,16 @@ static partial class Program
         app.MapGet("/optional", ctx => Results.Text((ctx.Request.Query["q"] == null) + " " +
             (ctx.Request.Headers["X-Missing"] == null) + " " + (ctx.Request.RouteValues["id"] == null) + " " +
             (ctx.Response.Headers["X-Missing"] == null)));
+        app.MapGet("/optional/text", ctx => Results.Text(ctx.Request.Query["q"]));
+        app.MapGet("/optional/cookie", ctx => Results.Text(ctx.Request.Cookies["q"]));
+        app.MapGet("/optional/string", ctx => ctx.Request.Query["q"]);
+        app.MapGet("/optional/header", ctx =>
+        {
+            ctx.Response.Headers["X-Copy"] = ctx.Request.Headers["X-Copy"];
+            ctx.Response.Headers["X-Cleared"] = "1";
+            ctx.Response.Headers["X-Cleared"] = null;
+            return Results.Text(ctx.Response.Headers.Count.ToString());
+        });
         app.MapPost("/message", ctx =>
             Results.Text(ctx.Request.ReadFromJson(AppJson.Default.Message).Text));
         app.MapGet("/slow", async ctx =>
@@ -511,6 +521,14 @@ static partial class Program
         // A client decides what it sends: a value that isn't there reads as null, as in ASP.NET Core.
         Check(await client.GetStringAsync(url + "/optional") == "True True True True", "missing values");
         Check(await client.GetStringAsync(url + "/optional?Q=1") == "False True True True", "query name ignores case");
+        // Sending one on must not stop the server. The answers are ASP.NET Core's.
+        Check(await client.GetStringAsync(url + "/optional/text") == "", "missing query value as text");
+        Check(await client.GetStringAsync(url + "/optional/cookie") == "", "missing cookie as text");
+        Check((int)(await client.GetAsync(url + "/optional/string")).StatusCode == 500, "null from a string handler");
+        Check(await client.GetStringAsync(url + "/optional/string?q=a") == "a", "string handler");
+        var copied = await client.GetAsync(url + "/optional/header");
+        Check(copied.Content.ReadAsString() == "0" && !copied.Headers.Contains("X-Copy") &&
+            !copied.Headers.Contains("X-Cleared"), "null removes a header");
         string exact = new string('x', 64);
         var echo = await client.PostAsync(url + "/echo", new StringContent(exact));
         Check(echo.Content.ReadAsString() == exact, "body at limit");

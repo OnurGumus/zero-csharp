@@ -39,8 +39,8 @@ public sealed partial class HttpContext
     public WebSocketManager WebSockets => new(this);
 }
 
-/// <summary>Headers, query or route values by name, ignoring case. A name that isn't there
-/// reads as null, as in ASP.NET Core: the client decides what it sends.</summary>
+/// <summary>Headers, query or route values by name, ignoring case. As in ASP.NET Core, a name
+/// that isn't there reads as null, and setting null removes the name.</summary>
 public sealed class HttpValues : Dictionary<string, string>
 {
     internal HttpValues() : base(StringComparer.OrdinalIgnoreCase) { }
@@ -48,7 +48,11 @@ public sealed class HttpValues : Dictionary<string, string>
     public new string this[string name]
     {
         get => TryGetValue(name, out string value) ? value : null;
-        set => base[name] = value;
+        set
+        {
+            if (value == null) Remove(name);
+            else base[name] = value;
+        }
     }
 }
 
@@ -254,8 +258,9 @@ public static partial class Results
         public byte[] Content => content;
     }
 
+    /// <summary>Sends text as UTF-8. Null sends an empty body, as in ASP.NET Core.</summary>
     public static IResult Text(string content, string contentType = "text/plain; charset=utf-8",
-        int statusCode = 200) => new Reply(statusCode, contentType, Encoding.UTF8.GetBytes(content));
+        int statusCode = 200) => new Reply(statusCode, contentType, Encoding.UTF8.GetBytes(content ?? ""));
 
     public static IResult Bytes(byte[] contents, string contentType = "application/octet-stream") =>
         new Reply(200, contentType, contents);
