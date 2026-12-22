@@ -449,8 +449,15 @@ namespace System
         public const float PI = 3.14159265f;
         public const float E = 2.71828183f;
 
+        // Optimized code has an instruction for it; a Debug build runs this.
         [Intrinsic]
+#if LLP64
+        // Windows' C library has fabsf only in its headers.
+        public static float Abs(float value) =>
+            BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(value) & int.MaxValue);
+#else
         public static float Abs(float value) => Platform.fabsf(value);
+#endif
 
         // As Math.Min and Math.Max: NaN wins, and -0 is less than +0.
 #if !WASM
