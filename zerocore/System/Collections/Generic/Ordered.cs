@@ -60,8 +60,9 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
         ArgumentNullException.ThrowIfNull(other);
         if (Count == 0 && other is SortedSet<T> || ReferenceEquals(this, other)) _items._version++;
         if (ReferenceEquals(this, other)) return;
-        if (Count == 0 && other is SortedSet<T>)
+        if (Count == 0 && other is SortedSet<T> source)
         {
+            if (SameOrder(source)) { _items.AddRange(source._items); return; }
             // Sorted first, which decides which of several equal items stays.
             var items = Distinct(other);
             _items.AddRange(items.Used);
@@ -101,6 +102,11 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
         ArgumentNullException.ThrowIfNull(other);
         if (Count == 0) { UnionWith(other); return; }
         if (ReferenceEquals(this, other)) { Clear(); return; }
+        if (other is SortedSet<T> set && SameOrder(set))
+        {
+            foreach (var item in set) if (!Remove(item)) Add(item);
+            return;
+        }
         var items = Distinct(other);
         for (int i = 0; i < items.Count; i++)
             if (!Remove(items.Items[i])) Add(items.Items[i]);
@@ -118,12 +124,12 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
         foreach (var item in other) if (!Contains(item)) return false;
         return true;
     }
-    // The other's items in this set's order, without equal ones.
+    // The other's items in this set's order, without equal ones. (A set that
+    // has this order already is read as it is, without a copy.)
     private HeldBuffer<T> Distinct(IEnumerable<T> other)
     {
-        ArgumentNullException.ThrowIfNull(other);
         var items = HeldBuffer<T>.Read(other, CollectionHome.Here());
-        if (items.Count < 2 || (other is SortedSet<T> set && SameOrder(set))) return items;
+        if (items.Count < 2) return items;
         ArraySortHelper.Sort(new Span<T>(items.Items, 0, items.Count), Comparer);
         int kept = 1;
         for (int i = 1; i < items.Count; i++)
@@ -131,31 +137,26 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
         items.Count = kept;
         return items;
     }
-    // How many different items the other has, and how many are in this set.
-    private (int Items, int Found) Compare(IEnumerable<T> other)
+    // Whether the other has from least to most different items, and one of the
+    // two sets is in the other: the one with fewer.
+    private bool Nested(IEnumerable<T> other, int least, int most)
     {
+        ArgumentNullException.ThrowIfNull(other);
+        if (other is SortedSet<T> set && SameOrder(set))
+            return set.Count >= least && set.Count <= most && (set.Count < Count
+                ? IsSupersetOf(set) : set.IsSupersetOf(this));
         var items = Distinct(other);
-        int found = 0;
-        for (int i = 0; i < items.Count; i++) if (Contains(items.Items[i])) found++;
+        bool nested = items.Count >= least && items.Count <= most;
+        int spare = Math.Max(0, items.Count - Count); // how many this set may lack
+        for (int i = 0; nested && i < items.Count; i++)
+            if (!Contains(items.Items[i]) && spare-- == 0) nested = false;
         items.Free();
-        return (items.Count, found);
+        return nested;
     }
-    public bool IsSubsetOf(IEnumerable<T> other) => Compare(other).Found == Count;
-    public bool IsProperSubsetOf(IEnumerable<T> other)
-    {
-        var (items, found) = Compare(other);
-        return Count < items && found == Count;
-    }
-    public bool IsProperSupersetOf(IEnumerable<T> other)
-    {
-        var (items, found) = Compare(other);
-        return Count > items && found == items;
-    }
-    public bool SetEquals(IEnumerable<T> other)
-    {
-        var (items, found) = Compare(other);
-        return Count == items && found == items;
-    }
+    public bool IsSubsetOf(IEnumerable<T> other) => Nested(other, Count, int.MaxValue);
+    public bool IsProperSubsetOf(IEnumerable<T> other) => Nested(other, Count + 1, int.MaxValue);
+    public bool IsProperSupersetOf(IEnumerable<T> other) => Nested(other, 0, Count - 1);
+    public bool SetEquals(IEnumerable<T> other) => Nested(other, Count, Count);
     public void CopyTo(T[] array) => _items.CopyTo(array);
     public void CopyTo(T[] array, int index) => _items.CopyTo(array, index);
     public List<T>.Enumerator GetEnumerator() => _items.GetEnumerator();

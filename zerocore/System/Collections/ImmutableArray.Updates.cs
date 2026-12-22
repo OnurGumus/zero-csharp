@@ -504,6 +504,11 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
         {
             ArgumentNullException.ThrowIfNull(items);
             if (ReferenceEquals(items, this)) { Clear(); return; }
+            if (items is ICollection<T>)
+            {
+                foreach (var item in items) Remove(item, equalityComparer);
+                return;
+            }
             var read = Settle(items);
             for (int i = 0; i < read.Count; i++) Remove(read.Items[i], equalityComparer);
             read.Free();

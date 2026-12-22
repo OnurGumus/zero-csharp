@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace OrderedCollectionsSample;
 
@@ -49,6 +50,17 @@ public static class Program
             new PriorityQueue<int, int>([(1, 1), (2, 2)]).EnsureCapacity(0) == 2;
     }
 
+    // Two sets in the same order are compared as they are, without a copy.
+    private static bool Compares()
+    {
+        var one = new SortedSet<int>(Enumerable.Range(0, 5000));
+        var two = new SortedSet<int>(Enumerable.Range(0, 5000));
+        long before = GC.GetTotalAllocatedBytes();
+        bool right = one.SetEquals(two) && one.IsSubsetOf(two) &&
+            !one.IsProperSubsetOf(two) && !one.IsProperSupersetOf(two);
+        return right && GC.GetTotalAllocatedBytes() - before < 2000;
+    }
+
     public static int Main()
     {
         var heap = new PriorityQueue<int, int>();
@@ -88,6 +100,7 @@ public static class Program
         if (!Edits()) return 9;
         if (!Equal()) return 10;
         if (!Room()) return 11;
+        if (!Compares()) return 12;
         Console.WriteLine("PASS ordered collections");
         return 0;
     }
