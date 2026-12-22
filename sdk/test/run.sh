@@ -1626,7 +1626,8 @@ test_dotnet_publish() {
         done
     done
     # An F# program starts with a startup hook: also in the ordinary build of
-    # a project that publishes with NativeAOT, and next to hooks of its own.
+    # a project that publishes with NativeAOT. (A hook of the project's own can't
+    # join it: a warning.)
     dir=$(fixture dotnetpublish dotnetpublish-hooks)/Fs
     sed 's|</Project>|<PropertyGroup><PublishAot>true</PublishAot></PropertyGroup></Project>|' "$dir/Fs.fsproj" > "$dir/Aot.fsproj"
     rm "$dir/Fs.fsproj"
@@ -1636,16 +1637,12 @@ test_dotnet_publish() {
     if ! same_output "$LOG" "$WORK/dotnetpublish-Fs.expected" "$WORK/dotnetpublish.diff"; then
         fail "$name" "the build of F# with PublishAot: $(cat "$WORK/dotnetpublish.diff")"; return
     fi
-    echo '{ "configProperties": { "STARTUP_HOOKS": "FromTemplate" } }' > "$dir/runtimeconfig.template.json"
+    if grep -q 'ZERO016' "$WORK/dotnetpublish-hooks.log" 2>/dev/null; then fail "$name" "F# without a hook of its own is warned about one"; return; fi
+    echo '{ "configProperties": { "STARTUP_HOOKS": "Mine" } }' > "$dir/runtimeconfig.template.json"
     if ! run_in "$dir" dotnetpublish-hooks build Aot.fsproj -p:ZeroTarget=dotnet -p:AssemblyName=Fs ||
-       ! grep -qE '"STARTUP_HOOKS": "ZeroLib[:;]FromTemplate"' "$dir/bin/Debug/net11.0/Fs.runtimeconfig.json"; then
-        fail "$name" "the project's own startup hook (template) isn't in runtimeconfig.json"; return
-    fi
-    sed 's|</Project>|<ItemGroup><RuntimeHostConfigurationOption Include="STARTUP_HOOKS" Value="FromItem" /></ItemGroup></Project>|' "$dir/Aot.fsproj" > "$dir/Aot.new"
-    mv "$dir/Aot.new" "$dir/Aot.fsproj"
-    if ! run_in "$dir" dotnetpublish-hooks build Aot.fsproj -p:ZeroTarget=dotnet -p:AssemblyName=Fs ||
-       ! grep -qE '"STARTUP_HOOKS": "ZeroLib[:;]FromItem"' "$dir/bin/Debug/net11.0/Fs.runtimeconfig.json"; then
-        fail "$name" "the project's own startup hook (item) isn't in runtimeconfig.json"; return
+       ! grep -q 'warning ZERO016: STARTUP_HOOKS' "$LOG" ||
+       ! grep -q '"STARTUP_HOOKS": "ZeroLib"' "$dir/bin/Debug/net11.0/Fs.runtimeconfig.json"; then
+        fail "$name" "no warning about the project's own startup hook"; return
     fi
     # NativeAOT links what a program imports, so a process and a socket take
     # their own check. (Windows arm64's job has no NativeAOT linker set up.)

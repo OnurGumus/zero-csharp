@@ -115,36 +115,39 @@
     <_ZeroDotnetAssembly Condition="'$(ZeroDotnetTypes)' == 'Net'">ZeroLib.Net</_ZeroDotnetAssembly>
     <!-- .NET turns the hooks off in trimmed programs (the TrimmerRootDescriptor
          below keeps this one), and with PublishAot in the project in its
-         ordinary builds too. Only a NativeAOT publish does without. -->
-    <StartupHookSupport Condition="'$(StartupHookSupport)' == '' and !('$(PublishAot)' == 'true' and '$(_IsPublishing)' == 'true')">true</StartupHookSupport>
+         ordinary builds too. NativeAOT itself does without (ZeroDotnetNoNativeHook). -->
+    <_ZeroSetsHookSupport Condition="'$(StartupHookSupport)' == ''">true</_ZeroSetsHookSupport>
+    <StartupHookSupport Condition="'$(StartupHookSupport)' == ''">true</StartupHookSupport>
   </PropertyGroup>
   <ItemGroup Condition="'$(_ZeroDotnetAssembly)' != ''">
     <RuntimeHostConfigurationOption Include="Zero.FSharpProgram" Value="true" />
     <TrimmerRootDescriptor Include="$(ZeroDotnetDir)compat-net/$(_ZeroDotnetAssembly).program.xml" />
   </ItemGroup>
-  <!-- The project's own hooks, an item or in its runtimeconfig.template.json,
-       run after it: runtimeconfig.json has one list for all. -->
+  <!-- A program has one list of hooks in its runtimeconfig.json, separated as
+       the system it runs on separates paths, which a portable build can't
+       know. So the project's own can't join it: say so. -->
   <Target Name="ZeroDotnetStartupHook" Condition="'$(_ZeroDotnetAssembly)' != ''"
           BeforeTargets="_GenerateRuntimeConfigurationFilesInputCache;GenerateBuildRuntimeConfigurationFiles;GeneratePublishRuntimeConfigurationFile">
-    <PropertyGroup>
-      <_ZeroHookTemplate>$(ProjectRuntimeConfigTemplateFilePath)</_ZeroHookTemplate>
-      <_ZeroHookTemplate Condition="'$(_ZeroHookTemplate)' == ''">$(MSBuildProjectDirectory)/runtimeconfig.template.json</_ZeroHookTemplate>
-      <_ZeroHookTemplateText Condition="Exists('$(_ZeroHookTemplate)')">$([System.IO.File]::ReadAllText('$(_ZeroHookTemplate)'))</_ZeroHookTemplateText>
-      <_ZeroHooks Condition="'$(_ZeroHookTemplateText)' != ''">$([System.Text.RegularExpressions.Regex]::Match($(_ZeroHookTemplateText), '"STARTUP_HOOKS"\s*:\s*"([^"]*)"').Groups[1].Value.Replace('\\', '\'))</_ZeroHooks>
-    </PropertyGroup>
     <ItemGroup>
       <_ZeroOwnHook Include="@(RuntimeHostConfigurationOption)" Condition="'%(Identity)' == 'STARTUP_HOOKS'" />
       <RuntimeHostConfigurationOption Remove="STARTUP_HOOKS" />
+      <RuntimeHostConfigurationOption Include="STARTUP_HOOKS" Value="$(_ZeroDotnetAssembly)" />
     </ItemGroup>
     <PropertyGroup>
-      <!-- An item wins over the template, as in .NET's SDK. -->
-      <_ZeroHooks Condition="'@(_ZeroOwnHook)' != ''">%(_ZeroOwnHook.Value)</_ZeroHooks>
-      <_ZeroHookSeparator>:</_ZeroHookSeparator>
-      <_ZeroHookSeparator Condition="$(RuntimeIdentifier.StartsWith('win')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">%3B</_ZeroHookSeparator>
-      <_ZeroHooks Condition="'$(_ZeroHooks)' != ''">$(_ZeroHookSeparator)$(_ZeroHooks)</_ZeroHooks>
+      <_ZeroOwnHooks Condition="'@(_ZeroOwnHook)' != ''">true</_ZeroOwnHooks>
+      <_ZeroOwnHooks Condition="'$(UserRuntimeConfig)' != '' and Exists('$(UserRuntimeConfig)') and $([System.IO.File]::ReadAllText('$(UserRuntimeConfig)').Contains('STARTUP_HOOKS'))">true</_ZeroOwnHooks>
     </PropertyGroup>
+    <Warning Code="ZERO016" Condition="'$(_ZeroOwnHooks)' == 'true'"
+             Text="STARTUP_HOOKS in this project has no effect with ZeroTarget=dotnet: F# programs start with a hook of the SDK's, and runtimeconfig.json has room for one. Name yours in the DOTNET_STARTUP_HOOKS environment variable, which .NET adds to it." />
+  </Target>
+  <!-- NativeAOT runs module initializers instead, and would warn about hooks. -->
+  <Target Name="ZeroDotnetNoNativeHook" Condition="'$(_ZeroSetsHookSupport)' == 'true'" BeforeTargets="WriteIlcRspFileForCompilation">
     <ItemGroup>
-      <RuntimeHostConfigurationOption Include="STARTUP_HOOKS" Value="$(_ZeroDotnetAssembly)$(_ZeroHooks)" />
+      <RuntimeHostConfigurationOption Remove="System.StartupHookProvider.IsSupported;STARTUP_HOOKS" />
+      <RuntimeHostConfigurationOption Include="System.StartupHookProvider.IsSupported" Value="false" Trim="true" />
+      <!-- .NET may have taken its copy already. -->
+      <_TrimmerFeatureSettings Remove="System.StartupHookProvider.IsSupported" />
+      <_TrimmerFeatureSettings Include="System.StartupHookProvider.IsSupported" Value="false" Trim="true" />
     </ItemGroup>
   </Target>
   <ItemGroup>
