@@ -33,11 +33,13 @@ static class Program
         return stream;
     }
 
-    static void Headers(NetworkStream stream)
+    static void Headers(NetworkStream stream, bool keepAlive = true)
     {
-        Expect(stream, "HTTP/1.1 200 OK\r\nConnection: keep-alive\r\n");
+        Expect(stream, keepAlive ? "HTTP/1.1 200 OK\r\nConnection: keep-alive\r\n"
+            : "HTTP/1.1 200 OK\r\nConnection: close\r\n");
         Expect(stream, "Cache-Control: no-cache,no-store\r\nPragma: no-cache\r\nContent-Encoding: identity\r\n");
-        Expect(stream, "Content-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n");
+        Expect(stream, keepAlive ? "Content-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+            : "Content-Type: text/event-stream\r\n\r\n");
     }
 
     static void Chunk(NetworkStream stream, string expected)
@@ -137,7 +139,7 @@ static class Program
         await items.DisposeAsync();
     }
 
-    static void Exercise(WebApplication app, Channel<SseItem<string>> live, string large)
+    static void Exercise(WebApplication app, Channel<SseItem<string>> live, Channel<string> ignoring, string large)
     {
         int port = app.Port;
         Check(default(SseItem<string>).EventType == "message", "default type");
@@ -184,9 +186,7 @@ static class Program
         using (var peer = new TcpClient("127.0.0.1", port))
         {
             var stream = Open(peer, "/events", "Connection: close\r\n");
-            Expect(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\n");
-            Expect(stream, "Cache-Control: no-cache,no-store\r\nPragma: no-cache\r\nContent-Encoding: identity\r\n");
-            Expect(stream, "Content-Type: text/event-stream\r\n\r\n");
+            Headers(stream, keepAlive: false);
             Expect(stream, "event: progress\ndata: ready\nid: 1\nretry: 1000\n\n");
             Check(stream.ReadByte() == -1 && stream.Error != SocketError.TimedOut, "close delimited");
         }
@@ -198,6 +198,109 @@ static class Program
             Headers(Open(peer, "/idle"));
             var stream = Open(peer, "/resume", "X-Pad: " + new string('a', 16384) + "\r\n");
             Expect(stream, "0\r\n\r\nHTTP/1.1 431 ");
+        }
+
+        // The watcher can already be peeking when the endpoint starts SSE.
+        // Send an incomplete upload only after the response has started.
+        // The next request needs the same single request permit.
+        using (var peer = new TcpClient("127.0.0.1", port))
+        {
+            var stream = Open(peer, "/idle", "Content-Length: 10\r\n");
+            Headers(stream, keepAlive: false);
+            stream.Write("x"u8);
+            Task.Delay(20).Wait();
+        }
+
+        // An upload past the read-ahead limit doesn't end the feed.
+        using (var peer = new TcpClient("127.0.0.1", port))
+        {
+            var stream = Open(peer, "/ignore", "Content-Length: 40000\r\n");
+            Headers(stream, keepAlive: false);
+            stream.Write(new byte[40000]);
+            Task.Delay(50).Wait();
+            ignoring.Writer.Write("still here");
+            Expect(stream, "data: still here\n\n");
+            ignoring.Writer.Complete();
+        }
+        // The source can read the upload while the feed runs. The watcher
+        // must neither take bytes from it nor write over them.
+        foreach (string path in new[] { "/progress", "/early" })
+        foreach (string body in new[] { "Content-Length: 40000\r\n", "Transfer-Encoding: chunked\r\n" })
+        {
+            using var peer = new TcpClient("127.0.0.1", port);
+            var stream = Open(peer, path, body);
+            Headers(stream, keepAlive: false);
+            bool chunked = body[0] == 'T';
+            var half = new byte[20000];
+            for (int part = 1; part <= 2; part++)
+            {
+                for (int i = 0; i < half.Length; i++) half[i] = (byte)(i * part);
+                Task.Delay(20).Wait(); // the reader is waiting by now
+                if (chunked) stream.Write("4e20\r\n"u8);
+                stream.Write(half.AsSpan(0, 7000));
+                Task.Delay(5).Wait();
+                stream.Write(half.AsSpan(7000));
+                if (chunked) stream.Write("\r\n"u8);
+                Expect(stream, "data: part " + part + "\n\n");
+            }
+            if (chunked) stream.Write("0\r\n\r\n"u8);
+        }
+
+        // A source that has read part of an upload and then waits still
+        // notices that its client has gone, with and without unread data.
+        foreach (string body in new[] { "Content-Length: 40000\r\n", "Transfer-Encoding: chunked\r\n" })
+        foreach (int more in new[] { 0, 5000 })
+        {
+            using var peer = new TcpClient("127.0.0.1", port);
+            var stream = Open(peer, "/partial", body);
+            Headers(stream, keepAlive: false);
+            if (body[0] == 'T') stream.Write("4e20\r\n"u8);
+            stream.Write(new byte[2000]);
+            Expect(stream, "data: some\n\n");
+            if (more != 0) stream.Write(new byte[more]);
+            Task.Delay(20).Wait();
+        }
+
+        // One long read, or one that failed, must not end the watch either.
+        foreach (string path in new[] { "/whole", "/toolarge", "/stalled" })
+        {
+            using var peer = new TcpClient("127.0.0.1", port);
+            var stream = Open(peer, path, "Transfer-Encoding: chunked\r\n");
+            Headers(stream, keepAlive: false);
+            if (path == "/whole") stream.Write("10\r\n0123456789abcdef\r\n"u8);
+            else
+            {
+                stream.Write(path == "/stalled" ? "10\r\n"u8 : "7000000\r\n"u8);
+                Expect(stream, "data: failed\n\n");
+            }
+            Task.Delay(20).Wait();
+            stream.Write("10\r\n"u8);
+            Task.Delay(20).Wait();
+        }
+        // What follows a refused chunk isn't the rest of the upload.
+        using (var peer = new TcpClient("127.0.0.1", port))
+        {
+            var stream = Open(peer, "/again", "Transfer-Encoding: chunked\r\n");
+            stream.Write("7000000\r\n0\r\n\r\n"u8);
+            Expect(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\n");
+        }
+        // A read that frees part of a full pipe starts the watch again.
+        using (var peer = new TcpClient("127.0.0.1", port))
+        {
+            var stream = Open(peer, "/late", "Content-Length: 20000\r\n");
+            stream.Write(new byte[20000]);
+            Headers(stream, keepAlive: false);
+            Expect(stream, "data: some\n\n");
+            Task.Delay(20).Wait();
+        }
+        // The watch fills the pipe while the handler reads byte by byte.
+        using (var peer = new TcpClient("127.0.0.1", port))
+        {
+            var stream = Open(peer, "/bytes", "Content-Length: 100000\r\n");
+            var bytes = new byte[100000];
+            for (int i = 0; i < bytes.Length; i++) bytes[i] = (byte)(i * 7);
+            stream.Write(bytes);
+            Expect(stream, "HTTP/1.1 200 OK\r\n");
         }
 
         // Only one worker. Dropping an idle stream must release it without
@@ -220,6 +323,53 @@ static class Program
         }
     }
 
+    // Reports each half of the upload from a fiber of its own. early: the
+    // first read is already waiting when the feed starts.
+    static IResult Progress(HttpContext context, bool early)
+    {
+        var events = Channel.CreateBounded<string>(1);
+        var start = new TaskCompletionSource();
+        var reader = Task.Run(async () =>
+        {
+            if (!early) await start.Task;
+            var half = new byte[20000];
+            for (int part = 1; part <= 2; part++)
+            {
+                context.Request.Body.ReadExactly(half);
+                bool same = true;
+                for (int i = 0; i < half.Length; i++) same &= half[i] == (byte)(i * part);
+                await events.Writer.WriteAsync((same ? "part " : "damaged part ") + part);
+            }
+            events.Writer.Complete();
+        });
+        if (early) Task.Delay(10).Wait();
+        else Task.Run(async () => { await Task.Delay(10); start.SetResult(); });
+        return Results.ServerSentEvents(events.Reader.ReadAllAsync());
+    }
+
+    static IResult Partial(HttpContext context, int delay, int count)
+    {
+        var events = Channel.CreateBounded<string>(1);
+        Task.Run(async () =>
+        {
+            await Task.Delay(delay); // the watch can fill the pipe first
+            context.Request.Body.ReadExactly(new byte[count]);
+            await events.Writer.WriteAsync("some");
+        });
+        return Results.ServerSentEvents(events.Reader.ReadAllAsync());
+    }
+
+    static IResult Failing(HttpContext context)
+    {
+        var events = Channel.CreateBounded<string>(1);
+        Task.Run(async () =>
+        {
+            var error = Catch.Run(() => context.Request.Body.ReadByte());
+            await events.Writer.WriteAsync(error == null ? "read" : "failed");
+        });
+        return Results.ServerSentEvents(events.Reader.ReadAllAsync());
+    }
+
     static async Task Main(string[] args)
     {
         using var app = WebApplication.Create();
@@ -240,6 +390,36 @@ static class Program
         app.MapGet("/feed", () => Results.ServerSentEvents(feed.Reader.ReadAllAsync()));
         var live = Channel.CreateBounded<SseItem<string>>(1);
         app.MapGet("/live", () => Results.ServerSentEvents(live.Reader.ReadAllAsync()));
+        var ignoring = Channel.CreateBounded<string>(1);
+        app.MapGet("/ignore", () => Results.ServerSentEvents(ignoring.Reader.ReadAllAsync()));
+        app.MapGet("/whole", ctx =>
+        {
+            Task.Run(() => Catch.Run(() => ctx.Request.ReadAsString()));
+            return Results.ServerSentEvents(Channel.CreateBounded<string>(1).Reader.ReadAllAsync());
+        });
+        app.MapGet("/toolarge", ctx => Failing(ctx));
+        app.MapGet("/stalled", ctx => Failing(ctx));
+        app.MapGet("/again", ctx =>
+        {
+            Check(!ctx.RequestAborted.IsCancellationRequested, "watching");
+            Check(Catch.Run(() => ctx.Request.Body.ReadByte()) != null, "too large");
+            return Catch.Run(() => ctx.Request.ReadAsString()) != null ? Results.Ok() : Results.StatusCode(500);
+        });
+        app.MapGet("/bytes", ctx =>
+        {
+            Check(!ctx.RequestAborted.IsCancellationRequested, "watching");
+            bool same = true;
+            for (int i = 0; i < 100000; i++)
+            {
+                same &= ctx.Request.Body.ReadByte() == (byte)(i * 7);
+                if (i % 5000 == 0) Task.Delay(1).Wait(); // the watch gets a turn
+            }
+            return same ? Results.Ok() : Results.StatusCode(500);
+        });
+        app.MapGet("/partial", ctx => Partial(ctx, 0, 1000));
+        app.MapGet("/late", ctx => Partial(ctx, 50, 5000));
+        app.MapGet("/progress", ctx => Progress(ctx, early: false));
+        app.MapGet("/early", ctx => Progress(ctx, early: true));
         app.MapGet("/idle", ctx =>
         {
             Check(ctx.RequestAborted.CanBeCanceled, "shared disconnect watcher");
@@ -284,13 +464,15 @@ static class Program
             return;
         }
         app.MaxConcurrentRequests = 1;
+        app.StreamRequestBodies = true;
+        app.IoTimeoutMilliseconds = 2000;
         var running = app.RunAsync(0);
         Parser();
         RepeatedEvents();
         string url = "http://127.0.0.1:" + app.Port;
         await ReadEvents(url + "/events");
         await Live(url, feed, large);
-        await Task.Run(() => Exercise(app, live, large));
+        await Task.Run(() => Exercise(app, live, ignoring, large));
         await running;
         Console.WriteLine("Server-sent events passed");
     }

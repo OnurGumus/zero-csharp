@@ -48,7 +48,9 @@ The native client follows up to 50 redirects by default. Set
 `AllowAutoRedirect` to `false` before the first send. A missing, invalid
 or repeated `Location`, an HTTPS-to-HTTP downgrade, or reaching the
 limit returns the current response. Relative locations resolve against
-the previous hop. The original request stays unchanged.
+the previous hop. As in .NET, a `%` without two hexadecimal digits after it
+is sent as `%25`. An escaped slash such as `%2F` stays escaped. The original
+request stays unchanged.
 
 For 300, 301 and 302 a POST becomes a GET. For 303 every method except
 GET and HEAD becomes a GET. A 307 or 308 preserves the method and body.
@@ -74,6 +76,9 @@ including the DNS wait, TCP connection, TLS handshake and buffered response.
 Cancellation or timeout ends that exchange and closes its socket. With
 `ResponseHeadersRead` or `GetStreamAsync` the send ends at the headers.
 Pass a token to each `ReadAsync` to cancel subsequent body reads.
+If you pass the response content to another request, the new request's
+token and deadline also cover buffering that content. Canceling a pending
+read closes the source connection.
 
 On a WebAssembly page, an already canceled token skips Fetch. While Fetch
 has suspended the module, only the browser timeout can interrupt the request.
