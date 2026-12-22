@@ -73,12 +73,14 @@ public class LinkedList<T> : ICollection<T>, IReadOnlyCollection<T>, IHasCollect
     }
     public LinkedListNode<T> AddAfter(LinkedListNode<T> node, T value)
     {
+        Validate(node);
         var next = NewNode(value);
         AddAfter(node, next);
         return next;
     }
     public LinkedListNode<T> AddBefore(LinkedListNode<T> node, T value)
     {
+        Validate(node);
         var previous = NewNode(value);
         AddBefore(node, previous);
         return previous;

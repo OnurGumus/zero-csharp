@@ -65,6 +65,25 @@ public static class Program
 #endif
     }
 
+    [System.Runtime.CompilerServices.InlineArray(1000)]
+    private struct Page { private long _first; }
+
+    // Adding beside another list's node fails before a new node is made,
+    // which would be 8 KB here.
+    private static bool RefusesForeignNode()
+    {
+        var list = new LinkedList<Page>();
+        var other = new LinkedList<Page>().AddLast(default(Page));
+        long before = GC.GetTotalAllocatedBytes();
+        if (Catch.Run(() => list.AddAfter(other, default(Page))) is not InvalidOperationException ||
+            Catch.Run(() => list.AddBefore(other, default(Page))) is not InvalidOperationException) return false;
+        long used = GC.GetTotalAllocatedBytes() - before;
+#if ZERO_DOTNET
+        used = 0; // counted in whole blocks there
+#endif
+        return list.Count == 0 && used < 8000;
+    }
+
     public static int Main()
     {
         var heap = new PriorityQueue<int, int>();
@@ -105,6 +124,7 @@ public static class Program
         if (!Equal()) return 10;
         if (!Room()) return 11;
         if (!Compares()) return 12;
+        if (!RefusesForeignNode()) return 13;
         Console.WriteLine("PASS ordered collections");
         return 0;
     }

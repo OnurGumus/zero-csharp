@@ -794,6 +794,7 @@ namespace System
 
         public static Decimal Parse(ReadOnlySpan<char> s, NumberStyles style = NumberStyles.Number, IFormatProvider? provider = null)
         {
+            Number.ValidateDecimalStyle(style);
             int status = Number.TryParseDecimal(s, style, Number.InfoFor(provider), out Number.DecimalParts parts);
             if (status == Number.NotANumber)
                 throw Number.BadNumber(s);
@@ -810,6 +811,7 @@ namespace System
 
         public static bool TryParse(ReadOnlySpan<char> s, NumberStyles style, IFormatProvider? provider, out Decimal result)
         {
+            Number.ValidateDecimalStyle(style);
             bool parsed = Number.TryParseDecimal(s, style, Number.InfoFor(provider), out Number.DecimalParts parts) == Number.Parsed;
             result = new Decimal(parts.Lo64, parts.Hi32, parts.Scale, parts.Negative);
             return parsed;

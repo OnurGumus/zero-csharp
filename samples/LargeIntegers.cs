@@ -11,6 +11,11 @@ public static class Program
     static T Mask<T>(T value, T mask) where T : IBitwiseOperators<T, T, T>
         => value & ~mask;
 
+    sealed class Refuses : IFormatProvider
+    {
+        public object? GetFormat(Type? type) => throw new InvalidOperationException();
+    }
+
     static bool Binary<T>(T value) where T : IBinaryInteger<T>, ISignedNumber<T>
     {
         Span<byte> data = stackalloc byte[8];
@@ -116,6 +121,20 @@ public static class Program
         var format = new System.Globalization.NumberFormatInfo { NegativeSign = "\u2212" };
         if (BigInteger.Parse("\u221235", format) != -35 || BigInteger.Parse("-35", format) != -35 ||
             BigInteger.TryParse("- 35", format, out _)) return 22;
+        // The text of a long number, and nothing else beside it.
+        var googol = BigInteger.Parse(new string('7', 3000));
+        long allocated = GC.GetTotalAllocatedBytes();
+        string digits = googol.ToString();
+        long used = GC.GetTotalAllocatedBytes() - allocated;
+        if (digits.Length != 3000 || digits[0] != '7' || digits[2999] != '7') return 23;
+#if !ZERO_DOTNET
+        if (used > 2 * 3000 + 100) return 24;
+#endif
+        // A style no decimal has is refused before the provider is asked.
+        if (Catch.Run(static () => decimal.Parse("1", System.Globalization.NumberStyles.HexNumber, new Refuses()))
+                is not ArgumentException ||
+            Catch.Run(static () => decimal.TryParse("1", System.Globalization.NumberStyles.HexNumber, new Refuses(), out _))
+                is not ArgumentException) return 25;
         Console.WriteLine("PASS large integers");
         return 0;
     }

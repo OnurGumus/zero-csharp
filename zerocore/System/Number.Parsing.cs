@@ -803,9 +803,9 @@ namespace System
             ValidateFloatStyle(style);
         }
 
+        // After ValidateDecimalStyle, and InfoFor for the info.
         internal static int TryParseDecimal(ReadOnlySpan<char> s, NumberStyles style, NumberFormatInfo? info, out DecimalParts value, bool utf8 = false)
         {
-            ValidateDecimalStyle(style);
             value = default;
             byte* digits = stackalloc byte[DecimalDigits];
             NumberText n = default;

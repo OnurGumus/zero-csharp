@@ -233,12 +233,14 @@ public readonly partial struct BigInteger : INumber<BigInteger>, IComparable
         TryReadNumber(value, NumberStyles.Integer, provider, false, out result);
 
     public override string ToString() => ToString((IFormatProvider?)null);
-    public string ToString(IFormatProvider? provider)
+    public unsafe string ToString(IFormatProvider? provider)
     {
         if (IsZero) return "0";
         string sign = Sign < 0 ? NumberFormatInfo.GetInstance(provider).NegativeSign : "";
         int size = checked(_length * 9 + sign.Length);
-        Span<char> chars = size <= 128 ? stackalloc char[size] : new char[size];
+        char* stack = stackalloc char[128];
+        char* heap = size <= 128 ? null : (char*)System.Runtime.HeldMemory.Alloc(size, sizeof(char));
+        var chars = new Span<char>(heap == null ? stack : heap, size);
         int pos = size;
         for (int i = 0; i < _length; i++)
         {
@@ -252,6 +254,8 @@ public readonly partial struct BigInteger : INumber<BigInteger>, IComparable
         }
         pos -= sign.Length;
         Number.AsSpan(sign).CopyTo(chars.Slice(pos));
-        return new string(chars.Slice(pos));
+        string text = new string(chars.Slice(pos));
+        System.Runtime.HeldMemory.Free(heap);
+        return text;
     }
 }
