@@ -122,6 +122,109 @@ subset includes integer inputs and results, local lists of integers,
 Use a direct static method or a noncapturing F# task function. The SDK
 rejects unknown calls, including `Task.Delay`, detached tasks, threads and fibers.
 
+## Save an order and print the ticket
+
+Suppose the till keeps getting orders like `apple, 3`. The kitchen needs
+a file containing `APPLE x 3`. The cashier wants a confirmation **after**
+the write finishes. The same label has to survive the wait.
+
+Use a native SDK build that includes checked async file calls. SDK 0.27.0
+rejects these calls with `ZERO036`. Run this example in an empty directory
+because it replaces `order.txt` and `ticket.txt`.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/SendOrder.cs file -->
+```csharp
+using System;
+using System.Threading.Tasks;
+
+static class Program
+{
+    static async Task<int> SendOrder(int id)
+    {
+        string line = await File.ReadAllTextAsync("order.txt");
+        string[] fields = line.Trim().Split(',');
+        if (fields.Length != 2)
+            return 0;
+
+        string label = fields[0].ToUpper() + " x " + fields[1].Trim();
+        await File.WriteAllTextAsync("ticket.txt", label);
+        Console.WriteLine($"Sent order {id}: {label}");
+        return 1;
+    }
+
+    static async Task Main()
+    {
+        File.WriteAllText("order.txt", "  apple, 3 ");
+        var kitchen = new Temporary.AsyncHandler(SendOrder);
+        if (await kitchen.RunAsync(7) == 0)
+            Console.WriteLine("Expected an item and a quantity.");
+    }
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydocs/SendOrder.fs file -->
+```fsharp no-check reason="The temporary_docs SDK test builds and runs both programs"
+open System
+
+let sendOrder (id: int) = task {
+    let! (line: string) = File.ReadAllTextAsync("order.txt")
+    let fields = line.Trim().Split(',')
+    if fields.Length <> 2 then
+        return 0
+    else
+        let label = fields[0].ToUpper() + " x " + fields[1].Trim()
+        do! File.WriteAllTextAsync("ticket.txt", label)
+        Console.Write("Sent order ")
+        Console.Write(id)
+        Console.Write(": ")
+        Console.WriteLine(label)
+        return 1
+}
+
+let run () = task {
+    File.WriteAllText("order.txt", "  apple, 3 ")
+    let kitchen = Temporary.AsyncHandler(fun id -> sendOrder id)
+    let! sent = kitchen.RunAsync(7)
+    if sent = 0 then
+        Console.WriteLine("Expected an item and a quantity.")
+}
+
+(run ()).Wait()
+```
+
+Open `ticket.txt` and compare it with the confirmation.
+
+```text
+ticket.txt    APPLE x 3
+Console       Sent order 7: APPLE x 3
+```
+
+Replace `"  apple, 3 "` with `"apple"` and run again. With no comma,
+`Split` gives one field. The handler returns `0`, the caller prints
+`Expected an item and a quantity.` and the previous ticket stays on disk.
+
+The handler owns the text it reads, the split array and the label until
+it finishes. Only the integer reaches the caller. Reuse the handler for
+the next order. The [same string and console operations](temporary-scopes.html#process-text-inside-a-scope)
+work here as in a synchronous scope.
+
+Await each file operation directly. The I/O thread may still need the
+buffer until the operation finishes. Dropping the task, polling it or
+saving it to await later gives `ZERO036`. In F#, use `let!` for reads and
+`do!` for writes.
+
+| What you need | Calls the handler can await |
+|---|---|
+| Read a whole file | `File.ReadAllTextAsync`, `File.ReadAllBytesAsync` |
+| Replace a file | `File.WriteAllTextAsync`, `File.WriteAllBytesAsync` with a byte array |
+| Add text to the end | `File.AppendAllTextAsync` |
+
+Canceling the handler waits for its work to finish. A write can still
+reach disk even if the caller receives a cancellation error.
+For streaming, see [Read and write files](../system/read-and-write-files.html#without-blocking).
+
 ## Wait for a timer
 
 This example requires a build of Zero that includes `Temporary.Delay`.

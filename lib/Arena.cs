@@ -1527,7 +1527,7 @@ public partial struct Arena
         unsafe
         {
             // SAFETY: AllocateObjectsHere installed this live arena state.
-            if (TestJoinFailure && ((State*)context)->FailNextJoinAllocation)
+            if ((TestJoinFailure || TestFileJoinFailure) && ((State*)context)->FailNextJoinAllocation)
             {
                 ((State*)context)->FailNextJoinAllocation = false;
                 return null;

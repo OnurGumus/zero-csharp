@@ -64,9 +64,8 @@ internal sealed class ResponseStream(SocketsHttpHandler handler, HttpConnection 
     internal byte[] BufferBody(int limit, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        Span<byte> block = stackalloc byte[4096];
-        if (!Begin(block.Length)) return Array.Empty<byte>();
-        var state = new ReadState(connection, reader, block, token) { Budget = limit };
+        if (!Begin(limit)) return Array.Empty<byte>();
+        var state = new ReadState(connection, reader, default, token) { Budget = limit };
         RunRead(ref state);
         return state.Bytes;
     }
@@ -116,17 +115,25 @@ internal sealed class ResponseStream(SocketsHttpHandler handler, HttpConnection 
         // Buffer limits are always positive. Zero requests one stream read.
         if (state.Budget == 0)
         {
-            state.Count = state.Parser.ReadBody(state.Destination);
+            state.Count = state.Parser.ReadBody(state.Destination, state.Token);
             return;
         }
-        using var body = new MemoryStream();
+        int limit = state.Budget;
+        var body = new BodyBlocks();
         while (!state.Parser.Complete)
         {
-            int n = state.Parser.ReadBody(state.Destination);
+            int n = state.Parser.ReadBody(body.ReadSpan(limit), state.Token);
             if (n == 0) break;
             state.Budget = ChunkSize.Reserve(state.Budget, n);
             if (state.Budget < 0) return;
-            body.Write(state.Destination.Slice(0, n));
+            body.Advance(n);
+            // Forwarding a compressed response may expand many blocks
+            // without waiting for another socket read.
+            if (state.Token.CanBeCanceled && !state.Parser.Complete)
+            {
+                Fiber.Yield();
+                state.Token.ThrowIfCancellationRequested();
+            }
         }
         state.Bytes = body.ToArray();
     };

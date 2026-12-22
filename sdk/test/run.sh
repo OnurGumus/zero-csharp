@@ -4294,7 +4294,7 @@ test_temporary_docs() {
     can_build "$name" || return
     for lang in cs fs; do
         project=${lang}temporary
-        for example in Receipt Group Orders OrdersAsync Tickets Labels Messages PrintOrder; do
+        for example in Receipt Group Orders OrdersAsync Tickets Labels Messages PrintOrder SendOrder; do
             unsafe=false
             case "$example" in
                 Orders) expected=2000 ;;
@@ -4304,6 +4304,7 @@ test_temporary_docs() {
                 Messages) unsafe=true; expected=$'naïve café\nsnow ☃ and a clef 𝄞\n32\n-1' ;;
                 Labels) expected='pineapple needs 13 columns' ;;
                 PrintOrder) expected=$'APPLE: 3\nPEAR: 12' ;;
+                SendOrder) expected='Sent order 7: APPLE x 3' ;;
                 Group) expected=2 ;;
             esac
             dir=$(fixture "$project" "docs-$example-$lang")
@@ -4335,6 +4336,66 @@ test_temporary_docs() {
            ! grep -q 'Perfect scores: 2' "$dir/out" || grep -q 'Mistakes:' "$dir/out"; then
             fail "$name" "Quiz.$lang tied scores"; return
         fi
+    done
+    pass "$name"
+}
+
+# Exercise the I/O worker with a new handler, then reuse it after warm-up.
+test_temporary_files() {
+    local name="async temporary files" lang project dir opt level mode guard case cases expect expected feature
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporaryasync
+        dir=$(fixture "$project" "files-$lang")
+        cp "sdk/test/fixtures/temporaryfiles/Program.$lang" "$dir/Program.$lang"
+        expected=$'Ticket 0: APPLE x 3\n1.5\n42'
+        cases="SAVE_FIELD SAVE_BYTES DROP_READ DROP_WRITE LATER"
+        if [ "$lang" = cs ]; then cases="$cases POLL COMPOSITE"; fi
+        for opt in true false; do
+            level=None
+            if [ "$opt" = true ]; then level=Speed; fi
+            for guard in true false; do
+                mode=NATIVE_TEST
+                if [ "$guard" = false ]; then mode=MEASURE; fi
+                if ! run_in "$dir" "files-$lang-$opt-$mode" build --no-incremental \
+                    -p:Optimize=$opt -p:ZeroOptimizeFor=$level -p:DefineConstants=$mode \
+                    -p:ZeroGuardPages=$guard -p:ZeroDebugChecks=$guard; then
+                    fail "$name" "$project build ($level $mode)"; return
+                fi
+                LOG=$WORK/files-$lang-$opt-$mode.out
+                if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+                   [ "$(tr -d '\r' < "$LOG")" != "$expected" ]; then
+                    fail "$name" "$project execution ($level $mode)"; return
+                fi
+            done
+            # Fail allocation after queuing a raw job, then after returning
+            # the write task to the handler. Both must drain before reuse.
+            for feature in FILE_OOM_RAW_JOB FILE_OOM; do
+                if ! run_in "$dir" "files-$lang-$opt-$feature" build --no-incremental \
+                    -p:Optimize=$opt -p:ZeroOptimizeFor=$level "-p:DefineConstants=$feature" \
+                    -p:ZeroGuardPages=true -p:ZeroDebugChecks=true; then
+                    fail "$name" "$project build ($level $feature)"; return
+                fi
+                LOG=$WORK/files-$lang-$opt-$feature.out
+                if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+                   grep -qi 'unobserved' "$LOG"; then
+                    fail "$name" "$project execution ($level $feature)"; return
+                fi
+            done
+            for case in $cases; do
+                case "$case" in
+                    SAVE_*) expect="ZERO035: .*static store"
+                        if [ "$lang" = fs ]; then expect="ZERO036: .*set_saved"; fi ;;
+                    COMPOSITE) expect="ZERO036: .*Console.WriteLine" ;;
+                    *) expect="ZERO036: .*file operation without a direct await" ;;
+                esac
+                if run_in "$dir" "files-$lang-$opt-$case" build -p:ZeroBuildsNative=false \
+                    -p:Optimize=$opt -p:DefineConstants="$case" ||
+                   ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$project missed $case with Optimize=$opt"; return
+                fi
+            done
+        done
     done
     pass "$name"
 }
@@ -5206,7 +5267,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(temporary temporary_docs temporary_async temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(temporary temporary_docs temporary_async temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration
     pipelines http_server authentication script logging
     database

@@ -161,7 +161,7 @@ namespace System.IO.Compression
             if (_wrapper == Wrapper.ZLib)
             {
                 int cmf = Next(), flags = Next();
-                if ((cmf & 15) != 8 || cmf > 120 || (flags & 32) != 0 || (cmf * 256 + flags) % 31 != 0)
+                if (!InflateBits.IsZLibHeader(cmf, flags) || (flags & 32) != 0)
                     throw Invalid();
                 _check = 1;
             }

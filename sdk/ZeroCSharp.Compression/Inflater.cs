@@ -1,6 +1,15 @@
 using System;
 
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ZeroCSharp.Http")]
+
 namespace System.IO.Compression;
+
+// A streaming source can supply bytes already in memory without waiting
+// for the network. A negative result here means "would block", not EOF.
+internal interface IBufferedInput
+{
+    int ReadBufferedByte();
+}
 
 // Read only as many bits as each symbol needs. This also leaves the next
 // byte (a trailer or the start of another stream) for the caller.
@@ -9,7 +18,9 @@ internal sealed class Inflater(Stream input)
     readonly byte[] _window = new byte[32768];
     readonly byte[] _lengths = new byte[320];
     readonly Tree _literal = new(288), _distance = new(32), _code = new(19);
-    int _pending, _bits, _position, _available, _remaining, _back;
+    readonly IBufferedInput _buffered = input as IBufferedInput;
+    ulong _pending;
+    int _bits, _position, _available, _remaining, _back;
     bool _inBlock, _final;
     internal bool Finished { get; private set; }
 
@@ -21,18 +32,39 @@ internal sealed class Inflater(Stream input)
         _final = Finished = false;
     }
 
-    int Bits(int count)
+    // Commit a whole literal or length/distance pair at once. If the
+    // input pauses mid-symbol, the next read retries from the same bits.
+    // Two 15-bit codes plus 5 length and 13 distance bits need at most
+    // 48 bits, with up to seven more from the last byte.
+    int Peek(int count, ref int offset, bool partial)
     {
-        while (_bits < count)
+        while (_bits < offset + count)
         {
-            int next = input.ReadByte();
-            if (next < 0) throw Invalid();
-            _pending |= next << _bits;
+            int next = partial ? _buffered.ReadBufferedByte() : input.ReadByte();
+            if (next < 0)
+            {
+                if (partial) return -1;
+                throw Invalid();
+            }
+            _pending |= (ulong)next << _bits;
             _bits += 8;
         }
-        int result = _pending & ((1 << count) - 1);
+        int result = InflateBits.Extract(_pending, offset, count);
+        offset += count;
+        return result;
+    }
+
+    void Consume(int count)
+    {
         _pending >>= count;
         _bits -= count;
+    }
+
+    int Bits(int count)
+    {
+        int offset = 0;
+        int result = Peek(count, ref offset, false);
+        Consume(offset);
         return result;
     }
 
@@ -67,12 +99,14 @@ internal sealed class Inflater(Stream input)
                 if (lengths[i] != 0) _symbols[next[lengths[i]]++] = i;
         }
 
-        internal int Read(Inflater reader)
+        internal int Read(Inflater reader, ref int offset, bool partial)
         {
             int index = 0, code = 0;
             for (int i = 1; i <= _max; i++)
             {
-                code = (code << 1) | reader.Bits(1);
+                int bit = reader.Peek(1, ref offset, partial);
+                if (bit < 0) return -1;
+                code = (code << 1) | bit;
                 if (code < _counts[i]) return _symbols[index + code];
                 code -= _counts[i];
                 index += _counts[i];
@@ -103,7 +137,9 @@ internal sealed class Inflater(Stream input)
         int at = 0, total = literals + distances;
         while (at < total)
         {
-            int symbol = _code.Read(this);
+            int offset = 0;
+            int symbol = _code.Read(this, ref offset, false);
+            Consume(offset);
             if (symbol < 16)
             {
                 _lengths[at++] = (byte)symbol;
@@ -126,7 +162,8 @@ internal sealed class Inflater(Stream input)
         switch (Bits(2))
         {
             case 0:
-                _bits = _pending = 0;
+                _bits = 0;
+                _pending = 0;
                 _remaining = Bits(16);
                 if (Bits(16) != 65535 - _remaining) throw Invalid();
                 _back = 0;
@@ -143,17 +180,29 @@ internal sealed class Inflater(Stream input)
         int written = 0;
         while (written < destination.Length)
         {
+            bool partial = written != 0 && _buffered != null;
             byte value;
+            int offset = 0;
             if (_remaining != 0)
             {
-                value = _back == 0 ? (byte)Bits(8) : _window[(_position - _back) & 32767];
+                if (_back == 0)
+                {
+                    int stored = Peek(8, ref offset, partial);
+                    if (stored < 0) break;
+                    Consume(offset);
+                    value = (byte)stored;
+                }
+                else value = _window[(_position - _back) & 32767];
                 _remaining--;
             }
             else if (!_inBlock)
             {
+                // Checking the trailer can also require another network read.
+                if (partial) break;
                 if (_final)
                 {
-                    _bits = _pending = 0;
+                    _bits = 0;
+                    _pending = 0;
                     Finished = true;
                     break;
                 }
@@ -164,9 +213,11 @@ internal sealed class Inflater(Stream input)
             }
             else
             {
-                int symbol = _literal.Read(this);
+                int symbol = _literal.Read(this, ref offset, partial);
+                if (symbol < 0) break;
                 if (symbol == 256)
                 {
+                    Consume(offset);
                     _inBlock = false;
                     continue;
                 }
@@ -174,13 +225,21 @@ internal sealed class Inflater(Stream input)
                 {
                     int i = symbol - 257;
                     if (i >= 29) throw Invalid();
-                    _remaining = Codes.Length[i] + Bits(Codes.LengthBits(i));
-                    i = _distance.Read(this);
+                    int extra = Peek(Codes.LengthBits(i), ref offset, partial);
+                    if (extra < 0) break;
+                    int length = Codes.Length[i] + extra;
+                    i = _distance.Read(this, ref offset, partial);
+                    if (i < 0) break;
                     if (i >= 30) throw Invalid();
-                    _back = Codes.Distance[i] + Bits(Codes.DistanceBits(i));
+                    extra = Peek(Codes.DistanceBits(i), ref offset, partial);
+                    if (extra < 0) break;
+                    Consume(offset);
+                    _remaining = length;
+                    _back = Codes.Distance[i] + extra;
                     if (_back > _available) throw Invalid();
                     continue;
                 }
+                Consume(offset);
                 value = (byte)symbol;
             }
             destination[written++] = _window[_position] = value;

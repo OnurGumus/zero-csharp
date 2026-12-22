@@ -360,6 +360,39 @@ static class OptionalLibraries
             (free == 0) == (idle == limit && active == concurrent);
     }
 
+    // The longest lookahead is a match with two Huffman codes and
+    // their extra bits. Reloading whole bytes can leave seven spare bits.
+    [Prove, NoAlloc]
+    static bool InflateMatchFits(ulong pending, int lengthCode, int lengthExtra,
+        int distanceCode, int distanceExtra)
+    {
+        Prove.Assume(lengthCode >= 1 && lengthCode <= 15 && lengthExtra >= 0 && lengthExtra <= 5);
+        Prove.Assume(distanceCode >= 1 && distanceCode <= 15 && distanceExtra >= 0 && distanceExtra <= 13);
+        int offset = checked(lengthCode + lengthExtra + distanceCode);
+        int bits = checked(offset + distanceExtra);
+        int extra = InflateBits.Extract(pending, offset, distanceExtra);
+        return bits + 7 < 64 && extra >= 0 && extra < 8192;
+    }
+
+    // The unused tail of a partially filled block must still allow at
+    // most one excess byte, even when the total approaches int.MaxValue.
+    [Prove, NoAlloc]
+    static bool DecodedResponseFits(int limit, int full, int capacity, int filled, int read)
+    {
+        Prove.Assume(full >= 0 && full <= limit && capacity > 0);
+        int size = DecompressionBounds.DecodeSize(checked(limit - full), capacity);
+        if (size <= 0 || size > capacity) return false;
+        Prove.Assume(filled >= 0 && filled < size);
+        int used = checked(full + filled);
+        int left = checked(limit - used);
+        int room = checked(size - filled);
+        if (left < 0 || room <= 0 || (long)room > (long)left + 1) return false;
+        if (read < 0 || read > room) return true;
+        if (read > left) return (long)used + read == (long)limit + 1;
+        return checked(filled + read) <= size && checked(used + read) <= limit &&
+            checked(left - read) >= 0;
+    }
+
     static bool HexDigit(char c) => c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F';
 
     [Prove, NoAlloc]

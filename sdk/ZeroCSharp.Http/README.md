@@ -18,8 +18,28 @@ transport failure directly, especially on WebAssembly.
 Native programs use HTTP/1.1 on TCP with SslStream for HTTPS. The package
 brings in `ZeroCSharp.Pipelines` to write requests and parse replies,
 including chunked responses. For buffered responses the limit applies to
-the combined payload of all chunks. The client discards trailers and
-leaves decompression to the caller.
+the combined payload of all chunks. The client discards trailers.
+
+## Automatic decompression
+
+Native clients return the original bytes by default. To request and decode
+compressed responses, import `System.Net` and configure the handler before
+its first request.
+
+    using var client = new HttpClient(new SocketsHttpHandler
+    {
+        AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+    });
+
+The handler adds missing codings to `Accept-Encoding` and respects existing
+quality values. It decodes the outermost coding when enabled, removes that
+coding and clears `Content-Length`. `DecompressionMethods.All` enables gzip
+and deflate (zlib or raw) through the included `ZeroCSharp.Compression`
+package. Other codings remain untouched.
+
+`MaxResponseContentBufferSize` counts decoded bytes. Streams decode as you
+read. Limit the output yourself and read to the end to check the checksum.
+On WebAssembly pages Fetch controls decoding. Leave the setting at `None` there.
 
 ## Redirects
 
