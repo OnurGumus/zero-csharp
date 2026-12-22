@@ -853,10 +853,11 @@ public static partial class Catch
     }
 
     /// <summary>
-    /// What a call throws that has no other way to say that Reserve failed.
-    /// Null, and no code, in a program without a Catch.Run, where it can't.
+    /// What a call throws that has no other way to say that there's no memory
+    /// for it, such as when Reserve failed.
     /// </summary>
-    internal static Exception? NoMemory() => Tracker.s_instance?.NoMemory();
+    internal static Exception NoMemory()
+        => Tracker.s_instance is Tracker tracker ? tracker.NoMemory() : new OutOfMemoryException();
 
     /// <summary>
     /// The owner has put a new handle in place of the old one (a socket

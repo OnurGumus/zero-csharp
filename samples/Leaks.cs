@@ -350,6 +350,27 @@ public static class Program
             Console.WriteLine($"{CatchTestHooks.RecordsMade - records} records made for what wasn't opened");
             wrong++;
         }
+
+        // A copy that fails this way leaves nothing: the path isn't made into
+        // a string for an exception that has no use for it.
+        long before = 0;
+        for (int i = 0; i < 6; i++)
+        {
+            if (i == 1) // the first makes what is kept
+                before = GC.GetTotalAllocatedBytes();
+            CatchTestHooks.FailRecordAllocation = true;
+            CatchTestHooks.RecordsLeft = 0;
+            Exception? error = Catch.Run(static () => File.Copy("Leaks.tmp", "Leaks2.tmp"));
+            CatchTestHooks.FailRecordAllocation = false;
+            if (error is not OutOfMemoryException)
+                wrong++;
+        }
+        long left = GC.GetTotalAllocatedBytes() - before;
+        if (left != 0)
+        {
+            Console.WriteLine($"copies without a record left {left} bytes");
+            wrong++;
+        }
         File.Delete(name);
         unsafe { job.Memory.Destroy(); } // SAFETY: nothing points into it
         return wrong;

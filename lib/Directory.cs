@@ -56,6 +56,8 @@ public static class Directory
         {
             ReadOnlySpan<char> full = File.CheckPath(path, room, ref memory);
             FileError error = Delete(full, recursive);
+            if (error == FileError.OutOfMemory)
+                throw Catch.NoMemory();
             if (error != FileError.None)
                 throw File.Failure(File.FullPaths ? new string(full) : path, error, true);
         }
@@ -154,7 +156,7 @@ public static class Directory
         internal Reader(string full)
         {
             if (!Catch.Reserve(out Catch.Reservation record))
-                throw Catch.NoMemory()!;
+                throw Catch.NoMemory();
             DirectoryEntries entries = Enumerate(full);
             if (entries.Error != FileError.None)
             {

@@ -256,7 +256,7 @@ public partial class Socket : IDisposable
     public Socket(AddressFamily addressFamily, SocketType socketType, ProtocolType protocolType)
     {
         if (!Catch.Reserve(out Catch.Reservation record))
-            throw Catch.NoMemory()!;
+            throw Catch.NoMemory();
         SocketError error = SocketNative.Create(addressFamily, socketType, protocolType, out _fd);
         if (error != SocketError.Success)
         {

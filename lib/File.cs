@@ -449,6 +449,9 @@ public partial struct File
             FileError error = move ? Move(from, to, overwrite) : Copy(from, to, overwrite);
             if (error == FileError.None)
                 return;
+            // Before the path becomes a string: the exception has no use for it.
+            if (error == FileError.OutOfMemory)
+                throw Catch.NoMemory();
             if (!move && error == FileError.AlreadyExists && overwrite)
                 throw new IOException(string.Concat("The process cannot access the file '", new string(to), "' because it is being used by another process."));
             if (!move && Directory.Exists(to) && Exists(from))
@@ -1132,8 +1135,8 @@ public partial struct File
     // to be the reason when reading.
     internal static Exception Failure(string path, FileError error, bool creating)
     {
-        if (error == FileError.OutOfMemory && Catch.NoMemory() is Exception noMemory)
-            return noMemory;
+        if (error == FileError.OutOfMemory)
+            return Catch.NoMemory();
         bool hasCalls = FileSystem.HasCalls;
         string full = FullPaths ? Path.GetFullPath(path) : path;
         if (error == FileError.Other && !hasCalls && !creating && !Exists(path))
