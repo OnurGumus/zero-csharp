@@ -152,6 +152,21 @@ public static class Program
     static string Describe(Person? p) =>
         p == null ? "null" : $"Person {p.Name ?? "(null)"}, {p.Age}, {p.Email ?? "(null)"}, {p.Active}";
 
+    // docs:free
+    static void Greet(Arena work, string json)
+    {
+        Arena.ObjectScope scope;
+        // SAFETY: nothing made in the block is used after it.
+        unsafe { scope = work.OpenObjectScope(); }
+        using (scope)
+        {
+            Person person = JsonSerializer.Deserialize(
+                json, AppJson.Default.Person)!;
+            Console.WriteLine($"Hello {person.Name}, {person.Age}");
+        }   // the person and the name are freed here
+    }
+    // docs:end
+
     public static void Main()
     {
         // A class: every public property with a getter, in declaration order.
@@ -161,6 +176,12 @@ public static class Program
         Show("person", json);
         Person? back = JsonSerializer.Deserialize(json, AppJson.Default.Person);
         Show("back", Describe(back));
+        // docs:end
+
+        // docs:free-use
+        Arena work = Arena.Create(16 * 1024);
+        Greet(work, "{\"Name\":\"Ada\",\"Age\":36}");
+        Greet(work, "{\"Name\":\"Alan\",\"Age\":41}");
         // docs:end
 
         // A derived class.

@@ -64,6 +64,44 @@ public static class Program
         return s_failures;
     }
 
+    // docs:free
+    static void PrintPerson(Arena work, string name, int born)
+    {
+        Arena.ObjectScope scope;
+        // SAFETY: nothing made in the block is used after it.
+        unsafe { scope = work.OpenObjectScope(); }
+        using (scope)
+        {
+            var output = new ArrayBufferWriter<byte>();
+            using (var json = new Utf8JsonWriter(output))
+            {
+                json.WriteStartObject();
+                json.WriteString("name", name);
+                json.WriteNumber("born", born);
+                json.WriteEndObject();
+            }
+            Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan));
+        }   // the buffer, the writer and the text are freed here
+    }
+    // docs:end
+
+    // docs:born
+    static int BornIn(ReadOnlySpan<byte> document)
+    {
+        var reader = new Utf8JsonReader(document);
+        while (reader.Read())
+        {
+            if (reader.TokenType == JsonTokenType.PropertyName
+                && reader.ValueTextEquals("born"))
+            {
+                reader.Read();
+                return reader.GetInt32();
+            }
+        }
+        return 0;
+    }
+    // docs:end
+
     // The examples of docs/how-to/text/read-and-write-json.md.
     static void Examples()
     {
@@ -81,6 +119,12 @@ public static class Program
             json.WriteEndObject();
         } // Dispose hands the text to output
         Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan));
+        // docs:end
+
+        // docs:free-use
+        Arena work = Arena.Create(4096);
+        PrintPerson(work, "Ada", 1815);
+        PrintPerson(work, "Alan", 1912);
         // docs:end
 
         // docs:options
@@ -126,6 +170,10 @@ public static class Program
                 reader.Skip(); // to the end of the value: here, the array
             }
         }
+        // docs:end
+
+        // docs:born-use
+        Console.WriteLine(BornIn("{\"name\":\"Alan\",\"born\":1912}"u8));
         // docs:end
     }
 

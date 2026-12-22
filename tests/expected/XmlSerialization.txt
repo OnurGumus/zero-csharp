@@ -13,6 +13,7 @@
 </order>
 Ada & Co.: 2 lines, 19.90
 2 Pen <blue> 2 False
+3 items
 <s:order id="42" xmlns:s="urn:shop">
   <s:Customer>Ada &amp; Co.</s:Customer>
   <s:Status>sent</s:Status>

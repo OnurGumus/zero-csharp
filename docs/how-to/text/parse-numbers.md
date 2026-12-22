@@ -197,6 +197,12 @@ check "too large"
     (not (fst (Decimal.TryParse("1e29", NumberStyles.Float, null))))
 ```
 
+<div class="leak-note">
+
+⚠️ **One line here leaks if it runs again and again.** `ToString`, or `string` in F#, makes a new string each time. `Parse` and `TryParse` create nothing. [Format text](format-text.html#print-from-a-function-that-runs-often) shows how to print a number without a string.
+
+</div>
+
 An exponent isn't accepted unless you pass `NumberStyles.Float`. A `decimal` has room for 28 digits
 after the point. Longer text is rounded, and a value exactly in the middle goes to the even digit.
 
@@ -218,6 +224,51 @@ Every `Parse` and `TryParse` also takes a `ReadOnlySpan<char>`. A
 as a few characters in the middle of a line. So you can read a number out of a longer text without
 creating a string for it first. [Read many lines](read-input.html#read-many-lines-without-using-more-memory)
 uses this for its input.
+
+This function adds up the numbers in a line:
+
+```csharp no-sample
+using System;
+
+Console.WriteLine(Sum("10,20,30"));
+
+static int Sum(string line)
+{
+    int sum = 0;
+    ReadOnlySpan<char> text = line;
+    foreach (Range part in text.Split(','))
+        if (int.TryParse(text[part], out int number))
+            sum += number;
+    return sum;
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System
+
+let sum (line: string) =
+    let mutable sum = 0
+    let text = line.AsSpan()
+    for part in text.Split(',') do
+        let struct (start, length) = part.GetOffsetAndLength(text.Length)
+        match Int32.TryParse(text.Slice(start, length)) with
+        | true, number -> sum <- sum + number
+        | _ -> ()
+    sum
+
+Console.WriteLine(sum "10,20,30")
+```
+
+```text
+60
+```
+
+`Split` on a span doesn't create the pieces. It only tells you where each one is, as a `Range`. So you can call
+this function for a million lines, and it leaves nothing in memory. That matters in
+[zero mode](../../concepts/glossary.html#zero-mode), which has no garbage collector: with `line.Split(',')` on
+the string, each call would create an array and three strings, and leave 126 bytes behind.
 
 ## A stricter parser: `Str.TryParse`
 
