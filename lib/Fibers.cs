@@ -36,8 +36,9 @@
 //
 // Rules:
 // - Yield, Sleep, Send and Receive (and a Pipe's Read and Write) block only
-//   inside a fiber. Outside one (in Main, before or after Run), Yield and
-//   Sleep return at once, and a call that would wait stops the program.
+//   inside a fiber. Outside one (in Main, before or after Run), Yield
+//   returns at once, Sleep sleeps the thread, and a call that would wait
+//   stops the program.
 // - When every fiber left is waiting on a channel or a pipe, none can ever run again:
 //   Run stops the program with a message saying so.
 // - Linux (x64, arm64), macOS (arm64), Windows (x64), UEFI (x64, arm64) and
