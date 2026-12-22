@@ -65,23 +65,31 @@ public static class Program
 #endif
     }
 
-    [System.Runtime.CompilerServices.InlineArray(1000)]
-    private struct Page { private long _first; }
+    [System.Runtime.CompilerServices.InlineArray(64)]
+    private struct Block { private long _first; }
 
-    // Adding beside another list's node fails before a new node is made,
-    // which would be 8 KB here.
+    // Adding beside another list's node fails before a new node is made: it
+    // costs no more than Remove, which fails the same way and makes none.
     private static bool RefusesForeignNode()
     {
-        var list = new LinkedList<Page>();
-        var other = new LinkedList<Page>().AddLast(default(Page));
-        long before = GC.GetTotalAllocatedBytes();
-        if (Catch.Run(() => list.AddAfter(other, default(Page))) is not InvalidOperationException ||
-            Catch.Run(() => list.AddBefore(other, default(Page))) is not InvalidOperationException) return false;
-        long used = GC.GetTotalAllocatedBytes() - before;
+        var list = new LinkedList<Block>();
+        var other = new LinkedList<Block>().AddLast(default(Block));
+        long remove = CostOfFailure(() => list.Remove(other));
+        long after = CostOfFailure(() => list.AddAfter(other, default(Block)));
+        long before = CostOfFailure(() => list.AddBefore(other, default(Block)));
+        if (remove < 0 || after < 0 || before < 0 || list.Count != 0) return false;
 #if ZERO_DOTNET
-        used = 0; // counted in whole blocks there
+        return true; // counted in whole blocks there
+#else
+        return after < remove + 256 && before < remove + 256; // a node is over 512
 #endif
-        return list.Count == 0 && used < 8000;
+    }
+
+    // The bytes allocated until the call failed, or -1 if it didn't.
+    private static long CostOfFailure(Action call)
+    {
+        long start = GC.GetTotalAllocatedBytes();
+        return Catch.Run(call) is InvalidOperationException ? GC.GetTotalAllocatedBytes() - start : -1;
     }
 
     public static int Main()
