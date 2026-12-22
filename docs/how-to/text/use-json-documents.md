@@ -112,6 +112,7 @@ static string City(Arena work, string json)
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System
 open System.Text.Json
 
 [<Safety "only the copied string leaves the scope">]
@@ -145,7 +146,7 @@ let orders =
     [| """{"id":7,"address":{"city":"Oslo"}}"""
        """{"id":8,"address":{"city":"Rome"}}""" |]
 for order in orders do
-    printfn "%s" (city work order)
+    Console.WriteLine(city work order)
 ```
 
 ```text

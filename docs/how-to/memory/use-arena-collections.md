@@ -176,7 +176,7 @@ for (int i = 0; i < orders.Count; i++)
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
 for i in 0 .. orders.Count - 1 do
-    printfn "%d" (orders.Get(i))
+    Console.WriteLine(orders.Get(i))
 ```
 
 Dictionaries and sets give their items in the same order as .NET's `Dictionary` and `HashSet`: the order

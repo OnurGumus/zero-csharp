@@ -376,7 +376,7 @@ let countLines (workspace: Arena) (path: string) =
 File.WriteAllText("words.txt", "one\ntwo\nthree\n")
 let fileArena = Arena.Create(4096un)
 for round in 1 .. 3 do
-    printfn "%d" (countLines fileArena "words.txt")
+    Console.WriteLine(countLines fileArena "words.txt")
 printfn "Arena bytes in use: %d" fileArena.Used
 ```
 
