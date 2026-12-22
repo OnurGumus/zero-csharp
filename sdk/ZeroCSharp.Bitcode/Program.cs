@@ -176,7 +176,7 @@ static class Program
                     Tools.Command(args[1..]);
                     return 0;
                 case "c64-bitcode":
-                    C64.Bitcode(args[1..]);
+                    C64.Bitcode(args[1..], initializers: false);
                     return 0;
                 case "c64-link":
                     C64.Link(args[1..]);

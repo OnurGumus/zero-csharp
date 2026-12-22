@@ -58,7 +58,9 @@ public sealed class InvocationGenerator : IIncrementalGenerator
             }
             if (init.Length == 0) return;
             // The C64, the X16 and the microcontrollers never run it, but would
-            // carry it: 5 KB for one enum on a Cortex-M4.
+            // carry it: 5 KB for one enum on a Cortex-M4. build.sh defines the
+            // symbol for them; for an SDK project, zero-bitcode leaves it out
+            // (ModuleInitializers.cs), as its IL is compiled once for all targets.
             spc.AddSource("ZeroInvocations.g.cs", "#if !NO_MODULE_INITIALIZERS\n#nullable disable\nnamespace Zero.Generated {\n" +
                 "internal static class Invocations {\n" + classes +
                 "[global::System.Runtime.CompilerServices.ModuleInitializer]\n" +

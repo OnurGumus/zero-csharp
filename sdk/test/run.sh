@@ -2957,6 +2957,39 @@ test_zero_targets() {
     pass "$name"
 }
 
+# Enum names are registered by module initializers, which the C64 and the
+# microcontrollers don't run: their programs leave out the names, the program's
+# own and its library's (12 KB for one enum on the C64). The library's dll,
+# which the same build makes for every target, keeps them.
+test_small_targets_enum_names() {
+    local name="enum names on small targets" dir out file targets="$HOST_RID;r4"
+    can_build "$name" || return
+    if [ "$HOST_RID" = osx-arm64 ] && ! docker info > /dev/null 2>&1; then
+        skip "$name" "on a Mac the C64 and the microcontrollers need Docker, which isn't running"; return
+    fi
+    c64_usable && targets="$targets;c64"
+    dir=$(fixture small-enums)
+    sed -i.bak "s|@ZERO_TARGETS@|$targets|" "$dir/App/App.csproj" && rm -f "$dir/App/App.csproj.bak"
+    if ! run_in "$dir/App" small-enums build; then fail "$name" "dotnet build failed ($targets)"; return; fi
+    out=$("$(exe "$dir/App/bin/Debug/$TFM/$HOST_RID/App")" 2>/dev/null)
+    if [ "$out" != "Magenta"$'\n'"Enormous" ]; then fail "$name" "the $HOST_RID program printed '$out'"; return; fi
+    # Strings are UTF-16 in an assembly and in a program: here with a 1 for
+    # each 0 byte, which grep doesn't take. (-c reads all of its input: with
+    # -q, tr would fail, and pipefail with it.)
+    has_text() {
+        local one=$'\001'
+        LC_ALL=C tr '\000' '\001' < "$1" | LC_ALL=C grep -ca -- "$(sed "s/./&$one/g" <<< "$2")" > /dev/null
+    }
+    if ! has_text "$dir/Paint/bin/Debug/$TFM/Paint.dll" Magenta; then fail "$name" "the library lost its names"; return; fi
+    for file in r4/App.elf c64/App.prg; do
+        case "$file$targets" in c64*c64 | r4*) ;; *) continue ;; esac
+        if [ ! -s "$dir/App/bin/Debug/$TFM/$file" ]; then fail "$name" "no $file"; return; fi
+        if has_text "$dir/App/bin/Debug/$TFM/$file" Magenta; then fail "$name" "$file has the library's names"; return; fi
+        if has_text "$dir/App/bin/Debug/$TFM/$file" Enormous; then fail "$name" "$file has the program's names"; return; fi
+    done
+    pass "$name ($targets)"
+}
+
 # An F# library for zero03 and net11.0 (TargetFrameworks), used by an F#
 # program for the host and .NET (ZeroTargets) through a ProjectReference; then
 # packed (lib/zero03 and lib/net11.0) and installed in a zero program and in
@@ -5444,7 +5477,7 @@ ALL_TESTS=(temporary temporary_arena temporary_docs temporary_async temporary_fi
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger lldb_properties macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates todo_templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere fsharp_source_generator fsharp_source_generator_library json_context xml_serializer inherited_settings clean_and_rebuild
-    targets_side_by_side zero_targets zero_targets_library zero_targets_errors language_settings_forwarded target_framework_is_an_error read_only_packages_folder
+    targets_side_by_side zero_targets zero_targets_library small_targets_enum_names zero_targets_errors language_settings_forwarded target_framework_is_an_error read_only_packages_folder
     release_tag_check payload_folder_guard target_from_directory_targets upgrade_from_0_1_0
     long_command_line windows_builds_linux unusual_packages_folder crlf_input
     artifacts_path_with_spaces trim_windows_layout trim_stamp llama_template sdl_template pico_template
