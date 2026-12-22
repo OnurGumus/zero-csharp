@@ -168,6 +168,23 @@ public static class Program
         return true;
     }
 
+#if !ZERO_DOTNET
+    // win/runtime.c's walk.
+    [DllImport("*")]
+    static extern unsafe int ZeroBacktrace(void** frames, int max);
+#endif
+
+    // A walk that comes to memory it can't touch ends there, and the program
+    // goes on: here, no address can be written where the frames should go.
+    static bool FaultEndsWalk()
+    {
+#if !ZERO_DOTNET
+        if (OperatingSystem.IsWindows() && System.Runtime.Intrinsics.X86.X86Base.IsSupported)
+            unsafe { return ZeroBacktrace((void**)(nuint)0x8000_0000_0000_0000, 4) == 0; }
+#endif
+        return true;
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     static Exception? CatchDeep(int depth)
     {
@@ -291,6 +308,7 @@ public static class Program
             && (nullThrown.StackTrace != null) == TraceSupported);
         Check("deep traces are bounded", !TraceSupported || DeepTrace());
         Check("a trace goes on past Catch.Run", !TraceSupported || PastCatchRun());
+        Check("a walk that faults ends", !TraceSupported || FaultEndsWalk());
         Check("a caught throw keeps errno", !TraceSupported || ErrnoKept());
         Check("native threads capture independently",
             !TraceSupported || IntPtr.Size != 8 || ThreadTraces());

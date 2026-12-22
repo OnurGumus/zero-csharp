@@ -11,5 +11,6 @@ PASS throwing again records the new throw
 PASS throw null records a trace
 PASS deep traces are bounded
 PASS a trace goes on past Catch.Run
+PASS a walk that faults ends
 PASS a caught throw keeps errno
 PASS native threads capture independently
