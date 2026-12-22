@@ -75,6 +75,13 @@ public static class Program
             new Uri(origin, @"\/other/x").Host != "other" ||
             new Uri("http://h/a%2%46b").AbsoluteUri != "http://h/a%252%46b" ||
             new Uri(@"app:\\C:\x").AbsoluteUri != "app:///C:/x" ||
+            new Uri("app://c:/a%2F..%2Fb").LocalPath != @"c:\b" ||
+            new Uri(new Uri(@"C:\d\a"), "//x/a?q#f").AbsoluteUri != "file://x/a%3Fq%23f" ||
+            new Uri(new Uri(@"C:\d\a"), @"//\\x/%C3%A9%2e%2e").LocalPath != @"\\x\é.." ||
+            new Uri(new Uri(@"C:\d\é"), "my%20file").LocalPath != @"C:\d\my%20file" ||
+            new Uri(new Uri(@"C:\d\a"), new Uri(@"C:\x?q")).LocalPath != @"C:\x?q" ||
+            new Uri("file:///c:/a%/%2e%2e/b").LocalPath != @"c:\b" ||
+            new Uri("net.tcp://h/s/100%/%2e%2e/b").LocalPath != "/s/b" ||
             new Uri("ldap:///dc=example").AbsolutePath != "/dc=example" ||
             new Uri("uuid://a").Host != "") return 8;
         if (Uri.TryCreate("http://a@b@host", UriKind.Absolute, out _) ||

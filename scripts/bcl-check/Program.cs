@@ -204,6 +204,79 @@ foreach (string start in new[] { "http://a/b/c", "wss://a/b/c", "file:///C:/d/a"
             string actual = Parts(() => new ZeroTest.Uri(new ZeroTest.Uri(start), text).AbsoluteUri);
             Check(expected == actual, $"Resolve {start} + {text}: [{expected}] vs [{actual}]");
         }
+// Plain paths, alone and as the base of a reference: every run of separators
+// and every kind of escape.
+string[] names = { "x", "..", ".", "%41", "%20", "%2F", "%5C", "%2e%2e", "%25", "%3F", "%C3%A9", "\u00e9", "%", "%2", "?q", "#f", " ", "/", "\\" };
+// .NET isn't consistent about the other escapes in a text with a stray '%'
+// (the loop below has those), and about a lone dot between an escaped and a
+// plain separator.
+bool Odd(string text) => System.Text.RegularExpressions.Regex.IsMatch(text,
+    "%(?![0-9a-fA-F]{2}).*%(?!2e)|%(?!2e).*%(?![0-9a-fA-F]{2})|%(2F|5C)[.][/\\\\]|[/\\\\][.]%(2F|5C)");
+// After a '%' that starts no escape, .NET leaves some escaped dots alone, and
+// with them the .. in http://h/a%/%2e%2e/b. Here a dot is always decoded.
+bool HiddenDot(string text) => System.Text.RegularExpressions.Regex.IsMatch(text, "%(?![0-9a-fA-F]{2}).{0,2}%2[eE]");
+string WithPath(Func<(string, string)> read) => Parts(() => { var (uri, path) = read(); return uri + " " + path; });
+var runs = new List<string> { "" };
+for (int i = 0; runs[i].Length < 4; i++) { runs.Add(runs[i] + "/"); runs.Add(runs[i] + "\\"); }
+foreach (string start in new[] { "C:\\d\\a", "C:\\\u00e9\\a", "\\\\h\\s\\a", "/t/a", "C:\\d\\\u00e9", "C:\\d\\100%", "C:\\100%\\a", "C:\\d\\\u00e9\\a",
+    "\\\\h\\\u00e9\\a", "\\\\h\\s\\\u00e9", "\\\\h\\s\\\u00e9\\a", "/t/\u00e9", "/t/\u00e9/a", "/t/a%20b/c", "/t/a/..//b/c", "/", "C:\\d\\..", "\\\\h", "\\\\h\\s", "C:\\d\\x?y#z", "C:\\a%41\\b", "C:\\" })
+    foreach (string run in runs)
+        foreach (string x in names) foreach (string y in names) foreach (string z in new[] { "", "/b" })
+        {
+            string text = run + (x[0] is '/' or '\\' ? "" : "h/") + x + y + z;
+            // .NET keeps a space at the end and drops an escaped one, takes the
+            // dots off a name such as ..?q, and on Unix makes slashes of the other
+            // backslashes after a single one.
+            if (Odd(text) || text.EndsWith("%20") || text.EndsWith(' ') || text.Contains("/.?") || text.Contains("/..?") ||
+                start[0] == '/' && run.Length < 2 && text[0] == '\\' && (text.Contains("%5C") || text.LastIndexOf('\\') > 0)) continue;
+            // .NET makes a host of a folder's name: file://b/ for h/..//b after /.
+            if (start == "/" && text == "h/..//b") continue;
+            string expected = WithPath(() => { var u = new Uri(new Uri(start), text); return (u.AbsoluteUri, u.LocalPath); });
+            string actual = WithPath(() => { var u = new ZeroTest.Uri(new ZeroTest.Uri(start), text); return (u.AbsoluteUri, u.LocalPath); });
+            Check(expected == actual, $"Resolve {start} + {text}: [{expected}] vs [{actual}]");
+        }
+foreach (string start in new[] { "C:\\", "\\\\h\\s\\", "/", "custom://c:/", "custom:///c:/", "file:///c:/", "file:///", "file://h/s/", "http://h/" })
+    foreach (string x in names) foreach (string y in names) foreach (string z in names)
+    {
+        string text = start + "a" + x + y + z + "b";
+        if (Odd(text) || HiddenDot(text) && start.Contains("://")) continue;
+        string expected = WithPath(() => { var u = new Uri(text); return (u.AbsoluteUri, u.LocalPath); });
+        string actual = WithPath(() => { var u = new ZeroTest.Uri(text); return (u.AbsoluteUri, u.LocalPath); });
+        Check(expected == actual, $"Path {text}: [{expected}] vs [{actual}]");
+        if (start != "/" && start != "custom://c:/") continue;
+        expected = WithPath(() => { var u = new Uri(new Uri("/t/a"), new Uri(text)); return (u.AbsoluteUri, u.LocalPath); });
+        actual = WithPath(() => { var u = new ZeroTest.Uri(new ZeroTest.Uri("/t/a"), new ZeroTest.Uri(text)); return (u.AbsoluteUri, u.LocalPath); });
+        Check(expected == actual, $"Join {text}: [{expected}] vs [{actual}]");
+    }
+// A Unix folder's name can start with a backslash. .NET makes hosts of these.
+foreach (string start in new[] { "/./\\x/a", "/t/../\\x/a", "/t/..//x/a", "/" })
+    foreach (string name in new[] { "b", "b/c", "./b", "../b", "..//b", "h/..//b", "h/../\\b" })
+    {
+        var joined = new ZeroTest.Uri(new ZeroTest.Uri(start), name);
+        Check(joined.Host == "" && joined.LocalPath.EndsWith('b') | joined.LocalPath.EndsWith("b/c"), $"Resolve {start} + {name}: {joined.AbsoluteUri}");
+    }
+// A .. can't hide behind an escape, or behind a '%' before it.
+foreach (string scheme in schemes.Append("custom://c:/").Append("file:///c:/"))
+    foreach (string before in new[] { "", "a", "%", "a%", "100%", "%2", "%%", "%C3", "%zz", "a%2F", "%5C" })
+        foreach (string dots in new[] { "..", "%2e%2e", "%2E.", ".%2e", "%2e", "%252e%252e", "%2%2e%2e", "%%2e%2e", ".%2%2e" })
+            foreach (string after in new[] { "", "/b", "%2Fb", "%5Cb", "\\b", "%", "%/b", "?q", "/b/%/%2e%2e/%2E%2e/c" })
+            {
+                string text = scheme + (scheme.Contains(':') ? "" : "://h/") + "s/" + before + "/" + dots + after;
+                if (HiddenDot(text))
+                {
+                    var path = new ZeroTest.Uri(text);
+                    if (path.Scheme is not ("gopher" or "telnet" or "nntp" or "ldap" or "news" or "mailto"))
+                        Check(!(path.AbsolutePath + "/").Contains("/../"), $"Dots {text}: {path.AbsolutePath}");
+                    Check(!path.AbsolutePath.Contains("%2e", StringComparison.OrdinalIgnoreCase), $"Dots {text}: {path.AbsolutePath}");
+                    continue;
+                }
+                // An empty name before the dots of an unknown scheme's drive path:
+                // .NET's LocalPath takes the dots from the decoded text.
+                if (scheme == "custom://c:/" && before is ("" or "a%2F" or "%5C")) continue;
+                string expected = WithPath(() => { var u = new Uri(text); return (u.AbsolutePath, u.LocalPath); });
+                string actual = WithPath(() => { var u = new ZeroTest.Uri(text); return (u.AbsolutePath, u.LocalPath); });
+                Check(expected == actual, $"Dots {text}: [{expected}] vs [{actual}]");
+            }
 // A '%' that starts no escape can't become the start of one.
 string[] percents = { "%", "%2", "%46", "%2F", "%25", "F", "..", "/", "%C3", "%a9", "\u00e9" };
 foreach (string scheme in new[] { "http://h/", "http://h/?", "http://h/#", "net.tcp://h/", "file:///t/", "ftp://h/", "gopher://h/", "custom://h/", "custom:",

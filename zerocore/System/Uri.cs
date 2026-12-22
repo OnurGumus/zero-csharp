@@ -59,6 +59,14 @@ public partial class Uri : IEquatable<Uri>
         get
         {
             string path = UnescapeDataString(AbsolutePath);
+            // Only a file URI's %2F was a separator when the dots were resolved.
+            // .NET leaves a lone dot between two of them.
+            if (_drive && !IsFile)
+            {
+                string slashed = "/" + path.Replace('\\', '/');
+                if ((slashed + "/").Contains("/../") || slashed.EndsWith("/.", StringComparison.Ordinal))
+                    path = RemoveDots(slashed, true).Substring(1);
+            }
             if (IsUnc) path = @"\\" + _host + (_bareShare ? "" : path);
             return _drive || IsUnc ? path.Replace('/', '\\') : path;
         }
@@ -81,8 +89,15 @@ public partial class Uri : IEquatable<Uri>
     }
     private Uri(string text, bool _) => OriginalString = text;
     public Uri(Uri baseUri, string? relativeUri) : this(Resolve(baseUri, relativeUri ?? "")) { }
-    public Uri(Uri baseUri, Uri relativeUri) : this(baseUri ?? throw new ArgumentNullException(nameof(baseUri)),
-        (relativeUri ?? throw new ArgumentNullException(nameof(relativeUri))).OriginalString) { }
+    public Uri(Uri baseUri, Uri relativeUri) : this(Join(baseUri, relativeUri)) { }
+    // An absolute URI stays what it is: as text, /x?q could be a reference.
+    private static string Join(Uri baseUri, Uri relativeUri)
+    {
+        ArgumentNullException.ThrowIfNull(baseUri);
+        ArgumentNullException.ThrowIfNull(relativeUri);
+        baseUri.Absolute();
+        return relativeUri.IsAbsoluteUri ? relativeUri.OriginalString : Resolve(baseUri, relativeUri.OriginalString);
+    }
     public static bool TryCreate(string? uriString, UriKind uriKind, [NotNullWhen(true)] out Uri? result)
     {
         result = null;
@@ -148,7 +163,7 @@ public partial class Uri : IEquatable<Uri>
         if (relative.StartsWith(@"\\", StringComparison.Ordinal) ||
             (DrivePrefix(relative, 0) && relative.Length > 2 && Separator(relative[2])))
             return relative;
-        bool raw = RawPath(baseUri._scheme) || Opaque(baseUri._scheme);
+        bool raw = RawPath(baseUri._scheme) || Opaque(baseUri._scheme), plain = false;
         int colon = SchemeEnd(relative);
         if (colon >= 0)
         {
@@ -161,20 +176,29 @@ public partial class Uri : IEquatable<Uri>
         }
         else
         {
+            if (baseUri._implicitFile)
+            {
+                int slashes = 0;
+                while (slashes < relative.Length && Separator(relative[slashes])) slashes++;
+                // Another host's path: read as if it were given alone.
+                if (slashes > 1) return @"\\" + relative.Substring(slashes);
+                // .NET joins the texts of two names given without file:, and reads
+                // the result as one. But /x?q after a Unix path is a URI's text.
+                plain = slashes == 0 || baseUri._drive || baseUri.IsUnc;
+            }
             if (relative.StartsWith("//", StringComparison.Ordinal) ||
                 (!raw && relative.StartsWith(@"\/", StringComparison.Ordinal)) ||
                 (baseUri.IsFile && relative.StartsWith(@"/\", StringComparison.Ordinal)))
                 return baseUri.Scheme + ":" + relative;
             if (baseUri._implicitFile)
             {
-                relative = relative.Replace("%", "%25").Replace("?", "%3F").Replace("#", "%23");
                 if (baseUri.IsUnc) relative = relative.Replace('\\', '/');
             }
             else if (relative[0] == '?' && HasQuery(baseUri._scheme)) return baseUri.Origin + baseUri._path + relative;
             else if (relative[0] == '#') return baseUri.Origin + baseUri._path + baseUri.Query + relative;
         }
         if (relative.Length == 0) return baseUri.AbsoluteUri;
-        string path = baseUri._path;
+        string path = plain ? UnescapeDataString(baseUri._path) : baseUri._path;
         if (relative[0] == '/' || (relative[0] == '\\' && !raw))
         {
             // A rooted reference starts at the volume or share root.
@@ -184,9 +208,19 @@ public partial class Uri : IEquatable<Uri>
                 root = path.IndexOf('/', 1);
                 if (root < 0) root = path.Length;
             }
-            return baseUri.Origin + path.Substring(0, root) + "/" + relative.Substring(1);
+            path = path.Substring(0, root) + "/";
+            relative = relative.Substring(1);
+            if (!plain) return baseUri.Origin + path + relative;
         }
-        path = path.Substring(0, path.LastIndexOf('/') + 1);
+        else path = path.Substring(0, path.LastIndexOf('/') + 1);
+        if (plain)
+        {
+            if (baseUri._drive) return path.Substring(1) + relative;
+            if (baseUri.IsUnc) return @"\\" + baseUri._host + path + relative;
+            // Two separators would start a host.
+            path += relative;
+            return path.Length > 1 && Separator(path[1]) ? "/." + path : path;
+        }
         // Parse resolves the dot segments of the other schemes itself.
         if (baseUri._hasAuthority && !raw)
             return baseUri.Origin + path + relative;
@@ -244,7 +278,7 @@ public partial class Uri : IEquatable<Uri>
             }
             else if (_implicitFile)
             {
-                if (separators >= 2 && first == text.Length) return false;
+                if (separators >= 2 && (first == text.Length || text[first] is '?' or '#')) return false;
                 start = separators >= 2 ? first : 0;
             }
             else
@@ -268,7 +302,7 @@ public partial class Uri : IEquatable<Uri>
         }
         if (kind == UriKind.Relative) return false;
         _scheme = scheme;
-        EscapeMode mode = CanonicalMode(text);
+        EscapeMode mode = CanonicalMode(text, _implicitFile);
         int end = start;
         if (_hasAuthority || mail)
         {
@@ -288,7 +322,7 @@ public partial class Uri : IEquatable<Uri>
         else _query = "?" + Escape(Unescape(text.Substring(query + 1, fragment - query - 1), mode, query: true), ":@/?[]");
         string path = text.Substring(end, query - end);
         _bareShare = file && _host.Length != 0 && path.Length == 0;
-        if (_implicitFile) path = path.Replace("%", "%25");
+        if (_implicitFile) path = FileName(path, mode);
         _path = _hasAuthority ? NormalizePath(path, mode) : Escape(Unescape(path, mode), ":@/[]");
         return true;
     }
@@ -455,12 +489,14 @@ public partial class Uri : IEquatable<Uri>
 
     // When a URI needs Unicode or unreserved escape normalization,
     // .NET re-escapes display-safe punctuation too, preserving reserved bytes.
-    private static EscapeMode CanonicalMode(string text)
+    private static EscapeMode CanonicalMode(string text, bool plain = false)
     {
         for (int i = 0; i < text.Length; i++)
         {
             if (!char.IsAscii(text[i])) return EscapeMode.Display;
             if (text[i] != '%') continue;
+            // .NET doesn't see a '%' in the last two characters of a plain path.
+            if (plain && i > text.Length - 3) continue;
             if (i > text.Length - 3 || !char.IsAsciiHexDigit(text[i + 1]) ||
                 !char.IsAsciiHexDigit(text[i + 2])) return EscapeMode.Display;
             int value = Hex((byte)text[i + 1]) * 16 + Hex((byte)text[i + 2]);
@@ -475,21 +511,34 @@ public partial class Uri : IEquatable<Uri>
     // Other characters stay as they are, also half of a surrogate pair. But in
     // a URI, a '%' that starts no escape becomes one, and an escape that starts
     // in the two characters after it isn't decoded: %2%46 has no slash in it.
-    private static string Unescape(string text, EscapeMode mode, bool query = false)
+    // A dot is, where .NET lets a .. hide: 100%/%2e%2e is one folder up.
+    private static string Unescape(string text, EscapeMode mode, bool query = false) =>
+        Unescape(text, mode, query, name: false);
+
+    // The text of a path given without file:. .NET decodes the escapes that
+    // stand for ordinary characters, and takes every other '%' for itself.
+    private static string FileName(string text, EscapeMode mode) => Unescape(text, mode, query: false, name: true);
+
+    private static string Unescape(string text, EscapeMode mode, bool query, bool name)
     {
         if (text.IndexOf('%') < 0) return text;
         int stray = 0;
         if (mode != EscapeMode.Data)
             for (int i = 0; i < text.Length; i++)
-                if (text[i] == '%' && EscapedByte(text, i) < 0) stray++;
+                if (text[i] == '%' && (name || EscapedByte(text, i) < 0)) stray++;
         char[] data = new char[text.Length + 2 * stray];
         int written = 0, kept = -1;
         for (int i = 0; i < text.Length; i++)
         {
             int first = EscapedByte(text, i);
-            if (i <= kept && first >= 0)
+            if (i <= kept && first >= 0 && (name || first != '.'))
             {
                 data[written++] = '%';
+                if (name)
+                {
+                    data[written++] = '2';
+                    data[written++] = '5';
+                }
                 continue;
             }
             if (first >= 0 && first < 128)
@@ -531,11 +580,11 @@ public partial class Uri : IEquatable<Uri>
                 }
             }
             data[written++] = text[i];
-            if (stray != 0 && text[i] == '%' && first < 0)
+            if (stray != 0 && text[i] == '%' && (first < 0 || name))
             {
                 data[written++] = '2';
                 data[written++] = '5';
-                kept = i + 2;
+                if (first < 0) kept = i + 2;
             }
         }
         return new string(data, 0, written);
