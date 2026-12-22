@@ -46,8 +46,39 @@ public static class Program
         Arena arena = Arena.Create(64 * 1024);
         WholeFiles(arena);
         OpenFiles(arena);
+        NothingLeft();
         Missing(arena);
         return s_failures;
+    }
+
+    // The bytes that calling body five times more leaves on the heap.
+    static long Left(Action body)
+    {
+        body();
+        long before = GC.GetTotalAllocatedBytes();
+        for (int i = 0; i < 5; i++)
+            body();
+        return GC.GetTotalAllocatedBytes() - before;
+    }
+
+    // The full path these open, as .NET does, isn't left on the heap.
+    static void NothingLeft()
+    {
+        byte[] bytes = { 1, 2, 3 };
+        Check("writing leaves nothing", Left(() =>
+        {
+            File.WriteAllText(Path, "one");
+            File.AppendAllText(Path, " two");
+            File.WriteAllBytes(Path, bytes);
+        }) == 0);
+        Check("deleting leaves nothing", Left(() =>
+        {
+            File.Delete(Path);
+            File.Delete(Path); // a file that isn't there is fine
+            File.WriteAllText(Path, "");
+        }) == 0);
+        Check("reading leaves what it returns", Left(() => File.ReadAllText(Path)) == 0);
+        Section("nothing left on the heap");
     }
 
     static void WholeFiles(Arena arena)

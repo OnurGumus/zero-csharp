@@ -282,6 +282,10 @@ namespace System.Runtime
         internal static unsafe delegate*<int> s_claimCount;
         internal static unsafe delegate*<int, void> s_releaseClaims;
 
+        // lib/HeldMemory.cs's blocks: their owner's finally frees them here.
+        internal static unsafe CatchFrame* Own(void* block) => null;
+        internal static unsafe void Disown(CatchFrame* frame, void* block) { }
+
         internal static unsafe void Run(CatchFrame* frame, delegate*<void*, void> body, void* argument)
         {
             unsafe

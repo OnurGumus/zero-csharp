@@ -81,3 +81,7 @@ Certificates|@windows unknown critical extension|Windows reports InvalidExtensio
 Certificates|@windows RSA-PSS in a certificate|as on Linux: .NET accepts a certificate signed with RSA-PSS
 Certificates|@windows element status|Windows reports NotTimeValid for the leaf only, though the other two have expired too
 Certificates|@windows revocation unknown|as on macOS: Windows reports RevocationStatusUnknown without OfflineRevocation
+Files|?writing leaves nothing|GetTotalAllocatedBytes counts what the whole program got from the GC, in blocks of about 8 KB, so another thread or a collection can move it here
+Files|?deleting leaves nothing|as above
+Files|?reading leaves what it returns|as above
+Directories|?nothing left on the heap|as Files

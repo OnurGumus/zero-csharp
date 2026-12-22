@@ -4,7 +4,8 @@
 // once from the same place: arenas never destroyed, object scopes never
 // disposed, NativeMemory blocks never freed, each with where it was made.
 // What it kept once on purpose (an arena for the whole program, a buffer)
-// isn't listed.
+// isn't listed. Nor is what lib/ held when it ran out of memory inside a
+// Catch.Run: it must give it back.
 //
 // And while it runs, the growth watch: an arena that goes back, after each
 // pass of a loop, to a higher level than before (something allocated
@@ -156,8 +157,67 @@ public static class Program
         }
     }
 
+    // What a Catch.Run callback below works on.
+    struct Job
+    {
+        public Arena Memory;
+        public string Path;
+        public int What;
+    }
+
+    // Calls that hold native memory (a path too long for the stack) when
+    // making their result or their exception runs out of memory: the throw
+    // jumps over what would free it, and the Catch.Run does it instead.
+    static int PathsOutOfMemory()
+    {
+        var job = new Job
+        {
+            Memory = Arena.Create(64, throwOnOutOfMemory: true, maxCapacity: 64),
+            // In directories that don't exist: deleting a file that's only
+            // missing itself is no error.
+            Path = string.Join('/', new string('x', 200), new string('y', 200), new string('z', 200)),
+        };
+        int wrong = 0;
+        for (int i = 0; i < 3 * 5; i++)
+        {
+            job.What = i % 5;
+            Exception? error = Catch.Run(ref job, static (ref Job j) =>
+            {
+                Arena.ObjectScope scope;
+                unsafe { scope = j.Memory.OpenObjectScope(); } // SAFETY: nothing made inside is kept
+                using (scope)
+                {
+#if ZERO_TEST_HOOKS
+                    // Not even a record to say what to free can be made.
+                    CatchTestHooks.FailRecordAllocation = true;
+#endif
+                    switch (j.What)
+                    {
+                        case 0: global::Path.GetFullPath(j.Path); break;
+                        case 1: File.Delete(j.Path); break;
+                        case 2: Directory.Delete(j.Path); break;
+                        case 3: Directory.SetCurrentDirectory(j.Path); break;
+                        default: File.Copy(j.Path, j.Path); break;
+                    }
+                }
+            });
+#if ZERO_TEST_HOOKS
+            CatchTestHooks.FailRecordAllocation = false;
+#endif
+            if (error is not OutOfMemoryException)
+            {
+                Console.WriteLine($"call {job.What} didn't run out of memory: {error?.Message ?? "no exception"}");
+                wrong++;
+            }
+            unsafe { job.Memory.Reset(); } // SAFETY: as above
+        }
+        unsafe { job.Memory.Destroy(); } // SAFETY: as above
+        return wrong;
+    }
+
     public static int Main()
     {
+        int wrong = PathsOutOfMemory();
         s_forever = Arena.Create(name: "forever");
         unsafe { s_buffer = (nint)NativeMemory.Alloc(256); } // SAFETY: kept until the end
         Arena kept = Arena.Create(name: "kept by Main");
@@ -201,6 +261,6 @@ public static class Program
         OpenAndForget(s_forever);
         OpenHere(s_forever);
         OpenThere(s_forever);
-        return 0;
+        return wrong;
     }
 }

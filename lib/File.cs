@@ -425,21 +425,30 @@ public partial struct File
         Contract.Requires(!string.IsNullOrEmpty(destFileName));
         ArgumentException.ThrowIfNullOrEmpty(sourceFileName);
         ArgumentException.ThrowIfNullOrEmpty(destFileName);
-        string from = CheckPath(sourceFileName);
-        string to = CheckPath(destFileName);
-        if (move && !Exists(from))
-            throw Missing(from);
-        if (move && from == to)
-            return;
-        FileError error = move ? Move(from.AsSpan(), to, overwrite) : Copy(from.AsSpan(), to, overwrite);
-        if (error != FileError.None)
+        Span<char> fromRoom = stackalloc char[FullRoom], toRoom = stackalloc char[FullRoom];
+        HeldMemory fromMemory = default, toMemory = default;
+        try
         {
+            ReadOnlySpan<char> from = CheckPath(sourceFileName, fromRoom, ref fromMemory);
+            ReadOnlySpan<char> to = CheckPath(destFileName, toRoom, ref toMemory);
+            if (move && !Exists(from))
+                throw Missing(new string(from));
+            if (move && from.SequenceEqual(to))
+                return;
+            FileError error = move ? Move(from, to, overwrite) : Copy(from, to, overwrite);
+            if (error == FileError.None)
+                return;
             if (!move && error == FileError.AlreadyExists && overwrite)
-                throw new IOException(string.Concat("The process cannot access the file '", to, "' because it is being used by another process."));
+                throw new IOException(string.Concat("The process cannot access the file '", new string(to), "' because it is being used by another process."));
             if (!move && Directory.Exists(to) && Exists(from))
-                throw new IOException(string.Concat("The target file '", to, "' is a directory, not a file."));
+                throw new IOException(string.Concat("The target file '", new string(to), "' is a directory, not a file."));
             bool destination = error == FileError.AlreadyExists || Exists(from);
-            throw Failure(destination ? to : from, error, destination);
+            throw Failure(new string(destination ? to : from), error, destination);
+        }
+        finally
+        {
+            FreePath(ref toMemory);
+            FreePath(ref fromMemory);
         }
     }
 
@@ -640,22 +649,33 @@ public partial struct File
     /// <summary>Deletes a file. A missing file in an existing directory is fine.</summary>
     public static void Delete(string path)
     {
-        string full = CheckPath(path);
-        if (!FileSystem.HasCalls)
+        Span<char> room = stackalloc char[FullRoom];
+        HeldMemory memory = default;
+        try
         {
-            if (!Delete(full.AsSpan()) && Exists(full))
-                throw Failure(full, FileError.Other, true);
-            return;
+            ReadOnlySpan<char> full = CheckPath(path, room, ref memory);
+            FileError error = DeleteFull(full);
+            if (error != FileError.None)
+                throw Failure(FullPaths ? new string(full) : path, error, true);
         }
+        finally
+        {
+            FreePath(ref memory);
+        }
+    }
+
+    static FileError DeleteFull(ReadOnlySpan<char> full)
+    {
+        if (!FileSystem.HasCalls)
+            return Delete(full) || !Exists(full) ? FileError.None : FileError.Other;
         FileError error = Remove(full);
         if (error == FileError.NotFound)
         {
-            ReadOnlySpan<char> parent = Path.GetDirectoryName(full.AsSpan());
+            ReadOnlySpan<char> parent = Path.GetDirectoryName(full);
             if (parent.IsEmpty || Directory.Exists(parent))
-                return;
+                return FileError.None;
         }
-        if (error != FileError.None)
-            throw Failure(full, error, true);
+        return error;
     }
 
     /// <summary>Deletes a file. Returns false if it couldn't, for example because it doesn't exist.</summary>
@@ -890,29 +910,31 @@ public partial struct File
     {
         Contract.Requires(!string.IsNullOrEmpty(path));
         Contract.Requires(bytes != null);
-        CheckPath(path); // as .NET: the path's checks come first
         if (bytes == null)
+        {
+            CheckPath(path); // the path's checks come first
             throw new ArgumentNullException(nameof(bytes));
+        }
         WriteAllBytes(path, new ReadOnlySpan<byte>(bytes));
     }
 
     /// <summary>Writes bytes to a file, replacing it if it exists.</summary>
     public static void WriteAllBytes(string path, ReadOnlySpan<byte> bytes)
-        => Written(path, WriteWhole(CheckPath(path), 'w', bytes, default, false));
+        => WriteOrThrow(path, 'w', bytes, default, false);
 
     /// <summary>Writes text to a file as UTF-8, replacing it if it exists. Null writes an empty file.</summary>
     public static void WriteAllText(string path, string? contents) => WriteAllText(path, contents.AsSpan());
 
     /// <summary>Writes text to a file as UTF-8, replacing it if it exists.</summary>
     public static void WriteAllText(string path, ReadOnlySpan<char> contents)
-        => Written(path, WriteWhole(CheckPath(path), 'w', default, contents, true));
+        => WriteOrThrow(path, 'w', default, contents, true);
 
     /// <summary>Adds text to the end of a file as UTF-8, creating the file if needed.</summary>
     public static void AppendAllText(string path, string? contents) => AppendAllText(path, contents.AsSpan());
 
     /// <summary>Adds text to the end of a file as UTF-8, creating the file if needed.</summary>
     public static void AppendAllText(string path, ReadOnlySpan<char> contents)
-        => Written(path, WriteWhole(CheckPath(path), 'a', default, contents, true));
+        => WriteOrThrow(path, 'a', default, contents, true);
 
     // Opens, writes the bytes or the text, closes, and says what failed.
     static FileError WriteWhole(ReadOnlySpan<char> path, char how, ReadOnlySpan<byte> bytes, ReadOnlySpan<char> text, bool isText)
@@ -938,8 +960,19 @@ public partial struct File
         return error;
     }
 
-    static void Written(string path, FileError error)
+    static void WriteOrThrow(string path, char how, ReadOnlySpan<byte> bytes, ReadOnlySpan<char> text, bool isText)
     {
+        Span<char> room = stackalloc char[FullRoom];
+        HeldMemory memory = default;
+        FileError error;
+        try
+        {
+            error = WriteWhole(CheckPath(path, room, ref memory), how, bytes, text, isText);
+        }
+        finally
+        {
+            FreePath(ref memory);
+        }
         if (error != FileError.None)
             throw Failure(path, error, true);
     }
@@ -952,22 +985,60 @@ public partial struct File
     {
         Contract.Requires(!string.IsNullOrEmpty(path));
         Contract.Requires(path.AsSpan().IndexOf('\0') < 0);
+        CheckName(path);
+        return FullPaths ? Path.GetFullPath(path.AsSpan()) : path;
+    }
+
+    // CheckPath without making a string, which would stay for good, for what
+    // needs the path only until it returns: in room (FullRoom chars), or if it
+    // doesn't fit there, in memory, which the caller frees in a finally
+    // block. It may also be path itself.
+    internal static ReadOnlySpan<char> CheckPath(string path, Span<char> room, scoped ref HeldMemory memory)
+    {
+        Contract.Requires(!string.IsNullOrEmpty(path));
+        Contract.Requires(path.AsSpan().IndexOf('\0') < 0);
+        CheckName(path);
+        return FullPaths ? Path.FullPath(path, room, ref memory) : path;
+    }
+
+    // For CheckPath's memory. (Not in a 6502's program: paths aren't made
+    // full there.)
+    internal static void FreePath(ref HeldMemory memory)
+    {
+        if (FullPaths)
+            memory.Free();
+    }
+
+    internal static int FullRoom => FullPaths ? Path.FullPathRoom : 0;
+
+    static void CheckName(string path)
+    {
         ArgumentException.ThrowIfNullOrEmpty(path);
         if (path.AsSpan().IndexOf('\0') >= 0)
             throw new ArgumentException("Null character in path.", nameof(path));
-        return FullPaths ? Path.GetFullPath(path.AsSpan()) : path;
     }
 
     // Whether paths are made full, as .NET does. Not on the Commander X16:
     // CBM DOS's "#9:name" (a device) and "//folder/:name" (from the root)
     // would lose their meaning. Mos6502.IsProcessor is a constant, so on the
     // 6502 Path.GetFullPath (9 KB there) isn't in the program at all.
-    static bool FullPaths => !Mos6502.IsProcessor && FileSystem.HasCalls;
+    internal static bool FullPaths => !Mos6502.IsProcessor && FileSystem.HasCalls;
 
     // The file, open for reading, or the exception .NET throws.
     static File OpenToRead(string path)
     {
-        File file = Open(CheckPath(path), 'r', false, out FileError error);
+        Span<char> room = stackalloc char[FullRoom];
+        HeldMemory memory = default;
+        File file;
+        FileError error;
+        try
+        {
+            file = Open(CheckPath(path, room, ref memory), 'r', false, out error);
+        }
+        finally
+        {
+            FreePath(ref memory);
+        }
         if (!file.IsOpen)
             throw Failure(path, error, false);
         return file;

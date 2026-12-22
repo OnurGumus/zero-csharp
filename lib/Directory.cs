@@ -50,10 +50,19 @@ public static class Directory
     /// <summary>Deletes a directory and, if requested, its contents.</summary>
     public static void Delete(string path, bool recursive)
     {
-        string full = File.CheckPath(path);
-        FileError error = Delete(full.AsSpan(), recursive);
-        if (error != FileError.None)
-            throw File.Failure(full, error, true);
+        Span<char> room = stackalloc char[File.FullRoom];
+        HeldMemory memory = default;
+        try
+        {
+            ReadOnlySpan<char> full = File.CheckPath(path, room, ref memory);
+            FileError error = Delete(full, recursive);
+            if (error != FileError.None)
+                throw File.Failure(File.FullPaths ? new string(full) : path, error, true);
+        }
+        finally
+        {
+            File.FreePath(ref memory);
+        }
     }
 
     /// <summary>Renames a directory without replacing an existing destination.</summary>
@@ -73,10 +82,19 @@ public static class Directory
     /// <summary>Changes the program's current directory.</summary>
     public static void SetCurrentDirectory(string path)
     {
-        string full = File.CheckPath(path);
-        FileError error = SetCurrentDirectory(full.AsSpan());
-        if (error != FileError.None)
-            throw File.Failure(full, error, true);
+        Span<char> room = stackalloc char[File.FullRoom];
+        HeldMemory memory = default;
+        try
+        {
+            ReadOnlySpan<char> full = File.CheckPath(path, room, ref memory);
+            FileError error = SetCurrentDirectory(full);
+            if (error != FileError.None)
+                throw File.Failure(File.FullPaths ? new string(full) : path, error, true);
+        }
+        finally
+        {
+            File.FreePath(ref memory);
+        }
     }
 
     /// <summary>Paths of the files in this directory.</summary>
@@ -246,14 +264,24 @@ public static class Directory
     public static string GetCurrentDirectory()
     {
         Span<byte> buffer = stackalloc byte[FileSystem.PathBytes];
+        Span<byte> current = Current(buffer);
+        return current.IsEmpty ? "" : FileSystem.ToString(current);
+    }
+
+    // The current directory in UTF-8, in buffer; empty if the system won't
+    // say, or buffer is.
+    internal static Span<byte> Current(Span<byte> buffer)
+    {
+        if (buffer.IsEmpty)
+            return buffer;
         unsafe
         {
             // SAFETY: getcwd writes at most the buffer's length, '\0' included.
             fixed (byte* b = buffer)
                 if (FileSystem.getcwd(b, (nuint)buffer.Length) == null)
-                    return "";
+                    return default;
         }
-        return FileSystem.ToString(buffer.Slice(0, FileSystem.Length(buffer)));
+        return buffer.Slice(0, FileSystem.Length(buffer));
     }
 
     /// <summary>Makes the path the current directory.</summary>

@@ -244,14 +244,16 @@ jobs:
           ZERO_FIBER_WATCHDOG: 1
         run: ./test.sh
       # ZERO_TEST_HOOKS lets NetworkRaces force cross-thread closes and
-      # Guards fail a cleanup allocation without exhausting the machine.
+      # Guards and Leaks fail a cleanup allocation without exhausting the
+      # machine: Guards stops, the calls in Leaks need none and go on.
       - name: Test socket close races and cleanup allocation failure
         working-directory: zero-csharp
         env:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
           ZERO_TEST_HOOKS: 1
         run: |
-          ./build.sh NetworkRaces Guards
+          ./build.sh NetworkRaces Guards Leaks
+          bin/Leaks
           bin/NetworkRaces | tee bin/NetworkRaces.out
           diff bin/NetworkRaces.out tests/expected/NetworkRaces.txt
           if bin/Guards hooks-catch-record > bin/Guards.out 2>&1; then
