@@ -17,7 +17,7 @@ let main _ =
     elif string n <> "123456789012345678901234567890" then 8
     elif
         // A literal doesn't depend on the culture.
-        (let culture = Globalization.CultureInfo("en-US")
+        (let culture = Globalization.CultureInfo.InvariantCulture.Clone() :?> Globalization.CultureInfo
          culture.NumberFormat.NegativeSign <- "1"
          Globalization.CultureInfo.CurrentCulture <- culture
          let literal = 123456789012345678901234567890I
