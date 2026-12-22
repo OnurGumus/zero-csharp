@@ -86,3 +86,4 @@ Files|?deleting leaves nothing|as above
 Files|?reading leaves what it returns|as above
 Directories|?nothing left on the heap|as Files
 Sorting|?nothing left behind|as Files
+Cultures|?a culture made before leaves nothing|.NET's GetCultureInfo(name) makes the name in lower case on every call, for the GC to collect; zerocore makes it only for the exception's message
