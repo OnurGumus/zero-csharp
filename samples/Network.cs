@@ -498,11 +498,19 @@ public static class Program
                 Check("not dual-mode: refuses IPv4", !only6.TryConnect("127.0.0.1", port, out SocketError refused)
                     && refused == SocketError.AddressFamilyNotSupported
                     && Catch.Run(() => only6.Connect("127.0.0.1", port)) is NotSupportedException);
+            using (var bound = new Socket(SocketType.Stream, ProtocolType.Tcp))
+            {
+                // Linux takes IPv4 from a socket bound to an IPv6 address.
+                bound.Bind(new IPEndPoint(IPAddress.IPv6Loopback, 0));
+                Exception? error = Catch.Run(() => bound.Connect(IPAddress.Loopback, port));
+                Check($"DualMode after Bind ({bound.DualMode}, {error?.Message})", !(bound.DualMode && OperatingSystem.IsLinux())
+                    && error is NotSupportedException == !bound.DualMode);
+            }
             listener.Stop();
         }
         else
         {
-            for (int i = 0; i < 5; i++)
+            for (int i = 0; i < 6; i++)
                 Check(none.Message, none is SocketException { SocketErrorCode: SocketError.AddressNotAvailable or SocketError.AddressFamilyNotSupported });
         }
         Section("IPv6 by TcpClient");

@@ -247,7 +247,7 @@ public partial class Socket : IDisposable
     Catch.Ticket _ticket;  // for a Catch.Run to close the socket after a throw
     int _receiveTimeout, _sendTimeout; // milliseconds; 0: none
     bool _bound;
-    // What DualMode says. Kept here, because asking the system for it would
+    // What DualMode says, set there and by Bind. Kept here, because asking the system for it would
     // use the number while a Close on another thread may take it.
     bool _dualMode;
     // Calls that use the socket's number right now, on any thread, and the
@@ -412,7 +412,13 @@ public partial class Socket : IDisposable
     /// <summary>Gives the socket an address and port of this machine. Failing throws a SocketException.</summary>
     public void Bind(EndPoint localEP)
     {
-        SocketError error = SocketNative.Bind(Fd, ToIP(localEP));
+        IPEndPoint to = ToIP(localEP);
+        int number = EnterOpen(out Catch.Ticket used);
+        SocketError error = SocketNative.Bind(number, to);
+        // Linux ends it for a socket bound to an IPv6 address of its own.
+        if (error == SocketError.Success && _dualMode)
+            _dualMode = SocketNative.GetOption(number, SocketNative.Option.V6Only) == 0;
+        Leave(used);
         if (error != SocketError.Success)
             throw new SocketException((int)error);
         _bound = true;
