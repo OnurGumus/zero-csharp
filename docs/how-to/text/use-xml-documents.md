@@ -140,9 +140,11 @@ Console.WriteLine(CountBefore(work, shelf, 1960));
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System
+
 let work = Arena.Create(16un * 1024un)
 let shelf = "<library><book year='1965'/><book year='1949'/></library>"
-printfn "%d" (countBefore work shelf 1960)
+Console.WriteLine(countBefore work shelf 1960)
 ```
 
 It prints `1`. Without the scope, each call of the C# function leaves about 11 KB, even for this small document. With

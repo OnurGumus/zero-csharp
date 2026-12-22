@@ -350,7 +350,9 @@ Console.WriteLine(BornIn("{\"name\":\"Alan\",\"born\":1912}"u8));
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-printfn "%d" (bornIn """{"name":"Alan","born":1912}"""B)
+open System
+
+Console.WriteLine(bornIn """{"name":"Alan","born":1912}"""B)
 ```
 
 It prints `1912`. `Skip` jumps over the values of other properties, so a `born` inside one of them, such as the

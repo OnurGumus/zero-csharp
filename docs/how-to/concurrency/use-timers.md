@@ -106,7 +106,8 @@ let timer = new System.Timers.Timer(20.0)
 let ticks = ref 0
 timer.Elapsed.Add(fun _ ->
     ticks.Value <- ticks.Value + 1
-    printfn "tick %d" ticks.Value
+    Console.Write("tick ")
+    Console.WriteLine(ticks.Value)
     if ticks.Value = 5 then timer.Stop())
 timer.Start()
 Fiber.Run()
@@ -182,17 +183,20 @@ a new one for each reminder, each leaves about 90 bytes in C# and 140 in F#. Mak
 doesn't run yet, and start it with `Change` each time you need it:
 
 ```csharp no-sample
-static readonly Timer s_reminder = new(
+var reminder = new Timer(
     _ => Console.WriteLine("done"), null,
     Timeout.Infinite, Timeout.Infinite);
 
-static void RemindIn(int milliseconds)
-    => s_reminder.Change(milliseconds, Timeout.Infinite);
+void RemindIn(int milliseconds)
+    => reminder.Change(milliseconds, Timeout.Infinite);
 ```
 
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+open System
+open System.Threading
+
 let reminder =
     new Timer((fun _ -> Console.WriteLine("done")), null,
               Timeout.Infinite, Timeout.Infinite)
