@@ -1,5 +1,6 @@
 #nullable enable annotations
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -336,6 +337,29 @@ public static class Program
             list.Count == 4;
     }
 
+    // A collection that shows whatever the builder holds at the moment.
+    private sealed class LiveView(ImmutableArray<int>.Builder source) : ICollection<int>
+    {
+        public int Count => source.Count;
+        public bool IsReadOnly => true;
+        public bool Contains(int item) => source.Contains(item);
+        public void CopyTo(int[] array, int index) => source.CopyTo(array, index);
+        public IEnumerator<int> GetEnumerator() => source.GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+        public void Add(int item) => throw new NotSupportedException();
+        public bool Remove(int item) => throw new NotSupportedException();
+        public void Clear() => throw new NotSupportedException();
+    }
+
+    // Every item is read before the first is removed.
+    private static bool RemovesItsOwnView()
+    {
+        var builder = ImmutableArray.CreateBuilder<int>();
+        builder.AddRange(1, 2, 3, 4);
+        builder.RemoveRange(new LiveView(builder));
+        return builder.Count == 0;
+    }
+
     public static int Main()
     {
         if (!BulkMemory()) return 6;
@@ -350,6 +374,7 @@ public static class Program
         if (!Views()) return 10;
         if (!ArrayBuilders()) return 11;
         if (!ListEdits()) return 12;
+        if (!RemovesItsOwnView()) return 13;
         Console.WriteLine("PASS immutable collections");
         return 0;
     }

@@ -58,7 +58,11 @@ public static class Program
         long before = GC.GetTotalAllocatedBytes();
         bool right = one.SetEquals(two) && one.IsSubsetOf(two) &&
             !one.IsProperSubsetOf(two) && !one.IsProperSupersetOf(two);
-        return right && GC.GetTotalAllocatedBytes() - before < 2000;
+#if ZERO_DOTNET
+        return right; // .NET's own sets allocate a little
+#else
+        return right && GC.GetTotalAllocatedBytes() == before;
+#endif
     }
 
     public static int Main()

@@ -137,6 +137,12 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
         items.Count = kept;
         return items;
     }
+    // IsSupersetOf without an enumerator object.
+    private bool HasAll(SortedSet<T> set)
+    {
+        foreach (var item in set) if (!Contains(item)) return false;
+        return true;
+    }
     // Whether the other has from least to most different items, and one of the
     // two sets is in the other: the one with fewer.
     private bool Nested(IEnumerable<T> other, int least, int most)
@@ -144,7 +150,7 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
         ArgumentNullException.ThrowIfNull(other);
         if (other is SortedSet<T> set && SameOrder(set))
             return set.Count >= least && set.Count <= most && (set.Count < Count
-                ? IsSupersetOf(set) : set.IsSupersetOf(this));
+                ? HasAll(set) : set.HasAll(this));
         var items = Distinct(other);
         bool nested = items.Count >= least && items.Count <= most;
         int spare = Math.Max(0, items.Count - Count); // how many this set may lack
