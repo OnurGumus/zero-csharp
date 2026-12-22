@@ -861,7 +861,54 @@ for (int i = 0; i < iterations; i++)
     Check(reader.Read7BitEncodedInt64() == value && reader.ReadString() ==
         encoding.GetString(encoding.GetBytes(text)), "binary read");
 }
+// Text that comes in pieces, is cut short, or ends inside a character.
+foreach (var encoding in new Encoding[] { Encoding.UTF8, Encoding.Unicode, Encoding.BigEndianUnicode, Encoding.UTF32 })
+    foreach (int pad in new[] { 0, 1, 10, 62, 63, 64, 125, 126, 127, 128, 129, 254, 1000 })
+        foreach (int piece in new[] { 1, 3, 7, 100, 5000 })
+            foreach (int cut in new[] { 0, 1, 2, 3 })
+                foreach (int missing in new[] { 0, 1, 5 })
+                {
+                    byte[] text = encoding.GetBytes(new string('a', pad) + "€😀");
+                    int length = text.Length - cut;
+                    using var wire = new MemoryStream();
+                    using (var writer = new BinaryWriter(wire, encoding, true)) writer.Write7BitEncodedInt(length + missing * 1000);
+                    wire.Write(text);
+                    wire.Write(encoding.GetBytes("bcd"));
+                    string Read(Func<string> text, Func<char> next)
+                    {
+                        try { return text() + "|" + (int)next() + "|" + (int)next(); }
+                        catch (Exception e) { return e.GetType().Name; }
+                    }
+                    var a = new BinaryReader(new Pieces(wire.ToArray(), piece), encoding);
+                    var b = new ZeroTest.BinaryReader(new Pieces(wire.ToArray(), piece), encoding);
+                    string expected = Read(a.ReadString, a.ReadChar), actual = Read(b.ReadString, b.ReadChar);
+                    Check(expected == actual, $"{encoding.WebName} text of {length} in pieces of {piece}: [{expected}] vs [{actual}]");
+                }
+// White space around an address.
+foreach (char c in " \t\r\n\v\f\0\u0085\u00a0\u2003\u3000\u2028")
+    foreach (string text in new[] { c + "https://h/a", "https://h/a" + c, c + "x" + c, "" + c, "https://h/a?" + c, "https://h/#" + c })
+    {
+        foreach (UriKind kind in new[] { UriKind.Absolute, UriKind.RelativeOrAbsolute })
+        {
+            bool valid = Uri.TryCreate(text, kind, out var a);
+            Check(valid == ZeroTest.Uri.TryCreate(text, (ZeroTest.UriKind)kind, out var b) &&
+                // .NET shows these unescaped (or, in a relative address, escaped).
+                (char.IsControl(c) || a?.ToString() == b?.ToString()) &&
+                (a is not { IsAbsoluteUri: true } || a.AbsoluteUri == b!.AbsoluteUri), $"white space {(int)c} in {text}: {a} vs {b}");
+        }
+        string expected = new Uri(new Uri("http://h/b/c"), text).AbsoluteUri;
+        string actual = new ZeroTest.Uri(new ZeroTest.Uri("http://h/b/c"), text).AbsoluteUri;
+        Check(expected == actual, $"white space {(int)c} in relative {text}: {expected} vs {actual}");
+    }
 Console.WriteLine($"{checks} checks passed");
+
+// Gives at most `piece` bytes at a time, and can't seek.
+sealed class Pieces(byte[] data, int piece) : MemoryStream(data)
+{
+    public override bool CanSeek => false;
+    public override int Read(Span<byte> buffer) => base.Read(buffer.Slice(0, Math.Min(piece, buffer.Length)));
+    public override int Read(byte[] buffer, int offset, int count) => base.Read(buffer, offset, Math.Min(piece, count));
+}
 
 // Each scanner asks for the NumberFormatInfo from its own assembly.
 sealed class NumericSymbols : IFormatProvider

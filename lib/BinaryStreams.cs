@@ -1,5 +1,4 @@
 using System;
-using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
 using System.Collections.Generic;
@@ -424,44 +423,32 @@ public class BinaryReader : IDisposable
         throw new FormatException();
     }
 
+    /// <summary>Reads a length and that many bytes of text.</summary>
+    // The length comes from the stream, so no memory is taken for text that
+    // hasn't arrived. As in .NET, text read in one go stands alone, and
+    // otherwise a scalar cut off at its end waits for the next read.
     public virtual string ReadString()
     {
+        Stream stream = Input;
         int length = Read7BitEncodedInt();
-        if (length < 0) throw new IOException("Invalid string length.");
+        if (length < 0) throw new IOException("BinaryReader encountered an invalid string length of " +
+            length.ToString() + " characters.");
         if (length == 0) return string.Empty;
-        if (length <= 256)
+        Span<byte> bytes = stackalloc byte[BinaryReadBounds.BufferSize];
+        int read = stream.Read(bytes.Slice(0, Math.Min(length, bytes.Length)));
+        if (read == length) return _encoding.GetString(bytes.Slice(0, read));
+        Decoder decoder = CharacterDecoder;
+        // More than one per byte only with a long replacement text.
+        int most = _encoding.GetMaxCharCount(bytes.Length);
+        Span<char> chars = most <= 2 * BinaryReadBounds.BufferSize ? stackalloc char[most] : new char[most];
+        var text = new StringBuilder(Math.Min(length, 360));
+        while (read != 0)
         {
-            Span<byte> bytes = stackalloc byte[length];
-            Input.ReadExactly(bytes);
-            return _encoding.GetString(bytes);
+            text.Append(chars.Slice(0, decoder.GetChars(bytes.Slice(0, read), chars, false)));
+            length -= read;
+            if (length == 0) return text.ToString();
+            read = stream.Read(bytes.Slice(0, Math.Min(length, bytes.Length)));
         }
-        if (Input.CanSeek && length > Input.Length - Input.Position)
-        {
-            // Skip a buffer for text that isn't there. The failed read
-            // still consumes the rest, as .NET's does.
-            if (Input.Position < Input.Length) Input.Position = Input.Length;
-            throw new EndOfStreamException();
-        }
-        // Native throws skip finally. Keep the loan outside the recovery
-        // boundary so a short read or a failed decode also releases it.
-        var pool = ArrayPool<byte>.Shared;
-        var state = new StringRead { Reader = this, Buffer = pool.Rent(length), Length = length };
-        Exception? error = Catch.Run(ref state, StringRead.Decode);
-        pool.Return(state.Buffer);
-        if (error != null) throw error;
-        return state.Text!;
-    }
-
-    private struct StringRead
-    {
-        internal BinaryReader Reader;
-        internal byte[] Buffer;
-        internal int Length;
-        internal string? Text;
-        internal static readonly CatchAction<StringRead> Decode = static (ref StringRead state) =>
-        {
-            state.Reader.Input.ReadExactly(state.Buffer, 0, state.Length);
-            state.Text = state.Reader._encoding.GetString(state.Buffer, 0, state.Length);
-        };
+        throw new EndOfStreamException();
     }
 }

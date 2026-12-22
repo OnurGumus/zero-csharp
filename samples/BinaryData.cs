@@ -1,5 +1,4 @@
 using System;
-using System.Buffers;
 using System.IO;
 using System.Text;
 
@@ -46,7 +45,7 @@ public static class Program
 
     static bool LongStrings()
     {
-        // A 7-bit length of 257 takes the pooled path in Zero.
+        // Longer than one read of the stream.
         var bytes = new byte[259];
         bytes[0] = 0x81;
         bytes[1] = 2;
@@ -54,12 +53,6 @@ public static class Program
         using var stream = new MemoryStream(bytes);
         using var reader = new BinaryReader(stream, new UTF8Encoding(false, true));
         using var shortReader = new BinaryReader(new OneByteStream([0x81, 2, 1]));
-#if !ZERO_DOTNET
-        // Zero rents the first free slot. The host pool makes no such promise.
-        var pool = ArrayPool<byte>.Shared;
-        byte[] first = pool.Rent(257);
-        pool.Return(first);
-#endif
         if (Catch.Run(() => reader.ReadString()) is not DecoderFallbackException ||
             Catch.Run(() => shortReader.ReadString()) is not EndOfStreamException) return false;
         // A string cut short still consumes what there was of it.
@@ -77,11 +70,15 @@ public static class Program
         bytes[2] = (byte)'a';
         stream.Position = 0;
         string text = reader.ReadString();
-#if !ZERO_DOTNET
-        byte[] next = pool.Rent(257);
-        pool.Return(next);
-        if (!ReferenceEquals(first, next)) return false;
-#endif
+        // A length that lies takes no memory: 2 GB of text, and none comes.
+        using var liar = new BinaryReader(
+            new OneByteStream([0xff, 0xff, 0xff, 0xff, 7]));
+        if (Catch.Run(() => liar.ReadString()) is not EndOfStreamException)
+            return false;
+        // The rest of a character may follow the text.
+        byte[] split = [2, 0xe2, 0x82, 0xac];
+        using var late = new BinaryReader(new OneByteStream(split));
+        if (late.ReadString() != "" || late.ReadChar() != '€') return false;
         return text.Length == 257 && text[0] == 'a';
     }
 

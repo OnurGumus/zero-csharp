@@ -94,7 +94,7 @@ public partial class Uri : IEquatable<Uri>
     {
         result = null;
         if (relativeUri == null) return false;
-        relativeUri = relativeUri.Trim();
+        relativeUri = TrimSpace(relativeUri);
         if (baseUri == null || !baseUri.IsAbsoluteUri)
             return TryCreate(relativeUri, UriKind.Absolute, out result);
         return TryCreate(Resolve(baseUri, relativeUri), UriKind.Absolute, out result);
@@ -138,7 +138,7 @@ public partial class Uri : IEquatable<Uri>
     {
         ArgumentNullException.ThrowIfNull(baseUri);
         baseUri.Absolute();
-        relative = relative.Trim();
+        relative = TrimSpace(relative);
         if (relative.Length == 0) return baseUri.AbsoluteUri;
         if (relative.StartsWith(@"\\", StringComparison.Ordinal) ||
             (DrivePrefix(relative, 0) && relative.Length > 2 && Separator(relative[2])))
@@ -194,10 +194,19 @@ public partial class Uri : IEquatable<Uri>
         return baseUri.Origin + path + relative.Substring(end);
     }
 
+    // Any other white space is part of the address.
+    private static string TrimSpace(string text)
+    {
+        int start = 0, end = text.Length;
+        while (start < end && text[start] is (' ' or '\t' or '\r' or '\n')) start++;
+        while (end > start && text[end - 1] is (' ' or '\t' or '\r' or '\n')) end--;
+        return text.Substring(start, end - start);
+    }
+
     private bool Parse(UriKind kind)
     {
         if ((uint)kind > 2) throw new ArgumentException("Invalid URI kind.");
-        string text = OriginalString.Trim();
+        string text = TrimSpace(OriginalString);
         int colon = SchemeEnd(text);
         bool drive = DrivePrefix(text, 0);
         bool unc = text.StartsWith(@"\\", StringComparison.Ordinal);
@@ -502,7 +511,6 @@ public class UriBuilder : IHasCollectionHome
     public UriBuilder(string uri)
     {
         ArgumentNullException.ThrowIfNull(uri);
-        uri = uri.Trim();
         var parsed = new Uri(uri, UriKind.RelativeOrAbsolute);
         Load(parsed.IsAbsoluteUri ? parsed : new Uri("http://" + uri));
     }

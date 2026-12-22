@@ -229,6 +229,10 @@ public static class Program
             new Uri("net.tcp://host:808/a").AbsoluteUri == "net.tcp://host/a" &&
             new Uri("ssh://host/a").Port == -1 &&
             new Uri(there, (string?)null) == there &&
+            // Only a space, tab or line end around it isn't part of it.
+            new Uri(" \thttps://host/a\u00a0\r\n").AbsoluteUri ==
+                "https://host/a%C2%A0" &&
+            new Uri(there, "\u2003").AbsolutePath == "/%E2%80%83" &&
             Catch.Run(() => new Uri(there, (Uri)null!)) is ArgumentNullException &&
             Catch.Run(() => new Uri(null!, there)) is ArgumentNullException;
     }
