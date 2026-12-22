@@ -323,7 +323,7 @@ internal sealed class AcceptOperation(Socket socket) : SocketOperation<Socket>(s
             return false;
         Error = error;
         if (error == SocketError.Success)
-            Result = new Socket(accepted, Socket.AddressFamily, Socket.SocketType, Socket.ProtocolType);
+            Result = new Socket(accepted, Socket);
         return true;
     }
 }
@@ -513,7 +513,15 @@ public partial class Socket
 
     /// <summary>Sends a datagram to the endpoint (UDP).</summary>
     public ValueTask<int> SendToAsync(ReadOnlyMemory<byte> buffer, EndPoint remoteEP, CancellationToken cancellationToken = default)
-        => Sending.Start(buffer, SocketFlags.None, ToIP(remoteEP), null, 0, cancellationToken);
+    {
+        if (TryToIP(remoteEP, out IPEndPoint? to))
+            return Sending.Start(buffer, SocketFlags.None, to, null, 0, cancellationToken);
+        // An address this socket's family doesn't have: the failure comes in
+        // the task, as in .NET, as the system's own do.
+        _ = Fd; // throws if the socket is closed, as the operation would
+        return cancellationToken.IsCancellationRequested ? ValueTask.FromCanceled<int>(cancellationToken)
+            : new ValueTask<int>(FaultedTask.Of<int>(new SocketException((int)SocketError.AddressFamilyNotSupported)));
+    }
 
     /// <summary>The next connection, once one comes. Failing faults the task (SocketException).</summary>
     public Task<Socket> AcceptAsync() => AcceptAsync(CancellationToken.None).AsTask();
@@ -522,12 +530,25 @@ public partial class Socket
     public ValueTask<Socket> AcceptAsync(CancellationToken cancellationToken)
         => Accepting.Start(cancellationToken);
 
-    /// <summary>Connects to the endpoint. Failing faults the task (SocketException).</summary>
+    /// <summary>
+    /// Connects to the endpoint. Failing faults the task (SocketException). An
+    /// address this socket's family doesn't have throws a NotSupportedException.
+    /// </summary>
     public Task ConnectAsync(EndPoint remoteEP) => ConnectAsync(remoteEP, CancellationToken.None).AsTask();
 
-    /// <summary>Connects to the endpoint, or is canceled with the token (a way to time a connection out). Failing faults the task (SocketException).</summary>
+    /// <summary>
+    /// Connects to the endpoint, or is canceled with the token (a way to time a
+    /// connection out). Failing faults the task (SocketException). An address
+    /// this socket's family doesn't have throws a NotSupportedException.
+    /// </summary>
     public ValueTask ConnectAsync(EndPoint remoteEP, CancellationToken cancellationToken)
-        => Untyped(Connecting.Start(ToIP(remoteEP), false, cancellationToken));
+    {
+        // As in .NET: canceled comes first, before closed and the address's
+        // family, which are thrown at once, not through the task.
+        if (cancellationToken.IsCancellationRequested)
+            return ValueTask.FromCanceled(cancellationToken);
+        return TryToIP(remoteEP, out IPEndPoint? to) ? Untyped(Connecting.Start(to, false, cancellationToken)) : throw Unsupported();
+    }
 
     /// <summary>Connects to the address and port.</summary>
     public Task ConnectAsync(IPAddress address, int port) => ConnectAsync(new IPEndPoint(address, port));
@@ -541,30 +562,36 @@ public partial class Socket
 
     /// <summary>
     /// Connects to a host name's port, trying each of its addresses in turn.
-    /// Failing faults the task (SocketException); the token cancels it.
+    /// Failing faults the task (SocketException: NoData if the name has no
+    /// address of this socket's family); the token cancels it. The text of an
+    /// address of another family throws a NotSupportedException.
     /// </summary>
-    public async ValueTask ConnectAsync(string host, int port, CancellationToken cancellationToken)
+    public ValueTask ConnectAsync(string host, int port, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return ValueTask.FromCanceled(cancellationToken);
+        _ = Fd; // throws if the socket is closed
+        return IPAddress.TryParse(host, out IPAddress? address) ? ConnectAsync(address, port, cancellationToken)
+            : ConnectByNameAsync(host, port, cancellationToken);
+    }
+
+    async ValueTask ConnectByNameAsync(string host, int port, CancellationToken cancellationToken)
     {
         IPAddress[] addresses = await Dns.GetHostAddressesAsync(host, cancellationToken);
         ConnectOperation connecting = Connecting;
-        SocketError error = SocketError.HostNotFound;
+        // NoData: the name has addresses, but none of this family.
+        SocketError error = Number < 0 ? SocketError.OperationAborted : SocketError.NoData;
         bool tried = false;
         foreach (IPAddress address in addresses)
         {
-            IPAddress target = address;
-            if (address.AddressFamily != AddressFamily)
-            {
-                if (AddressFamily == AddressFamily.InterNetworkV6 && DualMode)
-                    target = address.MapToIPv6();
-                else
-                    continue;
-            }
+            if (!TryToIP(new IPEndPoint(address, port), out IPEndPoint? target))
+                continue;
             // A new socket after a failed try (see Renew).
             if (tried && (error = Renew()) != SocketError.Success)
                 throw new SocketException((int)error);
             tried = true;
             // Quiet: a failure goes on to the next address.
-            if (await connecting.Start(new IPEndPoint(target, port), true, cancellationToken))
+            if (await connecting.Start(target, true, cancellationToken))
                 return;
             error = connecting.LastError;
             cancellationToken.ThrowIfCancellationRequested();
@@ -628,19 +655,23 @@ public partial class TcpListener
 
 public partial class TcpClient
 {
-    /// <summary>Connects to the address and port. Failing faults the task (SocketException).</summary>
+    /// <summary>
+    /// Connects to the address and port. Failing faults the task
+    /// (SocketException). An address of a family this client isn't for throws
+    /// a NotSupportedException.
+    /// </summary>
     public Task ConnectAsync(IPAddress address, int port) => OpenSocket.ConnectAsync(address, port);
 
     /// <summary>Connects to the address and port, or is canceled with the token.</summary>
     public ValueTask ConnectAsync(IPAddress address, int port, CancellationToken cancellationToken) => OpenSocket.ConnectAsync(address, port, cancellationToken);
 
-    /// <summary>Connects to the endpoint.</summary>
+    /// <summary>Connects to the endpoint. Fails as with an address and port.</summary>
     public Task ConnectAsync(IPEndPoint remoteEP) => OpenSocket.ConnectAsync(remoteEP);
 
     /// <summary>Connects to the endpoint, or is canceled with the token.</summary>
     public ValueTask ConnectAsync(IPEndPoint remoteEP, CancellationToken cancellationToken) => OpenSocket.ConnectAsync(remoteEP, cancellationToken);
 
-    /// <summary>Connects to a host name's port.</summary>
+    /// <summary>Connects to a host name's port, as Socket.ConnectAsync does.</summary>
     public Task ConnectAsync(string host, int port) => OpenSocket.ConnectAsync(host, port);
 
     /// <summary>Connects to a host name's port, or is canceled with the token.</summary>
@@ -680,7 +711,7 @@ public partial class UdpClient
 
     /// <summary>Sends a datagram to the endpoint (null: the connected one).</summary>
     public ValueTask<int> SendAsync(ReadOnlyMemory<byte> datagram, IPEndPoint? endPoint, CancellationToken cancellationToken = default)
-        => OpenSocket.Sending.Start(datagram, SocketFlags.None, endPoint == null ? null : OpenSocket.ToIP(endPoint), null, 0, cancellationToken);
+        => endPoint == null ? OpenSocket.SendAsync(datagram, cancellationToken) : OpenSocket.SendToAsync(datagram, endPoint, cancellationToken);
 
     /// <summary>Sends a datagram to the connected endpoint.</summary>
     public ValueTask<int> SendAsync(ReadOnlyMemory<byte> datagram, CancellationToken cancellationToken = default)

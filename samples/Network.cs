@@ -452,9 +452,21 @@ public static class Program
                 error is SocketException { SocketErrorCode: SocketError.AddressFamilyNotSupported });
         }
         v4.Stop();
+
+        // Create's listener takes both kinds, on every address.
+        var both = TcpListener.Create(0);
+        both.Start();
+        using (var client = new TcpClient(AddressFamily.InterNetwork))
+        {
+            client.Connect(IPAddress.Loopback, ((IPEndPoint)both.LocalEndpoint).Port);
+            using Socket other = both.AcceptSocket();
+            Check("TcpListener.Create", client.Connected && other.DualMode == (other.AddressFamily == AddressFamily.InterNetworkV6));
+        }
+        both.Stop();
         Section("IPv4 by TcpClient");
 
-        // (A container may have no IPv6 address, not even ::1.)
+        // A container may have no IPv6 address, not even ::1: then only the
+        // reason is checked, as often, so that the output is the same.
         TcpListener? listener = null;
         Exception? none = Catch.Run(() => { listener = new TcpListener(IPAddress.IPv6Loopback, 0); listener.Start(); });
         if (none == null)
@@ -482,16 +494,83 @@ public static class Program
                 client.Connect("::1", port);
                 Check("by its text", client.Connected);
             }
+            using (var only6 = new Socket(AddressFamily.InterNetworkV6, SocketType.Stream, ProtocolType.Tcp))
+                Check("not dual-mode: refuses IPv4", !only6.TryConnect("127.0.0.1", port, out SocketError refused)
+                    && refused == SocketError.AddressFamilyNotSupported
+                    && Catch.Run(() => only6.Connect("127.0.0.1", port)) is NotSupportedException);
             listener.Stop();
         }
         else
         {
-            Console.Error.WriteLine($"(no IPv6 here, not checked: {none.Message})");
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < 5; i++)
                 Check(none.Message, none is SocketException { SocketErrorCode: SocketError.AddressNotAvailable or SocketError.AddressFamilyNotSupported });
         }
         Section("IPv6 by TcpClient");
     }
+
+    // An address of the family a socket isn't for: what throws, throws; what
+    // reports failures another way does that.
+    static async Task WrongFamily()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var six = new IPEndPoint(IPAddress.IPv6Loopback, 9);
+        byte[] bytes = new byte[4];
+        using (var tcp = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+        {
+            Check("Bind", Unsupported(Catch.Run(() => tcp.Bind(six))));
+            Check("Connect", Unsupported(Catch.Run(() => tcp.Connect(six))));
+            Check("Connect, address", Catch.Run(() => tcp.Connect(six.Address, six.Port)) is NotSupportedException);
+            Check("Connect, text", Catch.Run(() => tcp.Connect("::1", six.Port)) is NotSupportedException);
+            Check("TryConnect", !tcp.TryConnect(six, out SocketError error) && error == SocketError.AddressFamilyNotSupported);
+            Check("TryConnect, text", !tcp.TryConnect("::1", six.Port, out error) && error == SocketError.AddressFamilyNotSupported);
+            Check("ConnectAsync", Catch.Run(() => { tcp.ConnectAsync(six); }) is NotSupportedException);
+            Check("ConnectAsync, address", Catch.Run(() => { tcp.ConnectAsync(six.Address, six.Port); }) is NotSupportedException);
+            Check("ConnectAsync, text", Catch.Run(() => { tcp.ConnectAsync("::1", six.Port); }) is NotSupportedException);
+            Check("ConnectAsync, canceled", tcp.ConnectAsync(six, new CancellationToken(true)).IsCanceled);
+            Check("ConnectAsync, text, canceled", tcp.ConnectAsync("::1", six.Port, new CancellationToken(true)).IsCanceled);
+            Check("connects after that", tcp.TryConnect(listener.LocalEndpoint, out _));
+            tcp.Close();
+            Check("TryConnect, closed", !tcp.TryConnect(six, out error) && error == SocketError.OperationAborted);
+            Check("TryConnect, text, closed", !tcp.TryConnect("::1", six.Port, out error) && error == SocketError.OperationAborted);
+            Check("Connect, closed", Catch.Run(() => tcp.Connect(six.Address, six.Port)) is ObjectDisposedException);
+            Check("ConnectAsync, closed", Catch.Run(() => { tcp.ConnectAsync("::1", six.Port); }) is ObjectDisposedException);
+            // The same for addresses of its own family.
+            foreach (string host in new[] { "127.0.0.1", "localhost" })
+            {
+                Check($"Connect, {host}, closed", Catch.Run(() => tcp.Connect(host, six.Port)) is ObjectDisposedException);
+                Check($"ConnectAsync, {host}, closed", Catch.Run(() => { tcp.ConnectAsync(host, six.Port); }) is ObjectDisposedException);
+                Check($"ConnectAsync, {host}, closed, canceled", tcp.ConnectAsync(host, six.Port, new CancellationToken(true)).IsCanceled);
+            }
+            Check("Connect, endpoint, closed", Catch.Run(() => tcp.Connect(listener.LocalEndpoint)) is ObjectDisposedException);
+        }
+        listener.Stop();
+        using (var client = new TcpClient(AddressFamily.InterNetwork))
+        {
+            Check("TcpClient.Connect", Unsupported(Catch.Run(() => client.Connect(six))));
+            Check("TcpClient.Connect, address", Unsupported(Catch.Run(() => client.Connect(six.Address, six.Port))));
+            Check("TcpClient.Connect, text", Catch.Run(() => client.Connect("::1", six.Port)) is NotSupportedException);
+            Check("TcpClient.ConnectAsync, text", Catch.Run(() => { client.ConnectAsync("::1", six.Port); }) is NotSupportedException);
+            Check("TcpClient.ConnectAsync", Catch.Run(() => { client.ConnectAsync(six); }) is NotSupportedException);
+            Check("TcpClient.ConnectAsync, address", Catch.Run(() => { client.ConnectAsync(six.Address, six.Port); }) is NotSupportedException);
+        }
+        using (var udp = new UdpClient())
+        {
+            Check("UdpClient.Connect, text", Catch.Run(() => udp.Connect("::1", six.Port))
+                is SocketException { SocketErrorCode: SocketError.NotConnected });
+            Check("Send", Unsupported(Catch.Run(() => udp.Send(bytes, six))));
+            Task<int> sending = udp.SendAsync(bytes, 4, six);
+            Check("SendAsync's task", sending.IsFaulted);
+            Check("SendAsync", Unsupported(await Catch.RunAsync(async () => await sending)));
+            sending = udp.Client!.SendToAsync(bytes, six).AsTask();
+            Check("SendToAsync's task", sending.IsFaulted);
+            Check("SendToAsync", Unsupported(await Catch.RunAsync(async () => await sending)));
+        }
+        Section("Wrong address family");
+    }
+
+    static bool Unsupported(Exception? error)
+        => error is SocketException { SocketErrorCode: SocketError.AddressFamilyNotSupported };
 
     static async Task ConnectByNameAsync()
     {
@@ -1451,6 +1530,7 @@ public static class Program
         ConnectByName();
         ConnectByNameAsync().Wait();
         ConnectEitherWay().Wait();
+        WrongFamily().Wait();
         FailuresFaultTheTask().Wait();
         CloseFromAnotherThread();
         MadeOnFirstUse();

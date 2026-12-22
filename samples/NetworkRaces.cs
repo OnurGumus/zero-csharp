@@ -446,6 +446,28 @@ public static class Program
         Section("Renew and the linger time");
     }
 
+    // ---- 9. Closed while it looks at an address of the other family ----
+
+    static Socket? s_looking;
+
+    static void CloseLooking() => s_looking!.Close();
+
+    static void ClosedBeforeDualMode()
+    {
+        var address = new IPEndPoint(IPAddress.Loopback, 9);
+        s_looking = new Socket(SocketType.Stream, ProtocolType.Tcp);
+        unsafe { SocketTestHooks.OtherFamily = &CloseLooking; } // SAFETY: a static method, taken out again below
+        bool connected = true;
+        SocketError error = SocketError.Success;
+        Exception? thrown = Catch.Run(() => connected = s_looking.TryConnect(address, out error));
+        Check($"TryConnect says it's closed ({thrown?.Message}, {(int)error})", thrown == null && !connected && error == SocketError.OperationAborted);
+        s_looking = new Socket(SocketType.Dgram, ProtocolType.Udp);
+        thrown = Catch.Run(() => { s_looking.SendTo(new byte[1], address); });
+        Check($"SendTo throws that ({thrown?.Message})", thrown is ObjectDisposedException);
+        unsafe { SocketTestHooks.OtherFamily = null; } // SAFETY: no address is being looked at
+        Section("Closed as it looks at an IPv4 address");
+    }
+
     static void CancelLookup()
     {
         Arena.PageProtection = PageProtection.UseAfterFree;
@@ -483,6 +505,7 @@ public static class Program
         RenewWhileClosing();
         RenewKeepsOwnership();
         RenewKeepsLinger();
+        ClosedBeforeDualMode();
         CancelLookup();
         return s_failures;
     }

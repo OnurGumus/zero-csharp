@@ -247,6 +247,9 @@ public partial class Socket : IDisposable
     Catch.Ticket _ticket;  // for a Catch.Run to close the socket after a throw
     int _receiveTimeout, _sendTimeout; // milliseconds; 0: none
     bool _bound;
+    // What DualMode says. Kept here, because asking the system for it would
+    // use the number while a Close on another thread may take it.
+    bool _dualMode;
     // Calls that use the socket's number right now, on any thread, and the
     // number a Close left for the last of them to close (see Close).
     int _busy;
@@ -281,18 +284,21 @@ public partial class Socket : IDisposable
         ProtocolType = protocolType == ProtocolType.Unspecified
             ? (socketType == SocketType.Stream ? ProtocolType.Tcp : ProtocolType.Udp)
             : protocolType;
-        if (dual)
-            DualMode = true;
+        // As in .NET: off unless asked for, whatever the system starts with.
+        if (addressFamily == AddressFamily.InterNetworkV6)
+            DualMode = dual;
     }
 
-    internal Socket(int fd, AddressFamily family, SocketType type, ProtocolType protocol)
+    // A connection that the listener accepted.
+    internal Socket(int fd, Socket listener)
     {
         _fd = fd;
         _connected = true;
+        _dualMode = listener._dualMode;
         unsafe { _ticket = Catch.Opened(_fd, &SocketNative.CloseHandle, &SocketNative.Abandon); } // SAFETY: CloseHandle closes a socket's number, Abandon only lists it
-        AddressFamily = family;
-        SocketType = type;
-        ProtocolType = protocol;
+        AddressFamily = listener.AddressFamily;
+        SocketType = listener.SocketType;
+        ProtocolType = listener.ProtocolType;
     }
 
     /// <summary>IPv4 or IPv6.</summary>
@@ -319,15 +325,20 @@ public partial class Socket : IDisposable
         set => SocketNative.SetOption(Fd, SocketNative.Option.NoDelay, value ? 1 : 0);
     }
 
-    /// <summary>Whether an IPv6 socket also takes IPv4 (as ::ffff:a.b.c.d). Set it before Bind or Connect.</summary>
+    /// <summary>
+    /// Whether an IPv6 socket also takes IPv4 (as ::ffff:a.b.c.d). Off at
+    /// first, except from Socket(SocketType, ProtocolType). Set it before Bind
+    /// or Connect.
+    /// </summary>
     public bool DualMode
     {
-        get => AddressFamily == AddressFamily.InterNetworkV6 && SocketNative.GetOption(Fd, SocketNative.Option.V6Only) == 0;
+        get => AddressFamily == AddressFamily.InterNetworkV6 && Fd >= 0 && _dualMode; // Fd throws if it's closed
         set
         {
             if (AddressFamily != AddressFamily.InterNetworkV6)
                 throw new NotSupportedException("Socket.DualMode: only for an IPv6 socket");
             SocketNative.SetOption(Fd, SocketNative.Option.V6Only, value ? 0 : 1);
+            _dualMode = value;
         }
     }
 
@@ -435,34 +446,58 @@ public partial class Socket : IDisposable
         }
         error = SocketNative.Accept(number, out int fd);
         Leave(used);
-        socket = error == SocketError.Success ? new Socket(fd, AddressFamily, SocketType, ProtocolType) : null;
+        socket = error == SocketError.Success ? new Socket(fd, this) : null;
         return socket != null;
     }
 
     /// <summary>Connects to the endpoint, waiting until it answers (other fibers run meanwhile). Failing throws a SocketException.</summary>
     public void Connect(EndPoint remoteEP)
     {
+        _ = Fd; // throws if the socket is closed
         if (!TryConnect(remoteEP, out SocketError error))
             throw new SocketException((int)error);
     }
 
-    /// <summary>Connects to the address and port. Failing throws a SocketException.</summary>
-    public void Connect(IPAddress address, int port) => Connect(new IPEndPoint(address, port));
+    /// <summary>
+    /// Connects to the address and port. Failing throws a SocketException; an
+    /// address this socket's family doesn't have, a NotSupportedException.
+    /// </summary>
+    public void Connect(IPAddress address, int port)
+        => Connect(TryToIP(new IPEndPoint(address, port), out IPEndPoint? to) ? to : throw Unsupported());
 
     /// <summary>
     /// Connects to a host name's port, trying each of its addresses (of this
-    /// socket's family) in turn. Failing throws a SocketException.
+    /// socket's family) in turn. Failing throws a SocketException; a name
+    /// without an address of the family, an ArgumentException, and the text of
+    /// an address of another family, a NotSupportedException.
     /// </summary>
     public void Connect(string host, int port)
     {
-        if (!TryConnect(host, port, out SocketError error))
-            throw new SocketException((int)error);
+        _ = Fd; // throws if the socket is closed
+        if (IPAddress.TryParse(host, out IPAddress? address))
+            Connect(address, port);
+        else if (!TryConnect(host, port, out SocketError error))
+            throw error == SocketError.AddressFamilyNotSupported
+                ? new ArgumentException("None of the discovered or specified addresses match the socket address family.", "addresses") // .NET's words
+                : new SocketException((int)error);
+    }
+
+    // What .NET throws for an address this socket's family doesn't have,
+    // except from the calls that take an EndPoint and wait.
+    NotSupportedException Unsupported()
+    {
+        _ = Fd; // throws if the socket is closed
+        return new NotSupportedException("This protocol version is not supported.");
     }
 
     /// <summary>Connects to the endpoint, or says why it couldn't: ConnectionRefused, TimedOut, HostUnreachable...</summary>
     public bool TryConnect(EndPoint remoteEP, out SocketError error)
     {
-        IPEndPoint endpoint = ToIP(remoteEP);
+        if (!TryToIP(remoteEP, out IPEndPoint? endpoint))
+        {
+            error = Number < 0 ? SocketError.OperationAborted : SocketError.AddressFamilyNotSupported;
+            return false;
+        }
         int number = Enter(out Catch.Ticket used);
         if (number < 0)
         {
@@ -475,27 +510,24 @@ public partial class Socket : IDisposable
         return _connected;
     }
 
-    /// <summary>Connects to a host name's port, trying each address in turn, or says why it couldn't.</summary>
+    /// <summary>
+    /// Connects to a host name's port, trying each address in turn, or says why
+    /// it couldn't: AddressFamilyNotSupported if none is of this socket's family.
+    /// </summary>
     public bool TryConnect(string host, int port, out SocketError error)
     {
         if (!Dns.TryGetHostAddresses(host, out IPAddress[]? addresses, out error))
             return false;
-        error = SocketError.HostNotFound;
+        error = Number < 0 ? SocketError.OperationAborted : SocketError.AddressFamilyNotSupported;
         bool tried = false;
         foreach (IPAddress address in addresses)
         {
-            IPAddress target = address;
-            if (address.AddressFamily != AddressFamily)
-            {
-                if (AddressFamily == AddressFamily.InterNetworkV6 && DualMode)
-                    target = address.MapToIPv6();
-                else
-                    continue;
-            }
+            if (!TryToIP(new IPEndPoint(address, port), out IPEndPoint? target))
+                continue;
             if (tried && (error = Renew()) != SocketError.Success)
                 return false;
             tried = true;
-            if (TryConnect(new IPEndPoint(target, port), out error))
+            if (TryConnect(target, out error))
                 return true;
         }
         return false;
@@ -519,7 +551,9 @@ public partial class Socket : IDisposable
         if (SocketTestHooks.AfterRenewCreate != null)
             unsafe { SocketTestHooks.AfterRenewCreate(fd); } // SAFETY: a test's static method
 #endif
-        SocketNative.CopyOptions(old, fd, AddressFamily == AddressFamily.InterNetworkV6, SocketType == SocketType.Stream);
+        if (AddressFamily == AddressFamily.InterNetworkV6)
+            SocketNative.SetOption(fd, SocketNative.Option.V6Only, _dualMode ? 0 : 1);
+        SocketNative.CopyOptions(old, fd, SocketType == SocketType.Stream);
         if (!Catch.Reopened(_ticket, fd))
         {
             // A Catch.Run (on another thread) took the old one to close
@@ -763,18 +797,29 @@ public partial class Socket : IDisposable
         }
     }
 
-    internal IPEndPoint ToIP(EndPoint endPoint)
+    // For the calls that throw what fails.
+    IPEndPoint ToIP(EndPoint endPoint)
     {
-        if (endPoint is not IPEndPoint ip)
-            throw new ArgumentException("Socket: only IPEndPoint addresses");
-        if (ip.AddressFamily != AddressFamily)
-        {
-            // An IPv4 address on a dual-mode IPv6 socket.
-            if (AddressFamily == AddressFamily.InterNetworkV6 && ip.AddressFamily == AddressFamily.InterNetwork)
-                return new IPEndPoint(ip.Address.MapToIPv6(), ip.Port);
-            throw new SocketException((int)SocketError.AddressFamilyNotSupported);
-        }
-        return ip;
+        if (TryToIP(endPoint, out IPEndPoint? ip))
+            return ip;
+        _ = Fd; // throws if the socket is closed
+        throw new SocketException((int)SocketError.AddressFamilyNotSupported);
+    }
+
+    // The address as this socket's family has it, or false if it has none.
+    bool TryToIP(EndPoint endPoint, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPEndPoint? ip)
+    {
+        ip = endPoint as IPEndPoint ?? throw new ArgumentException("Socket: only IPEndPoint addresses");
+        if (ip.AddressFamily == AddressFamily)
+            return true;
+#if ZERO_TEST_HOOKS
+        if (SocketTestHooks.OtherFamily != null)
+            unsafe { SocketTestHooks.OtherFamily(); } // SAFETY: a test's static method
+#endif
+        // An IPv4 address on a dual-mode IPv6 socket.
+        ip = ip.AddressFamily == AddressFamily.InterNetwork && _dualMode
+            ? new IPEndPoint(ip.Address.MapToIPv6(), ip.Port) : null;
+        return ip != null;
     }
 
     static void Check(byte[] buffer, int offset, int size)
@@ -1003,12 +1048,19 @@ public partial class TcpListener
 {
     readonly IPEndPoint _endpoint;
     Socket? _server;
+    bool _dualMode; // from Create
 
     /// <summary>A listener for the address and port (0 lets the system choose; see LocalEndpoint after Start).</summary>
     public TcpListener(IPAddress localaddr, int port) : this(new IPEndPoint(localaddr, port)) { }
 
     /// <summary>A listener for the endpoint.</summary>
     public TcpListener(IPEndPoint localEP) => _endpoint = localEP ?? throw new ArgumentNullException(nameof(localEP));
+
+    /// <summary>
+    /// A listener for the port on every address, IPv6 and IPv4 (which comes as
+    /// ::ffff:a.b.c.d); on a system without IPv6, IPv4 alone.
+    /// </summary>
+    public static TcpListener Create(int port) => new TcpListener(IPAddress.IPv6Any, port) { _dualMode = true };
 
     /// <summary>The socket that listens, once started.</summary>
     public Socket? Server => _server;
@@ -1024,9 +1076,11 @@ public partial class TcpListener
     {
         if (_server != null)
             return;
-        var server = new Socket(_endpoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+        var server = _dualMode ? new Socket(SocketType.Stream, ProtocolType.Tcp)
+            : new Socket(_endpoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
         SocketNative.ReuseAddress(server);
-        server.Bind(_endpoint);
+        // Create's, without IPv6, is an IPv4 socket.
+        server.Bind(server.AddressFamily == _endpoint.AddressFamily ? _endpoint : new IPEndPoint(IPAddress.Any, _endpoint.Port));
         server.Listen(backlog);
         _server = server;
     }
@@ -1073,13 +1127,22 @@ public partial class TcpClient : IDisposable
     /// <summary>An unconnected client of the family.</summary>
     public TcpClient(AddressFamily family) => _socket = new Socket(family, SocketType.Stream, ProtocolType.Tcp);
 
-    /// <summary>A client connected to a host name's port. Failing throws a SocketException.</summary>
+    /// <summary>A client connected to a host name's port. Failing throws, as Connect does.</summary>
     public TcpClient(string hostname, int port) : this()
     {
-        if (OpenSocket.TryConnect(hostname, port, out SocketError error))
-            return;
-        Dispose();
-        throw new SocketException((int)error);
+        bool connected = false;
+        try
+        {
+            Connect(hostname, port);
+            connected = true;
+        }
+        finally
+        {
+            // In zero mode a throw skips this, and the Catch.Run it goes to
+            // closes the socket.
+            if (!connected)
+                Dispose();
+        }
     }
 
     internal TcpClient(Socket connected) => _socket = connected;
@@ -1111,11 +1174,15 @@ public partial class TcpClient : IDisposable
         set => OpenSocket.SendTimeout = value;
     }
 
-    /// <summary>Connects to a host name's port. Failing throws a SocketException.</summary>
+    /// <summary>
+    /// Connects to a host name's port. Failing throws a SocketException; a name
+    /// without an address of this client's family, an ArgumentException, and
+    /// the text of an address of another family, a NotSupportedException.
+    /// </summary>
     public void Connect(string hostname, int port) => OpenSocket.Connect(hostname, port);
 
     /// <summary>Connects to the address and port. Failing throws a SocketException.</summary>
-    public void Connect(IPAddress address, int port) => OpenSocket.Connect(address, port);
+    public void Connect(IPAddress address, int port) => OpenSocket.Connect(new IPEndPoint(address, port));
 
     /// <summary>Connects to the endpoint. Failing throws a SocketException.</summary>
     public void Connect(IPEndPoint remoteEP) => OpenSocket.Connect(remoteEP);
@@ -1186,8 +1253,15 @@ public partial class UdpClient : IDisposable
     /// <summary>Sets the endpoint Send without one goes to, and the only one Receive takes datagrams from.</summary>
     public void Connect(IPEndPoint endPoint) => OpenSocket.Connect(endPoint);
 
-    /// <summary>Connect to a host name's port.</summary>
-    public void Connect(string hostname, int port) => OpenSocket.Connect(hostname, port);
+    /// <summary>
+    /// Connect to a host name's port. Failing throws a SocketException:
+    /// NotConnected if the host has no address of this client's family.
+    /// </summary>
+    public void Connect(string hostname, int port)
+    {
+        if (!OpenSocket.TryConnect(hostname, port, out SocketError error))
+            throw new SocketException((int)(error == SocketError.AddressFamilyNotSupported ? SocketError.NotConnected : error));
+    }
 
     /// <summary>Sends a datagram to the endpoint.</summary>
     public int Send(ReadOnlySpan<byte> datagram, IPEndPoint endPoint) => OpenSocket.SendTo(datagram, endPoint);
@@ -1976,11 +2050,9 @@ static class SocketNative
     }
 
     // What Socket.Renew carries to the new socket: the options set
-    // through Socket's properties.
-    internal static void CopyOptions(int from, int to, bool v6, bool stream)
+    // through Socket's properties (but DualMode, which Socket keeps).
+    internal static void CopyOptions(int from, int to, bool stream)
     {
-        if (v6)
-            SetOption(to, Option.V6Only, GetOption(from, Option.V6Only));
         if (stream && GetOption(from, Option.NoDelay) != 0)
             SetOption(to, Option.NoDelay, 1);
         if (!stream && GetOption(from, Option.Broadcast) != 0)

@@ -259,7 +259,8 @@ var endpoint = new IPEndPoint(IPAddress.IPv6Loopback, 8080);
 `::`, an IPv4 address at the end, and a numeric `%scope`.
 
 For IPv6, use `IPAddress.IPv6Any` and `IPAddress.IPv6Loopback`. `MapToIPv6` and `MapToIPv4` convert
-between the two kinds.
+between the two kinds. A listener on `IPv6Any` takes only IPv6 connections. `TcpListener.Create(port)`
+makes one that takes both kinds.
 
 `Dns.GetHostAddresses` finds the addresses that belong to a name:
 
