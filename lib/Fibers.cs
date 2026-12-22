@@ -273,19 +273,34 @@ public static partial class Fiber
         {
             // SAFETY: a record its caller is linking or unlinking.
             if (f->Where != from)
-                WrongList(f, (to != Place.None ? " was put on " + Name(to) : " was taken off " + Name(from)) + " while on " + Name(f->Where));
+                WrongList(f, to != Place.None ? " was put on " : " was taken off ", to != Place.None ? to : from);
             f->Where = to;
         }
     }
 
-    // Stops the program: a mistake in lib/, not in the program.
+    // Stops the program: a mistake in lib/, not in the program. All the text
+    // is made here, in a method that doesn't return: scripts/no-alloc would
+    // count it against every method that moves a fiber, and warn SDK users
+    // about Timer.Stop in a handler (ZERO027).
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static void WrongList(Record* f, string what)
+    static void WrongList(Record* f, string what, Place list = Place.None)
     {
         int id;
-        unsafe { id = f->Id; } // SAFETY: as in Move
-        Environment.FailFast("Fiber: " + (id == 0 ? "an async operation" : "fiber " + id.ToString()) + what
-            + " (a mistake in the library's scheduler: please report it)");
+        Place at;
+        unsafe
+        {
+            // SAFETY: as in Move.
+            id = f->Id;
+            at = f->Where;
+        }
+        Span<char> digits = stackalloc char[Fmt.MaxChars]; // int.ToString reads the culture
+        string text = "Fiber: " + (id == 0 ? "an async operation" : "fiber " + new string(digits.Slice(0, Fmt.Int(id, digits)))) + what;
+        if (list != Place.None)
+            text += Name(list);
+        if (list != Place.None || at != Place.None)
+            text += " while on " + Name(at);
+        Environment.FailFast(text + " (a mistake in the library's scheduler: please report it)");
     }
 
     static string Name(Place list) => list switch
@@ -662,7 +677,7 @@ public static partial class Fiber
                 {
                     // Freed below: a list it's still on would keep its address.
                     if (ListsChecked && f->Where != Place.None)
-                        WrongList(f, " ended while on " + Name(f->Where));
+                        WrongList(f, " ended");
                     Arena.FreeScratch(f->Scratch);
                     if (Arena.ThreadsChecked)
                         Arena.FreeClaims(f->Claims);
