@@ -153,15 +153,16 @@ public static class Program
         return ok;
     }
 
-    static void Check(string name, Func<bool> check, int seeds, int first)
+    static void Check(string name, Func<bool> check, long seeds, long first)
     {
         s_freeing = false;
         s_random = new SeededRandom(0);
         check();
         s_freeing = true;
         int failed = 0;
-        for (int seed = first; seed < first + seeds; seed++)
+        for (long i = 0; i < seeds; i++)
         {
+            long seed = first + i;
             if (s_trace)
                 Out.Line($"{name}, seed {seed}");
             s_random = new SeededRandom((ulong)seed);
@@ -636,8 +637,8 @@ public static class Program
 
     public static int Main(string[] args)
     {
-        int seeds = args.Length > 0 ? int.Parse(args[0]) : 300;
-        int first = args.Length > 1 ? int.Parse(args[1]) : 1;
+        long seeds = args.Length > 0 ? long.Parse(args[0]) : 300;
+        long first = args.Length > 1 ? long.Parse(args[1]) : 1;
         s_trace = args.Length > 2;
         Check("Channels", Channels, seeds, first);
         Check("Receives given up", CanceledReceives, seeds, first);
