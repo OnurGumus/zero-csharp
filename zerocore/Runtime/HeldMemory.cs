@@ -19,7 +19,9 @@ namespace System.Runtime
         // Too much for an nuint is out of memory, too (NativeMemory.Alloc).
         internal static void* Alloc(nuint count, int size)
         {
-            Header* block = (Header*)NativeMemory.Alloc(count + (nuint)((sizeof(Header) + size - 1) / size), (nuint)size);
+            nuint total = count + (nuint)((sizeof(Header) + size - 1) / size);
+            if (total < count) total = nuint.MaxValue;
+            Header* block = (Header*)NativeMemory.Alloc(total, (nuint)size);
             block->Owner = CatchFrames.Own(&block->Held);
             return block + 1;
         }
