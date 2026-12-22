@@ -52,11 +52,12 @@ static class CompilerCaches
             string copy = Path.Combine(folder, Path.GetFileName(assembly));
             if (next == null || !Change(assembly, copy, next, resolver))
             {
-                File.Copy(assembly, copy, overwrite: true);
+                // (Not File.Copy: ModuleInitializers.Drop says why.)
+                File.WriteAllBytes(copy, File.ReadAllBytes(assembly));
                 // fsc's and csc's debug information is a file beside the assembly.
                 string symbols = Path.ChangeExtension(assembly, ".pdb");
                 if (File.Exists(symbols))
-                    File.Copy(symbols, Path.ChangeExtension(copy, ".pdb"), overwrite: true);
+                    File.WriteAllBytes(Path.ChangeExtension(copy, ".pdb"), File.ReadAllBytes(symbols));
             }
             return copy;
         }).ToArray();
