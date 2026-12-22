@@ -368,8 +368,46 @@ If you forget this, a Release build crashes, and a Debug build stops with `a sta
   [copy it out](../how-to/memory/run-dotnet-code-in-an-arena.html#free-the-objects-of-every-round).
 - **Calls that use the same arena must run one after another.** Give each thread, and each task that can wait in the
   middle, [an arena of its own](../how-to/concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
-- **An exception must not leave the scope.** If the work can fail, put the `Catch.Run` of step 3 inside the scope. If it is
-  around the scope, what the failed report made stays in the arena.
+- **An exception must not leave the scope.** If the work can fail, call `Catch.Run` ([step 3](#step-3-recover-with-catchrun))
+  inside the scope, as below. If it is around the scope, what the failed report made stays in the arena.
+
+```csharp no-sample
+static void PrintOrExplain(Arena work, string path)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only text is printed here, and nothing is kept.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+        TryPrint(path);
+}
+
+static void TryPrint(string path)
+{
+    // Uses path, so the compiler doesn't keep this lambda.
+    Exception error = Catch.Run(() => Console.Write(Report(path, 3)));
+    if (error != null)
+        Console.WriteLine(error.Message);
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "only text is printed here, and nothing is kept">]
+let printOrExplain (work: Arena) (path: string) =
+    arena work {
+        let error = Catch.Run(fun () -> Console.Write(report path 3))
+        if not (isNull error) then
+            Console.WriteLine(error.Message)
+    }
+```
+
+<div class="lang-text" data-lang="csharp">
+
+Don't write this lambda as `static () => ...`, as in step 3. The compiler would make it once and keep it, like the
+lambdas in `Report`.
+
+</div>
 
 ### Try more copies
 
