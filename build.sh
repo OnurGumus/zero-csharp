@@ -1121,9 +1121,21 @@ compile_bitcode() {
     # BITCODE_SOURCES: a program's files instead of the sample's.
     "$BFLAT_DIR/bflat" build-il ${BITCODE_SOURCES:-$(sample_sources "$name")} "${LIB_REFS[@]}" -r "$CORE" -O --stdlib:none "${CSHARP_FLAGS[@]}" -o "$obj/$name.dll"
 
+    # NativeAOT-LLVM compiles copies in which the objects that C# keeps in
+    # hidden static fields stay out of arenas (CompilerCaches.cs). bflat does
+    # that itself for native programs.
+    local item assemblies=() refs=()
+    for item in "${LIB_REFS[@]}"; do
+        [ "$item" = -r ] || assemblies+=("$item")
+    done
+    zero_bitcode compiler-caches "$core" "$obj/assemblies" "$obj/$name.dll" "$core" "${assemblies[@]}"
+    for item in "${assemblies[@]}"; do
+        refs+=(-r "$obj/assemblies/$(basename "$item")")
+    done
+
     # --directpinvoke binds [DllImport("libc")] and ("libm.so.6") at link time,
     # to the target's C library.
-    if ! "$WASM_ILC" "$obj/$name.dll" "${LIB_REFS[@]}" -r "$core" --reflectiondata:none \
+    if ! "$WASM_ILC" "$obj/assemblies/$name.dll" "${refs[@]}" -r "$obj/assemblies/$(basename "$core")" --reflectiondata:none \
             --generateunmanagedentrypoints:System.Private.CoreLib \
             --targetos:wasi --targetarch:wasm "$optimize" --wasm-global-base:1024 \
             --codegenopt:Target=wasm32-unknown-wasip2 --codegenopt:LlvmExceptionHandlingModel=emulated \
@@ -2940,6 +2952,7 @@ case "$TARGET" in
     wasm)
         # On macOS clang and ILC run in Linux. Inspect candidate loops
         # between those steps with the same host tool as the SDK.
+        build_bitcode_tool
         run wasm-ir "$@"
         loops=()
         for name in "$@"; do
@@ -2948,7 +2961,6 @@ case "$TARGET" in
             fi
         done
         if [ ${#loops[@]} -gt 0 ]; then
-            build_bitcode_tool
             zero_bitcode wasm-loops "${loops[@]}"
         fi
         run wasm-link "$@" ;;

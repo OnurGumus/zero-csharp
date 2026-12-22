@@ -72,9 +72,8 @@ With debug checks on, the program stops when the scope closes:
 
 ```text
 Arena "frame":
-Arena.Restore: a static field points at an object it is about to free: a lambda that captures
-nothing first run in an object scope (run it once before), or a cache filled there (make it in
-ObjectAllocator.Lasting()).
+Arena.Restore: a static field points at an object it is about to free, such as a cache filled in
+an object scope (make it in ObjectAllocator.Lasting()).
 ```
 
 (The message is one long line. It is broken here to fit the page.)
@@ -160,39 +159,37 @@ has the complete warning and says which SDK versions have it.
 <div class="lang-text" data-lang="csharp">
 
 A lambda is an object too. If it uses no variables from outside, one object is enough for the whole program. So the
-C# compiler creates it when the code runs for the first time, and keeps it in a hidden static field. You never see
-this field, but the problem is the same as above. If the first time is inside a scope, the field points into the
-arena:
+C# compiler creates it when the code runs for the first time, and keeps it in a hidden static field. The first time
+may be inside a scope:
 
-<!-- sample: samples/Guards.cs lambda-in-scope -->
+<!-- sample: samples/Arena.cs kept-lambda -->
 ```csharp
-Arena.DebugChecks = true;
-Arena frame = Arena.Create(1024, "frame");
-Arena.ObjectScope objects;
-unsafe { objects = frame.AllocateObjectsHere(); }
-using (objects)
+// This lambda captures nothing. The compiler makes it the first time,
+// here in a scope, and keeps it for later calls.
+static int Twice(Arena frame, int value)
 {
-    // The first run of a lambda that captures nothing creates it and
-    // caches it in a static field: here, inside the arena.
-    System.Func<int, int> twice = static x => x * 2;
-    twice(21);
+    Arena.ObjectScope objects;
+    // SAFETY: only a number leaves the scope.
+    unsafe { objects = frame.OpenObjectScope(); }
+    using (objects)
+        return Apply(static x => x * 2, value);
 }
-// The check runs here, before the lambda's memory is freed.
-unsafe { frame.Reset(); }
 ```
 
-The program stops with the message about a static field, here from `Arena.Reset`. The build doesn't warn about
-these hidden fields, because you can't change them.
+**In SDK versions after 0.27.0 this works.** The build sends such a lambda to the heap, even inside a scope. There it
+lasts for the whole program, like a lambda that was created before the scope. The same goes for a static method that
+you pass as a delegate, and for a list of constants such as `ReadOnlySpan<string> names = ["one", "two"]`.
 
-**To fix it**, run the code once before you open the first scope. The lambda then goes to the heap. Code in a static
-constructor is safe as well.
+**In SDK 0.27.0 and earlier**, the hidden field still points into the arena after the scope has closed. A Debug build
+stops with the message about a static field. A Release build crashes when the code runs again, without a message.
+Run the code once before you open the first scope. The lambda then goes to the heap.
 
 </div>
 
 <div class="lang-text" data-lang="fsharp">
 
-This can't happen in F#. The F# compiler also keeps a lambda that uses no variables from outside in a static
-field, but it fills that field when the program starts, before any scope is open.
+The F# compiler also keeps a lambda that uses no variables from outside in a static field. It fills that field when
+the program starts, before any scope is open, so the lambda is never in an arena.
 
 </div>
 
@@ -361,7 +358,7 @@ As the message says, set the previous value again, and wait for the tasks that y
 This section is for people working on zero-csharp itself, not for SDK projects.
 
 The examples come from `samples/Arena.cs`, `samples/Memory.fs`, `samples/Queries.cs` and `samples/Guards.cs`. The
-failing cases run with `./run.sh Guards lambda-in-scope`, `cache-in-scope` and `async-local-in-scope`. Their messages
+failing cases run with `./run.sh Guards cache-in-scope` and `async-local-in-scope`. Their messages
 are in `tests/expected/Guards.fail`.
 
 The library fills its own caches, such as the invariant culture, time zones and number formats, with `Lasting()`

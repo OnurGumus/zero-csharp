@@ -190,6 +190,7 @@ ok   an array longer than Array.MaxLength throws OutOfMemoryException
 ok   and so does a string longer than the longest (arm64 .NET: OverflowException)
 ok   but a negative length is a bug: OverflowException, as .NET
 ok   a throw out of an object scope closes it
+ok   a lambda first run in a scope that ends by a throw works after it
 ok   a throw inside lock (a Lock) leaves the lock
 ok   and inside lock on an object (Monitor)
 ok   a lock held before Catch.Run stays held, once

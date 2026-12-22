@@ -29,6 +29,8 @@ namespace System.Runtime
             public void* Context;
             public nint WaitingFor;
             public void* Claims;     // lib/Arena.cs's, under DebugChecks: the claims this thread holds
+            public delegate*<void*, nuint, void*> PausedAllocate; // Allocate and Context, while
+            public void* PausedContext;                           // MakeNextOnHeap waits for its object
         }
 
         private static nuint s_key;      // pthread_key_t, once s_keyState is Ready
@@ -232,6 +234,31 @@ namespace System.Runtime
                 System.Threading.Interlocked.Increment(ref s_threadsWithSetting);
             else if (had && allocate == null)
                 System.Threading.Interlocked.Decrement(ref s_threadsWithSetting);
+        }
+
+        // The next object this thread makes goes to the heap, whatever
+        // allocator is set, and the one after it to that allocator again.
+        // See CompilerCache.
+        internal static void MakeNextOnHeap()
+        {
+            Setting* setting = (Setting*)CurrentSetting();
+            if (setting == null || setting->Allocate == null || setting->Allocate == (delegate*<void*, nuint, void*>)&AllocatePausedOnHeap)
+                return;
+            setting->PausedAllocate = setting->Allocate;
+            setting->PausedContext = setting->Context;
+            setting->Allocate = &AllocatePausedOnHeap;
+            setting->Context = setting;
+        }
+
+        private static void* AllocatePausedOnHeap(void* context, nuint size)
+        {
+            Setting* setting = (Setting*)context;
+            setting->Allocate = setting->PausedAllocate;
+            setting->Context = setting->PausedContext;
+            // Without HeapGuard's check: this is one object for each place in
+            // the program, not what a loop would leave behind.
+            System.Threading.Interlocked.Add(ref RuntimeExports.s_allocatedBytes, (long)size);
+            return AllocationReport.Enabled ? AllocationReport.Allocate(size) : Platform.calloc(1, size);
         }
 
         /// <summary>

@@ -70,6 +70,11 @@ static class C64
         foreach (string folder in Directory.GetDirectories(outDir))
             Directory.Delete(folder, recursive: true);
 
+        string[] copies = CompilerCaches.Copy(core, Path.Combine(outDir, "assemblies"), [input, core, .. references]);
+        input = copies[0];
+        core = copies[1];
+        references = copies[2..];
+
         // As ./build.sh compiles for the C64 and the microcontrollers
         // (compile_bitcode); [DllImport("libc")] and ("libm.so.6") bound at
         // link time.

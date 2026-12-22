@@ -25,8 +25,6 @@ copy-out-heap-list|Arena.CopyOut: the value lives outside the arena but holds ob
 temporary-order|Temporary.Open: close the innermost scope first
 copy-out-same-arena|Arena.CopyOut: objects are being allocated in this arena; open AllocateObjectsHere on another one first
 buffer-full|Arena "buffer":|Arena: out of memory (its buffer is full)
-lambda-in-scope|Arena "frame":|Arena.Reset: a static field points at an object it is about to free
-lambda-in-open-scope|Arena "frame":|Arena.Restore: a static field points at an object it is about to free
 cache-in-scope|Arena "frame":|Arena.Reset: a static field points at an object it is about to free|make it in ObjectAllocator.Lasting()
 culture-in-scope|Arena "culture":|Arena.Reset: CultureInfo.CurrentCulture points at an object it is about to free
 ui-culture-in-scope|Arena "UI culture":|Arena.Restore: CultureInfo.CurrentUICulture points at an object it is about to free
