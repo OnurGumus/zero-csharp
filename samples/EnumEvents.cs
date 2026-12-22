@@ -148,6 +148,30 @@ public static class Program
     union Second(Third, int);
     union First(Second, Target);
 
+    public enum ByArgument { Value = 1 }
+    public enum Missing { Value = 1 }
+    public enum Counted { Value = 1 }
+    union Rope<T>(T, Rope<T[]>);
+    union Result<T>(T, Missing);
+    struct Printer<T> { public string Print(Shows<T> shows) => shows.Show(); }
+    // Enough for foreach and a spread, with no interface.
+    class Once { public Turn GetEnumerator() => new(); }
+    struct Turn
+    {
+        bool _done;
+        public Counted Current => Counted.Value;
+        public bool MoveNext() => _done = !_done;
+    }
+
+    static bool Deeper()
+    {
+        Printer<ByArgument> printer = default;
+        var result = new Result<List<List<List<List<List<List<int>>>>>>>(Missing.Value);
+        object[] counted = [.. new Once()];
+        return new Rope<int>(1).Value!.ToString() == "1" && printer.Print(ByArgument.Value) == "Value" &&
+            result.Value!.ToString() == "Value" && counted[0].ToString() == "Value";
+    }
+
     // The ways to make a union that no `new` shows.
     static bool Converted()
     {
@@ -274,6 +298,7 @@ public static class Program
         if (!Objects(true)) return 12;
         if (!Unions()) return 13;
         if (!Converted()) return 15;
+        if (!Deeper()) return 16;
         if (!Unnamed()) return 14;
         if (!ParseErrors()) return 10;
         if (!GenericCombine()) return 11;

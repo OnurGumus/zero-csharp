@@ -89,7 +89,7 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         {
             var found = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
             // A union printed directly shows no case: it has no ToString.
-            Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), cases: !certain);
+            Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), certain ? 0 : MaxDepth(type));
             foreach (var t in found)
                 if (t.TypeKind != kind || !Closed(t)) continue;
                 else if (model.Compilation.IsSymbolAccessibleWithin(t, model.Compilation.Assembly) && Nameable(t))
@@ -174,7 +174,7 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 else
                 {
                     Generic(method, method.TypeArguments);
-                    if (method.IsStatic) GenericType(method.ContainingType);
+                    GenericType(method.ContainingType);
                 }
                 break;
             case BaseObjectCreationExpressionSyntax creation when model.GetTypeInfo(creation).Type is INamedTypeSymbol type:
@@ -196,25 +196,24 @@ public sealed class InvocationGenerator : IIncrementalGenerator
     // value, the items of a tuple, a pair or a record struct, and what a
     // union's Value can be. (The compiler's own unions box a case where no
     // code shows it.)
-    static void Printed(ITypeSymbol? type, HashSet<INamedTypeSymbol> found, HashSet<ITypeSymbol> seen, bool cases)
+    static void Printed(ITypeSymbol? type, HashSet<INamedTypeSymbol> found, HashSet<ITypeSymbol> seen, int depth)
     {
         if (type is not INamedTypeSymbol t || !seen.Add(t)) return;
         if (t.TypeKind is TypeKind.Enum or TypeKind.Delegate) found.Add(t);
         else if (t.IsValueType)
         {
-            foreach (var argument in t.TypeArguments) Printed(argument, found, seen, cases);
-            if (t.IsRecord) foreach (var member in PrintedMembers(t)) Printed(member, found, seen, cases);
-            // A union can hold a larger one of its own kind, without end.
-            if (cases && Union(t) && Depth(t) <= 6)
+            foreach (var argument in t.TypeArguments) Printed(argument, found, seen, depth);
+            if (t.IsRecord) foreach (var member in PrintedMembers(t)) Printed(member, found, seen, depth);
+            if (Union(t) && Depth(t) <= depth)
                 foreach (var constructor in t.InstanceConstructors)
-                    if (constructor.Parameters.Length == 1) Printed(constructor.Parameters[0].Type, found, seen, cases);
+                    if (constructor.Parameters.Length == 1) Printed(constructor.Parameters[0].Type, found, seen, depth);
         }
     }
 
     static bool NeedsTable(ITypeSymbol type)
     {
         var found = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), cases: true);
+        Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), MaxDepth(type));
         return found.Count > 0;
     }
 
@@ -226,8 +225,16 @@ public sealed class InvocationGenerator : IIncrementalGenerator
     static IEnumerable<ITypeSymbol> Arguments(INamedTypeSymbol type) =>
         type.ContainingType == null ? type.TypeArguments : type.TypeArguments.Concat(Arguments(type.ContainingType));
 
-    static int Depth(ITypeSymbol type) =>
-        type is INamedTypeSymbol t ? 1 + Arguments(t).Select(Depth).DefaultIfEmpty(0).Max() : 0;
+    static int Depth(ITypeSymbol? type) => type switch
+    {
+        IArrayTypeSymbol array => 1 + Depth(array.ElementType),
+        INamedTypeSymbol t => 1 + Arguments(t).Select(Depth).DefaultIfEmpty(0).Max(),
+        _ => 0
+    };
+
+    // How deep the unions inside a type may be. One can hold a larger one of
+    // its own kind, such as union Nest<T>(T, Nest<T[]>), without end.
+    static int MaxDepth(ITypeSymbol? type) => Depth(type) + 5;
 
     // The union an expression gives. However it was made, only through one
     // of these can code read it.
@@ -294,7 +301,7 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                     if (method.ContainingType.SpecialType == SpecialType.System_Enum &&
                         method.TypeArguments.Any(a => Mentions(a, parameter))) return true;
                     if (Any(method, method.TypeArguments) ||
-                        method.IsStatic && AnyType(method.ContainingType)) return true;
+                        AnyType(method.ContainingType)) return true;
                 }
                 if (node is BaseTypeSyntax parent && model.GetTypeInfo(parent.Type).Type is INamedTypeSymbol above &&
                     AnyType(above)) return true;
@@ -345,12 +352,22 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         _ => type
     };
 
-    // What a loop over a collection gives.
-    static ITypeSymbol? Item(ITypeSymbol? type) => type is IArrayTypeSymbol array ? array.ElementType :
-        type is not INamedTypeSymbol t ? null :
-        !SymbolEqualityComparer.Default.Equals(Element(t), t) ? Element(t) :
-        t.AllInterfaces.Concat(new[] { t }).FirstOrDefault(i =>
+    // What a loop over a collection gives. As in C#, a GetEnumerator is
+    // enough. (Roslyn's spread operation says it too, but 4.8 has none.)
+    static ITypeSymbol? Item(ITypeSymbol? type)
+    {
+        if (type is IArrayTypeSymbol array) return array.ElementType;
+        if (type is ITypeParameterSymbol parameter)
+            return parameter.ConstraintTypes.Select(Item).FirstOrDefault(t => t != null);
+        for (var t = type; t != null; t = t.BaseType)
+            foreach (var method in t.GetMembers("GetEnumerator").OfType<IMethodSymbol>())
+                if (method is { IsStatic: false, Parameters.Length: 0, DeclaredAccessibility: Accessibility.Public })
+                    for (var e = method.ReturnType; e != null; e = e.BaseType)
+                        if (e.GetMembers("Current").OfType<IPropertySymbol>().FirstOrDefault() is { } current)
+                            return current.Type;
+        return type?.AllInterfaces.FirstOrDefault(i =>
             i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)?.TypeArguments[0];
+    }
 
     // The type a node has before it's converted to one of the wide types.
     static ITypeSymbol? Widened(SemanticModel model, SyntaxNode node, Func<ITypeSymbol, bool> wide)
