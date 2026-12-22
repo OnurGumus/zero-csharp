@@ -218,6 +218,47 @@ public static class Program
         return wrong;
     }
 
+    // Reads whose text, lines or bytes don't fit in the arena: what holds the
+    // file meanwhile must go back too.
+    static int ReadsOutOfMemory()
+    {
+        // Linux's files in /proc say their length is 0, so reading all their
+        // bytes goes on to the end instead.
+        int calls = OperatingSystem.IsLinux() ? 4 : 3;
+        const string name = "Leaks.tmp";
+        File.WriteAllText(name, string.Concat("short\n", new string('l', 5000), "\nlast"));
+        var job = new Job { Memory = Arena.Create(256, throwOnOutOfMemory: true, maxCapacity: 256), Path = name };
+        int wrong = 0;
+        for (int i = 0; i < 3 * calls; i++)
+        {
+            job.What = i % calls;
+            Exception? error = Catch.Run(ref job, static (ref Job j) =>
+            {
+                Arena.ObjectScope scope;
+                unsafe { scope = j.Memory.OpenObjectScope(); } // SAFETY: nothing made inside is kept
+                using (scope)
+                {
+                    switch (j.What)
+                    {
+                        case 0: File.ReadAllText(j.Path); break;
+                        case 1: File.ReadAllLines(j.Path); break;
+                        case 2: File.ReadAllBytes(j.Path); break;
+                        default: File.ReadAllBytes("/proc/self/status"); break;
+                    }
+                }
+            });
+            if (error is not OutOfMemoryException)
+            {
+                Console.WriteLine($"read {job.What} didn't run out of memory: {error?.Message ?? "no exception"}");
+                wrong++;
+            }
+            unsafe { job.Memory.Reset(); } // SAFETY: as above
+        }
+        unsafe { job.Memory.Destroy(); } // SAFETY: as above
+        File.Delete(name);
+        return wrong;
+    }
+
     // Comparing and searching by a culture's rules when the system has no
     // more memory: Linux can be told to give the program only so much. Each
     // limit stops the work at another point.
@@ -275,7 +316,7 @@ public static class Program
 
     public static int Main()
     {
-        int wrong = PathsOutOfMemory() + ComparingOutOfMemory();
+        int wrong = PathsOutOfMemory() + ReadsOutOfMemory() + ComparingOutOfMemory();
         s_forever = Arena.Create(name: "forever");
         unsafe { s_buffer = (nint)NativeMemory.Alloc(256); } // SAFETY: kept until the end
         Arena kept = Arena.Create(name: "kept by Main");

@@ -817,12 +817,14 @@ public partial struct File
         else
         {
             // Some files say 0 and have more (Linux's /proc): read until the end.
-            byte* data = ReadRest(file, path, out int count);
-            unsafe
+            HeldMemory memory = default;
+            try
             {
-                // SAFETY: data holds count bytes, and is freed once, after the copy.
-                result = new ReadOnlySpan<byte>(data, count).ToArray();
-                NativeMemory.Free(data);
+                result = ReadRest(file, path, ref memory).ToArray();
+            }
+            finally
+            {
+                memory.Free();
             }
         }
         unsafe { file.Close(); } // SAFETY: file is local and not used again.
@@ -832,22 +834,20 @@ public partial struct File
     /// <summary>The file's text, in a new string. Bytes that aren't valid become U+FFFD.</summary>
     public static string ReadAllText(string path)
     {
-        byte* data = ReadWhole(path, out int count);
-        ReadOnlySpan<byte> bytes;
-        unsafe { bytes = new ReadOnlySpan<byte>(data, count); } // SAFETY: data holds count bytes until freed below.
-        string text;
+        HeldMemory memory = default;
         try
         {
+            ReadOnlySpan<byte> bytes = ReadWhole(path, ref memory);
             int length = Utf8.DecodeText(bytes, default);
-            text = length == 0 ? "" : string.Allocate(length);
+            string text = length == 0 ? "" : string.Allocate(length);
             if (length != 0)
                 unsafe { Utf8.DecodeText(bytes, MemoryMarshal.CreateSpan(ref text.FirstChar, length)); } // SAFETY: the string is new, nothing else has it yet, and the span covers its length chars.
+            return text;
         }
         finally
         {
-            unsafe { NativeMemory.Free(data); } // SAFETY: from ReadWhole; bytes isn't used after this.
+            memory.Free();
         }
-        return text;
     }
 
     /// <summary>
@@ -856,40 +856,30 @@ public partial struct File
     /// </summary>
     public static string[] ReadAllLines(string path)
     {
-        byte* data = ReadWhole(path, out int count);
-        ReadOnlySpan<byte> bytes;
-        unsafe { bytes = new ReadOnlySpan<byte>(data, count); } // SAFETY: data holds count bytes until freed below.
-        int length = Utf8.DecodeText(bytes, default);
-        char* buffer;
-        Span<char> chars;
-        unsafe
-        {
-            // SAFETY: buffer has room for length chars; it is freed at the
-            // end, after the last use of chars. data isn't used after its Free.
-            buffer = (char*)NativeMemory.Alloc((nuint)Math.Max(length, 1) * sizeof(char));
-            chars = new Span<char>(buffer, length);
-            Utf8.DecodeText(bytes, chars);
-            NativeMemory.Free(data);
-        }
-        string[] result;
+        HeldMemory data = default, text = default;
         try
         {
+            ReadOnlySpan<byte> bytes = ReadWhole(path, ref data);
+            Span<char> chars = text.Chars(Utf8.DecodeText(bytes, default));
+            Utf8.DecodeText(bytes, chars);
+            data.Free(); // before the lines are made: bytes isn't used any more
             int lines = 0;
             for (int at = 0; at < chars.Length; lines++)
                 at = LineEnd(chars, at, out _);
-            result = new string[lines];
+            string[] result = new string[lines];
             for (int i = 0, at = 0; i < lines; i++)
             {
                 int next = LineEnd(chars, at, out int end);
                 result[i] = string.FromChars(chars.Slice(at, end - at));
                 at = next;
             }
+            return result;
         }
         finally
         {
-            unsafe { NativeMemory.Free(buffer); } // SAFETY: chars isn't used after this.
+            text.Free();
+            data.Free();
         }
-        return result;
     }
 
     // Where the line starting at `at` ends (end), and where the next starts.
@@ -1044,64 +1034,49 @@ public partial struct File
         return file;
     }
 
-    // The whole file in memory from NativeMemory.Alloc, for the caller to free.
-    static byte* ReadWhole(string path, out int count)
+    // The whole file, in memory, which the caller frees (in a finally block)
+    // after its last use of the bytes.
+    static ReadOnlySpan<byte> ReadWhole(string path, scoped ref HeldMemory memory)
     {
         File file = OpenToRead(path);
-        byte* data = ReadRest(file, path, out count);
+        ReadOnlySpan<byte> data = ReadRest(file, path, ref memory);
         unsafe { file.Close(); } // SAFETY: file is local and not used again.
         return data;
     }
 
-    // What's left of the file, in memory from NativeMemory.Alloc. A file of
+    // What's left of the file, in memory, for the caller to free. A file of
     // the length it says takes exactly that much: the buffer grows only when
     // a byte past it is there.
-    static byte* ReadRest(File file, string path, out int count)
+    static ReadOnlySpan<byte> ReadRest(File file, string path, scoped ref HeldMemory memory)
     {
         long length = file.Length;
         if (length > int.MaxValue)
             TooLong(file);
-        int capacity = length > 0 ? (int)length : 4096;
-        byte* data;
-        unsafe { data = (byte*)NativeMemory.Alloc((nuint)capacity); } // SAFETY: freed by the caller, or here before a throw.
-        count = 0;
+        Span<byte> data = memory.Bytes(length > 0 ? (int)length : 4096);
+        int count = 0;
         Span<byte> one = stackalloc byte[1];
         while (true)
         {
             int n;
-            if (count == capacity)
+            if (count == data.Length)
             {
                 n = ReadChecked(file, one);
-                if (n == 0)
-                    return data;
-                if (n > 0 && capacity == int.MaxValue)
-                {
-                    unsafe { NativeMemory.Free(data); } // SAFETY: not used after this.
-                    TooLong(file);
-                }
                 if (n > 0)
                 {
-                    capacity = capacity > int.MaxValue / 2 ? int.MaxValue : capacity * 2;
-                    unsafe
-                    {
-                        // SAFETY: the old block isn't used after this, and
-                        // the new one has room for count + 1 bytes.
-                        data = (byte*)NativeMemory.Realloc(data, (nuint)capacity);
-                        data[count] = one[0];
-                    }
+                    if (count == int.MaxValue)
+                        TooLong(file);
+                    data = memory.Grow(data, count > int.MaxValue / 2 ? int.MaxValue : count * 2);
+                    data[count] = one[0];
                 }
             }
             else
             {
-                unsafe { n = ReadChecked(file, new Span<byte>(data + count, capacity - count)); } // SAFETY: data has room for capacity bytes.
+                n = ReadChecked(file, data[count..]);
             }
             if (n < 0)
-            {
-                unsafe { NativeMemory.Free(data); } // SAFETY: not used after this.
                 ReadFailed(file, path);
-            }
             if (n == 0)
-                return data;
+                return data[..count];
             count += n;
         }
     }
