@@ -248,22 +248,19 @@ public class SortedDictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOn
     }
     private void AddNew(KeyValuePair<TKey, TValue> item)
     {
-        if (!Insert(item))
-            throw new ArgumentException("An item with the same key has already been added. Key: " + item);
-    }
-    private bool Insert(KeyValuePair<TKey, TValue> item)
-    {
         int i = Search(item.Key);
         // It ends a loop even if it changes nothing, as in .NET.
         _items._version++;
-        if (i >= 0) return false;
+        if (i >= 0)
+            throw new ArgumentException("An item with the same key has already been added. Key: " + item);
         _items.Insert(~i, item);
-        return true;
     }
     public bool TryAdd(TKey key, TValue value)
     {
         if (key is null) throw new ArgumentNullException(nameof(key));
-        return Insert(new(key, value));
+        int i = Search(key);
+        if (i < 0) _items.Insert(~i, new(key, value));
+        return i < 0;
     }
     public bool ContainsKey(TKey key) => Find(key) >= 0;
     public bool TryGetValue(TKey key, [MaybeNullWhen(false)] out TValue value)

@@ -17,7 +17,8 @@ public static class Program
     {
         var set = new SortedSet<int> { 1, 2 };
         var map = new SortedDictionary<int, int> { [1] = 1, [2] = 2 };
-        // Any edit stops a loop, even one that changes nothing.
+        if (!Goes(map, () => map.TryAdd(1, 9))) return false;
+        // Any other edit stops a loop, even one that changes nothing.
         if (Goes(set, () => set.Remove(9)) || Goes(set, () => set.Add(1)) ||
             Goes(map, () => map.Remove(9)) || Goes(map, () => map[1] = 5) ||
             Goes(map.Keys, () => map.Add(3, 3)))
