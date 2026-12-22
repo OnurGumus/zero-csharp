@@ -34,7 +34,6 @@ public static class ImmutableSortedSet
     public static ImmutableSortedSet<T> ToImmutableSortedSet<T>(this IEnumerable<T> source,
         IComparer<T>? comparer = null)
     {
-        ArgumentNullException.ThrowIfNull(source);
         if (source is ImmutableSortedSet<T> set) return set.WithComparer(comparer);
         return Create(comparer).Union(source);
     }

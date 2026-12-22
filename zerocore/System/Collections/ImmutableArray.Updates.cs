@@ -386,12 +386,8 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
                 EnsureCapacity(checked(Count + known.Count));
                 _list.AddRange(items);
             }
-            else
-            {
-                var read = Settle(items);
-                for (int i = 0; i < read.Count; i++) Add(read.Items[i]);
-                read.Free();
-            }
+            // What came before a throw stays, as in .NET.
+            else foreach (var item in items) Add(item);
         }
         public void AddRange(ImmutableArray<T> items) => AddRange(items.Initialized);
         public void AddRange(Builder items)
@@ -435,11 +431,12 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
         public void InsertRange(int index, IEnumerable<T> items)
         {
             CheckIndex(index);
-            if (items is null or ICollection<T>)
+            ArgumentNullException.ThrowIfNull(items);
+            if (items is ICollection<T> known)
             {
-                if (items is ICollection<T> known) EnsureCapacity(checked(Count + known.Count));
+                EnsureCapacity(checked(Count + known.Count));
                 // List knows how to insert itself.
-                _list.InsertRange(index, items is Builder builder ? builder._list : items!);
+                _list.InsertRange(index, items is Builder builder ? builder._list : items);
                 return;
             }
             var read = Settle(items);

@@ -22,7 +22,8 @@ public static class ImmutableList
         if (items is ImmutableList<T> list) return list;
         if (items is ImmutableList<T>.Builder builder) return builder.ToImmutable();
         if (items is T[] array) return Create<T>(array);
-        if (items is ImmutableArray<T> immutable) return Create<T>(immutable.AsSpan());
+        if (items is ImmutableArray<T> immutable)
+            return immutable.IsDefault ? throw new InvalidOperationException() : Create<T>(immutable.AsSpan());
 
         return Finish(HeldBuffer<T>.Read(items, CollectionHome.Here()));
     }

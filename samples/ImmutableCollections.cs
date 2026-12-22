@@ -360,6 +360,30 @@ public static class Program
         return builder.Count == 0;
     }
 
+    private static IEnumerable<int> Broken()
+    {
+        yield return 7;
+        yield return 8;
+        throw new InvalidOperationException();
+    }
+
+    // A sequence that throws halfway, and arrays never initialized.
+    private static bool Failures()
+    {
+        var array = ImmutableArray.CreateBuilder<int>();
+        array.Add(1);
+        // What AddRange had read stays. InsertRange reads everything first.
+        if (Catch.Run(() => array.AddRange(Broken())) is not InvalidOperationException) return false;
+        if (Catch.Run(() => array.InsertRange(0, Broken())) is not InvalidOperationException) return false;
+        if (!array.ToImmutable().AsSpan().SequenceEqual(new[] { 1, 7, 8 })) return false;
+        IEnumerable<int> none = default(ImmutableArray<int>);
+        var list = ImmutableList.Create(1);
+        return Catch.Run(() => ImmutableList.CreateRange(none)) is InvalidOperationException &&
+            Catch.Run(() => list.AddRange(none)) is InvalidOperationException &&
+            Catch.Run(() => array.InsertRange(0, (IEnumerable<int>)null!)) is ArgumentNullException { ParamName: "items" } &&
+            Catch.Run(() => ImmutableSortedSet.CreateRange((IEnumerable<int>)null!)) is ArgumentNullException { ParamName: "other" };
+    }
+
     public static int Main()
     {
         if (!BulkMemory()) return 6;
@@ -375,6 +399,7 @@ public static class Program
         if (!ArrayBuilders()) return 11;
         if (!ListEdits()) return 12;
         if (!RemovesItsOwnView()) return 13;
+        if (!Failures()) return 14;
         Console.WriteLine("PASS immutable collections");
         return 0;
     }

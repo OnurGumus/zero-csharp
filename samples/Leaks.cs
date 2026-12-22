@@ -207,7 +207,7 @@ public static class Program
             & Frees("ImmutableSortedSet.Create", ints, () => ImmutableSortedSet.Create(FailingComparer.Instance, numbers.AsSpan()))
             & Frees("SortedSet.IntersectWith", 2 * ints, () => sorted.IntersectWith(Broken(1)))
             & Frees("SortedSet.SetEquals", 2 * ints, () => sorted.SetEquals(Broken(1)))
-            & Frees("ImmutableArray.Builder.AddRange", 2 * ints, () => builder.AddRange(Broken(1)))
+            & Frees("ImmutableArray.Builder.InsertRange", 2 * ints, () => builder.InsertRange(0, Broken(1)))
             & Frees("ImmutableHashSet.SetEquals", bools, () => immutable.SetEquals(Broken(1000)))
             & Frees("FrozenSet.SetEquals", bools, () => frozen.SetEquals(Broken(1000)))
             & Frees("ToFrozenDictionary", ints, () => numbers.ToFrozenDictionary(static n => n < Items - 1 ? n : 0))
