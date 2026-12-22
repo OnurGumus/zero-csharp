@@ -74,11 +74,111 @@ var american = CultureInfo.GetCultureInfo("en-US");
 Is("US", day.ToString("g", american), "3/5/2026 2:07\u202FPM");
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each `ToString` makes a new string, and each `GetCultureInfo` leaves some bytes. [Print without leaving strings behind](#print-without-leaving-strings-behind) shows a function that leaves nothing. `Parse` makes nothing.
+
+</div>
+
 `japanese` and `french` are the cultures `ja-JP` and `fr-FR`. In the American time, `\u202F` is the
 narrow space that Unicode's rules put before `PM`.
 
 The `Check` line in the first group shows that `Parse` takes a culture too. Use it when the user types
 numbers in their own way.
+
+### Print without leaving strings behind
+
+`ToString` makes a new string each time. [Zero mode](../../concepts/glossary.html#zero-mode) has no garbage
+collector, so a function that prints a price a thousand times would leave a thousand strings in memory.
+
+<div class="lang-text" data-lang="csharp">
+
+Write the text into a small buffer with `TryFormat` instead. `stackalloc` puts the buffer into the memory of the
+function call, which is free again when the function returns:
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+Print in an **object scope**, `arena work { }`. While it is open, new objects go into an
+[arena](../../concepts/glossary.html#arena), a block of memory that you made before. When it closes, they are all
+freed, and the next call uses the same memory:
+
+</div>
+
+```csharp no-sample
+using System;
+using System.Globalization;
+
+static class Program
+{
+    static readonly CultureInfo s_german =
+        CultureInfo.GetCultureInfo("de-DE");
+
+    static void PrintPrice(DateTime day, decimal price)
+    {
+        Span<char> text = stackalloc char[64];
+        if (day.TryFormat(text, out int length, "D", s_german))
+            Console.WriteLine(text.Slice(0, length));
+        if (price.TryFormat(text, out length, "N2", s_german))
+            Console.WriteLine(text.Slice(0, length));
+    }
+
+    static void Main()
+    {
+        PrintPrice(new DateTime(2026, 3, 5), 1234.5m);
+        PrintPrice(new DateTime(2026, 3, 6), 1250m);
+    }
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System
+open System.Globalization
+
+let german = CultureInfo.GetCultureInfo("de-DE")
+
+[<Safety "nothing made in the scope is used after it">]
+let printPrice (work: Arena) (day: DateTime) (price: decimal) =
+    arena work {
+        Console.WriteLine(day.ToString("D", german))
+        Console.WriteLine(price.ToString("N2", german))
+    }   // both strings are freed here
+
+let work = Arena.Create(4096un) // once, not in the function
+printPrice work (DateTime(2026, 3, 5)) 1234.5M
+printPrice work (DateTime(2026, 3, 6)) 1250M
+```
+
+```text
+Donnerstag, 5. März 2026
+1.234,50
+Freitag, 6. März 2026
+1.250,00
+```
+
+100 calls leave nothing in memory. With `ToString` alone, the first call would leave 108 bytes.
+
+<div class="lang-text" data-lang="csharp">
+
+If you need the text as a string for a moment, use an
+[object scope](../memory/run-dotnet-code-in-an-arena.html). A [temporary scope](../memory/temporary-scopes.html)
+refuses `ToString` with a culture, with error `ZERO036`.
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+A [temporary scope](../memory/temporary-scopes.html) would be simpler, but it refuses `ToString` with a culture, with
+error `ZERO036`. Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
+can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+
+</div>
+
+Look up each culture once and keep it, as here. `GetCultureInfo` gives you the same object each time, but looking up
+its name leaves about 70 bytes.
 
 ## Set the culture once
 
@@ -95,6 +195,12 @@ Is("and number text", 1.5.ToString(), "1,5");
 Check("and string.Compare", string.Compare("ılık", "ilaç") < 0);
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `ToUpper` and `ToString` make new strings. In C#, `Console.WriteLine($"{x:N2}")` also uses the current culture, and makes no string.
+
+</div>
 
 **A zero program doesn't look up the culture of the computer it runs on.** In .NET, `CurrentCulture`
 starts as the user's own. Here it always starts as the invariant culture, explained next, until your
@@ -127,6 +233,12 @@ Check("its numbers",
     && invariant.NumberFormat.NumberGroupSeparator == ",");
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `ToString` and `string.Format` make new strings. For a file, write into a buffer with [`TryFormat`](format-text.html#write-into-memory-you-already-have-tryformat).
+
+</div>
+
 It is what you have at the start of the program. But pass it explicitly in code that writes files, so
 the file stays right when somebody later sets `CurrentCulture`.
 
@@ -142,6 +254,12 @@ Is("Turkish upper case", "istanbul".ToUpper(turkish), "İSTANBUL");
 Is("Turkish lower case", "ISPARTA".ToLower(turkish), "ısparta");
 Is("invariant upper case", "istanbul".ToUpperInvariant(), "ISTANBUL");
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each call makes a new string. To compare two texts without regard to case, use `string.Equals(a, b, StringComparison.OrdinalIgnoreCase)`, which makes none. If you need the new text for a moment, use an [object scope](../memory/run-dotnet-code-in-an-arena.html).
+
+</div>
 
 This breaks programs that use `ToUpper()` to compare a command or a file name while the current
 culture is Turkish: `"file".ToUpper()` is `FİLE`, not `FILE`. For text that isn't meant for a reader,
@@ -173,6 +291,12 @@ Is("negative C", (-5m).ToString("C", turkish), "-₺5,00");
 Check("Parse", double.Parse("1.234,5", NumberStyles.Number, turkish) == 1234.5);
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `new NumberFormatInfo` leaves about 280 bytes. Make it once and keep it. For the texts, see [Print without leaving strings behind](#print-without-leaving-strings-behind).
+
+</div>
+
 The two pattern numbers say where the currency sign goes. They have the same meaning as in .NET: here
 2 puts the sign and a space before the number, and 1 puts the minus sign first.
 
@@ -190,6 +314,12 @@ Is("so does a date", new DateTime(2026, 11, 28).ToString("d"), "28.11.2026");
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 Is("and back", 3.25.ToString(), "3.25");
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `Clone` makes a whole new culture, about 1,200 bytes. Make it once and keep it. For the texts, see [Print without leaving strings behind](#print-without-leaving-strings-behind).
+
+</div>
 
 One exception: `Console.WriteLine($"{n}")` with a whole number and no format always writes `-` for a
 negative number, even if your culture has another sign. Write `{n:D}` or `n.ToString()` to get the
@@ -217,6 +347,12 @@ string? message = Thrown(() => new CultureInfo("@@"));
 Check("a name it doesn't know throws", message == "Culture is not supported."
     + " (Parameter 'name')\n@@ is an invalid culture identifier.");
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `new CultureInfo("de-DE")` makes a new object each time, about 6,500 bytes. Use `GetCultureInfo`, which gives you the same one, and keep it.
+
+</div>
 
 `Thrown` belongs to the sample. It runs the function in a
 [`Catch.Run`](../../concepts/glossary.html#catch.run), which is how zero mode catches an exception, and

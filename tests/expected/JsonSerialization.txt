@@ -1,5 +1,7 @@
 person: {"Name":"Ada","Age":36,"Email":null,"Active":true}
 back: Person Ada, 36, (null), True
+Hello Ada, 36
+Hello Alan, 41
 employee: {"Company":"Navy","Name":"Grace","Age":45,"Email":null,"Active":true}
 read: Person Exact, 7, (null), True
 read null: null

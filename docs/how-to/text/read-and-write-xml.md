@@ -86,6 +86,89 @@ element, a name that isn't allowed, or a character that XML can't hold throws an
 [zero mode](../../concepts/glossary.html#zero-mode), that ends the program unless you run the code with
 [`Catch.Run`](../errors/recover-from-errors.html).
 
+### Free what the writer made
+
+The writer, its settings and the text are objects. In [zero mode](../../concepts/glossary.html#zero-mode) there is
+no garbage collector, and `Dispose` doesn't free memory, so they stay until the program ends. That is fine if you
+write one document. A program that writes one for each request or message must free them.
+
+So write in a function that opens an **object scope**. While the scope is open, new objects go into an
+[arena](../../concepts/glossary.html#arena), a block of memory that you made before. When it closes, they are all
+freed, and the next call uses the same memory:
+
+<!-- sample: samples/XmlWriting.cs free -->
+```csharp
+static void PrintBook(Arena work, string id, string title)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: nothing made in the block is used after it.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        var text = new StringBuilder();
+        var settings = new XmlWriterSettings { OmitXmlDeclaration = true };
+        using (XmlWriter xml = XmlWriter.Create(text, settings))
+        {
+            xml.WriteStartElement("book");
+            xml.WriteAttributeString("id", id);
+            xml.WriteElementString("title", title);
+            xml.WriteEndElement();
+        }
+        Console.WriteLine(text);
+    }   // the writer, its settings and the text are freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "nothing made in the scope is used after it">]
+let printBook (work: Arena) (id: string) (title: string) =
+    arena work {
+        let text = StringBuilder()
+        let settings = XmlWriterSettings(OmitXmlDeclaration = true)
+        use xml = XmlWriter.Create(text, settings)
+        xml.WriteStartElement("book")
+        xml.WriteAttributeString("id", id)
+        xml.WriteElementString("title", title)
+        xml.WriteEndElement()
+        xml.Flush()
+        printfn "%s" (text.ToString())
+    }   // the writer, its settings and the text are freed here
+```
+
+Make the arena once, and pass it to every call:
+
+<!-- sample: samples/XmlWriting.cs free-use -->
+```csharp
+Arena work = Arena.Create(16 * 1024);
+PrintBook(work, "7", "Dune");
+PrintBook(work, "8", "Emma");
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let work = Arena.Create(16un * 1024un)
+printBook work "7" "Dune"
+printBook work "8" "Emma"
+```
+
+```text
+<book id="7"><title>Dune</title></book>
+<book id="8"><title>Emma</title></book>
+```
+
+Without the scope, each call of the C# function leaves about 14 KB, most of it the writer's buffers. With it, 100
+calls leave nothing.
+
+- To return the text and not print it, copy it out of the scope: `return scope.CopyOut(text.ToString());` in C#, or
+  `return text.ToString()` in F#, where `arena { }` makes the copy. Only the copy then stays in memory.
+- Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
+  can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+- A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check
+  `XmlWriter` or `XmlReader` in it yet and stops with error `ZERO036`.
+
 ### Write names in a namespace
 
 Many XML formats put their names in a **namespace**, which is a text, usually a web address, that keeps
@@ -112,6 +195,12 @@ Console.WriteLine(text);
 <feed xmlns="http://www.w3.org/2005/Atom"><m:entry p2:lang="en" xmlns:p2="urn:meta" xmlns:m="urn:media"><title>Hi</title></m:entry></feed>
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each `XmlWriter` keeps its buffers until the program ends. Write in a function with an [object scope](#free-what-the-writer-made).
+
+</div>
+
 In `WriteStartElement("m", "entry", "urn:media")`, `m` is the **prefix**, a short name for the
 namespace. The attribute `lang` has a namespace but no prefix. An attribute needs one, so the writer
 made up `p2`. .NET's writer does the same.
@@ -123,7 +212,8 @@ itself needs the same small amount of memory for a document of any size.
 
 The strings that you take from it are extra. `Value`, `GetAttribute` and `ReadElementContentAsString` make a
 new string each time, and in [zero mode](../../concepts/glossary.html#zero-mode) a string stays in memory
-until the program ends, unless you free it with an arena. Reading 200,000 short titles took about 13 MB,
+until the program ends, unless you free it with an
+[object scope](#free-what-the-writer-made). Reading 200,000 short titles took about 13 MB,
 measured on a Mac with SDK 0.27.0. `ReadElementContentAsInt` and the other number methods
 also make a string first, and leave about 40 bytes for each number. So take only the values you need.
 
@@ -181,6 +271,12 @@ now on ProcessingInstruction index
 after Skip: Element m:cover
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The reader, its settings and each string that you take from it are new objects. Read in a function with an [object scope](#free-what-the-writer-made). It can return the numbers, and a string through `CopyOut`.
+
+</div>
+
 - The settings leave out the comments and the spaces between elements. Without `IgnoreWhitespace`, the
   reader also stops at every line break between two elements.
 - `ReadToFollowing("book")` moves forward to the next `book` element. While the reader is on it, you can
@@ -232,6 +328,12 @@ using (XmlReader reader = XmlReader.Create(new StringReader(library)))
     Console.WriteLine($"EOF {reader.EOF}");
 }
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** It makes a reader, and several strings for each node. Read in a function with an [object scope](#free-what-the-writer-made).
+
+</div>
 
 The output starts like this:
 
