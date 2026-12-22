@@ -150,6 +150,7 @@ ALL_SAMPLES=(
     ScratchCatches
     Network
     NetworkRaces
+    FiberOrder
     Processes
     Directories
     Dice
@@ -242,7 +243,7 @@ ALL_SAMPLES=(
 # Modules for web pages rather than WASI programs: see build_wasm_ir. A program
 # in a folder of its own under web/ is one too.
 WEB_SAMPLES=" ZeroCounter "
-NOT_WASM=" Fibers Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches ExceptionTraceOff ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches Https SortingRoot Leaks "
+NOT_WASM=" Fibers Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches ExceptionTraceOff ScratchCatches SmallFormatScope Network NetworkRaces FiberOrder Processes Catches Https SortingRoot Leaks "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -580,7 +581,7 @@ done
 # UEFI gets every sample but these, and Vga too (lib/Uefi.cs has what it uses
 # of lib/Dos.cs). Directories needs directories, which lib/ has only on Linux,
 # macOS, Windows and WebAssembly.
-NOT_UEFI=" Directories Network NetworkRaces Processes Https Leaks Faults "
+NOT_UEFI=" Directories Network NetworkRaces FiberOrder Processes Https Leaks Faults "
 UEFI_SAMPLES=(Vga)
 for name in "${ALL_SAMPLES[@]}"; do
     [[ "$NOT_UEFI" == *" $name "* ]] || UEFI_SAMPLES+=("$name")

@@ -1303,6 +1303,10 @@ public static partial class Fiber
         unsafe
         {
             // SAFETY: live fibers' records.
+#if ZERO_TEST_HOOKS
+            if (FiberOrder.Random)
+                BringForward(s);
+#endif
             Record* f = s->RunHead;
             if (f != null)
             {
@@ -1315,6 +1319,32 @@ public static partial class Fiber
             return f;
         }
     }
+
+#if ZERO_TEST_HOOKS
+    // Moves a random fiber to the front of the run queue.
+    static void BringForward(Scheduler* s)
+    {
+        unsafe
+        {
+            // SAFETY: live fibers' records, all on the run queue.
+            int count = 0;
+            for (Record* f = s->RunHead; f != null; f = f->Next)
+                count++;
+            int skip = FiberOrder.Pick(count);
+            if (skip == 0)
+                return;
+            Record* before = s->RunHead;
+            for (int i = 1; i < skip; i++)
+                before = before->Next;
+            Record* chosen = before->Next;
+            before->Next = chosen->Next;
+            if (s->RunTail == chosen)
+                s->RunTail = before;
+            chosen->Next = s->RunHead;
+            s->RunHead = chosen;
+        }
+    }
+#endif
 
     // Where a fiber starts, on its own stack (ZeroFiberStart calls it). It
     // never returns: the last switch leaves the stack for Run to free.
@@ -1982,6 +2012,12 @@ public static class FiberTestHooks
 
     static readonly Action<int> s_wakeItself = static _ => Fiber.Wake(Fiber.CurrentRecord, true);
 
+    // From now on this thread runs its ready fibers, and its async methods
+    // that can go on, in an order that depends only on the seed, instead of
+    // first come, first served. 0: in the usual order again. A program with
+    // no timers, input or output does the same each time with the same seed.
+    public static void RandomOrder(ulong seed) => FiberOrder.t_state = seed;
+
     static readonly Action<int> s_endListed = static _ => Fiber.Joins(Fiber.CurrentRecord, Fiber.Place.Channel);
 
     // Wakes a waiting fiber twice before it runs.
@@ -2009,6 +2045,27 @@ public static class FiberTestHooks
     {
         Fiber.Spawn(0, s_endListed);
         Fiber.Run();
+    }
+}
+
+// RandomOrder's state. In a class of its own: a static constructor beside
+// a [ThreadStatic] field makes its reads fail to compile for Windows.
+static class FiberOrder
+{
+    [ThreadStatic] internal static ulong t_state;
+
+    internal static bool Random => t_state != 0;
+
+    // A number from 0 to count - 1, by SplitMix64 (which can reach 0: then 1).
+    internal static int Pick(int count)
+    {
+        ulong z = t_state += 0x9E3779B97F4A7C15;
+        if (t_state == 0)
+            t_state = 1;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EB;
+        z ^= z >> 31;
+        return count <= 1 ? 0 : (int)(z % (ulong)count);
     }
 }
 #endif

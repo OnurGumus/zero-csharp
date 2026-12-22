@@ -2061,6 +2061,28 @@ namespace System.Runtime.CompilerServices
                 EnsureDispatcher();
         }
 
+#if ZERO_TEST_HOOKS
+        // Moves a random continuation to the front of the ready ones.
+        static Continuation BringForward(Continuation head)
+        {
+            int count = 0;
+            for (Continuation? box = head; box != null; box = box.NextReady)
+                count++;
+            int skip = FiberOrder.Pick(count);
+            if (skip == 0)
+                return head;
+            Continuation before = head;
+            for (int i = 1; i < skip; i++)
+                before = before.NextReady!;
+            Continuation chosen = before.NextReady!;
+            before.NextReady = chosen.NextReady;
+            if (t_readyTail == chosen)
+                t_readyTail = before;
+            chosen.NextReady = head;
+            return t_readyHead = chosen;
+        }
+#endif
+
         // The dispatcher: runs continuations until there are none, then ends
         // (so Fiber.Run can return). One that waits in a blocking call stops
         // being the dispatcher (Fiber.Park and Sleep see to it); once it's
@@ -2103,6 +2125,10 @@ namespace System.Runtime.CompilerServices
                         t_yieldedHead = t_yieldedTail = null;
                         continue;
                     }
+#if ZERO_TEST_HOOKS
+                    if (FiberOrder.Random)
+                        box = BringForward(box);
+#endif
                     t_readyHead = box.NextReady;
                     if (t_readyHead == null)
                         t_readyTail = null;
