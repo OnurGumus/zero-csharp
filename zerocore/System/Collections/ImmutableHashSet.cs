@@ -41,8 +41,8 @@ internal static class ImmutableSetRelations
         int count = set.Count;
         if (count == 0 && !proper && !equal) return true;
         ulong bits = 0;
-        var home = CollectionHome.Here();
-        bool[]? seen = count > 64 ? new bool[count] : null;
+        var held = new HeldBuffer<bool>(count > 64 ? count : 0, CollectionHome.Here());
+        bool[] seen = held.Items;
         int hits = 0;
         bool extra = false;
         foreach (T item in other)
@@ -53,7 +53,7 @@ internal static class ImmutableSetRelations
                 extra = true;
                 if (equal) break;
             }
-            else if (seen == null)
+            else if (count <= 64)
             {
                 ulong bit = 1UL << i;
                 if ((bits & bit) == 0) hits++;
@@ -66,7 +66,7 @@ internal static class ImmutableSetRelations
             }
             if (!equal && hits == count && (!proper || extra)) break;
         }
-        if (seen != null) CollectionMemory.Free(seen, home);
+        held.Free();
         return hits == count && (!equal || !extra) && (!proper || extra);
     }
 }

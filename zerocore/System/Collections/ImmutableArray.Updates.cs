@@ -47,13 +47,21 @@ public static class ImmutableArray
         if (items is ICollection<T> collection)
         {
             if (collection.Count == 0) return Create<T>();
-            var result = new T[collection.Count];
-            collection.CopyTo(result, 0);
-            return new(result);
+            var copy = new HeldBuffer<T>(collection.Count, CollectionHome.Here());
+            collection.CopyTo(copy.Items, 0);
+            return new(copy.Release());
         }
-        var builder = CreateBuilder<T>();
-        builder.Read(items);
-        return builder.DrainToImmutable();
+        var read = new HeldBuffer<T>(0, CollectionHome.Here());
+        int count = 0;
+        foreach (var item in items)
+        {
+            read.Reserve(count);
+            read.Items[count++] = item;
+        }
+        if (count == read.Items.Length) return count == 0 ? Create<T>() : new(read.Release());
+        var result = Create(new ReadOnlySpan<T>(read.Items, 0, count));
+        read.Free();
+        return result;
     }
 
     public static ImmutableArray<T>.Builder CreateBuilder<T>(int initialCapacity = 8) => new(initialCapacity);
@@ -218,21 +226,27 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
     public ImmutableArray<T> RemoveRange(ReadOnlySpan<T> items, IEqualityComparer<T>? equalityComparer = null)
     {
         var builder = ToBuilder();
+        var held = builder.Hold();
         foreach (var item in items) builder.Remove(item, equalityComparer);
+        held.Release();
         return FinishRemoval(builder);
     }
     public ImmutableArray<T> RemoveRange(IEnumerable<T> items, IEqualityComparer<T>? equalityComparer = null)
     {
         ArgumentNullException.ThrowIfNull(items);
         var builder = ToBuilder();
-        builder.RemoveRange(items, equalityComparer);
+        var held = builder.Hold();
+        foreach (var item in items) builder.Remove(item, equalityComparer);
+        held.Release();
         return FinishRemoval(builder);
     }
     public ImmutableArray<T> RemoveAll(Predicate<T> match)
     {
         ArgumentNullException.ThrowIfNull(match);
         var builder = ToBuilder();
+        var held = builder.Hold();
         builder.RemoveAll(match);
+        held.Release();
         return FinishRemoval(builder);
     }
     private ImmutableArray<T> FinishRemoval(Builder builder)
@@ -253,9 +267,9 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
         for (int i = index + 1; i < index + count; i++)
         {
             if (comparer.Compare(_items[i - 1], _items[i]) <= 0) continue;
-            var result = ToArray();
-            ArraySortHelper.Sort(new Span<T>(result, index, count), comparer);
-            return new(result);
+            var held = new HeldBuffer<T>(ToArray(), CollectionHome.Here());
+            ArraySortHelper.Sort(new Span<T>(held.Items, index, count), comparer);
+            return new(held.Release());
         }
         return this;
     }
@@ -265,9 +279,9 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
         for (int i = 1; i < Length; i++)
         {
             if (comparison(_items[i - 1], _items[i]) <= 0) continue;
-            var result = ToArray();
-            ArraySortHelper.Sort(new Span<T>(result), comparison);
-            return new(result);
+            var held = new HeldBuffer<T>(ToArray(), CollectionHome.Here());
+            ArraySortHelper.Sort(new Span<T>(held.Items), comparison);
+            return new(held.Release());
         }
         return this;
     }
@@ -366,7 +380,8 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
             EnsureCapacity(checked(Count + 1));
             _list.Add(item);
         }
-        internal void Read(IEnumerable<T> items) => _list.AddRange(items);
+        // For edits that run the caller's code but never grow the builder.
+        internal HeldBuffer<T> Hold() => new(_list.Items, CollectionHome.Here());
         // Grow before List does: it grows by other steps, and MoveToImmutable
         // works only if the capacity is what .NET's would be.
         public void AddRange(IEnumerable<T> items)
@@ -428,7 +443,7 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
         }
         // A query over this builder would meet the edits made while it is read.
         private static IEnumerable<T> Settled(IEnumerable<T> items) =>
-            items is null or ICollection<T> ? items! : new List<T>(items);
+            items is null or ICollection<T> ? items! : ImmutableArray.CreateRange(items);
         public void InsertRange(int index, ImmutableArray<T> items)
         {
             CheckIndex(index);
@@ -462,16 +477,21 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
             ArgumentNullException.ThrowIfNull(match);
             // Ask about every item before moving any: match may read this
             // builder, or throw.
-            var found = new List<int>();
-            for (int i = 0; i < Count; i++) if (match(_list[i])) found.Add(i);
-            if (found.Count == 0) return;
-            int kept = found[0], next = 0;
-            for (int i = kept; i < Count; i++)
+            var held = new HeldBuffer<bool>(Count, CollectionHome.Here());
+            for (int i = 0; i < Count; i++)
             {
-                if (next < found.Count && found[next] == i) next++;
-                else _list[kept++] = _list[i];
+                held.Reserve(i);
+                held.Items[i] = match(_list[i]);
             }
-            _list.RemoveRange(kept, Count - kept);
+            int kept = 0;
+            while (kept < Count && !held.Items[kept]) kept++;
+            if (kept < Count)
+            {
+                for (int i = kept; i < Count; i++)
+                    if (!held.Items[i]) _list[kept++] = _list[i];
+                _list.RemoveRange(kept, Count - kept);
+            }
+            held.Free();
         }
         public void RemoveRange(int index, int length)
         {

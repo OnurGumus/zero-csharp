@@ -31,7 +31,7 @@ namespace System.Collections.Generic
 
         internal T[]? _items;     // null until the first item, or capacity 0
         // A valid index or a successful grow guarantees storage.
-        private T[] Items => _items!;
+        internal T[] Items => _items!;
         private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
 
         void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);

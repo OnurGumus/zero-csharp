@@ -473,10 +473,9 @@ public class BinaryReader : IDisposable
         bytes.CopyTo(state.Bytes);
         state.Text = pool.Rent(_encoding.GetMaxCharCount(bytes.Length));
         Exception? error = Catch.Run(ref state, StringRead.Decode);
-        string? text = error == null ? new string(state.Text, 0, state.Count) : null;
         pool.Return(state.Text);
         if (error != null) throw error;
-        return text!;
+        return state.Result!;
     }
 
     [InlineArray(BinaryReadBounds.BufferSize)]
@@ -492,6 +491,7 @@ public class BinaryReader : IDisposable
         [ScopeSafe("a StringRead is a local of one ReadString call, which gives the buffer back", nameof(Grow))]
         internal char[] Text;
         internal int Count;
+        internal string? Result;
 
         internal static readonly CatchAction<StringRead> Decode = static (ref StringRead state) =>
         {
@@ -504,7 +504,11 @@ public class BinaryReader : IDisposable
                 state.Count += decoder.GetChars(bytes.Slice(0, state.Read),
                     state.Text.AsSpan(state.Count), false);
                 state.Length -= state.Read;
-                if (state.Length == 0) return;
+                if (state.Length == 0)
+                {
+                    state.Result = new string(state.Text, 0, state.Count);
+                    return;
+                }
                 state.Read = state.Reader._stream.Read(bytes.Slice(0, Math.Min(state.Length, bytes.Length)));
             }
             throw new EndOfStreamException();

@@ -847,7 +847,7 @@ namespace System
     internal unsafe ref struct TextBuffer
     {
         private Span<char> _chars;
-        private void* _native;              // its first word is the catch mark's list link
+        private void* _native;              // starts with the catch mark's Held
         private CatchFrame* _owner;
         private int _length;
 
@@ -875,16 +875,17 @@ namespace System
                 CatchFrames.Disown(_owner, _native);
             // realloc itself: when it fails, the block is still ours, and goes
             // back on the mark's list before the throw, or nothing frees it.
-            void* block = Platform.realloc(_native, (nuint)sizeof(void*) + (nuint)capacity * sizeof(char));
+            void* block = Platform.realloc(_native, (nuint)sizeof(CatchFrames.Held) + (nuint)capacity * sizeof(char));
             if (block == null)
             {
                 if (_native != null)
                     _owner = CatchFrames.Own(_native);
                 RuntimeExports.OutOfMemory();
             }
-            Span<char> chars = new Span<char>((byte*)block + sizeof(void*), capacity);
+            Span<char> chars = new Span<char>((byte*)block + sizeof(CatchFrames.Held), capacity);
             if (_native == null)
                 _chars.Slice(0, _length).CopyTo(chars);
+            ((CatchFrames.Held*)block)->Object = 0;
             _native = block;
             _chars = chars;
             _owner = CatchFrames.Own(block);

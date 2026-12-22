@@ -12,13 +12,6 @@ namespace ZeroTest
         internal static string IntegerToString(ulong raw, bool signed, int bits, string format, IFormatProvider provider) => throw new NotSupportedException();
     }
 
-    // Runtime/HeldMemory.cs: .NET runs the finally blocks.
-    static unsafe class HeldMemory
-    {
-        internal static void* Alloc(int count, int size) => System.Runtime.InteropServices.NativeMemory.Alloc((nuint)count, (nuint)size);
-        internal static void Free(void* memory) => System.Runtime.InteropServices.NativeMemory.Free(memory);
-    }
-
     // What the copied files ask of CultureInfo: the invariant culture.
     public class CultureInfo : IFormatProvider
     {

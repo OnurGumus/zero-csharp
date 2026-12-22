@@ -13,7 +13,11 @@
 // Build: ./build.sh Leaks
 
 using System;
+using System.Collections.Frozen;
+using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Globalization;
+using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -172,6 +176,34 @@ public static class Program
                 null, out _, out _)) is ArgumentException;
     }
 
+    // The same for the arrays collections fill while they run the caller's
+    // code: a comparer, a condition, a sequence.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static bool RefuseItems()
+    {
+        var numbers = Enumerable.Range(0, 100).ToImmutableArray();
+        var list = numbers.ToImmutableList();
+        var set = numbers.ToHashSet();
+        return Fails(() => numbers.RemoveAll(Refuse)) &&
+            Fails(() => numbers.Sort(static (a, b) => Fail())) &&
+            Fails(() => Broken().ToImmutableArray()) &&
+            Fails(() => list.Sort(static (a, b) => Fail())) &&
+            Fails(() => numbers.ToImmutableHashSet().SetEquals(Broken())) &&
+            Fails(() => numbers.ToFrozenSet().SetEquals(Broken())) &&
+            Fails(() => numbers.ToFrozenDictionary(n => n / 2)) &&
+            Fails(() => set.IntersectWith(Broken())) &&
+            Fails(() => set.IsSubsetOf(Broken()));
+    }
+
+    static bool Fails(Action action) => Catch.Run(action) != null;
+    static bool Refuse(int number) => number > 50 && Fail() == 0;
+    static int Fail() => throw new InvalidOperationException();
+    static IEnumerable<int> Broken()
+    {
+        for (int i = 0; i < 60; i++) yield return i;
+        Fail();
+    }
+
     static T Read<T>(byte[] text) where T : INumberBase<T> =>
         T.Parse(text, NumberStyles.Integer, null);
 
@@ -193,7 +225,7 @@ public static class Program
         for (int i = 0; i < 2; i++)
             Interop();
         for (int i = 0; i < 3; i++)
-            if (!RefuseNumbers())
+            if (!RefuseNumbers() || !RefuseItems())
                 return 1;
         nint name = KeepName(), title = KeepTitle();
 

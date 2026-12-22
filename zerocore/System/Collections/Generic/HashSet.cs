@@ -616,7 +616,8 @@ namespace System.Collections.Generic
             }
             // Mark the items other has, then remove the rest, in order.
             int originalCount = _count;
-            bool[] found = new bool[MarkLength(originalCount)];
+            var held = new HeldBuffer<bool>(MarkLength(originalCount), CollectionHome.Here());
+            bool[] found = held.Items;
             foreach (T item in other)
             {
                 int i = FindItemIndex(item);
@@ -626,7 +627,7 @@ namespace System.Collections.Generic
             for (int i = 0; i < originalCount; i++)
                 if (Entries[i].Next >= -1 && !found[i])
                     Remove(Entries[i].Value);
-            CollectionMemory.Free(found, CollectionHome.Here());
+            held.Free();
         }
 
         /// <summary>Removes other's items.</summary>
@@ -670,8 +671,11 @@ namespace System.Collections.Generic
             // As .NET: mark what other adds and what it finds, then remove the
             // items found that were there before, in order.
             int originalCount = _count;
-            bool[] toRemove = new bool[originalCount];
-            bool[] added = new bool[originalCount];
+            CollectionHome here = CollectionHome.Here();
+            var heldRemove = new HeldBuffer<bool>(originalCount, here);
+            var heldAdded = new HeldBuffer<bool>(originalCount, here);
+            bool[] toRemove = heldRemove.Items;
+            bool[] added = heldAdded.Items;
             foreach (T item in other)
             {
                 if (AddIfNotPresent(item, out int location))
@@ -687,9 +691,8 @@ namespace System.Collections.Generic
             for (int i = 0; i < originalCount; i++)
                 if (toRemove[i])
                     Remove(Entries[i].Value);
-            CollectionHome here = CollectionHome.Here();
-            CollectionMemory.Free(toRemove, here);
-            CollectionMemory.Free(added, here);
+            heldRemove.Free();
+            heldAdded.Free();
         }
 
         // How many marks IntersectWith and CountFound keep for count items:
@@ -713,7 +716,8 @@ namespace System.Collections.Generic
                 }
                 return;
             }
-            bool[] seen = new bool[MarkLength(_count)];
+            var held = new HeldBuffer<bool>(MarkLength(_count), CollectionHome.Here());
+            bool[] seen = held.Items;
             foreach (T item in other)
             {
                 int i = FindItemIndex(item);
@@ -731,7 +735,7 @@ namespace System.Collections.Generic
                     found++;
                 }
             }
-            CollectionMemory.Free(seen, CollectionHome.Here());
+            held.Free();
         }
 
         /// <summary>Whether other has every item of the set.</summary>

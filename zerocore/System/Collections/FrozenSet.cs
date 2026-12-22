@@ -113,8 +113,8 @@ public sealed class FrozenSet<T> : ISet<T>, IReadOnlySet<T>, ICollection, IHasCo
         if (Count == 0 && subset && !proper && !superset) return true;
         if (Count == 0 && superset && proper) return false;
         ulong bits = 0;
-        var home = CollectionHome.Here();
-        bool[]? seen = Count > 64 ? new bool[Count] : null;
+        var held = new HeldBuffer<bool>(Count > 64 ? Count : 0, CollectionHome.Here());
+        bool[] seen = held.Items;
         int hits = 0;
         bool extra = false;
         foreach (T item in other)
@@ -125,7 +125,7 @@ public sealed class FrozenSet<T> : ISet<T>, IReadOnlySet<T>, ICollection, IHasCo
                 extra = true;
                 if (superset) break;
             }
-            else if (seen == null)
+            else if (Count <= 64)
             {
                 ulong bit = 1UL << i;
                 if ((bits & bit) == 0) hits++;
@@ -138,7 +138,7 @@ public sealed class FrozenSet<T> : ISet<T>, IReadOnlySet<T>, ICollection, IHasCo
             }
             if (subset && !superset && hits == Count && (!proper || extra)) break;
         }
-        if (seen != null) CollectionMemory.Free(seen, home);
+        held.Free();
         return (!subset || hits == Count) && (!superset || !extra) && (!proper || extra || hits < Count);
     }
 

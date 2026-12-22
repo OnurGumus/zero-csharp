@@ -50,14 +50,16 @@ public abstract class ArrayPool<T>
 
         private T[] Lend(int length)
         {
-            var array = new T[length];
+            // An allocation can throw: outside the lock, and holding nothing.
+            var held = new HeldBuffer<T>(length, CollectionHome.Here());
+            T[] array = held.Items;
             Lock();
             Loan? loan = Find(null);
             if (loan != null) loan.Array = array;
             Volatile.Write(ref _busy, 0);
-            if (loan != null) return array;
-            // An allocation can throw, so make it outside the lock.
+            if (loan != null) return held.Release();
             using (_home.Enter()) loan = new Loan { Array = array };
+            held.Release();
             Lock();
             loan.Next = _loans;
             _loans = loan;
@@ -110,8 +112,22 @@ public abstract class ArrayPool<T>
             for (int i = start; i < start + _width; i++)
             {
                 ref Slot slot = ref _slots[i];
+                if (Interlocked.CompareExchange(ref slot.Busy, 1, 0) != 0) continue;
+                if (slot.Array != null) return slot.Array;
+                // Give the slot back before allocating, which can throw.
+                Volatile.Write(ref slot.Busy, 0);
+                var array = new T[size];
                 if (Interlocked.CompareExchange(ref slot.Busy, 1, 0) == 0)
-                    return slot.Array ??= new T[size];
+                {
+                    if (slot.Array == null) slot.Array = array;
+                    else
+                    {
+                        System.Runtime.ObjectAllocator.FreeFromHeap(array);
+                        array = slot.Array;
+                    }
+                    return array;
+                }
+                System.Runtime.ObjectAllocator.FreeFromHeap(array);
             }
             return Lend(size);
         }

@@ -82,27 +82,35 @@ internal struct FrozenBuilder<T, TValue>
 {
     private readonly CollectionHome _home;
     private readonly IEqualityComparer<T> _comparer;
-    private T[] _keys;
-    private int[] _slots;
-    internal TValue[]? Values;
+    private HeldBuffer<T> _heldKeys;
+    private HeldBuffer<int> _heldSlots;
+    private HeldBuffer<TValue> _heldValues;
+    private readonly bool _hasValues;
+    private readonly T[] _keys => _heldKeys.Items;
+    private readonly int[] _slots => _heldSlots.Items;
+    internal readonly TValue[]? Values => _hasValues ? _heldValues.Items : null;
     private int _count;
 
     internal FrozenBuilder(IEqualityComparer<T> comparer, int capacity, bool values)
     {
         _home = CollectionHome.Here();
         _comparer = comparer;
-        _keys = Array.Empty<T>();
-        _slots = Array.Empty<int>();
-        Values = values ? Array.Empty<TValue>() : null;
+        _heldKeys = new(0, _home);
+        _heldSlots = new(0, _home);
+        _heldValues = new(0, _home);
+        _hasValues = values;
         _count = 0;
         if (capacity > 0) Resize(capacity);
     }
 
     private void Resize(int capacity)
     {
-        var keys = CollectionMemory.NewArray<T>(capacity, _home);
-        var slots = CollectionMemory.NewArray<int>(CollectionBounds.FrozenSize(capacity), _home);
-        var values = Values == null ? null : CollectionMemory.NewArray<TValue>(capacity, _home);
+        var heldKeys = new HeldBuffer<T>(capacity, _home);
+        var heldSlots = new HeldBuffer<int>(CollectionBounds.FrozenSize(capacity), _home);
+        var heldValues = new HeldBuffer<TValue>(_hasValues ? capacity : 0, _home);
+        var keys = heldKeys.Items;
+        var slots = heldSlots.Items;
+        var values = _hasValues ? heldValues.Items : null;
         for (int i = 0; i < _count; i++)
         {
             T key = _keys[i];
@@ -113,15 +121,12 @@ internal struct FrozenBuilder<T, TValue>
             while (slots[pos] != 0) pos = CollectionBounds.NextFrozenSlot(pos, slots.Length);
             slots[pos] = i + 1;
         }
-        if (_keys.Length != 0)
-        {
-            CollectionMemory.Free(_keys, _home);
-            CollectionMemory.Free(_slots, _home);
-            if (Values != null) CollectionMemory.Free(Values, _home);
-        }
-        _keys = keys;
-        _slots = slots;
-        Values = values;
+        _heldKeys.Free();
+        _heldSlots.Free();
+        _heldValues.Free();
+        _heldKeys = heldKeys;
+        _heldSlots = heldSlots;
+        _heldValues = heldValues;
     }
 
     internal void Add(T key, TValue value, bool rejectDuplicate = false)
@@ -153,6 +158,7 @@ internal struct FrozenBuilder<T, TValue>
     internal FrozenIndex<T> Finish()
     {
         if (_count != _keys.Length) Resize(_count);
-        return new FrozenIndex<T>(_comparer, _keys, _slots);
+        _heldValues.Release();
+        return new FrozenIndex<T>(_comparer, _heldKeys.Release(), _heldSlots.Release());
     }
 }

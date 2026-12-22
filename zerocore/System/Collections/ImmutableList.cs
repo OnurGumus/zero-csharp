@@ -221,13 +221,13 @@ public sealed class ImmutableList<T> : IImmutableList<T>, IList<T>, IList
         if (count == 0) return this;
         ImmutableTree<T, byte>.Split(_root, index, out var before, out var rest);
         ImmutableTree<T, byte>.Split(rest, count, out var range, out var after);
-        var home = CollectionHome.Here();
-        var items = new T[count];
+        var held = new HeldBuffer<T>(count, CollectionHome.Here());
+        var items = held.Items;
         range!.CopyKeys(items, 0);
         if (comparison == null) ArraySortHelper.Sort(new Span<T>(items), comparer);
         else ArraySortHelper.Sort(new Span<T>(items), comparison);
         var sorted = ImmutableTree<T, byte>.FromSpan(items);
-        CollectionMemory.Free(items, home);
+        held.Free();
         return Combine(before, sorted, after);
     }
 

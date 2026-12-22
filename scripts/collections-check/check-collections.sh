@@ -19,7 +19,7 @@ trap 'rm -rf "$work"' EXIT
 cp "$here/Program.cs" "$root/scripts/zerocore-shims.cs" "$work/"
 # Interfaces.cs is left out: the collections implement .NET's own interfaces here,
 # so arrays and .NET's collections are ICollection<T> to them, as in zero mode.
-for f in EmptyEnumerators List Dictionary HashSet Queue ArraySortHelper HashHelpers; do
+for f in HeldBuffer EmptyEnumerators List Dictionary HashSet Queue ArraySortHelper HashHelpers; do
     perl -0pe 's/namespace System\n\{.*?\n\}\n\n//s;   # Predicate and Converter: .NET has them
                s/^namespace System\.Collections\.Generic$/namespace ZeroCollections/m;
                print "using System;\nusing System.Collections;\nusing System.Collections.Generic;\n"' \

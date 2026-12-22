@@ -205,13 +205,22 @@ namespace System.Runtime
         {
             while (frame->Natives != null)
             {
-                void* block = frame->Natives;
-                frame->Natives = *(void**)block;
+                Held* block = (Held*)frame->Natives;
+                frame->Natives = block->Next;
+                if (block->Object != 0)
+                    ObjectAllocator.FreeHeapMemory((void*)block->Object);
                 System.Runtime.InteropServices.NativeMemory.Free(block);
             }
         }
 
-        // A native block whose first word is free for the list: held by the
+        // What a block given to Own starts with.
+        internal struct Held
+        {
+            public void* Next;
+            public nint Object;         // an object from the heap to free with it, or 0
+        }
+
+        // A native block that starts with a Held, its Object set: held by the
         // innermost mark until Disown, so a throw past its owner doesn't leak
         // it. Returns the mark (null if none: then a throw ends the program).
         // Called directly by the code that owns such blocks (TextBuffer), so

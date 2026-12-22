@@ -3,6 +3,15 @@
 // which have nothing to do under .NET's collector.
 namespace System.Runtime
 {
+    // Runtime/HeldMemory.cs: .NET runs the finally blocks, and has a collector.
+    internal static unsafe class HeldMemory
+    {
+        internal static void* Alloc(int count, int size) => InteropServices.NativeMemory.Alloc((nuint)count, (nuint)size);
+        internal static void Free(void* memory) => InteropServices.NativeMemory.Free(memory);
+        internal static nint Hold(object obj) => 0;
+        internal static void Release(nint hold) { }
+    }
+
     internal static class ObjectAllocator
     {
         internal static Scope Lasting() => default;
