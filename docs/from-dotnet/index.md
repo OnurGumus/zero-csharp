@@ -76,7 +76,10 @@ match Catch.Run(fun () ->
 <div class="leak-note">
 
 ⚠️ **This leaks if it runs again and again.** The text of the file stays in memory, and so does the exception when the file is
-missing. In a loop, free them as in [Free a whole report](first-port.html#free-a-whole-report).
+missing. In a loop, free them as in [Free a whole report](first-port.html#free-a-whole-report). <span class="lang-text" data-lang="csharp">Then
+don't write the lambda as `static () => ...`, or without a variable from outside: the compiler makes such a lambda
+only once and keeps it, but the scope frees it, and the next round crashes. Give the function the file name as a
+parameter, and use it in the lambda.</span>
 
 </div>
 

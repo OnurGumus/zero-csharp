@@ -91,12 +91,14 @@ public static class Program
         var reader = new Utf8JsonReader(document);
         while (reader.Read())
         {
-            if (reader.TokenType == JsonTokenType.PropertyName
-                && reader.ValueTextEquals("born"))
+            if (reader.TokenType != JsonTokenType.PropertyName)
+                continue;
+            if (reader.ValueTextEquals("born"))
             {
                 reader.Read();
                 return reader.GetInt32();
             }
+            reader.Skip();  // another property: not into its value
         }
         return 0;
     }
@@ -175,6 +177,7 @@ public static class Program
         // docs:born-use
         Console.WriteLine(BornIn("{\"name\":\"Alan\",\"born\":1912}"u8));
         // docs:end
+        Console.WriteLine(BornIn("{\"father\":{\"born\":1788},\"born\":1815}"u8));
     }
 
     static void Writing()

@@ -311,12 +311,14 @@ static int BornIn(ReadOnlySpan<byte> document)
     var reader = new Utf8JsonReader(document);
     while (reader.Read())
     {
-        if (reader.TokenType == JsonTokenType.PropertyName
-            && reader.ValueTextEquals("born"))
+        if (reader.TokenType != JsonTokenType.PropertyName)
+            continue;
+        if (reader.ValueTextEquals("born"))
         {
             reader.Read();
             return reader.GetInt32();
         }
+        reader.Skip();  // another property: not into its value
     }
     return 0;
 }
@@ -328,11 +330,15 @@ static int BornIn(ReadOnlySpan<byte> document)
 let bornIn (document: byte[]) =
     let mutable reader = Utf8JsonReader(document)
     let mutable born = 0
-    while born = 0 && reader.Read() do
-        if reader.TokenType = JsonTokenType.PropertyName
-           && reader.ValueTextEquals("born") then
-            reader.Read() |> ignore
-            born <- reader.GetInt32()
+    let mutable found = false
+    while not found && reader.Read() do
+        if reader.TokenType = JsonTokenType.PropertyName then
+            if reader.ValueTextEquals("born") then
+                reader.Read() |> ignore
+                born <- reader.GetInt32()
+                found <- true
+            else
+                reader.Skip()  // another property: not into its value
     born
 ```
 
@@ -347,7 +353,8 @@ Console.WriteLine(BornIn("{\"name\":\"Alan\",\"born\":1912}"u8));
 printfn "%d" (bornIn """{"name":"Alan","born":1912}"""B)
 ```
 
-It prints `1912`. After 100 calls, the program uses no more memory than before. For a string from the document,
+It prints `1912`. `Skip` jumps over the values of other properties, so a `born` inside one of them, such as the
+birth year of a parent, isn't taken by mistake. After 100 calls, the program uses no more memory than before. For a string from the document,
 use an [object scope](#free-what-the-writer-made).
 
 ### Numbers
