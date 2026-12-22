@@ -127,6 +127,9 @@ static int CountSoups(Arena work, List<string> ticket)
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System
+open System.Collections.Generic
+
 [<Safety "only a number leaves the scope">]
 let countSoups (work: Arena) (ticket: ResizeArray<string>) =
     arena work {
@@ -147,8 +150,6 @@ Console.WriteLine($"Soups on this ticket: {CountSoups(work, ticket)}");
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-open System
-
 let work = Arena.Create(4096un)   // made once
 Console.Write("Soups on this ticket: ")
 Console.WriteLine(countSoups work ticket)

@@ -148,6 +148,9 @@ static int CountLetters(Arena work, string name)
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+open System
+open System.Threading.Tasks
+
 let loadPage (name: string) =
     task {
         do! Task.Delay(5)
@@ -174,8 +177,6 @@ foreach (string name in new[] { "news", "weather" })
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-open System
-
 let work = Arena.Create(4096un)
 for name in [ "news"; "weather" ] do
     Console.WriteLine(countLetters work name)     // 9, then 12

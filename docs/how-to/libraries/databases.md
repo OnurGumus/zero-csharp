@@ -230,6 +230,9 @@ static long CountItems(Arena work, SqliteConnection db)
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+open System
+open Microsoft.Data.Sqlite
+
 [<Safety "only a number leaves the scope">]
 let countItems (work: Arena) (db: SqliteConnection) =
     arena work {
@@ -249,8 +252,6 @@ Console.WriteLine(CountItems(work, db));
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-open System
-
 let work = Arena.Create(16un * 1024un)   // made once
 Console.WriteLine(countItems work db)
 ```

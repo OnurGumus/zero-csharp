@@ -48,6 +48,7 @@ static async Task<string> Load(string name, int milliseconds)
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+open System
 open System.Threading.Tasks
 
 let load (name: string) (milliseconds: int) =
@@ -197,8 +198,6 @@ for (int i = 0; i < 3; i++)
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-open System
-
 let work = Arena.Create(16un * 1024un)
 for i in 1 .. 3 do
     Console.WriteLine(loadBoth work)     // news page, weather page
