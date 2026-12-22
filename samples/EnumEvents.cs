@@ -131,6 +131,40 @@ public static class Program
         public string Show(Item item) => item.Value!.ToString()!;
     }
 
+    public enum ByCast { Value = 1 }
+    public enum ByNull { Value = 1 }
+    public enum ByTuple { Value = 1 }
+    public enum ByLoop { Value = 1 }
+    public enum BySpread { Value = 1 }
+    public enum Inside { Value = 1 }
+    public enum Late { Value = 1 }
+    public enum Spread { Value = 1 }
+    static class Enclosing<T>
+    {
+        public union Item(T, bool) { public string Show() => Value!.ToString()!; }
+    }
+    union Target(Late, int);
+    union Third(Target, int);
+    union Second(Third, int);
+    union First(Second, Target);
+
+    // The ways to make a union that no `new` shows.
+    static bool Converted()
+    {
+        Shows<ByNull>? maybe = ByNull.Value;
+        (ByTuple, int) pair = (ByTuple.Value, 1);
+        (Shows<ByTuple>, int) made = pair;
+        foreach (Shows<ByLoop> item in new[] { ByLoop.Value }) if (item.Show() != "Value") return false;
+        var values = new[] { BySpread.Value };
+        Shows<BySpread>[] spread = [.. values];
+        var boxes = new[] { Spread.Value };
+        object[] objects = [.. boxes];
+        Enclosing<Inside>.Item inside = Inside.Value;
+        return ((Shows<ByCast>)ByCast.Value).Show() == "Value" && maybe?.Show() == "Value" &&
+            made.Item1.Show() == "Value" && spread[0].Show() == "Value" && objects[0].ToString() == "Value" &&
+            inside.Show() == "Value" && Unwrap(new First(new Target(Late.Value))) == "Value";
+    }
+
     static string Unwrap(object? o) => o is IUnion union ? Unwrap(union.Value) : $"{o}";
 
     static string Read<T>(Any<T> any) => any.Value!.ToString()!;
@@ -239,6 +273,7 @@ public static class Program
         if (!Text()) return 9;
         if (!Objects(true)) return 12;
         if (!Unions()) return 13;
+        if (!Converted()) return 15;
         if (!Unnamed()) return 14;
         if (!ParseErrors()) return 10;
         if (!GenericCombine()) return 11;

@@ -35,7 +35,7 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         // on whether another file happens to call ToString.
         var uses = context.SyntaxProvider.CreateSyntaxProvider(
             static (n, _) => n is EventFieldDeclarationSyntax or InterpolationSyntax or RecordDeclarationSyntax or
-                BaseTypeSyntax or PatternSyntax or ForEachStatementSyntax or
+                BaseTypeSyntax or PatternSyntax or SpreadElementSyntax or ForEachStatementSyntax or
                 ExpressionSyntax and not (LiteralExpressionSyntax or PredefinedTypeSyntax),
             static (c, _) => Targets(c)).Where(static a => a.Length > 0);
         context.RegisterSourceOutput(uses.Collect(), static (spc, lists) =>
@@ -89,7 +89,7 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         {
             var found = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
             // A union printed directly shows no case: it has no ToString.
-            Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), certain ? 0 : MaxUnions);
+            Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), cases: !certain);
             foreach (var t in found)
                 if (t.TypeKind != kind || !Closed(t)) continue;
                 else if (model.Compilation.IsSymbolAccessibleWithin(t, model.Compilation.Assembly) && Nameable(t))
@@ -125,6 +125,10 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 Add(arguments[i], TypeKind.Delegate, certain: false);
             }
         }
+        void GenericType(INamedTypeSymbol? type)
+        {
+            for (; type != null; type = type.ContainingType) Generic(type, type.TypeArguments);
+        }
         switch (context.Node)
         {
             case EventFieldDeclarationSyntax e:
@@ -144,7 +148,7 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 Add(union, TypeKind.Enum, certain: false);
                 break;
             case BaseTypeSyntax parent when model.GetTypeInfo(parent.Type).Type is INamedTypeSymbol type:
-                Generic(type, type.TypeArguments);
+                GenericType(type);
                 break;
             // The compiler's own ToString is virtual in a class, so any use of
             // the record can reach it. A record struct counts where it's printed.
@@ -170,15 +174,15 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 else
                 {
                     Generic(method, method.TypeArguments);
-                    if (method.IsStatic) Generic(method.ContainingType, method.ContainingType.TypeArguments);
+                    if (method.IsStatic) GenericType(method.ContainingType);
                 }
                 break;
             case BaseObjectCreationExpressionSyntax creation when model.GetTypeInfo(creation).Type is INamedTypeSymbol type:
-                Generic(type, type.TypeArguments);
+                GenericType(type);
                 break;
         }
         Converted(context.Node);
-        if (MadeUnion(model, context.Node) is { } made) Generic(made, made.TypeArguments);
+        GenericType(UnionOf(model, context.Node));
         return targets.ToArray();
     }
 
@@ -191,28 +195,26 @@ public sealed class InvocationGenerator : IIncrementalGenerator
     // The enums and delegates in a value's text: its own type, an enum?'s
     // value, the items of a tuple, a pair or a record struct, and what a
     // union's Value can be. (The compiler's own unions box a case where no
-    // code shows it.) unions is how many unions deep to look: one can hold a
-    // larger one of its own kind, without end.
-    const int MaxUnions = 5;
-
-    static void Printed(ITypeSymbol? type, HashSet<INamedTypeSymbol> found, HashSet<ITypeSymbol> seen, int unions)
+    // code shows it.)
+    static void Printed(ITypeSymbol? type, HashSet<INamedTypeSymbol> found, HashSet<ITypeSymbol> seen, bool cases)
     {
         if (type is not INamedTypeSymbol t || !seen.Add(t)) return;
         if (t.TypeKind is TypeKind.Enum or TypeKind.Delegate) found.Add(t);
         else if (t.IsValueType)
         {
-            foreach (var argument in t.TypeArguments) Printed(argument, found, seen, unions);
-            if (t.IsRecord) foreach (var member in PrintedMembers(t)) Printed(member, found, seen, unions);
-            if (unions > 0 && Union(t))
+            foreach (var argument in t.TypeArguments) Printed(argument, found, seen, cases);
+            if (t.IsRecord) foreach (var member in PrintedMembers(t)) Printed(member, found, seen, cases);
+            // A union can hold a larger one of its own kind, without end.
+            if (cases && Union(t) && Depth(t) <= 6)
                 foreach (var constructor in t.InstanceConstructors)
-                    if (constructor.Parameters.Length == 1) Printed(constructor.Parameters[0].Type, found, seen, unions - 1);
+                    if (constructor.Parameters.Length == 1) Printed(constructor.Parameters[0].Type, found, seen, cases);
         }
     }
 
     static bool NeedsTable(ITypeSymbol type)
     {
         var found = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), MaxUnions);
+        Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), cases: true);
         return found.Count > 0;
     }
 
@@ -224,10 +226,18 @@ public sealed class InvocationGenerator : IIncrementalGenerator
     static IEnumerable<ITypeSymbol> Arguments(INamedTypeSymbol type) =>
         type.ContainingType == null ? type.TypeArguments : type.TypeArguments.Concat(Arguments(type.ContainingType));
 
-    // The union an expression is converted to. No code shows its constructor.
-    static INamedTypeSymbol? MadeUnion(SemanticModel model, SyntaxNode node) =>
-        node is ExpressionSyntax e && model.GetTypeInfo(e) is { Type: { } from, ConvertedType: INamedTypeSymbol to } &&
-        !SymbolEqualityComparer.Default.Equals(from, to) && Union(to) ? to : null;
+    static int Depth(ITypeSymbol type) =>
+        type is INamedTypeSymbol t ? 1 + Arguments(t).Select(Depth).DefaultIfEmpty(0).Max() : 0;
+
+    // The union an expression gives. However it was made, only through one
+    // of these can code read it.
+    static INamedTypeSymbol? UnionOf(SemanticModel model, SyntaxNode node)
+    {
+        var type = node is ExpressionSyntax e ? model.GetTypeInfo(e).Type : null;
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } maybe)
+            type = maybe.TypeArguments[0];
+        return type is INamedTypeSymbol t && Union(t) ? t : null;
+    }
 
     // Whether a generic method or type can turn a value of its type parameter
     // into text, or combine two, itself or through other generic code. A
@@ -252,6 +262,12 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 if (Mentions(arguments[i], parameter) && UsesText(compilation, inner, i, seen)) return true;
             return false;
         }
+        bool AnyType(INamedTypeSymbol? type)
+        {
+            for (; type != null; type = type.ContainingType)
+                if (Any(type, type.TypeArguments)) return true;
+            return false;
+        }
         foreach (var reference in code.DeclaringSyntaxReferences)
         {
             if (FromLibrary(reference.SyntaxTree)) continue;
@@ -263,7 +279,7 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 if (node is InterpolationSyntax hole && Mentions(model.GetTypeInfo(hole.Expression).Type, parameter))
                     return true;
                 if (node is BaseObjectCreationExpressionSyntax made && model.GetTypeInfo(made).Type is INamedTypeSymbol type &&
-                    Any(type, type.TypeArguments)) return true;
+                    AnyType(type)) return true;
                 if (node is InvocationExpressionSyntax call && model.GetSymbolInfo(call).Symbol is IMethodSymbol method)
                 {
                     var receiver = call.Expression switch
@@ -278,11 +294,11 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                     if (method.ContainingType.SpecialType == SpecialType.System_Enum &&
                         method.TypeArguments.Any(a => Mentions(a, parameter))) return true;
                     if (Any(method, method.TypeArguments) ||
-                        method.IsStatic && Any(method.ContainingType, method.ContainingType.TypeArguments)) return true;
+                        method.IsStatic && AnyType(method.ContainingType)) return true;
                 }
                 if (node is BaseTypeSyntax parent && model.GetTypeInfo(parent.Type).Type is INamedTypeSymbol above &&
-                    Any(above, above.TypeArguments)) return true;
-                if (MadeUnion(model, node) is { } converted && Any(converted, converted.TypeArguments)) return true;
+                    AnyType(above)) return true;
+                if (AnyType(UnionOf(model, node))) return true;
                 // Read through IUnion, it can be any union's.
                 if (node is IdentifierNameSyntax name && UnionValue(model, name) is { } union &&
                     (!union.IsValueType || Mentions(union, parameter))) return true;
@@ -329,6 +345,13 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         _ => type
     };
 
+    // What a loop over a collection gives.
+    static ITypeSymbol? Item(ITypeSymbol? type) => type is IArrayTypeSymbol array ? array.ElementType :
+        type is not INamedTypeSymbol t ? null :
+        !SymbolEqualityComparer.Default.Equals(Element(t), t) ? Element(t) :
+        t.AllInterfaces.Concat(new[] { t }).FirstOrDefault(i =>
+            i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)?.TypeArguments[0];
+
     // The type a node has before it's converted to one of the wide types.
     static ITypeSymbol? Widened(SemanticModel model, SyntaxNode node, Func<ITypeSymbol, bool> wide)
     {
@@ -338,6 +361,8 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         {
             case ForEachStatementSyntax loop:
                 return Narrow(model.GetForEachStatementInfo(loop).ElementType, model.GetDeclaredSymbol(loop)?.Type);
+            case SpreadElementSyntax { Parent: CollectionExpressionSyntax list } spread:
+                return Narrow(Item(model.GetTypeInfo(spread.Expression).Type), Item(model.GetTypeInfo(list).ConvertedType));
             // Its type is what it's given, and its converted type what it matches.
             case DeclarationPatternSyntax or RecursivePatternSyntax { Designation: not null }:
                 var pattern = model.GetTypeInfo(node);
