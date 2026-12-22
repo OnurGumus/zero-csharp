@@ -51,6 +51,9 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
+// The server's disconnect watch uses ReceiveQuietlyAsync.
+[assembly: InternalsVisibleTo("ZeroCSharp.HttpServer")]
+
 namespace System.Net.Sockets;
 
 // One kind of operation on one socket (receiving, say), waiting or not. Its
@@ -252,13 +255,13 @@ internal sealed class ReceiveOperation(Socket socket) : SocketOperation<int>(soc
     SocketFlags _flags;
     IPEndPoint? _from;
 
-    internal ValueTask<int> Start(Memory<byte> buffer, SocketFlags flags, IPEndPoint? from, NetworkStream? stream, long deadline, CancellationToken cancellationToken)
+    internal ValueTask<int> Start(Memory<byte> buffer, SocketFlags flags, IPEndPoint? from, NetworkStream? stream, long deadline, CancellationToken cancellationToken, bool quiet = false)
     {
         _buffer = buffer;
         _flags = flags;
         _from = from;
         Result = 0;
-        return Start(false, stream, deadline, cancellationToken);
+        return Start(quiet, stream, deadline, cancellationToken);
     }
 
     protected override bool Attempt(int fd)
@@ -486,6 +489,11 @@ public partial class Socket
     /// <summary>ReceiveAsync, with flags (Peek).</summary>
     public ValueTask<int> ReceiveAsync(Memory<byte> buffer, SocketFlags socketFlags, CancellationToken cancellationToken = default)
         => Receiving.Start(buffer, socketFlags, null, null, 0, cancellationToken);
+
+    // 0 also when it fails or is canceled, so a loop can await each one
+    // without a task to look at.
+    internal ValueTask<int> ReceiveQuietlyAsync(Memory<byte> buffer, SocketFlags socketFlags, CancellationToken cancellationToken)
+        => Receiving.Start(buffer, socketFlags, null, null, 0, cancellationToken, quiet: true);
 
     /// <summary>Sends all of the bytes, waiting while the system's buffer is full. Failing faults the task (SocketException).</summary>
     public ValueTask<int> SendAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)

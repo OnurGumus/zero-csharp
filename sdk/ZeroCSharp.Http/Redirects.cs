@@ -62,6 +62,20 @@ internal sealed partial class Endpoint
         return origin + path.Substring(0, path.LastIndexOf('/') + 1) + location;
     }
 
+    // As .NET's Uri, send a '%' that starts no escape as "%25".
+    static string EscapePercents(string target)
+    {
+        StringBuilder text = null;
+        int copied = 0;
+        for (int i = target.IndexOf('%'); i >= 0; i = target.IndexOf('%', i + 1))
+        {
+            if (RedirectPolicy.ValidEscape(target, i)) continue;
+            (text ??= new StringBuilder()).Append(target.AsSpan(copied, i + 1 - copied)).Append("25");
+            copied = i + 1;
+        }
+        return text == null ? target : text.Append(target.AsSpan(copied)).ToString();
+    }
+
     // RFC 3986 section 5.2.4. Work on the absolute path, keeping empty
     // segments, escaped separators and the complete query string intact.
     static string RemoveDotSegments(string target)

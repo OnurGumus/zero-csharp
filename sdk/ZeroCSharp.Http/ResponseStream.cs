@@ -61,31 +61,104 @@ internal sealed class ResponseStream(SocketsHttpHandler handler, HttpConnection 
 
     public override int Read(Span<byte> buffer) => Begin(buffer.Length) ? Receive(buffer, default) : 0;
 
+    internal byte[] BufferBody(int limit, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!Begin(limit)) return Array.Empty<byte>();
+        var state = new ReadState(connection, reader, default, token) { Budget = limit };
+        RunRead(ref state);
+        return state.Bytes;
+    }
+
+    struct StartState(Func<int> read)
+    {
+        internal Func<int> Read = read;
+        internal Task<int> Task;
+    }
+
+    static readonly CatchAction<StartState> s_start =
+        static (ref StartState state) => state.Task = HttpClient.RunInCallerScope(state.Read);
+
     public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
         if (cancellationToken.IsCancellationRequested) return ValueTask.FromCanceled<int>(cancellationToken);
+        var start = new StartState(() => Receive(buffer.Span, cancellationToken));
         if (!Begin(buffer.Length)) return new ValueTask<int>(0);
-        return new ValueTask<int>(HttpClient.RunInCallerScope(() => Receive(buffer.Span, cancellationToken)));
+        var error = Catch.Run(ref start, s_start);
+        if (error != null)
+        {
+            _busy = false;
+            Release(false);
+            throw error;
+        }
+        return new ValueTask<int>(start.Task);
     }
 
-    ref struct ReadState(ResponseReader parser, Span<byte> destination, CancellationToken token)
+    ref struct ReadState(HttpConnection connection, ResponseReader parser, Span<byte> destination,
+        CancellationToken token)
     {
+        internal HttpConnection Connection = connection;
         internal ResponseReader Parser = parser;
         internal Span<byte> Destination = destination;
         internal CancellationToken Token = token;
+        internal CancellationTokenRegistration Cancel;
+        internal byte[] Bytes;
+        internal int Budget;
         internal int Count;
     }
 
-    static readonly CatchAction<ReadState> s_read =
-        static (ref ReadState state) => state.Count = state.Parser.ReadBody(state.Destination, state.Token);
+    // Registration can itself exhaust the caller's arena. Protect setup
+    // and attach once for the entire operation, even for one-byte chunks.
+    static readonly CatchAction<ReadState> s_read = static (ref ReadState state) =>
+    {
+        state.Cancel = state.Connection.AbortOnCancel(state.Token);
+        // Buffer limits are always positive. Zero requests one stream read.
+        if (state.Budget == 0)
+        {
+            state.Count = state.Parser.ReadBody(state.Destination, state.Token);
+            return;
+        }
+        int limit = state.Budget;
+        var body = new BodyBlocks();
+        while (!state.Parser.Complete)
+        {
+            int n = state.Parser.ReadBody(body.ReadSpan(limit), state.Token);
+            if (n == 0) break;
+            state.Budget = ChunkSize.Reserve(state.Budget, n);
+            if (state.Budget < 0) return;
+            body.Advance(n);
+            // Forwarding a compressed response may expand many blocks
+            // without waiting for another socket read.
+            if (state.Token.CanBeCanceled && !state.Parser.Complete)
+            {
+                Fiber.Yield();
+                state.Token.ThrowIfCancellationRequested();
+            }
+        }
+        state.Bytes = body.ToArray();
+    };
 
     int Receive(Span<byte> buffer, CancellationToken token)
     {
-        var cancel = connection.AbortOnCancel(token);
-        var state = new ReadState(reader, buffer, token);
+        var state = new ReadState(connection, reader, buffer, token);
+        RunRead(ref state);
+        return state.Count;
+    }
+
+    void RunRead(ref ReadState state)
+    {
+        var token = state.Token;
         var error = Catch.Run(ref state, s_read);
-        cancel.Dispose();
+        // Detach before either closing the connection or lending it again.
+        state.Cancel.Dispose();
         _busy = false;
+        if (error is OutOfMemoryException)
+        {
+            // Zero uses a preallocated exception. Don't allocate a message
+            // in the exhausted arena before releasing the connection.
+            Release(false);
+            throw error;
+        }
         if (error != null || !connection.Healthy || _disposed || token.IsCancellationRequested)
         {
             // A TLS exception may be in the arena that Release destroys.
@@ -95,8 +168,14 @@ internal sealed class ResponseStream(SocketsHttpHandler handler, HttpConnection 
             if (_disposed) throw new ObjectDisposedException(nameof(ResponseStream));
             throw new IOException(message);
         }
+        // The last read may both drain a fixed-length response and
+        // exceed the buffer limit. Keep that clean socket reusable.
         if (reader.Complete) Release(true);
-        return state.Count;
+        if (state.Budget < 0)
+        {
+            Dispose();
+            throw new HttpRequestException("HTTP response exceeds the configured limit.");
+        }
     }
 }
 
@@ -119,28 +198,16 @@ internal sealed class StreamingContent(SocketsHttpHandler handler, int limit) : 
     internal override void Attach(HttpConnection connection, ResponseReader reader) =>
         _stream = new ResponseStream(handler, connection, reader);
 
-    internal override byte[] Bytes
+    internal override byte[] Bytes => RequestBytes(default);
+
+    internal override byte[] RequestBytes(CancellationToken token)
     {
-        get
-        {
-            if (_disposed) throw new ObjectDisposedException(nameof(HttpContent));
-            if (_buffer != null) return _buffer;
-            if (_opened) throw new InvalidOperationException("The response stream has already been opened.");
-            _opened = true;
-            using var home = _home.Enter();
-            var body = new BodyBlocks();
-            int n;
-            while ((n = _stream.Read(body.ReadSpan(limit))) != 0)
-            {
-                if (n > limit - body.Length)
-                {
-                    _stream.Dispose();
-                    throw new HttpRequestException("HTTP response exceeds the configured limit.");
-                }
-                body.Advance(n);
-            }
-            return _buffer = body.ToArray();
-        }
+        if (_disposed) throw new ObjectDisposedException(nameof(HttpContent));
+        if (_buffer != null) return _buffer;
+        if (_opened) throw new InvalidOperationException("The response stream has already been opened.");
+        _opened = true;
+        using var home = _home.Enter();
+        return _buffer = _stream.BufferBody(limit, token);
     }
 
     public override Stream ReadAsStream()

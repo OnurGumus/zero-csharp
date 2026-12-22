@@ -97,8 +97,15 @@ static partial class Program
             await RedirectPath(client, wire, url, "%2e/a%2Fb?q=/%2e%2e#frag", "/a/b/a%2Fb?q=/%2e%2e");
             const string ordinary = "%2efile/%2e%2e%2Ffile/%252e/%2e%2E.";
             await RedirectPath(client, wire, url, ordinary, "/a/b/" + ordinary);
+            await RedirectPath(client, wire, url, "/next%ZZ", "/next%25ZZ");
+            await RedirectPath(client, wire, url, "/next%", "/next%25");
+            await RedirectPath(client, wire, url, "/next%2", "/next%252");
+            await RedirectPath(client, wire, url, "/bad%0g/../next", "/next");
+            await RedirectPath(client, wire, url, "?key=%x1", "/a/b/start?key=%25x1");
+            await RedirectPath(client, wire, url, "/%%41%2f", "/%25%41%2f");
+            await RedirectPath(client, wire, url, "/page#100%", "/page");
             foreach (string location in new[] { "", "file:///outside", "http://user@host/",
-                "http://bad:65536/", "invalid path", "/one\r\nLocation: /two" })
+                "http://bad:65536/", "http://bad%/", "invalid path", "/one\r\nLocation: /two" })
             {
                 pending = client.GetAsync(url + "/invalid");
                 Respond(wire, "GET /invalid", Move(302, location));

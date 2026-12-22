@@ -1,6 +1,7 @@
 using System;
 using System.Net.Sockets;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 
 namespace Microsoft.AspNetCore.Http;
@@ -9,7 +10,8 @@ public sealed partial class HttpContext
 {
     CancellationTokenSource _aborted, _done;
     Task _watch;
-    bool _disconnected, _upgraded;
+    bool _disconnected, _upgraded, _parked;
+    Channel<bool> _wake;
 
     /// <summary>Canceled when the client disconnects or the server stops.
     /// Complete all work using this token before the handler returns.</summary>
@@ -33,6 +35,7 @@ public sealed partial class HttpContext
     {
         _disconnected = true;
         _aborted?.Cancel();
+        Response.Connection.CancelStream?.Invoke();
     }
 
     // The first user can be middleware, an endpoint or an SSE result.
@@ -45,47 +48,69 @@ public sealed partial class HttpContext
         if (_disconnected || connection.Stopping || connection.Stream.Error != SocketError.Success)
         {
             Disconnected();
-            connection.CancelStream?.Invoke();
             return;
         }
         if (_upgraded || _watch is { IsCompleted: false }) return;
         using var home = Response.Home.Enter();
-        _done ??= new CancellationTokenSource();
-        _watch = WatchDisconnect(connection, _done.Token);
+        if (Request.Body is Http11.RequestBody { Finished: false }) _wake ??= Channel.CreateBounded<bool>(1);
+        // EndWatch joins the task whenever _done is set. Either the
+        // channel or the task can fail to allocate in the request arena.
+        var done = _done ?? new CancellationTokenSource();
+        _watch = WatchDisconnect(connection, done.Token);
+        _done = done;
     }
 
     // An idle handler may never write again. Preserve pipelined data in
-    // the HTTP pipe, capped at the header limit. While the upload reader
-    // owns the pipe, only peek. Once upload bytes arrive, body reads
-    // report EOF. Resume read-ahead when the upload is complete.
+    // the HTTP pipe, capped at the header limit.
     async Task WatchDisconnect(Http11.Connection connection, CancellationToken done)
     {
         var input = connection.Input;
         var socket = connection.Stream.Socket;
+        var upload = Request.Body as Http11.RequestBody;
+        var buffer = new byte[1024];
         while (!done.IsCancellationRequested)
         {
-            bool uploading = Request.Body is Http11.RequestBody { Finished: false };
-            var space = uploading ? default : input.ReserveReadAhead(Http11.MaxHeaders);
-            var read = space.IsEmpty
-                ? socket.ReceiveAsync(new byte[1], SocketFlags.Peek, done).AsTask()
-                : socket.ReceiveAsync(space, done).AsTask();
-            await ((Task)read).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            int count = read.IsCompletedSuccessfully ? read.Result : 0;
+            // After a failed read nobody can use the rest of the upload.
+            bool dropping = connection.Failed != 0;
+            bool uploading = !dropping && upload is { Finished: false };
+            // A read in progress notices the client leaving by itself. At
+            // the limit only a read makes room, so wait for one there too.
+            if (uploading && (upload.Reading || input.Buffered >= Http11.MaxHeaders))
+            {
+                _parked = true;
+                await _wake.Reader.ReadAsync();
+                continue;
+            }
+            // The handler can start reading its upload at any time, so never
+            // wait with a receive in the pipe before the upload is complete.
+            var space = dropping ? buffer : uploading ? default : input.ReserveReadAhead(Http11.MaxHeaders);
+            var receive = space.IsEmpty
+                ? socket.ReceiveQuietlyAsync(buffer.AsMemory(0, 1), SocketFlags.Peek, done)
+                : socket.ReceiveQuietlyAsync(space, SocketFlags.None, done);
+            bool waited = !receive.IsCompleted;
+            int count = await receive;
             // A successful receive can race the end of the handler.
-            if (!space.IsEmpty) input.CommitReadAhead(count);
+            if (!dropping && !space.IsEmpty) input.CommitReadAhead(count);
             if (done.IsCancellationRequested) return;
             if (count == 0)
             {
                 Disconnected();
-                connection.CancelStream?.Invoke();
                 return;
             }
-            if (uploading)
+            if (dropping)
             {
-                if (Request.Body is Http11.RequestBody { Finished: false }) return;
-                continue;
+                // Data that is always there must not keep others waiting.
+                if (!waited) await Task.Yield();
             }
-            if (space.IsEmpty)
+            else if (uploading)
+            {
+                // A read may have started, or taken the bytes, meanwhile.
+                if (waited) continue;
+                // Nobody is reading, and the bytes are here: this can't wait.
+                space = input.ReserveReadAhead(Http11.MaxHeaders);
+                input.CommitReadAhead(socket.Receive(space.Span, SocketFlags.None, out _));
+            }
+            else if (space.IsEmpty)
             {
                 // A full pipeline can end an SSE feed, but is not a disconnect.
                 connection.CancelStream?.Invoke();
@@ -94,12 +119,29 @@ public sealed partial class HttpContext
         }
     }
 
+    // After each read of the upload. Wait for 1 KiB of room, so a handler
+    // that reads byte by byte doesn't wake the watch every time.
+    internal void BodyRead()
+    {
+        var connection = Response.Connection;
+        if (_parked && (connection.Failed != 0 || Request.Body is Http11.RequestBody { Finished: true } ||
+            connection.Input.Buffered <= Http11.MaxHeaders - 1024)) Wake();
+    }
+
+    void Wake()
+    {
+        if (!_parked) return;
+        _parked = false;
+        _wake.Writer.TryWrite(true);
+    }
+
     internal void EndWatch(bool upgrade = false)
     {
         _upgraded = upgrade;
         if (_done != null)
         {
             _done.Cancel();
+            Wake();
             _watch.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
             _done.Dispose();
             _done = null;

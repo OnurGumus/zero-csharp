@@ -554,8 +554,128 @@ static partial class Program
         }
     }
 
+    static void DeadlineSetup(string url)
+    {
+        // Sweep allocation boundaries through parent registration, timer
+        // setup and the first send. A disposed transport stops before I/O.
+        var transport = new SocketsHttpHandler();
+        using var client = new HttpClient(transport);
+        transport.Dispose();
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        bool exhausted = false;
+        for (nuint capacity = 64; capacity <= 8192; capacity += 16)
+        {
+            using var parent = new CancellationTokenSource();
+            Action send = () => { _ = client.Send(request, parent.Token); };
+            var arena = Arena.Create(capacity, throwOnOutOfMemory: true, maxCapacity: capacity);
+            bool reachedTransport;
+            unsafe
+            {
+                // SAFETY: inspect the error inside the scope. The client must
+                // have removed every callback and timer before returning.
+                using (arena.AllocateObjectsHere())
+                {
+                    var error = Catch.Run(send);
+                    reachedTransport = error is ObjectDisposedException;
+                    exhausted |= error is OutOfMemoryException;
+                    Check(reachedTransport || error is OutOfMemoryException, "deadline allocation failure");
+                }
+                arena.Destroy();
+            }
+            parent.Cancel();
+            if (reachedTransport && exhausted) return;
+        }
+        throw new Exception("deadline setup did not reach the transport");
+    }
+
+    static void ForwardChunks(TcpListener listener, string url, bool exhaust)
+    {
+        const int size = 4096;
+        using var client = new HttpClient { MaxResponseContentBufferSize = size };
+        var server = Task.Run(() =>
+        {
+            using var peer = listener.AcceptTcpClient();
+            var wire = peer.GetStream();
+            const string headers = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+            if (exhaust)
+            {
+                Respond(wire, "GET /tiny-source", headers);
+                Closed(wire);
+                return;
+            }
+            var chunks = new StringBuilder(headers);
+            for (int i = 0; i < size; i++) chunks.Append("1\r\nx\r\n");
+            Respond(wire, "GET /tiny-source", chunks.Append("0\r\n\r\n").ToString());
+            // The POST can reuse the same connection after buffering.
+            var head = ReadHead(wire, "POST /forward");
+            Check(head.Contains("Content-Length: 4096\r\n"), "forwarded length");
+            byte[] data = new byte[size];
+            wire.ReadExactly(data);
+            foreach (byte b in data) Check(b == 'x', "forwarded byte");
+            wire.Write(Encoding.ASCII.GetBytes(Ok));
+        });
+
+        // Keep the response in its own bounded arena. The send itself has
+        // room to set up a deadline even when the source has no space left.
+        const int capacity = 128 * 1024;
+        var arena = Arena.Create(capacity, throwOnOutOfMemory: true, maxCapacity: capacity);
+        unsafe
+        {
+            // SAFETY: the response and its content stay live through the POST.
+            HttpResponseMessage source;
+            using (arena.AllocateObjectsHere())
+                source = client.Get(url + "/tiny-source", HttpCompletionOption.ResponseHeadersRead);
+            nuint before = arena.Used;
+            if (exhaust) arena.Alloc(arena.CurrentBlockFree, 1);
+            using (source)
+            using (var request = new HttpRequestMessage(HttpMethod.Post, url + "/forward") { Content = source.Content })
+            {
+                if (exhaust)
+                {
+                    Check(Catch.Run(() => client.Send(request)) is OutOfMemoryException,
+                        "registration allocation failure");
+                    server.Wait();
+                    Check(source.Content.ReadAsStream().ReadByte() == -1, "failed read released its lease");
+                }
+                else
+                {
+                    using var response = client.Send(request);
+                    Check(response.IsSuccessStatusCode && arena.Used - before < 64 * 1024,
+                        "bounded forwarding allocation");
+                    server.Wait();
+                }
+            }
+            arena.Destroy();
+        }
+    }
+
+    static async Task ForwardStalledContent(TcpListener listener, string url, bool cancel)
+    {
+        using var client = new HttpClient();
+        var get = client.GetAsync(url + "/source", HttpCompletionOption.ResponseHeadersRead);
+        using var peer = await listener.AcceptTcpClientAsync();
+        var wire = peer.GetStream();
+        Respond(wire, "GET /source", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nx");
+        using var source = await get;
+        using var stop = new CancellationTokenSource();
+        client.Timeout = TimeSpan.FromMilliseconds(cancel ? 5000 : 250);
+        var post = client.PostAsync(url + "/destination", source.Content, stop.Token);
+        await Task.Delay(20);
+        Check(!post.IsCompleted, "waiting for streamed request content");
+        if (cancel) stop.Cancel();
+        Closed(wire);
+        if (cancel) Canceled(post, stop.Token, "cancel streamed request content");
+        else Check(Catch.Run(() => post.Wait()) is TaskCanceledException && post.IsCanceled,
+            "deadline for streamed request content");
+    }
+
     static async Task Deadlines(TcpListener listener, string url)
     {
+        await Task.Run(() => DeadlineSetup(url));
+        await Task.Run(() => ForwardChunks(listener, url, true));
+        await Task.Run(() => ForwardChunks(listener, url, false));
+        await ForwardStalledContent(listener, url, true);
+        await ForwardStalledContent(listener, url, false);
         using var client = new HttpClient();
         using (var stop = new CancellationTokenSource())
         using (var request = new HttpRequestMessage(HttpMethod.Get, url + "/headers"))

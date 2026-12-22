@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace System.Net
@@ -137,6 +138,7 @@ namespace System.Net.Http
     public abstract class HttpContent : IDisposable
     {
         internal virtual byte[] Bytes { get; }
+        internal virtual byte[] RequestBytes(CancellationToken token) => Bytes;
         public HttpHeaders Headers { get; internal set; } = new();
         internal HttpContent() { }
         internal HttpContent(byte[] bytes) => Bytes = bytes ?? throw new ArgumentNullException(nameof(bytes));

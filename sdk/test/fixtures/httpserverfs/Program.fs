@@ -67,10 +67,15 @@ let main (args: string[]) =
         app.MapGet("/token", fun (ctx: HttpContext) ->
             Results.Text(if ctx.RequestAborted.CanBeCanceled then "ok" else "bad"))
         |> ignore
+        app.MapGet("/optional", fun (ctx: HttpContext) ->
+            let missing = isNull ctx.Request.Query.["q"] && isNull ctx.Request.Headers.["X-Missing"]
+            Results.Text(if missing then "missing" else "sent"))
+        |> ignore
         let running = app.RunAsync(0)
         use client = new HttpClient()
         let url = "http://127.0.0.1:" + string app.Port
         if client.GetStringAsync(url + "/token").Result <> "ok" then failwith "request token"
+        if client.GetStringAsync(url + "/optional").Result <> "missing" then failwith "missing values"
         if client.GetStringAsync(url + "/hello/F%23").Result <> "Hello F#" then
             failwith "route"
         use theme = client.PostAsync(url + "/theme", new StringContent("")).Result
