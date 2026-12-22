@@ -32,9 +32,10 @@ and reading it often is cheap.
 
 ## Measure how long something takes
 
-`Clock.Monotonic` never goes back, also when somebody sets the date. It counts in sixtieths of a
-second, so it can't measure anything shorter. `CX16.Ticks` is the plain number of sixtieths since the
-machine was switched on.
+`Clock.Monotonic` never goes back, also when somebody sets the date. It gives nanoseconds, as on every
+target, but here the value changes only sixty times a second. So it goes up in steps of about 17
+milliseconds and can't measure anything shorter. `CX16.Ticks` is the plain number of sixtieths of a second
+since the machine was switched on.
 
 `Clock.Monotonic` doesn't start at 0. Its start is a random moment within the first second. The
 difference between two readings isn't affected.

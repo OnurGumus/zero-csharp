@@ -109,7 +109,8 @@ unsafe
 ```
 
 You may expect a `static readonly byte[]` with `new byte[512]` to do the same. In a Release build
-it usually does. In a Debug build the array comes from the heap when the program starts.
+it usually does, if the array has at most 8,192 elements. A larger one, or any array in a Debug build, comes
+from the heap when the program starts.
 [Build tables at compile time](../libraries/build-tables-at-compile-time.html) explains
 when an array becomes part of the program. The `fixed` array works in every build, and it can also
 start with values in it, when a static constructor fills it in a loop.
@@ -121,7 +122,7 @@ start with values in it, when a static constructor fills it in a loop.
 F# has no structs with an array inside, so there is no F# version of C#'s static buffer. Use an
 array that is made once, as above, or memory from `NativeMemory.Alloc`. Both take their memory
 from the heap once, and never again. In a Release build, an F# array can also become part of the
-program, but only under some conditions, for example in a file of its own.
+program, but only under some conditions: it has at most 8,192 elements, and is in a file of its own.
 [Build tables at compile time](../libraries/build-tables-at-compile-time.html) explains them.
 
 </div>
