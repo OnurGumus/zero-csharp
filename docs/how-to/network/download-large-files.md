@@ -181,6 +181,10 @@ throw skips `using`, so it wouldn't close `stream`. That is why `stream` is decl
 in every case. `Catch.Run` closes the file by itself. Keep the `Catch.Run` in a function of its own, called in the scope, so
 that everything it makes is freed too.
 
+`Save` waits for ever if the server stops in the middle of a file. [Stop when the server is silent](#stop-when-the-server-is-silent)
+shows a time limit. In `Save`, write `stream.ReadAsync(buffer, stop.Token).AsTask().Result` for the read. Each read then makes
+small objects, which stay in the arena until the scope closes.
+
 ## Let other tasks run during the download
 
 The program above does nothing else until the file is there. If other tasks must go on, change two lines, in an `async` method:

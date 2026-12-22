@@ -162,7 +162,7 @@ static bool CanConnect(Arena work, IPAddress address, int port)
 static bool ConnectInTime(IPAddress address, int port)
 {
     using var limit = new CancellationTokenSource(200);   // milliseconds
-    using var client = new TcpClient();
+    using var client = new TcpClient(address.AddressFamily);
     Exception error = Catch.Run(
         () => client.ConnectAsync(address, port, limit.Token).AsTask().Wait());
     if (error is OperationCanceledException)
@@ -176,7 +176,7 @@ static bool ConnectInTime(IPAddress address, int port)
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
 let connectInTime (address: IPAddress) (port: int) =
     use limit = new CancellationTokenSource(200)   // milliseconds
-    use client = new TcpClient()
+    use client = new TcpClient(address.AddressFamily)
     let connect () =
         client.ConnectAsync(address, port, limit.Token).AsTask().Wait()
     match Catch.result connect with
@@ -192,6 +192,9 @@ let canConnect (work: Arena) (address: IPAddress) (port: int) =
         return connectInTime address port
     }   // the timer, the task and the exception are freed here
 ```
+
+`address.AddressFamily` says whether the address is IPv4 or IPv6. Without it, `TcpClient` makes an IPv4 socket, which can't
+connect to an IPv6 address.
 
 Make the arena once, for example `Arena work = Arena.Create(16 * 1024);`, and pass it to every
 call. While one call waits, other tasks run, and none of them may use the same arena. Give each one

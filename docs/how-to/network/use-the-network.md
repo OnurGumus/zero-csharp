@@ -169,6 +169,7 @@ static void Ask(Arena work, int port)
             Console.WriteLine("no connection");
             return;
         }
+        client.ReceiveTimeout = 5000;   // milliseconds
         NetworkStream stream = client.GetStream();
         stream.Write("hello"u8);
         Span<byte> reply = stackalloc byte[5];
@@ -186,6 +187,7 @@ let ask (work: Arena) (port: int) =
     arena work {
         use client = new TcpClient()
         client.Connect(IPAddress.Loopback, port)
+        client.ReceiveTimeout <- 5000   // milliseconds
         let stream = client.GetStream()
         stream.Write(ReadOnlySpan<byte>("hello"B))
         let reply: byte[] = Array.zeroCreate 5
@@ -211,7 +213,7 @@ for _ in 1 .. 3 do
 ```
 
 A call leaves nothing in memory. In a program with fibers or threads, each one that connects needs [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena),
-because the others run while this one waits. `ReadExactly` throws if the server closes the connection too early, and so does
+because the others run while this one waits. `ReadExactly` throws if the server closes the connection too early or is silent for 5 seconds, and so does
 `Connect`. If your program should go on then, put a [`Catch.Run`](../errors/recover-from-errors.html) inside the scope.
 
 ### Why ReadExactly, and not Read?

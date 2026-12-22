@@ -501,7 +501,8 @@ Three rules keep this safe:
 
 ### Read JSON again and again
 
-This function returns the name of an item, or `null` if there is no such item or no answer. `CopyOut`, and `return` in F#,
+This function returns the name of an item, or `null` if there is no such item, no answer, or an answer that isn't the JSON
+we expect, such as the login page of a proxy. `CopyOut`, and `return` in F#,
 copy the name to memory outside the scope:
 
 ```csharp no-sample
@@ -511,36 +512,51 @@ static string NameOf(Arena work, HttpClient client, int id)
     // SAFETY: only the copied name leaves the block.
     unsafe { scope = work.OpenObjectScope(); }
     using (scope)
+        return scope.CopyOut(ReadName(client, id));
+}   // the request, the answer and the document are freed here
+
+static string ReadName(HttpClient client, int id)
+{
+    string name = null;
+    Catch.Run(() =>   // the answer may not be the JSON we expect
     {
         using var request = new HttpRequestMessage(HttpMethod.Get,
             $"http://127.0.0.1:5080/items/{id}");
         if (!client.TrySend(request, out var reply, out _)
             || !reply.IsSuccessStatusCode)
-            return null;
+            return;
         using var item = JsonDocument.Parse(reply.Content.ReadAsString());
-        return scope.CopyOut(
-            item.RootElement.GetProperty("name").GetString());
-    }   // the request, the answer and the document are freed here
+        name = item.RootElement.GetProperty("name").GetString();
+    });
+    return name;
 }
 ```
 
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-[<Safety "only the copied name leaves the scope">]
-let nameOf (work: Arena) (client: HttpClient) (id: int) =
-    arena work {
+let readName (client: HttpClient) (id: int) =
+    let work () =
         let url = "http://127.0.0.1:5080/items/" + id.ToString()
         use request = new HttpRequestMessage(HttpMethod.Get, url)
         match client.TrySend(request) with
         | true, reply, _ when reply.IsSuccessStatusCode ->
             use item = JsonDocument.Parse(reply.Content.ReadAsString())
-            return item.RootElement.GetProperty("name").GetString()
-        | _ -> return null
+            item.RootElement.GetProperty("name").GetString()
+        | _ -> null
+    match Catch.result work with
+    | Ok name -> name
+    | Error _ -> null   // the answer wasn't the JSON we expect
+
+[<Safety "only the copied name leaves the scope">]
+let nameOf (work: Arena) (client: HttpClient) (id: int) =
+    arena work {
+        return readName client id
     }   // the request, the answer and the document are freed here
 ```
 
-Create the client and the arena once, before your loop:
+`JsonDocument.Parse` and `GetProperty` throw if the answer is wrong. The `Catch.Run` in `ReadName` handles that, inside the
+scope. Create the client and the arena once, before your loop:
 
 ```csharp no-sample
 var client = new HttpClient();

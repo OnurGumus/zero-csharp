@@ -225,7 +225,7 @@ for attempt in 1 .. 3 do
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** Each connection and each event stays in memory. Read the events with `PrintNext` [from above](#free-the-memory-of-each-event), and put each connection in an object scope on a second arena. `PrintNext` prints only the data, so let it return the ID and the time as well. The ID must outlive both scopes. `CopyOut` takes it out of one scope only, so call it on the event's scope, and then on the connection's scope.
+⚠️ **This leaks if it runs again and again.** Each connection and each event stays in memory. [Reconnect without leaking](#reconnect-without-leaking) shows how to free them.
 
 </div>
 
@@ -240,6 +240,132 @@ Zero program a `catch` block never runs.
 The program looks at both values only when an event arrives. A server can also send an ID or a time alone, without data. That
 isn't an event, so the program sees the new values together with the next event. If the connection ends before that, it
 connects again with the old ID and the old time, and may get some events twice.
+
+### Reconnect without leaking
+
+This version frees each event with `PrintNext` [from above](#free-the-memory-of-each-event), and everything else that belongs to
+a connection when the connection ends. It needs two arenas, one for the events and one for the connections, and doesn't use
+`await`, because a scope can't stay open across one:
+
+```csharp no-sample
+// Reads one connection until it ends. Returns the last ID.
+static string Listen(Arena work, Arena eventArena, HttpClient client,
+                     string lastId, ref TimeSpan pause)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only a time and the copied ID leave the block.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+        return scope.CopyOut(
+            ReadEvents(eventArena, client, lastId, ref pause));
+}   // the request, the reply and the parser are freed here
+
+static string ReadEvents(Arena eventArena, HttpClient client,
+                         string lastId, ref TimeSpan pause)
+{
+    HttpResponseMessage reply = null;
+    SseParser<string> parser = null;
+    Exception error = Catch.Run(() =>
+    {
+        var request = new HttpRequestMessage(
+            HttpMethod.Get, "http://127.0.0.1:5080/countdown");
+        if (lastId != "")
+            request.Headers.Add("Last-Event-ID", lastId);
+        reply = client.Send(
+            request, HttpCompletionOption.ResponseHeadersRead);
+        reply.EnsureSuccessStatusCode();
+        parser = SseParser.Create(reply.Content.ReadAsStream());
+        var events = parser.Enumerate().GetEnumerator();
+        while (PrintNext(eventArena, events)) { }
+    });
+    Console.WriteLine(error == null ? "ended" : error.Message);
+    reply?.Dispose();   // after an error too
+    // SAFETY: nobody uses an event, or the exception, after this.
+    unsafe { eventArena.Reset(); }
+    if (parser == null)
+        return lastId;
+    if (parser.ReconnectionInterval >= TimeSpan.Zero)
+        pause = parser.ReconnectionInterval;
+    return parser.LastEventId;
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "nobody uses an event, or the exception, after the Reset">]
+let readEvents (eventArena: Arena) (client: HttpClient) (lastId: string)
+               (pause: TimeSpan ref) =
+    let reply: HttpResponseMessage ref = ref null
+    let parser: SseParser<string> ref = ref null
+    let work () =
+        let request =
+            new HttpRequestMessage(
+                HttpMethod.Get, "http://127.0.0.1:5080/countdown")
+        if lastId <> "" then
+            request.Headers.Add("Last-Event-ID", lastId)
+        reply.Value <-
+            client.Send(request, HttpCompletionOption.ResponseHeadersRead)
+        reply.Value.EnsureSuccessStatusCode() |> ignore
+        parser.Value <- SseParser.Create(reply.Value.Content.ReadAsStream())
+        let events = parser.Value.Enumerate().GetEnumerator()
+        while printNext eventArena events do ()
+    match Catch.result work with
+    | Ok () -> Console.WriteLine("ended")
+    | Error e -> Console.WriteLine(e.Message)
+    if not (isNull reply.Value) then
+        reply.Value.Dispose()   // after an error too
+    eventArena.Reset()
+    if isNull parser.Value then
+        lastId
+    else
+        if parser.Value.ReconnectionInterval >= TimeSpan.Zero then
+            pause.Value <- parser.Value.ReconnectionInterval
+        parser.Value.LastEventId
+
+// Reads one connection until it ends. Returns the last ID.
+[<Safety "only a time and the copied ID leave the scope">]
+let listen (work: Arena) (eventArena: Arena) (client: HttpClient)
+           (lastId: string) (pause: TimeSpan ref) =
+    arena work {
+        return readEvents eventArena client lastId pause
+    }   // the request, the reply and the parser are freed here
+```
+
+The loop keeps only the ID and the time:
+
+```csharp no-sample
+var client = new HttpClient();
+Arena work = Arena.Create(64 * 1024);
+Arena eventArena = Arena.Create(16 * 1024);
+string lastId = "";
+TimeSpan pause = TimeSpan.FromSeconds(1);
+while (true)
+{
+    lastId = Listen(work, eventArena, client, lastId, ref pause);
+    Task.Delay(pause).Wait();
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let client = new HttpClient()
+let work = Arena.Create(64un * 1024un)
+let eventArena = Arena.Create(16un * 1024un)
+let pause = ref (TimeSpan.FromSeconds(1.0))
+let mutable lastId = ""
+while true do
+    lastId <- listen work eventArena client lastId pause
+    Task.Delay(pause.Value).Wait()
+```
+
+- **`parser.LastEventId` and `parser.ReconnectionInterval`** are what the server sent last, so the program doesn't have to look
+  at each event for them.
+- **The ID leaves the scope as a copy**, with `CopyOut` in C# and `return` in F#. This copy is all that a connection leaves in
+  memory.
+- **`Reset` empties the event arena.** If a connection breaks, `MoveNext` throws, and `PrintNext` can't close its scope. What it
+  made is then still in the arena.
 
 ## Stop waiting for the next event
 
