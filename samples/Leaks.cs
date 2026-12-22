@@ -4,8 +4,8 @@
 // once from the same place: arenas never destroyed, object scopes never
 // disposed, NativeMemory blocks never freed, each with where it was made.
 // What it kept once on purpose (an arena for the whole program, a buffer)
-// isn't listed. Nor is what lib/ held when it ran out of memory inside a
-// Catch.Run: it must give it back.
+// isn't listed. Nor is what lib/ and zerocore held when they ran out of
+// memory inside a Catch.Run: they must give it back.
 //
 // And while it runs, the growth watch: an arena that goes back, after each
 // pass of a loop, to a higher level than before (something allocated
@@ -14,6 +14,7 @@
 // Build: ./build.sh Leaks
 
 using System;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -162,6 +163,8 @@ public static class Program
     {
         public Arena Memory;
         public string Path;
+        public CompareInfo Rules;
+        public string Text;
         public int What;
     }
 
@@ -215,9 +218,64 @@ public static class Program
         return wrong;
     }
 
+    // Comparing and searching by a culture's rules when the system has no
+    // more memory: Linux can be told to give the program only so much. Each
+    // limit stops the work at another point.
+    static int ComparingOutOfMemory()
+    {
+        if (!OperatingSystem.IsLinux())
+            return 0;
+        var job = new Job { Rules = CultureInfo.GetCultureInfo("fr-FR").CompareInfo, Text = new string('a', 1_000_000) };
+        job.Rules.Compare("a", "b"); // makes the tables, which stay
+        int thrown = 0;
+        for (int i = 0; i < 3 * 3 * 8; i++)
+        {
+            job.What = i % 3;
+            Limit((ulong)(i / 9 + 1) * 8 * 1024 * 1024);
+            Exception? error = Catch.Run(ref job, static (ref Job j) =>
+            {
+                switch (j.What)
+                {
+                    case 0: j.Rules.Compare(j.Text, j.Text); break;
+                    case 1: j.Rules.GetHashCode(j.Text, CompareOptions.None); break;
+                    default: j.Rules.IndexOf(j.Text, "é", CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreSymbols); break;
+                }
+            });
+            Limit(0);
+            if (error is OutOfMemoryException)
+                thrown++;
+        }
+        return thrown > 0 ? 0 : 1;
+    }
+
+    [DllImport("libc")] static unsafe extern int getrlimit(int resource, ulong* limits);
+    [DllImport("libc")] static unsafe extern int setrlimit(int resource, ulong* limits);
+
+    // Lets the program have more bytes than now, or with 0 as many as it likes.
+    static void Limit(ulong more)
+    {
+        ulong kilobytes = 0;
+        if (more != 0)
+        {
+            string status = File.ReadAllText("/proc/self/status");
+            for (int i = status.IndexOf("VmSize:", StringComparison.Ordinal) + 7; status[i] != 'k'; i++)
+                if (char.IsAsciiDigit(status[i]))
+                    kilobytes = kilobytes * 10 + (ulong)(status[i] - '0');
+        }
+        unsafe
+        {
+            // SAFETY: RLIMIT_AS (9) is two numbers, the limit now and the
+            // most it can be raised to.
+            ulong* limits = stackalloc ulong[2];
+            getrlimit(9, limits);
+            limits[0] = more == 0 ? limits[1] : kilobytes * 1024 + more;
+            setrlimit(9, limits);
+        }
+    }
+
     public static int Main()
     {
-        int wrong = PathsOutOfMemory();
+        int wrong = PathsOutOfMemory() + ComparingOutOfMemory();
         s_forever = Arena.Create(name: "forever");
         unsafe { s_buffer = (nint)NativeMemory.Alloc(256); } // SAFETY: kept until the end
         Arena kept = Arena.Create(name: "kept by Main");

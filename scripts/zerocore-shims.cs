@@ -14,6 +14,19 @@ namespace System.Runtime
     }
 }
 
+namespace System.Runtime
+{
+    // Runtime/Catch.cs's: here a throw is .NET's, and no Catch.Run holds
+    // the native blocks of the code it leaves.
+    internal struct CatchFrame { }
+
+    internal static unsafe class CatchFrames
+    {
+        internal static CatchFrame* Own(void* block) => null;
+        internal static void Disown(CatchFrame* frame, void* block) { }
+    }
+}
+
 // zerocore's marks (System/Attributes.cs) for its own checks; nothing
 // reads them under .NET.
 namespace System.Runtime.CompilerServices

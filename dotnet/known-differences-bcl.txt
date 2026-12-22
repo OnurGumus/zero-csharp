@@ -94,3 +94,4 @@ Files|?writing leaves nothing|.NET's own File allocates on every call; and GetTo
 Files|?deleting leaves nothing|as above
 Files|?reading leaves what it returns|as above
 Directories|?nothing left on the heap|as Files
+Sorting|?nothing left behind|as Files
