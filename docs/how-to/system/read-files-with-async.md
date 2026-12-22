@@ -79,6 +79,12 @@ tick 3
 read 200000000 bytes
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each call leaves its two arrays of 200 MB in memory. Read in pieces, and [free what each call creates](#free-what-each-call-creates).
+
+</div>
+
 The ticks appear while the file is being written, although `SaveAsync` started first. On a very fast disk the last
 line can come earlier.
 
@@ -154,11 +160,66 @@ for each read, so handle its contents before the next `ReadAsync`.
 
 Each `ReadAsync` also creates a few small objects, about 300 bytes together, which stay in memory until the program ends.
 For a file of 400 MB, this function left 1.9 MB behind (measured with SDK 0.27.0 on a Mac). A larger buffer means fewer reads,
-and so fewer of these objects. If the memory must not grow at all, [read the file without
-`await`](read-large-files.html).
+and so fewer of these objects. The next section frees them all.
 
 **One operation at a time.** Await each call on a `FileStream` before you make the next one. A second call while one
 is running ends the program, and so does `Dispose`. Two different streams can work at the same time.
+
+### Free what each call creates
+
+A call of <span class="lang-text" data-lang="csharp">`CountBytesAsync`</span><span class="lang-text" data-lang="fsharp">`countBytes`</span>
+also leaves its buffer, the stream and its task. For a file of 20 MB that was
+<span class="lang-text" data-lang="csharp">158 KB</span><span class="lang-text" data-lang="fsharp">223 KB</span> per call. To free
+all of it, start the task and wait for it inside an **object scope**. While the scope is open, new objects go into an
+[arena](../../concepts/glossary.html#arena), a block of memory that you made before. They are freed when it closes:
+
+```csharp no-sample
+static long CountBytes(Arena work, string path)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only the number leaves, and the task has ended.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+        return CountBytesAsync(path).Result;
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+[<Safety "only the number leaves, and the task has ended">]
+let countBytesIn (work: Arena) (path: string) =
+    arena work {
+        return (countBytes path).Result
+    }
+```
+
+The caller makes the arena once, before its loop:
+
+```csharp no-sample
+Arena work = Arena.Create(128 * 1024);
+for (int i = 0; i < 100; i++)
+    Console.WriteLine(CountBytes(work, "big.tmp"));
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let work = Arena.Create(128un * 1024un)
+for _ in 1 .. 100 do
+    printfn "%d" (countBytesIn work "big.tmp")
+```
+
+100 calls left 0 bytes on the heap. **`.Result` waits for the task, and your other tasks go on meanwhile**, as with `await`. The
+difference is that the function itself doesn't `await`. That matters, because an object scope must close in the function
+that opened it, and must not stay open across an `await`.
+
+**Each task needs an arena of its own.** While one call waits, another task may start a second one. If both use the same
+arena, the first to finish frees memory that the other still needs, and the program crashes. So make one arena in each
+[thread](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena) and in each task or fiber that calls this function.
+
+If the file may be missing, handle the exception [inside the async function](#if-the-file-cant-be-opened). An exception that
+leaves the scope leaves its objects in the arena.
 
 ## If the file can't be opened
 
@@ -201,6 +262,12 @@ let show (path: string) = task {
 Could not find file '/home/ann/shop/none.txt'.
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The task, the text and the exception stay in memory. Put this code in an async function that takes the file name, and wait for it [inside an object scope](#free-what-each-call-creates).<span class="lang-text" data-lang="csharp"> Use that parameter in the lambda. A lambda that uses no variable from around it is [kept by the compiler](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope), and making it inside a scope crashes the program.</span>
+
+</div>
+
 An exception that nobody handles ends the program. See
 [Catch errors in async code](../errors/catch-errors-in-async-code.html).
 
@@ -215,7 +282,8 @@ reading in pieces lets you cancel sooner.
 The array from `ReadAllBytesAsync` and the string from `ReadAllTextAsync` are new objects. A native Zero program has no
 garbage collector, so they normally stay in memory until the program ends. If you read files again and again:
 
-- Read in pieces into one buffer, as in `CountBytesAsync`. This leaves only the small objects of each read behind.
+- Wait for the task inside an object scope, as [`CountBytes` does](#free-what-each-call-creates). This frees everything.
+- Read in pieces into one buffer, as in `CountBytesAsync`. A call then never holds the whole file in memory.
 - Or let a [temporary async handler](../memory/temporary-async.html#save-an-order-and-print-the-ticket) free
   everything that one round created. File calls in such a handler need a build newer than SDK 0.27.0.
 

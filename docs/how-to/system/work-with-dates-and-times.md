@@ -20,7 +20,7 @@ A film starts on 24 December at 22:30 and lasts three hours. When does it end?
 var start = new DateTime(2026, 12, 24, 22, 30, 0);
 DateTime end = start.AddHours(3);
 Console.WriteLine($"{end:yyyy-MM-dd HH:mm}");
-Console.WriteLine(end - start);
+Console.WriteLine($"{end - start}");
 ```
 
 ```text
@@ -32,7 +32,9 @@ Console.WriteLine(end - start);
 `TimeSpan`, which is a length of time. There is also `AddDays`, `AddMonths` and so on. If the day
 doesn't exist in the new month, `AddMonths` moves it back: 31 January plus one month is 28 February.
 
-These types are small values (structs), not objects, so calculating with them uses no extra memory.
+These types are small values (structs), not objects, so calculating with them uses no extra memory. `Console.WriteLine($"...")`
+prints them without creating a string. `Console.WriteLine(end - start)` would create one, 62 bytes that stay in memory until
+the program ends.
 
 ## Choose the right type
 
@@ -64,7 +66,7 @@ world's reference time, so you can compare the two:
 var oslo = new DateTimeOffset(2026, 6, 1, 9, 0, 0, TimeSpan.FromHours(2));
 var tokyo = new DateTimeOffset(2026, 6, 1, 9, 0, 0, TimeSpan.FromHours(9));
 Console.WriteLine(tokyo < oslo);
-Console.WriteLine(oslo - tokyo);
+Console.WriteLine($"{oslo - tokyo}");
 ```
 
 ```text
@@ -95,6 +97,12 @@ Is("names and 12 hours", t.ToString("dddd d MMMM, h:mm tt"),
 Is("literals", t.ToString("'at' HH\\h"), "at 14h");
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each `ToString` makes a new string, 70 to 80 bytes. [Printing many dates](#printing-many-dates) shows how to print without one.
+
+</div>
+
 The program uses the culture in effect. This is the invariant culture, with English names, until the
 program sets another one. To print a date in another language, pass one of the
 [built-in cultures](../text/use-cultures-and-sort-text.html#built-in-cultures):
@@ -108,6 +116,12 @@ Console.WriteLine(day.ToString("D", german));
 ```text
 Donnerstag, 5. März 2026
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `GetCultureInfo` leaves 66 bytes behind, although the culture itself is made only once, and `ToString` leaves 70. Get the culture once, and print as in [Printing many dates](#printing-many-dates).
+
+</div>
 
 A letter that isn't a format, such as `"Q"`, throws a `FormatException` with the message
 `Input string was not in a correct format.`
@@ -123,6 +137,67 @@ one of these:
 - `Str.Format(arena, $"{t:o}")` creates the string in an
   [arena](../../concepts/glossary.html#arena), a block of memory that you free yourself when you no
   longer need the text.
+
+This function prints a day in German as often as you like, and creates nothing:
+
+```csharp no-sample
+using System;
+using System.Globalization;
+
+static class Program
+{
+    // Looked up once, used by every call.
+    static readonly CultureInfo s_german =
+        CultureInfo.GetCultureInfo("de-DE");
+
+    static void PrintDay(DateTime day)
+    {
+        Span<char> text = stackalloc char[64];
+        if (day.TryFormat(text, out int length, "D", s_german))
+            Console.WriteLine(text[..length]);
+    }
+
+    static void Main()
+    {
+        var day = new DateTime(2026, 3, 5);
+        for (int i = 0; i < 3; i++)
+            PrintDay(day.AddDays(i));
+    }
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+open System
+open System.Globalization
+
+// Looked up once, used by every call.
+let german = CultureInfo.GetCultureInfo("de-DE")
+
+[<Safety "nothing leaves the block">]
+let printDay (work: Arena) (day: DateTime) =
+    arena work {
+        Console.WriteLine(day.ToString("D", german))
+    }   // the string is freed here
+
+let work = Arena.Create(4096un) // made once
+let day = DateTime(2026, 3, 5)
+for i in 0 .. 2 do
+    printDay work (day.AddDays(float i))
+```
+
+```text
+Donnerstag, 5. März 2026
+Freitag, 6. März 2026
+Samstag, 7. März 2026
+```
+
+100 calls left 0 bytes behind. <span class="lang-text" data-lang="csharp">`stackalloc char[64]` is a small buffer that disappears when
+the function returns. If the text is longer than the buffer, `TryFormat` returns `false`.</span><span class="lang-text" data-lang="fsharp">The
+string goes into the arena `work`, a block of memory, and is freed at the end of `arena work { }`. Calls that use the same arena
+must run one after another. Give each thread, and each task or fiber that can wait in the middle,
+[an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).</span>
 
 ## Read a date from text
 
@@ -242,6 +317,12 @@ Check("exact from integers",
 Check("multiply", span * 2 == new TimeSpan(2, 4, 6, 9));
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Only the `ToString` calls in these four examples do, with a new string each time. The calculations create nothing. To print, see [Printing many dates](#printing-many-dates).
+
+</div>
+
 ## Time zones and local time
 
 `DateTime.Now`, `DateTimeOffset.Now` and `ToLocalTime` use the time zone of the computer, with its
@@ -269,6 +350,9 @@ TimeSpan local = TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow);
 Check("Now is UtcNow plus the local offset",
     Math.Abs((DateTime.Now - DateTime.UtcNow - local).TotalSeconds) < 2);
 ```
+
+A time zone is an object of 64 bytes. Create it once and keep it, for example in a `static readonly` field. Converting a date
+with it creates nothing.
 
 Where the program gets the local time zone:
 
@@ -309,6 +393,12 @@ Is("names", day.ToString("dddd, d. MMMM yyyy", german),
     "Donnerstag, 5. März 2026");
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Create `german` once and keep it in a `static readonly` field. To print dates with it, use `TryFormat` as in [Printing many dates](#printing-many-dates).
+
+</div>
+
 It changes the names, patterns, separators and AM/PM texts. The formats `"o"`, `"r"`, `"s"` and
 `"u"` always stay the same, as in .NET, because programs use them to exchange dates.
 
@@ -329,6 +419,12 @@ text.Append($"{now.Hour:D2}:{now.Minute:D2}:{now.Second:D2}");
 ```
 
 (`StrBuilder` builds text inside an [arena](../../concepts/glossary.html#arena).)
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The text stays in the arena until you empty it with `Reset()`. If you only want to print the date, `Console.WriteLine($"{now.Year}-{now.Month:D2}")` creates nothing.
+
+</div>
 
 `Clock.UnixSeconds` and `Clock.UnixMilliseconds` count from 1 January 1970, 00:00 UTC.
 `CalendarTime.FromUnixMilliseconds` and `ToUnixMilliseconds` convert between the two for the years 1

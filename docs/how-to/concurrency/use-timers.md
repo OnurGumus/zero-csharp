@@ -61,6 +61,14 @@ It prints `ticks: 3`. `WaitForNextTickAsync` gives `true` at each tick. After `D
 `false`, and this ends the loop. Other async methods run between the ticks, and waiting for a tick
 [allocates nothing](async-memory.html), so such a loop can run for ever.
 
+<div class="leak-note">
+
+⚠️ **The timer itself stays in memory**, also after `Dispose`. That is fine for one loop that runs for the
+whole program. If you need short loops again and again, run each one in a function with an
+[object scope](async-memory.html#wait-inside-an-object-scope).
+
+</div>
+
 There is also `WaitForNextTick()`, which .NET doesn't have. It blocks instead of being awaited.
 Inside a [fiber](use-fibers.html) it lets the other fibers run. Outside one it puts the thread to
 sleep.
@@ -124,6 +132,13 @@ import both namespaces, write the full name.
 
 </div>
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again**, about 240 bytes per timer in C# and 460 in F#. Make the timer
+and its handler once. After `Stop`, set `ticks` back to 0 and call `Start` on the same timer.
+
+</div>
+
 - Set `AutoReset = false` to fire only once. The timer is stopped before its handler runs, so the
   handler may start it again.
 - `Stop` ends the timer at once, even in the middle of a long interval.
@@ -157,6 +172,58 @@ Fiber.Run()
 
 It prints `done` after about 20 milliseconds. To stop a timer that hasn't fired, call
 `once.Change(Timeout.Infinite, Timeout.Infinite)`.
+
+<a id="use-one-timer-again"></a>
+
+### Use one timer again
+
+Zero has no garbage collector, so a finished timer stays in memory until the program ends. If you make
+a new one for each reminder, each leaves about 90 bytes in C# and 140 in F#. Make one timer that
+doesn't run yet, and start it with `Change` each time you need it:
+
+```csharp no-sample
+static readonly Timer s_reminder = new(
+    _ => Console.WriteLine("done"), null,
+    Timeout.Infinite, Timeout.Infinite);
+
+static void RemindIn(int milliseconds)
+    => s_reminder.Change(milliseconds, Timeout.Infinite);
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+let reminder =
+    new Timer((fun _ -> Console.WriteLine("done")), null,
+              Timeout.Infinite, Timeout.Infinite)
+
+let remindIn (milliseconds: int) =
+    reminder.Change(milliseconds, Timeout.Infinite) |> ignore
+```
+
+```csharp no-sample
+for (int i = 0; i < 3; i++)
+{
+    RemindIn(20);
+    Fiber.Run();     // prints done
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+for i in 1 .. 3 do
+    remindIn 20
+    Fiber.Run()     // prints done
+```
+
+A hundred reminders leave nothing on the heap. One timer has one time: if you call `RemindIn` again
+before it fires, the old reminder is replaced. For several reminders at once, make as many timers as you
+need at the start.
+
+If the callback makes objects, such as strings, they stay in memory too. Then open an
+[object scope](use-fibers.html#free-what-a-fiber-makes) in the callback, on an arena that only this
+timer uses.
 
 <a id="use-another-clock"></a>
 

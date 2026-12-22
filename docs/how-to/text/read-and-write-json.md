@@ -75,6 +75,86 @@ If a value contains a quote or another special character, the writer escapes it,
 always valid JSON. It also checks the order of your calls. A value in an object without a name, an end
 without a start, or a second value after the document is complete throws `InvalidOperationException`.
 
+### Free what the writer made
+
+The buffer, the writer and the text are objects. In [zero mode](../../concepts/glossary.html#zero-mode) there is
+no garbage collector, and `Dispose` doesn't free memory, so they stay until the program ends. That is fine if you
+write one document. A program that writes one for each request or message must free them.
+
+So write in a function that opens an **object scope**. While the scope is open, new objects go into an
+[arena](../../concepts/glossary.html#arena), a block of memory that you made before. When it closes, they are all
+freed, and the next call uses the same memory:
+
+<!-- sample: samples/Json.cs free -->
+```csharp
+static void PrintPerson(Arena work, string name, int born)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: nothing made in the block is used after it.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        var output = new ArrayBufferWriter<byte>();
+        using (var json = new Utf8JsonWriter(output))
+        {
+            json.WriteStartObject();
+            json.WriteString("name", name);
+            json.WriteNumber("born", born);
+            json.WriteEndObject();
+        }
+        Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan));
+    }   // the buffer, the writer and the text are freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "nothing made in the scope is used after it">]
+let printPerson (work: Arena) (name: string) (born: int) =
+    arena work {
+        let output = ArrayBufferWriter<byte>()
+        use json = new Utf8JsonWriter(output)
+        json.WriteStartObject()
+        json.WriteString("name", name)
+        json.WriteNumber("born", born)
+        json.WriteEndObject()
+        json.Flush()
+        printfn "%s" (Encoding.UTF8.GetString(output.WrittenSpan))
+    }   // the buffer, the writer and the text are freed here
+```
+
+Make the arena once, and pass it to every call:
+
+<!-- sample: samples/Json.cs free-use -->
+```csharp
+Arena work = Arena.Create(4096);
+PrintPerson(work, "Ada", 1815);
+PrintPerson(work, "Alan", 1912);
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let work = Arena.Create(4096un)
+printPerson work "Ada" 1815
+printPerson work "Alan" 1912
+```
+
+```text
+{"name":"Ada","born":1815}
+{"name":"Alan","born":1912}
+```
+
+Without the scope, each call of the C# function leaves about 850 bytes. With it, 100 calls leave nothing.
+
+- To return the text and not print it, copy it out of the scope: `return scope.CopyOut(text);` in C#, or
+  `return text` in F#, where `arena { }` makes the copy. Only the copy then stays in memory.
+- Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
+  can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+- A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check
+  `Utf8JsonWriter` in it yet and stops with error `ZERO036`.
+
 ### Indent, and choose how characters are escaped
 
 Pass a `JsonWriterOptions`. This example writes the same object twice, with different options:
@@ -107,6 +187,12 @@ foreach (JsonWriterOptions options in new[] { pretty, relaxed })
 }
 {"note":"say \"hi\" <b>","ratio":0.5}
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each round makes a buffer, a writer and a text. Print it in a function with an [object scope](#free-what-the-writer-made). Make the two options once, outside the function.
+
+</div>
 
 In the first output, the quotes and the `<` are written as `\u0022` and `\u003C`. That is the default.
 The writer escapes everything that isn't plain ASCII, and all characters that mean something in HTML,
@@ -176,6 +262,12 @@ name: Ada
 born: 1815
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `GetBytes` makes an array, and `GetString` a new string. The reader itself makes nothing, so read numbers directly, and compare names with `ValueTextEquals`, as [`BornIn`](#the-reader-uses-almost-no-memory) does.
+
+</div>
+
 The code asks for names and not for positions, so it still works when the sender changes the order of
 the properties. For a property it doesn't know, it calls `Skip`, which jumps over the whole value,
 even if that is a large array or object.
@@ -209,6 +301,61 @@ piece, before you start.
 [zero mode](../../concepts/glossary.html#zero-mode), where by default a string stays in memory until
 the program ends. If you only want to compare a text, use `ValueTextEquals`. To put it into a buffer
 of your own, use `CopyString`. Neither creates a string.
+
+So a function that takes out one number creates nothing at all:
+
+<!-- sample: samples/Json.cs born -->
+```csharp
+static int BornIn(ReadOnlySpan<byte> document)
+{
+    var reader = new Utf8JsonReader(document);
+    while (reader.Read())
+    {
+        if (reader.TokenType != JsonTokenType.PropertyName)
+            continue;
+        if (reader.ValueTextEquals("born"))
+        {
+            reader.Read();
+            return reader.GetInt32();
+        }
+        reader.Skip();  // another property: not into its value
+    }
+    return 0;
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let bornIn (document: byte[]) =
+    let mutable reader = Utf8JsonReader(document)
+    let mutable born = 0
+    let mutable found = false
+    while not found && reader.Read() do
+        if reader.TokenType = JsonTokenType.PropertyName then
+            if reader.ValueTextEquals("born") then
+                reader.Read() |> ignore
+                born <- reader.GetInt32()
+                found <- true
+            else
+                reader.Skip()  // another property: not into its value
+    born
+```
+
+<!-- sample: samples/Json.cs born-use -->
+```csharp
+Console.WriteLine(BornIn("{\"name\":\"Alan\",\"born\":1912}"u8));
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+printfn "%d" (bornIn """{"name":"Alan","born":1912}"""B)
+```
+
+It prints `1912`. `Skip` jumps over the values of other properties, so a `born` inside one of them, such as the
+birth year of a parent, isn't taken by mistake. After 100 calls, the program uses no more memory than before. For a string from the document,
+use an [object scope](#free-what-the-writer-made).
 
 ### Numbers
 
@@ -248,6 +395,12 @@ if (error is JsonException json)
 'x' is an invalid start of a value. LineNumber: 2 | BytePositionInLine: 1.
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The lambda, the exception and its message are new objects each time. Run `Catch.Run` [in a function that frees them](serialize-json.html#catch-the-error-and-free-the-objects), and use the message there.
+
+</div>
+
 Both numbers count from 0. So line 2 is the third line, and position 1 is its second byte.
 
 <a id="dates"></a>
@@ -279,6 +432,12 @@ reader.Read();
 reader.Read();
 DateTimeOffset there = reader.GetDateTimeOffset(); // +03:00
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The writer is a new object, and `output` grows. Write in a function with an [object scope](#free-what-the-writer-made). A date that you read is a plain value, so the function can return it.
+
+</div>
 
 The end of the text says which time zone is meant:
 
@@ -325,6 +484,12 @@ reader.Read();
 reader.Read();
 Guid back = reader.GetGuid();
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The writer is a new object, and `output` grows. Write in a function with an [object scope](#free-what-the-writer-made). A `Guid` is a plain value, so the function can return it.
+
+</div>
 
 There are three `Read()` calls because the third token is the value, after `{` and the name.
 

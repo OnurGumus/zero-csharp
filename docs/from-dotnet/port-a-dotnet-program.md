@@ -399,9 +399,51 @@ The native SDK checks that a temporary reference can't outlive the
 scope. Saving the copy in a static field would cause `ZERO035`. Trying
 to put the entire file reader and word counter inside would cause
 `ZERO036`. The checker can't follow all those calls. Here the file is
-unchanged, so we can move that work outside. If each iteration reads a
-different file, measure that work separately. This scope only reclaims
+unchanged, so we can move that work outside. This scope only reclaims
 the personalized copy.
+
+If each iteration reads a different file, the whole report has to be
+freed each time. An **object scope** does that. The build doesn't check
+it, so it accepts any code. You make one arena, a block of memory, and
+pass it to the function that does the work:
+
+```csharp no-sample
+static void PrintReport(Arena work, string path)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: the report is printed here, and nothing keeps it.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+        Console.Write(Report(path, 3));
+}   // the text, the words and the report are freed here
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "the report is printed here, and nothing keeps it">]
+let printReport (work: Arena) (path: string) =
+    arena work {
+        Console.Write(report path 3)
+    }   // the text, the words and the report are freed here
+```
+
+Without it, each report leaves a little more than 4 KB. With it, 100
+reports left nothing.
+
+<div class="lang-text" data-lang="csharp">
+
+**Make the first report without the scope**, with a plain
+`Console.Write(Report(path, 3))`. `Report` has lambdas such as
+`p => p.Value`. C# makes each one at its first use and keeps it for the
+whole program. If that happens in the scope, the lambda is freed with
+it, and a later report crashes. So the first report must also succeed:
+if the file is missing, `Report` stops before it makes them.
+
+</div>
+
+[Free a whole report](first-port.html#free-a-whole-report) shows how to
+call the function, and what else to watch out for.
 
 On the .NET target the GC still owns the strings and the counter
 includes their allocations. Compare memory on the native target.

@@ -37,6 +37,51 @@ If you need ordinary strings for one turn of a loop, a
 open it at the start of the turn, and all new objects are freed at its end. The SDK checks that no
 string leaves the scope. It can check joining strings with `+`, but not every formatting call.
 
+### Example: a string that you need for a moment
+
+This function joins a name and a unit only to find out how wide the column must be. The text itself isn't
+needed any more when the function returns:
+
+```csharp no-sample
+using System;
+
+int width = 0;
+foreach (string name in new[] { "Rope", "Ladder" })
+    width = Math.Max(width, LabelWidth(name, "m"));
+Console.WriteLine(width);
+
+static int LabelWidth(string name, string unit)
+{
+    using var scope = Temporary.Open();
+    string label = name + " (" + unit + ")";
+    return label.Length;
+}   // label is freed here
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System
+
+let labelWidth (name: string) (unit: string) =
+    use scope = Temporary.Open()
+    let label = name + " (" + unit + ")"
+    label.Length    // label is freed when the function returns
+
+let mutable width = 0
+for name in [ "Rope"; "Ladder" ] do
+    width <- max width (labelWidth name "m")
+Console.WriteLine(width)
+```
+
+```text
+10
+```
+
+`Ladder (m)` has 10 characters. The number can leave the function, and the string can't. Without the line with
+`Temporary.Open()`, each call would leave its string behind: 38 bytes for `Rope (m)`. With it, 100 calls leave
+nothing.
+
 The rest of this page uses an arena.
 
 ## Format a string into an arena: `Str.Format`
@@ -74,6 +119,69 @@ The result is a normal .NET string, so you can pass it to any code that takes on
 long as the arena keeps it. After you empty the arena with `Reset`, or give it back with `Destroy`,
 you must not use the string any more. `Str.Format` returns null if the arena wasn't created or can't
 get more memory.
+
+### Empty the arena after each string
+
+An arena frees nothing by itself. If a function builds a string for each order, the arena grows with each order,
+until you call `Reset`. So call it when you have used the string:
+
+```csharp no-sample
+using System;
+
+Arena work = Arena.Create(4096); // once, not in the function
+PrintLine(work, 3, "apple");
+PrintLine(work, 12, "melon");
+Console.WriteLine($"in use: {work.Used}");
+
+static void PrintLine(Arena work, int count, string item)
+{
+    string line = Str.Format(work, $"{count} x {item}")!;
+    Console.WriteLine(line);
+    unsafe { work.Reset(); } // SAFETY: line isn't used after this.
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System
+
+[<Safety "line isn't used after Reset">]
+let printLine (work: Arena) (count: int) (item: string) =
+    let line = work.Sprintf "%d x %s" count item
+    Console.WriteLine(line)
+    work.Reset()
+
+let work = Arena.Create(4096un) // once, not in the function
+printLine work 3 "apple"
+printLine work 12 "melon"
+Console.Write("in use: ")
+Console.WriteLine(uint64 work.Used)
+```
+
+```text
+3 x apple
+12 x melon
+in use: 0
+```
+
+<div class="lang-text" data-lang="csharp">
+
+With `string line = $"..."` instead, each call would leave about 190 bytes in memory. Here 100 calls leave
+nothing.
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+With `sprintf` instead, each call would leave about 130 bytes in memory. Here 100 calls leave nothing in a
+Release build. (In a Debug build, each `Sprintf` leaves 40 bytes.)
+
+</div>
+
+`Reset` empties the whole arena, so use this arena only for text that you need for a moment.
+Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
+can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 
 ### Example: keep lines for a report
 
@@ -159,6 +267,12 @@ You owe 12.
 
 </div>
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The text stays in the arena until you empty it, and an `Arena.Create` in a function takes new memory with each call. Create the arena once, and call `Reset` when you have used the text, as `PrintLine` does [above](#empty-the-arena-after-each-string).
+
+</div>
+
 The builder grows when it needs more room. You can read the text in two ways:
 
 - `letter.AsSpan()` gives a view of the text without copying it (a
@@ -183,6 +297,12 @@ text.Insert(0, "Look: ");           // "Look: the cog sog on the mog"
 text.Remove(10, 4);                 // "Look: the sog on the mog"
 text[6] = 'T';                      // "Look: The sog on the mog"
 ```
+
+<div class="leak-note">
+
+⚠️ **The text stays in `s_arena`**, the arena of this sample, until you empty it. If you do this for one text after another, call `Reset` after [each of them](#empty-the-arena-after-each-string).
+
+</div>
 
 `Replace` works from left to right. It takes text or a single character, and you can limit it to a
 range. `Insert`, and a `Replace` that makes the text longer, return false if the arena can't get
@@ -225,6 +345,12 @@ let numbersInto =
         draft.ToArenaString(keep))
 let kept = Arena.Scratch(arena, numbersInto)
 ```
+
+<div class="leak-note">
+
+⚠️ **The result stays in the arena**, only the draft is freed. That is right for a text that you want to keep. In a loop, call `Reset` on that arena when you no longer need [the results](#empty-the-arena-after-each-string).
+
+</div>
 
 `scratch.Text()` makes a `ScratchText`, which has the same methods as a `StrBuilder`. The last line
 copies the finished text into the arena called `keep` inside the function, which is the arena passed to

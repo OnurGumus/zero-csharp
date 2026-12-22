@@ -6,6 +6,8 @@
   </book>
   <!-- more to come -->
 </library>
+<book id="7"><title>Dune</title></book>
+<book id="8"><title>Emma</title></book>
 <feed xmlns="http://www.w3.org/2005/Atom"><m:entry p2:lang="en" xmlns:p2="urn:meta" xmlns:m="urn:media"><title>Hi</title></m:entry></feed>
 <data note="say &quot;hi&quot;&#x9;now&#xA;"><n>42</n><ratio>0.30000000000000004</ratio><ok>true</ok><script><![CDATA[if (a < b && c]]]]><![CDATA[>d) {}]]></script><empty></empty></data>
 55 bytes: <?xml version="1.0" encoding="utf-8"?><café>é</café>

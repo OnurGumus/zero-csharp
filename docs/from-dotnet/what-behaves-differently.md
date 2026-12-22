@@ -83,7 +83,29 @@ F#'s `async { }` and `task { }` are an exception to both rules: `try/with` direc
 
 **Objects stay in memory until the program ends.** There is no garbage collector. A loop that makes an object in
 every pass uses more memory in every pass. Put the temporary work in a
-[temporary scope](first-port.html#step-2-free-each-round) inside the loop.
+[temporary scope](first-port.html#step-2-free-each-round). This function makes a string, uses it, and frees it:
+
+```csharp no-sample
+static int LabelLength(string first, string last)
+{
+    using var scope = Temporary.Open();
+    string label = first + " " + last;   // a new string
+    return label.Length;
+}   // label is freed here
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let labelLength (first: string) (last: string) =
+    use scope = Temporary.Open()
+    let label = first + " " + last   // a new string
+    label.Length   // label is freed at the end
+```
+
+Without the first line, each call with `"Ada"` and `"Byron"` leaves 40 bytes in memory. With it, nothing is left. The
+result may leave the function because it is a number. The build refuses code that it can't check. Use an
+[object scope](first-port.html#free-a-whole-report) for that.
 
 **A Debug build may print lines that start with `leak:` or `growth:`.** They go to standard error. They mean that the
 program made something again and again and never freed it.
@@ -232,6 +254,14 @@ Parallel.For(0, items.Length, fun i ->
     | _ -> Interlocked.Increment(&failed[0]) |> ignore)
 |> ignore
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The function that you give to `Catch.Run` uses `i`, so it is a new object
+for each item, of about 80 bytes. In C#, `Catch.Run(ref item, static (ref int n) => Work(n))` makes none, where `item`
+is a local copy of `items[i]`.
+
+</div>
 
 [Run a loop on every processor](../how-to/concurrency/run-in-parallel.html) has more about parallel loops.
 

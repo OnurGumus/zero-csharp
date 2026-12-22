@@ -83,6 +83,80 @@ A common surprise is a document with `xmlns="..."` on its root, where `Element("
 The names in it belong to a **namespace**, and you have to include that:
 [Names with a namespace](#names-with-a-namespace) shows how.
 
+### Free the document
+
+The program above reads one document and ends, so it needs nothing more. Most programs read many, one for each
+request or file. In [zero mode](../../concepts/glossary.html#zero-mode) there is no garbage collector, so the whole
+tree of each document would stay in memory until the program ends.
+
+So read a document in a function that opens an **object scope**. While the scope is open, new objects go into an
+[arena](../../concepts/glossary.html#arena), a block of memory that you made before. When it closes, they are all
+freed, and the next call uses the same memory:
+
+<!-- sample: samples/XDocuments.cs free -->
+```csharp
+static int CountBefore(Arena work, string xml, int year)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only the number leaves the block.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        XDocument doc = XDocument.Parse(xml);
+        int count = 0;
+        foreach (XElement book in doc.Root!.Elements("book"))
+            if ((int)book.Attribute("year")! < year)
+                count++;
+        return count;
+    }   // the document and its strings are freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "only a number leaves the scope">]
+let countBefore (work: Arena) (xml: string) (year: int) =
+    arena work {
+        let doc = XDocument.Parse(xml)
+        let mutable count = 0
+        for book in doc.Root.Elements("book") do
+            if int (book.Attribute("year").Value) < year then
+                count <- count + 1
+        return count
+    }   // the document and its strings are freed here
+```
+
+Make the arena once, and pass it to every call:
+
+<!-- sample: samples/XDocuments.cs free-use -->
+```csharp
+Arena work = Arena.Create(16 * 1024);
+const string shelf =
+    "<library><book year='1965'/><book year='1949'/></library>";
+Console.WriteLine(CountBefore(work, shelf, 1960));
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let work = Arena.Create(16un * 1024un)
+let shelf = "<library><book year='1965'/><book year='1949'/></library>"
+printfn "%d" (countBefore work shelf 1960)
+```
+
+It prints `1`. Without the scope, each call of the C# function leaves about 11 KB, even for this small document. With
+it, 100 calls leave nothing. The same works for `XmlDocument`.
+
+- The document can't leave the function, because its memory is gone then. A number can. To return a string, copy it
+  out of the scope: `return scope.CopyOut(title);` in C#, or `return title` in F#, where `arena { }` makes the copy.
+- If the text may be wrong, call `Catch.Run` inside the scope, as
+  [`TryGreet`](serialize-json.html#catch-the-error-and-free-the-objects) does. If an exception leaves the scope, the
+  scope's objects stay in the arena.
+- Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
+  can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+- A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check these types in it
+  yet and stops with error `ZERO036`.
 ## Change the document and write it out
 
 This changes the year of the first book and gives it an author, removes the second book and adds a third. `doc` is the
@@ -115,6 +189,12 @@ Console.WriteLine(doc);
   </book>
 </library>
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Every new element is an object, and `WriteLine(doc)` makes the whole text as a string. Change the document in the function that reads it, inside its [object scope](#free-the-document).
+
+</div>
 
 The text is indented. For everything on one line, pass `SaveOptions.DisableFormatting` to `ToString`.
 `Save` writes to a stream or a `TextWriter`.
@@ -149,6 +229,12 @@ Console.WriteLine(feed.ToString(SaveOptions.DisableFormatting));
 ```text
 <feed xmlns="http://www.w3.org/2005/Atom"><title>News</title><entry xml:lang="en"><title>Hello &amp; welcome</title></entry></feed>
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Every element and the text are new objects. Build the document in a function with an [object scope](#free-the-document), and return the text with `CopyOut`.
+
+</div>
 
 The `xmlns` attribute is written for you, and `&` becomes `&amp;`.
 
@@ -192,6 +278,12 @@ Dune: 1965
 1984: 1949
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Every node is an object, and `Dispose` doesn't free them. Read the document in a function with an [object scope](#free-the-document), as for `XDocument`.
+
+</div>
+
 You create new nodes with the document, and then put them in their place:
 
 <!-- sample: samples/XmlDocuments.cs edit -->
@@ -213,6 +305,12 @@ Console.WriteLine(doc.OuterXml);
 ```text
 <library><book id="1" year="1966"><title>Dune</title><author>Frank Herbert</author></book><book id="3"><title>Emma</title><note>&lt;new&gt;</note></book></library>
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The new nodes and the `OuterXml` text are objects. Change the document in the function that reads it, inside its [object scope](#free-the-document).
+
+</div>
 
 `InnerXml` turns markup into nodes, and `InnerText` sets plain text. `OuterXml` is the node as text, on
 one line here. `Save` writes the whole document, indented and with a declaration at the top:
@@ -238,6 +336,12 @@ Console.WriteLine(text);
 </library>
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The `StringWriter` and its text are objects. Save the document in the function that reads it, inside its [object scope](#free-the-document).
+
+</div>
+
 For an element in a namespace, pass the namespace to `CreateElement`. Names that start with `xml:` or
 `xmlns:` get their namespace by themselves:
 
@@ -260,6 +364,12 @@ Console.WriteLine(feed.OuterXml);
 ```text
 <?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom"><entry xml:lang="en"><title>Hello &amp; welcome</title></entry></feed>
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Every node and the text are objects. Build the document in a function with an [object scope](#free-the-document), and return the text with `CopyOut`.
+
+</div>
 
 Four things to know:
 
