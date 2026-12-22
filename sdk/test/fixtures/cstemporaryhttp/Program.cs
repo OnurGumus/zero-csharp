@@ -45,13 +45,15 @@ static class Program
 #if TRY_ESCAPE
         saved = reply;
 #endif
+        // Read after a using that can also return early.
+        string text;
         using (reply)
         {
             if (!reply.IsSuccessStatusCode) return (int)reply.StatusCode;
-            string text = reply.Content.ReadAsString();
-            if (text == "stop") return 0;
-            return text.Length;
+            text = reply.Content.ReadAsString();
         }
+        if (text == "stop") return 0;
+        return text.Length;
     }
 
     static bool Save(HttpClient client, string url, string text)
@@ -89,7 +91,7 @@ static class Program
     static void Answer(TcpListener listener, int requests)
     {
         using var peer = listener.AcceptTcpClient();
-        peer.ReceiveTimeout = 5000;
+        peer.ReceiveTimeout = 20_000; // the client's refused connections come in between
         var stream = peer.GetStream();
         byte[] buffer = new byte[2048];
         for (int i = 0; i < requests; i++)
@@ -118,13 +120,13 @@ static class Program
             // Once before the measurement and once in it, as Windows takes
             // up to two seconds to refuse one.
             if (i % Warm == 0 && i <= Warm &&
-                (Ask(client, "http://127.0.0.1:1/", "c") != -1 || Save(client, "http://127.0.0.1:1/", "d") ||
-                 Answered(client, "http://127.0.0.1:1/")))
+                (Ask(client, "http://127.0.0.1:1/", "c") != -1 || Save(client, "http://127.0.0.1:1/", "d")))
                 throw new Exception("refused TrySend round " + i);
         }
         long kept = GC.GetTotalAllocatedBytes() - before;
         if (kept != 0) throw new Exception("TrySend keeps " + kept + " bytes");
-        if (!Answered(client, url)) throw new Exception("TrySend has no reply");
+        if (!Answered(client, url) || Answered(client, "http://127.0.0.1:1/"))
+            throw new Exception("TrySend reply");
         await server;
         listener.Stop();
         ShowMessage(client, "http://127.0.0.1:1/");
