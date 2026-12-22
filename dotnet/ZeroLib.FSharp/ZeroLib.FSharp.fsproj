@@ -43,8 +43,8 @@
     <!-- libzerocompat.dylib: the SDK payload's (CI's pack job), or dotnet/native's. -->
     <ZeroCompatDylib Condition="'$(ZeroCompatDylib)' == '' and Exists('../../sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib')">../../sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib</ZeroCompatDylib>
     <ZeroCompatDylib Condition="'$(ZeroCompatDylib)' == ''">../out/libzerocompat.dylib</ZeroCompatDylib>
-    <!-- And Windows' zerocompat.dll for each architecture (./build.sh's dotnet-compat). -->
-    <ZeroCompatWindows Condition="'$(ZeroCompatWindows)' == '' and Exists('../../sdk/ZeroCSharp.Sdk/payload/dotnet/native/win-x64/zerocompat.dll')">../../sdk/ZeroCSharp.Sdk/payload/dotnet/native</ZeroCompatWindows>
+    <!-- And Windows' libzerocompat.dll for each architecture (./build.sh's dotnet-compat). -->
+    <ZeroCompatWindows Condition="'$(ZeroCompatWindows)' == '' and Exists('../../sdk/ZeroCSharp.Sdk/payload/dotnet/native/win-x64/libzerocompat.dll')">../../sdk/ZeroCSharp.Sdk/payload/dotnet/native</ZeroCompatWindows>
     <ZeroCompatWindows Condition="'$(ZeroCompatWindows)' == ''">../out</ZeroCompatWindows>
   </PropertyGroup>
   <ItemGroup>
@@ -52,8 +52,8 @@
     <!-- ZeroLib's own dependency, which the package lists instead. -->
     <PackageReference Include="System.Numerics.Tensors" Version="11.0.0" />
     <None Include="$(ZeroCompatDylib)" Pack="true" PackagePath="runtimes/osx/native/" Visible="false" Condition="Exists('$(ZeroCompatDylib)')" />
-    <None Include="$(ZeroCompatWindows)/win-x64/zerocompat.dll" Pack="true" PackagePath="runtimes/win-x64/native/" Visible="false" Condition="Exists('$(ZeroCompatWindows)/win-x64/zerocompat.dll')" />
-    <None Include="$(ZeroCompatWindows)/win-arm64/zerocompat.dll" Pack="true" PackagePath="runtimes/win-arm64/native/" Visible="false" Condition="Exists('$(ZeroCompatWindows)/win-arm64/zerocompat.dll')" />
+    <None Include="$(ZeroCompatWindows)/win-x64/libzerocompat.dll" Pack="true" PackagePath="runtimes/win-x64/native/" Visible="false" Condition="Exists('$(ZeroCompatWindows)/win-x64/libzerocompat.dll')" />
+    <None Include="$(ZeroCompatWindows)/win-arm64/libzerocompat.dll" Pack="true" PackagePath="runtimes/win-arm64/native/" Visible="false" Condition="Exists('$(ZeroCompatWindows)/win-arm64/libzerocompat.dll')" />
     <None Include="../../lib/THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="lib-THIRD-PARTY-NOTICES.txt" Visible="false" />
   </ItemGroup>
   <Target Name="ZeroPackLib">

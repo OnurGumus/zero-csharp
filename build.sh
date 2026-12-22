@@ -59,7 +59,7 @@
 #         ./build.sh --cuda [Sample ...]     experimental: Linux programs that run them through CUDA;
 #                                            not yet run on an NVIDIA GPU (see "CUDA (experimental)")
 #         ./build.sh --sdk-payload <dir>     what the ZeroCSharp.Sdk package carries (sdk/)
-#         ./build.sh --dotnet-compat         zerocompat.dll, which dotnet/test.sh needs on Windows (dotnet/out/win-*)
+#         ./build.sh --dotnet-compat         libzerocompat.dll, which dotnet/test.sh needs on Windows (dotnet/out/win-*)
 #         ./build.sh --must-not-compile      check that tests/must-not-compile/*.cs are refused
 #         ./build.sh --c64-must-not-build    check that zero-bitcode refuses tests/c64-must-not-build/*.cs for the C64
 #         ./build.sh --il                    zerocore for each kind of target and lib/, as IL only
@@ -1894,7 +1894,7 @@ build_win_objects() {
     "$clang" "${WIN_TARGET[@]}" -c "zerocore/native/win-$WIN_ARCH.S" -o "$WIN_OBJ/zerocore.obj"
 }
 
-# zerocompat.dll (dotnet/native/compat-win.c): win/runtime.c for .NET to load,
+# libzerocompat.dll (dotnet/native/compat-win.c): win/runtime.c for .NET to load,
 # which ZeroTarget=dotnet and dotnet/test.sh use on Windows. clang compiles on
 # the host, bflat's linker links (link_dotnet_compat, in the container on
 # macOS): there is no Windows linker on a Mac.
@@ -1905,10 +1905,10 @@ build_dotnet_compat() {
         WIN_ARCH=$arch
         win_dirs
         mkdir -p "$dir/win-$arch" "$WIN_OBJ"
-        echo "[clang] dotnet/native/compat-win.c, win/runtime.c -> $dir/win-$arch/zerocompat.dll"
+        echo "[clang] dotnet/native/compat-win.c, win/runtime.c -> $dir/win-$arch/libzerocompat.dll"
         "$clang" "${WIN_TARGET[@]}" -O2 -ffreestanding -fno-builtin -funwind-tables -ffunction-sections -fdata-sections -Wall -Wextra -DZERO_DOTNET_COMPAT -c win/runtime.c -o "$WIN_OBJ/compat-runtime.obj"
         "$clang" "${WIN_TARGET[@]}" -O2 -ffreestanding -fno-builtin -Wall -Wextra -c dotnet/native/compat-win.c -o "$WIN_OBJ/compat-win.obj"
-        run dotnet-compat "$arch" "$dir/win-$arch/zerocompat.dll"
+        run dotnet-compat "$arch" "$dir/win-$arch/libzerocompat.dll"
     done
     WIN_ARCH=x64
     win_dirs
@@ -1921,7 +1921,7 @@ link_dotnet_compat() {
     WIN_ARCH=$arch
     win_dirs
     "$BFLAT_DIR/bin/lld" -flavor link /dll /noentry /nologo /nodefaultlib /opt:ref /brepro "/machine:$arch" \
-        /def:dotnet/native/zerocompat.def "/out:$dll" "/implib:$WIN_OBJ/zerocompat.lib" \
+        /def:dotnet/native/libzerocompat.def "/out:$dll" "/implib:$WIN_OBJ/libzerocompat.lib" \
         "$WIN_OBJ/compat-runtime.obj" "$WIN_OBJ/compat-win.obj" \
         "$lib"/api-ms-win-crt-*.lib "$lib/kernel32.lib" "$lib/ntdll.lib" "$lib/shcrt.lib"
 }

@@ -486,7 +486,7 @@ namespace System.Runtime.Intrinsics.Mos
 // - macOS has other names and layouts for some of glibc's functions: there
 //   they go to libzerocompat (dotnet/native: mac/runtime.c, as a zero-mode
 //   macOS program links), which passes the rest on to the system's library.
-// - Windows has few of them: they go to zerocompat.dll (dotnet/native:
+// - Windows has few of them: they go to libzerocompat.dll (dotnet/native:
 //   win/runtime.c, as a zero-mode Windows program links), which passes the
 //   C library's own functions on to Windows'.
 public static class NativeResolver
@@ -572,6 +572,8 @@ public static class NativeResolver
         });
     }
 
+    // "lib" in front: Windows ignores case in file names, and ZeroCompat.dll is
+    // lib/'s own assembly in a --bcl-types build, in the same folder.
     // Next to the program when it was built for one architecture, in
     // runtimes/ (NuGet's layout) when it runs on either, or a package's
     // native asset, as on macOS.
@@ -585,10 +587,10 @@ public static class NativeResolver
         };
         if (architecture == null)
             throw new PlatformNotSupportedException("Zero C# programs run on .NET on Windows as x64 or arm64 processes only.");
-        if (NativeLibrary.TryLoad(AppContext.BaseDirectory + "zerocompat.dll", out nint local)
-            || NativeLibrary.TryLoad(AppContext.BaseDirectory + "runtimes\\" + architecture + "\\native\\zerocompat.dll", out local))
+        if (NativeLibrary.TryLoad(AppContext.BaseDirectory + "libzerocompat.dll", out nint local)
+            || NativeLibrary.TryLoad(AppContext.BaseDirectory + "runtimes\\" + architecture + "\\native\\libzerocompat.dll", out local))
             return local;
-        return NativeLibrary.Load("zerocompat", assembly, null);
+        return NativeLibrary.Load("libzerocompat", assembly, null);
     }
 }
 

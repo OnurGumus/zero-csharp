@@ -71,7 +71,7 @@ opt into running continuations on their own thread at startup.
 | `throw` jumps back to `Catch.Run` | `Catch.Run`'s mark is a try/catch (`ZeroCompat/Shims.cs`) |
 | Fibers of a thread share its thread-local state | That state travels from thread to thread with the turn |
 | zerocore's internals (`ObjectAllocator`, exit hooks) | Stand-ins in `ZeroCompat/Shims.cs` |
-| glibc's functions, linked in | Linux: glibc itself. macOS: `native/` (glibc's names over macOS's). Windows: `native/` too, `win/runtime.c` as `zerocompat.dll` |
+| glibc's functions, linked in | Linux: glibc itself. macOS: `native/` (glibc's names over macOS's). Windows: `native/` too, `win/runtime.c` as `libzerocompat.dll` |
 | Thread-local keys whose destructors free a thread's scratch arena | An object of each thread's, whose finalizer calls the destructors after the thread has ended (`ZeroCompat/Shims.cs`): .NET on Linux stops a program whose C# is called at a thread's very end. A program's own `pthread_key_create` from `"libc"` is the system's, so its destructor must not be C#; on Windows .NET's threads call none |
 
 Changes inside `lib/` for .NET are behind `#if ZERO_DOTNET`.
@@ -82,7 +82,7 @@ Changes inside `lib/` for .NET are behind `#if ZERO_DOTNET`.
 and the samples that don't run there at all. `dotnet/test.sh` fails when a sample does anything
 else: a check that isn't listed fails, or a listed one passes. CI runs it on Windows x64 and arm64
 (the `dotnet-windows` job of `.github/workflows/test.yml`; `./build.sh --dotnet-compat` makes the
-`zerocompat.dll` it needs) and on Linux (the `dotnet` job), there with a stress run of the samples that wait and do input
+`libzerocompat.dll` it needs) and on Linux (the `dotnet` job), there with a stress run of the samples that wait and do input
 and output, and the TLS cases. In short:
 
 - **Objects are the garbage collector's.** `Arena.AllocateObjectsHere` has no effect, so nothing

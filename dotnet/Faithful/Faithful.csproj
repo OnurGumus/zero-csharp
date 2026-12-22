@@ -54,8 +54,8 @@
     <!-- And the shapes of each [Shape(typeof(T))] class (lib/Shapes.cs). -->
     <ProjectReference Include="../../sdk/ZeroCSharp.Shapes/ZeroCSharp.Shapes.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <None Include="../out/libzerocompat.dylib" Link="libzerocompat.dylib" CopyToOutputDirectory="PreserveNewest" Condition="Exists('../out/libzerocompat.dylib')" />
-    <None Include="../out/win-x64/zerocompat.dll" Link="runtimes/win-x64/native/zerocompat.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('../out/win-x64/zerocompat.dll')" />
-    <None Include="../out/win-arm64/zerocompat.dll" Link="runtimes/win-arm64/native/zerocompat.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('../out/win-arm64/zerocompat.dll')" />
+    <None Include="../out/win-x64/libzerocompat.dll" Link="runtimes/win-x64/native/libzerocompat.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('../out/win-x64/libzerocompat.dll')" />
+    <None Include="../out/win-arm64/libzerocompat.dll" Link="runtimes/win-arm64/native/libzerocompat.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('../out/win-arm64/libzerocompat.dll')" />
   </ItemGroup>
   <!-- .NET's System.Text.Json generator would write code for lib/'s
        JsonSerializer as if it were .NET's. -->

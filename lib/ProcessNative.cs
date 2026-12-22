@@ -66,7 +66,7 @@ static class ProcessNative
     {
         unsafe { return OperatingSystem.IsLinux() ? LinuxFcntl(fd, command, argument) : NativeFcntl(fd, command, argument); } // SAFETY: plain numbers
     }
-    // zerocompat.dll's: only called where Windows is true.
+    // libzerocompat.dll's: only called where Windows is true.
     [DllImport("libc")] static unsafe extern int ZeroSpawn(byte* commandLine, byte* environment, byte* directory, int* stdio, int flags, int* exitFd, int* windowsError);
     [DllImport("libc")] static unsafe extern int ZeroExitCode(int exitFd, int* code);
     [DllImport("libc")] static unsafe extern int ZeroTerminate(int exitFd, int code);

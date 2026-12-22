@@ -10,8 +10,8 @@ case "$(uname)" in
     Linux) ;; # nothing to build: Linux has glibc itself (see NativeResolver in ../ZeroCompat/Shims.cs)
     MINGW* | MSYS* | CYGWIN*)
         for arch in x64 arm64; do
-            [ -f "../out/win-$arch/zerocompat.dll" ] && continue
-            echo "dotnet/native: no dotnet/out/win-$arch/zerocompat.dll: run ./build.sh --dotnet-compat on Linux or a Mac and copy dotnet/out/win-* here" >&2
+            [ -f "../out/win-$arch/libzerocompat.dll" ] && continue
+            echo "dotnet/native: no dotnet/out/win-$arch/libzerocompat.dll: run ./build.sh --dotnet-compat on Linux or a Mac and copy dotnet/out/win-* here" >&2
             exit 1
         done ;;
     *) echo "dotnet/native: Linux, macOS and Windows only" >&2; exit 1 ;;

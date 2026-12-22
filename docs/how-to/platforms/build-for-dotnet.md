@@ -31,9 +31,9 @@ have freed it in zero mode. Test memory lifetimes on the native build.
 
 It needs the .NET SDK 11 and runs on Linux, macOS and Windows (x64 and arm64). On macOS and
 Windows the build puts a small native library next to the program, `libzerocompat.dylib` or
-`zerocompat.dll`: the library's files, sockets and console call Linux's C library functions, and
+`libzerocompat.dll`: the library's files, sockets and console call Linux's C library functions, and
 it answers for them. `dotnet publish` copies it too, so there is nothing to install. A build
-without a runtime identifier has `zerocompat.dll` for each architecture under `runtimes`, on
+without a runtime identifier has `libzerocompat.dll` for each architecture under `runtimes`, on
 Linux and macOS too, so its output also runs on Windows.
 
 ## Build and run

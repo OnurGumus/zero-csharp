@@ -1,6 +1,6 @@
-; What zerocompat.dll exports (see build.sh): the functions lib/ and a
+; What libzerocompat.dll exports (see build.sh): the functions lib/ and a
 ; program's own DllImport("libc") find on Windows, under their glibc names.
-LIBRARY zerocompat
+LIBRARY libzerocompat
 EXPORTS
     ; ---- win/runtime.c's, with Linux's numbers and layouts ----
     __errno_location

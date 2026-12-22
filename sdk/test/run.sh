@@ -1537,7 +1537,7 @@ test_arm_target() {
 has_dotnet_11() { dotnet --list-sdks 2>/dev/null | grep -q '^11\.'; }
 # Whether ZeroTarget=dotnet can build here: the .NET SDK 11, and on a Mac a
 # payload with libzerocompat.dylib (one built off a Mac has none until CI's
-# pack job adds it; Windows' zerocompat.dll is in every payload).
+# pack job adds it; Windows' libzerocompat.dll is in every payload).
 DOTNET_TARGET_NEEDS="needs the .NET SDK 11, and on a Mac a payload with libzerocompat.dylib"
 dotnet_target_usable() {
     has_dotnet_11 || return 1
@@ -1611,8 +1611,8 @@ test_dotnet_publish() {
         fi
         # Built for no one system, it runs on Windows too, from any host.
         for out in any/runtimes/win-x64 any/runtimes/win-arm64; do
-            if [ ! -f "$dir/$out/native/zerocompat.dll" ]; then
-                fail "$name" "$project ($types): no $out/native/zerocompat.dll"; return
+            if [ ! -f "$dir/$out/native/libzerocompat.dll" ]; then
+                fail "$name" "$project ($types): no $out/native/libzerocompat.dll"; return
             fi
         done
         for out in "$project/bin/Debug/net11.0" any rid; do
@@ -3082,7 +3082,8 @@ EOF2
   <ItemGroup><Compile Include="Check.fs" /><Compile Include="Program.fs" /><PackageReference Include="ZeroTest.Greeting" Version="1.0.0" /></ItemGroup>
 </Project>
 EOF2
-    sed -i.bak "s|</packageSources>|<add key=\"greeting\" value=\"$(native_path "$WORK/zerotargets-feed")\" /></packageSources>|" "$dir/nuget.config" && rm -f "$dir/nuget.config.bak"
+    # With "/": sed would read a Windows path's "\a" as a control character.
+    sed -i.bak "s|</packageSources>|<add key=\"greeting\" value=\"$(native_path "$WORK/zerotargets-feed" | tr '\\' /)\" /></packageSources>|" "$dir/nuget.config" && rm -f "$dir/nuget.config.bak"
     if ! run_in "$dir/PkgZero" zerotargets-pkgzero build; then fail "$name" "the zero program using the package didn't build"; return; fi
     out=$("$(exe "$dir/PkgZero/bin/Debug/$TFM/PkgZero")" 2>/dev/null)
     if [ "$out" != "hello package on zero" ]; then fail "$name" "the zero program using the package printed '$out'"; return; fi

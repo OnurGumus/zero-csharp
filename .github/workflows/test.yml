@@ -896,7 +896,7 @@ jobs:
           ZERO_STACK_CHECK: 1
         run: xvfb-run -a ./test.sh --c64
 
-  # zerocompat.dll: win/runtime.c as a DLL, for dotnet-windows. Built here,
+  # libzerocompat.dll: win/runtime.c as a DLL, for dotnet-windows. Built here,
   # as the SDK's payload builds it: it takes bflat's linker and libraries.
   dotnet-compat:
     needs: [changes, bflat]
@@ -921,11 +921,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: dotnet-compat
-          path: zero-csharp/dotnet/out/win-*/zerocompat.dll
+          path: zero-csharp/dotnet/out/win-*/libzerocompat.dll
           if-no-files-found: error
 
   # The dotnet job's samples on Windows itself, on both architectures, where
-  # lib/'s system calls go through zerocompat.dll.
+  # lib/'s system calls go through libzerocompat.dll.
   dotnet-windows:
     needs: dotnet-compat
     strategy:
