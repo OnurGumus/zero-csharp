@@ -268,6 +268,10 @@ public static class Program
         var target = new int[2];
         return none.AsSpan().IsEmpty && none.Clear().Length == 0 &&
             one.AddRange(none, 1).Length == 1 &&
+            Catch.Run(() => _ = none.Length) is NullReferenceException &&
+            Catch.Run(() => none.GetEnumerator()) is NullReferenceException &&
+            Catch.Run(() => none.IndexOf(1)) is NullReferenceException &&
+            Catch.Run(() => none.Add(1)) is NullReferenceException &&
             Catch.Run(() => none.ToArray()) is NullReferenceException &&
             Catch.Run(() => none.CopyTo(target)) is NullReferenceException &&
             Catch.Run(() => none.CopyTo(target, 1)) is NullReferenceException &&

@@ -1,5 +1,6 @@
 #nullable enable annotations
 using System.Collections.Generic;
+using Internal.Runtime.CompilerHelpers;
 
 namespace System.Collections.Immutable;
 
@@ -14,13 +15,23 @@ public readonly partial struct ImmutableArray<T> : IReadOnlyList<T>, IList<T>, I
     public bool IsDefault => _items == null;
     public bool IsDefaultOrEmpty => _items == null || _items.Length == 0;
     public bool IsEmpty => Length == 0;
-    public int Length => _items.Length;
+    public int Length => Items.Length;
     public T this[int index] => _items[index];
     public ref readonly T ItemRef(int index) => ref _items[index];
     public ReadOnlySpan<T> AsSpan() => new(_items);
     public ReadOnlySpan<T> AsSpan(int start, int length) => new(_items, start, length);
     // AsSpan is empty for an array that was never initialized; copying it throws.
-    private ReadOnlySpan<T> Initialized { get { _ = _items.Length; return new(_items); } }
+    private ReadOnlySpan<T> Initialized => new(Items);
+    // Tested here, and not left to the processor: on UEFI address 0 can be
+    // read, or the fault ends the program.
+    private T[] Items
+    {
+        get
+        {
+            if (_items == null) ThrowHelpers.Fail(RuntimeFailure.NullReference, "NullReferenceException");
+            return _items;
+        }
+    }
     public T[] ToArray() => Initialized.ToArray();
     public void CopyTo(T[] destination) => CopyTo(destination, 0);
     public void CopyTo(T[] destination, int destinationIndex)
@@ -42,7 +53,7 @@ public readonly partial struct ImmutableArray<T> : IReadOnlyList<T>, IList<T>, I
     public static bool operator ==(ImmutableArray<T> left, ImmutableArray<T> right) => left.Equals(right);
     public static bool operator !=(ImmutableArray<T> left, ImmutableArray<T> right) => !left.Equals(right);
 
-    public Enumerator GetEnumerator() => new(_items);
+    public Enumerator GetEnumerator() => new(Items);
     // Through an interface, an array that was never initialized is an invalid
     // operation, and not a null reference.
     private ImmutableArray<T> Boxed => _items == null

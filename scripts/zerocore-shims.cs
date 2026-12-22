@@ -100,6 +100,7 @@ namespace Internal.Runtime.CompilerHelpers
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
         internal static void Fail(RuntimeFailure failure, string line) => throw failure switch
         {
+            RuntimeFailure.NullReference => new System.NullReferenceException(line),
             RuntimeFailure.ArgumentOutOfRange => new System.ArgumentOutOfRangeException(null, line),
             RuntimeFailure.ArgumentNull => new System.ArgumentNullException(null, line),
             RuntimeFailure.Overflow => new System.OverflowException(line),
