@@ -73,6 +73,12 @@ skipped b.txt: Could not find file '/home/ann/Backup/b.txt'.
 copied c.txt
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** For three files that is fine. In a program that copies all day, the buffers of the files and the exceptions stay in memory. [Free the memory of each try](#free-the-memory-of-each-try) shows the fix.
+
+</div>
+
 <div class="lang-text" data-lang="csharp">
 
 `Catch.Run` runs the lambda. If the lambda finishes, `Catch.Run` returns `null`. If something
@@ -184,6 +190,12 @@ for text in [ "42"; "forty" ] do
 forty: The input string 'forty' was not in a correct format.
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each failure makes an exception and a message, and each call makes an object for the function. Check such text with `int.TryParse`, or [free the memory of each try](#free-the-memory-of-each-try).
+
+</div>
+
 When bad input is normal, as it is for text a person types, `int.TryParse` is simpler. It
 returns false and doesn't make an exception at all.
 
@@ -256,6 +268,78 @@ stay yours to release:
   isn't, and shows how to release something you can't reach from outside the callback.
 - [Free memory after an error](free-memory-after-an-error.html) shows how to stop a program that
   keeps trying from using more memory with each failure.
+
+## Free the memory of each try
+
+Zero has no garbage collector. Everything that a try makes stays in memory until the program ends:
+the exception, its message, the objects for the open files. `using` closes a file, but doesn't free
+the memory of its object. On a Mac, `Copy` from the start of this page leaves about 8,500 bytes for each
+file that it copies, and about 1,000 when the file is missing.
+
+A program that copies files all day should free that. So call `Copy` from a function that opens an
+**object scope**. While the scope is open, new objects go into an
+[arena](../../concepts/glossary.html#arena), a block of memory that the caller made before. When the
+scope closes, they are all freed:
+
+```csharp no-sample
+static bool TryCopy(Arena work, string from, string to)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only true or false leaves the block.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        Exception error = Copy(from, to);
+        if (error != null)
+            Console.WriteLine($"skipped {from}: {error.Message}");
+        return error == null;
+    }   // the streams and the exception are freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "only true or false leaves the scope">]
+let tryCopy (work: Arena) (from: string) (``to``: string) =
+    arena work {
+        match copy from ``to`` with
+        | Ok () -> return true
+        | Error e ->
+            printfn "skipped %s: %s" from e.Message
+            return false
+    }   // the streams and the exception are freed here
+```
+
+Make the arena once, before the loop. Here `names` is the array or list with the three file names:
+
+```csharp no-sample
+Arena work = Arena.Create(16 * 1024);   // made once, before the loop
+foreach (string name in names)
+    if (TryCopy(work, name, name + ".bak"))
+        Console.WriteLine($"copied {name}");
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let work = Arena.Create(16un * 1024un)   // made once, before the loop
+for name in names do
+    if tryCopy work name (name + ".bak") then
+        printfn "copied %s" name
+```
+
+The output is the same as before, and a call now leaves nothing behind, whether the copy works or not.
+
+The message is printed inside the scope, because the exception is gone when the scope has closed. Only
+`true` or `false` leaves the function. <span class="lang-text" data-lang="csharp">You promise that with
+`unsafe` and the `SAFETY` comment.</span><span class="lang-text" data-lang="fsharp">You promise that with
+`[<Safety "...">]`.</span> A [temporary scope](../memory/temporary-scopes.html) would be simpler, but
+the SDK refuses `Catch.Run` in it with error `ZERO036`.
+
+**Calls that use the same arena must run one after another.** If two overlap, the first one to end frees
+memory that the other still needs, and the program crashes. Give each thread, and each task or fiber that
+can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 
 <a id="null-references-and-division-by-zero"></a>
 

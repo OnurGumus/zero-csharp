@@ -68,6 +68,12 @@ let serveGuarded (client: TcpClient) =
     Result.isOk served
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** After a bad request, the exception stays in memory, and in F# also the buffer and the function of every connection. In a server that runs for a long time, open an [object scope](#free-the-memory-of-each-call) around the call. A connection waits for data, so it needs an arena of its own: create it for the connection, and destroy it after the scope.
+
+</div>
+
 The connection, `client`, comes from outside. After a bad request, `Catch.Run` returns the
 exception, `client.Dispose()` runs on the next line, and the method returns false. The server can
 go on with its other connections.
@@ -148,6 +154,12 @@ let withSlot (slots: System.Threading.SemaphoreSlim) (work: unit -> unit) =
         release.Cancel() |> ignore)
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each call makes the functions and an object for what they use, and a failure makes an exception. [Free the memory of each call](#free-the-memory-of-each-call) shows the fix.
+
+</div>
+
 There are two ways through this code:
 
 ```text
@@ -175,6 +187,44 @@ Some details:
   to, lives in an arena, don't free that arena before the callback ends. In a Debug build
   `Arena.DebugChecks` finds a function or object freed too early, but not everything the object
   refers to.
+
+### Free the memory of each call
+
+`WithSlot` gives the slot back, but not its memory. Each call leaves 136 bytes in C#, or 176 in F#, and
+about 450 when the work fails (measured in a Debug build on a Mac). If you call it all day, put an
+[object scope](../../concepts/glossary.html#object-scope) around it. What the call makes then goes into
+an arena, and is freed when the scope closes:
+
+```csharp no-sample
+static bool TryWithSlot(Arena own, SemaphoreSlim slots, Action work)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only true or false leaves the block.
+    unsafe { scope = own.OpenObjectScope(); }
+    using (scope)
+        return WithSlot(slots, work) == null;
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "only true or false leaves the scope">]
+let tryWithSlot (own: Arena) slots work =
+    arena own {
+        return Result.isOk (withSlot slots work)
+    }
+```
+
+Now a call leaves nothing behind. Make the arena once, before your loop, and pass it to every call. The
+function can't return the exception, because that is freed too. If you need its message, print it
+inside the scope.
+
+**Calls that use the same arena must run one after another**, or one frees what another still uses.
+Several tasks that wait for a slot are such calls, so give each of them
+[an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+The scope must also not be the first place where `work` fills a static field
+([why](../memory/fix-objects-that-outlive-a-scope.html)).
 
 <a id="keeping-something-open"></a>
 

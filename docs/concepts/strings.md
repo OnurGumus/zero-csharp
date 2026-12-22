@@ -325,6 +325,9 @@ row.Replace("3", "-") |> ignore
 Console.WriteLine(row.AsSpan())   // 1 2 - 4 5
 ```
 
+Like the labels above, the text stays in `batch` until you call `batch.Reset()`. In a loop, do that
+at the end of each round.
+
 It also has `Insert` and `Remove`. `row.ToArenaString()` makes a string from the text. If you
 write `var copy = row`, both names mean the same text, because a `StrBuilder` is only a
 [handle](glossary.html#handle), a small struct that points at it.

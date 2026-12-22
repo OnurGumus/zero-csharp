@@ -55,6 +55,12 @@ let! (error: exn) = Catch.RunAsync(fun () -> failLate "late")
 
 `error` is `null` if the method finished without a throw.
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The tasks, the function and the exception stay in memory, about 840 bytes for this call. You can't hold an object scope open across an `await`. [Free what a failed task leaves](#free-what-a-failed-task-leaves) shows what to do instead.
+
+</div>
+
 You don't need `Catch.RunAsync` around every call. As in .NET, a throw in an async method doesn't
 end the program at once: the method's task is marked as failed and holds the exception. (.NET calls
 such a task *faulted*.) The exception is thrown again where the task is awaited, or where `Wait()`
@@ -90,6 +96,54 @@ failure really doesn't matter, await the task with `ConfigureAwaitOptions.Suppre
 waits but doesn't throw.
 
 A server that never ends never prints this line. There it is up to you to look at the tasks.
+
+### Free what a failed task leaves
+
+A program that tries again and again, for days, must free what each try leaves in memory. An
+[object scope](../../concepts/glossary.html#object-scope) does that, but it must close before the next
+`await`. So start the task in a method that isn't async, and wait for it there with `Wait()`. When
+`Wait()` returns or throws, the task has ended, and the scope can close:
+
+```csharp no-sample
+static Exception? Attempt(string message)
+    => Catch.Run(() => FailLate(message).Wait());
+
+static bool TryOnce(Arena own, string message)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: the task has ended, and only a bool leaves the block.
+    unsafe { scope = own.OpenObjectScope(); }
+    using (scope)
+    {
+        Exception? error = Attempt(message);
+        if (error != null)
+            Console.WriteLine($"failed: {error.Message}");
+        return error == null;
+    }   // the tasks and the exception are freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "the task has ended, and only a bool leaves the scope">]
+let tryOnce (own: Arena) (message: string) =
+    arena own {
+        match Catch.result (fun () -> (failLate message).Wait()) with
+        | Ok () -> return true
+        | Error e ->
+            printfn "failed: %s" e.Message
+            return false
+    }   // the tasks and the exception are freed here
+```
+
+Without the scope, `Attempt` leaves about 540 bytes in C# on each call, and the F# code about 960
+(Debug build on a Mac). With it, a call leaves nothing behind.
+
+`own` is an [arena](../../concepts/glossary.html#arena) that the caller makes once, before its loop.
+While `TryOnce` waits, other tasks and fibers run. **None of them may use the same arena**, or one frees
+what another still needs, and the program crashes. Give each task or fiber that calls `TryOnce`
+[an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 
 <a id="files-and-cleanup-across-awaits"></a>
 

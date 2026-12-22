@@ -72,6 +72,12 @@ Console.WriteLine(a.ToString());     // Point { X = 1, Y = 2 }
 Console.WriteLine(moved.ToString()); // Point { X = 1, Y = 5 }
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `ToString` builds a new text each time, which leaves 290 bytes for each of these points. To print a point in a loop, print its fields: `Console.WriteLine($"({a.X}, {a.Y})")` makes no string at all.
+
+</div>
+
 Inside `Console.WriteLine($"...")`, write `{a.ToString()}` and not `{a}`. Without `ToString()`, a
 record gives the compile error `CS0315`.
 
@@ -347,6 +353,12 @@ Check("Index and Range print as written",
     last.ToString() == "^1" && middle.ToString() == "1..^1");
 Check("GetOffsetAndLength", middle.GetOffsetAndLength(5) == (1, 3));
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `numbers[1..3]` makes a new array and `text[6..]` a new string, 64 bytes together. The lines with a span make neither, so use those in a loop.
+
+</div>
 
 `ArenaList<T>`, the library's own list, has no indexer, so `list[^1]` doesn't compile. Write
 `list.AsSpan()[^1]`.

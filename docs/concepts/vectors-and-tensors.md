@@ -107,6 +107,12 @@ float far = TensorPrimitives.CosineSimilarity(cat, car);
 Check("CosineSimilarity", close > 0.98f && far < 0);
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** It makes three arrays. Make arrays of numbers once and pass them to the function that compares them. For a few numbers, you can also use `stackalloc`, as [below](#tensor-math-without-new-arrays).
+
+</div>
+
 All of .NET's functions for `float` are there. These are some of them:
 
 | Group | Functions |
@@ -134,6 +140,40 @@ Check("in place", v[0] == 10 && v[4] == 50);
 
 The result and an input must be either the same span or two that don't overlap. If they overlap
 only partly, the call throws an `ArgumentException`.
+
+### Tensor math without new arrays
+
+A calculation often needs an array only for its own result. In a function that runs again and again,
+take that space with `stackalloc`. It belongs to the method, and is free again when the method returns:
+
+```csharp no-sample
+// The probability of the best score. Takes up to 16 scores.
+static float Highest(ReadOnlySpan<float> scores)
+{
+    Span<float> room = stackalloc float[16];
+    Span<float> p = room.Slice(0, scores.Length);
+    TensorPrimitives.SoftMax(scores, p);
+    return TensorPrimitives.Max(p);
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+// The probability of the best score. Takes up to 16 scores.
+let highest (scores: float32[]) =
+    let room = Span.stackalloc<float32> 16
+    let p = room.Slice(0, scores.Length)
+    TensorPrimitives.SoftMax(ReadOnlySpan<float32>(scores), p)
+    TensorPrimitives.Max(Span.asReadOnly p)
+```
+
+`SoftMax` turns the scores into probabilities (more about it [below](#how-exact-the-results-are)). For
+the scores 1000, 1001 and 1002, the function returns about 0.665. A call leaves nothing behind. If you
+write `new float[3]` instead, every call leaves another array.
+
+For more than a few hundred numbers, use [scratch memory](../how-to/memory/use-scratch-memory.html), because
+the stack is small.
 
 ### Which functions are fast
 
@@ -194,6 +234,12 @@ TensorPrimitives.SoftMax(scores, p);
 Check("SoftMax", Near(p[0], 0.09003057f) && Near(p[2], 0.66524096f)
     && Near(TensorPrimitives.Sum(p), 1));
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** It makes two arrays, 72 bytes. The function [`Highest`](#tensor-math-without-new-arrays) shows the same call without them.
+
+</div>
 
 ## In the zero-csharp repository
 
