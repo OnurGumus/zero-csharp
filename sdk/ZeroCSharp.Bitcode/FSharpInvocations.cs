@@ -29,7 +29,7 @@ sealed class FSharpInvocations(ModuleDefinition module, ModuleDefinition core)
             call.DeclaringType.FullName == EnumType || call.Name == "ToString") ||
         module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody).SelectMany(m => m.Body.Instructions)
             .Any(op => op.OpCode.Code == Code.Box && op.Operand is TypeReference { IsPrimitive: false } t &&
-                t is not (GenericParameter or TypeSpecification) && t.Resolve() is { IsEnum: true });
+                (t is GenericParameter || (t is not TypeSpecification && t.Resolve() is { IsEnum: true })));
 
     public static bool Add(ModuleDefinition module, string corePath)
     {
@@ -76,10 +76,7 @@ sealed class FSharpInvocations(ModuleDefinition module, ModuleDefinition core)
                 // 'string value' boxes, checks for null and then calls
                 // Object.ToString. Other code can format the box later.
                 // Direct calls use constrained. instead.
-                if (op.Operand is TypeReference receiver &&
-                    (op.OpCode.Code == Code.Box || (op.OpCode.Code == Code.Constrained &&
-                        op.Next?.Operand is MethodReference { Name: "ToString" })))
-                    Consider(receiver, true);
+                if (FormattedTypes.Of(op) is { } receiver) Consider(receiver, true);
 
                 // Combine erases both arguments to System.Delegate. fsc keeps
                 // the concrete type on the constructor, locals and result cast.
@@ -101,6 +98,7 @@ sealed class FSharpInvocations(ModuleDefinition module, ModuleDefinition core)
                 }
             }
         }
+        foreach (var type in FormattedTypes.InGenericCode(module)) Consider(type, true);
         if (enums.Count + delegates.Count == 0) return false;
         using var core = ModuleDefinition.ReadModule(corePath);
         new FSharpInvocations(module, core).Emit(enums.Values, delegates.Values);

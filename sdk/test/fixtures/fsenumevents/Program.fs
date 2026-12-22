@@ -64,6 +64,38 @@ let texts () =
     let box = box Boxed.Value
     box.ToString() = "Value" && String.Format("{0}", Formatted.Value) = "Value"
 
+// Each enum below is formatted only through generic code.
+type Shown =
+    | Value = 1
+
+type Passed =
+    | Value = 1
+
+type Held =
+    | Value = 1
+
+type Captured =
+    | Value = 1
+
+[<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+let show (value: 'T) = value.ToString()
+
+[<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+let pass (value: 'T) = show value
+
+type Holder<'T>(value: 'T) =
+    member _.Text = String.Format("{0}", value)
+
+[<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+let later (value: 'T) = Func<string>(fun () -> value.ToString())
+
+let genericTexts () =
+    if show Shown.Value <> "Value" then 1
+    elif pass Passed.Value <> "Value" then 2
+    elif Holder(Held.Value).Text <> "Value" then 3
+    elif (later Captured.Value).Invoke() <> "Value" then 4
+    else 0
+
 [<EntryPoint>]
 let main _ =
     let mask = Enum.Parse<Access>("read, Write", true)
@@ -98,6 +130,7 @@ let main _ =
         elif not (byReference ()) then 11
         elif not (editText ()) then 12
         elif not (texts ()) then 13
+        elif genericTexts () <> 0 then 20 + genericTexts ()
         else
             Console.WriteLine(string Boxed.Value)
             Console.WriteLine("PASS enums and events")
