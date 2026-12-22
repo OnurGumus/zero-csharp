@@ -22,7 +22,8 @@ static partial class TemporaryCheck
         var type = call.DeclaringType;
         if (type.Scope.Name == "FSharp.Core")
         {
-            // Without optimization fsc leaves the literal factory in the IL.
+            // Without optimization fsc leaves the literal factory in the IL,
+            // and FromString (literals beyond 64 bits) is never inlined.
             if (type.FullName == "Microsoft.FSharp.Core.NumericLiterals/NumericLiteralI")
                 return IsBigInteger(call.ReturnType) &&
                     call.Name is "FromZero" or "FromOne" or "FromInt32" or "FromInt64" or "FromString";
@@ -34,8 +35,7 @@ static partial class TemporaryCheck
                     "GenericLessOrEqualIntrinsic" or "GenericGreaterOrEqualIntrinsic";
         }
         if (!IsBigInteger(type) || call is GenericInstanceMethod) return false;
-        // A custom provider can execute arbitrary code. Large F# literals
-        // inline to this overload with a literal null as the last argument.
+        // A custom provider can execute arbitrary code: only a literal null.
         if (call.Name == "Parse")
             return nullProvider && call.Parameters.Count == 2 &&
                 call.Parameters[0].ParameterType.MetadataType == MetadataType.String &&

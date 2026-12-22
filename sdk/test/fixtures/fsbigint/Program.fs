@@ -15,6 +15,14 @@ let main _ =
     elif bigint -12.75 <> -12I || bigint 37.5M <> 37I || int 42I <> 42 || float 123I <> 123.0 then 6
     elif decoded <> n || bigint ((-n).ToByteArray()) <> -n then 7
     elif string n <> "123456789012345678901234567890" then 8
+    elif
+        // A literal doesn't depend on the culture.
+        (let culture = Globalization.CultureInfo("en-US")
+         culture.NumberFormat.NegativeSign <- "1"
+         Globalization.CultureInfo.CurrentCulture <- culture
+         let literal = 123456789012345678901234567890I
+         Globalization.CultureInfo.CurrentCulture <- Globalization.CultureInfo.InvariantCulture
+         literal <> n) then 9
     else
         Console.WriteLine("PASS large integers")
         0

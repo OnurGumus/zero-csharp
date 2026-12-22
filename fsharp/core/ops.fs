@@ -1296,4 +1296,8 @@ namespace Microsoft.FSharp.Core
             let FromOne () = bigint.One
             let FromInt32 (value: int) = bigint value
             let FromInt64 (value: int64) = bigint value
-            let FromString (value: string) = bigint.Parse(value)
+            // A literal means the same in every culture. Not inlined, so the
+            // check of temporary scopes knows the call.
+            [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+            let FromString (value: string) =
+                bigint.Parse(value, System.Globalization.NumberFormatInfo.InvariantInfo)
