@@ -126,7 +126,9 @@ internal static class Http11
         readonly int _timeout;
         internal readonly NetworkStream Stream;
         internal readonly StreamReaderPipe Input;
-        internal bool ReadingHeaders, Stopping, DisableReuse, ReadFailed;
+        internal bool ReadingHeaders, Stopping, DisableReuse;
+        bool _timedOut;
+        internal int Failed; // the status of a body read that failed
         internal long IdleSince = -1;
         internal IWebSocketUpgrade Upgrade;
         internal Action CancelStream;
@@ -173,7 +175,13 @@ internal static class Http11
             if (remaining == 0) throw Fail(408);
             Stream.ReadTimeout = remaining;
             int n = Stream.Read(buffer);
-            if (n == 0) Disconnected();
+            if (n == 0)
+            {
+                // A client that stalls its upload is still there for a reply.
+                _timedOut = Stream.Error == SocketError.TimedOut;
+                if (_timedOut) Stream.Error = SocketError.Success;
+                else Disconnected();
+            }
             if (n != 0 && Remaining() == 0) throw Fail(408);
             return n;
         }
@@ -182,13 +190,14 @@ internal static class Http11
         // the connection can be read, but the client can still leave.
         internal BadRequest Fail(int status)
         {
-            ReadFailed = true;
+            Failed = status;
+            DisableReuse = true;
             Observed?.BodyRead();
             return new BadRequest(status);
         }
 
         internal BadRequest Incomplete() =>
-            Fail(Stream.Error == SocketError.TimedOut ? 408 : 400);
+            Fail(_timedOut ? 408 : 400);
     }
 
     internal sealed class Upload(Connection connection, int limit)
@@ -205,10 +214,17 @@ internal static class Http11
         int _remaining = length;
         // The disconnect watcher leaves the pipe alone during a read.
         internal bool Reading;
+        // Where the upload goes on after a failed read isn't known.
+        void CheckFailed()
+        {
+            if (connection.Failed != 0 && !Finished) throw new BadRequest(connection.Failed);
+        }
+
         internal bool Finished => chunks?.Finished ?? _remaining == 0;
 
         internal byte[] ReadRemaining()
         {
+            CheckFailed();
             if (chunks != null)
             {
                 Reading = true;
@@ -226,6 +242,7 @@ internal static class Http11
 
         public override int Read(Span<byte> destination)
         {
+            CheckFailed();
             if (chunks != null)
             {
                 Reading = true;

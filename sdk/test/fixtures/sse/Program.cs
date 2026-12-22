@@ -262,7 +262,7 @@ static class Program
         }
 
         // One long read, or one that failed, must not end the watch either.
-        foreach (string path in new[] { "/whole", "/toolarge" })
+        foreach (string path in new[] { "/whole", "/toolarge", "/stalled" })
         {
             using var peer = new TcpClient("127.0.0.1", port);
             var stream = Open(peer, path, "Transfer-Encoding: chunked\r\n");
@@ -270,11 +270,27 @@ static class Program
             if (path == "/whole") stream.Write("10\r\n0123456789abcdef\r\n"u8);
             else
             {
-                stream.Write("7000000\r\n"u8);
+                stream.Write(path == "/stalled" ? "10\r\n"u8 : "7000000\r\n"u8);
                 Expect(stream, "data: failed\n\n");
             }
             Task.Delay(20).Wait();
             stream.Write("10\r\n"u8);
+            Task.Delay(20).Wait();
+        }
+        // What follows a refused chunk isn't the rest of the upload.
+        using (var peer = new TcpClient("127.0.0.1", port))
+        {
+            var stream = Open(peer, "/again", "Transfer-Encoding: chunked\r\n");
+            stream.Write("7000000\r\n0\r\n\r\n"u8);
+            Expect(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\n");
+        }
+        // A read that frees part of a full pipe starts the watch again.
+        using (var peer = new TcpClient("127.0.0.1", port))
+        {
+            var stream = Open(peer, "/late", "Content-Length: 20000\r\n");
+            stream.Write(new byte[20000]);
+            Headers(stream, keepAlive: false);
+            Expect(stream, "data: some\n\n");
             Task.Delay(20).Wait();
         }
         // The watch fills the pipe while the handler reads byte by byte.
@@ -331,6 +347,29 @@ static class Program
         return Results.ServerSentEvents(events.Reader.ReadAllAsync());
     }
 
+    static IResult Partial(HttpContext context, int delay, int count)
+    {
+        var events = Channel.CreateBounded<string>(1);
+        Task.Run(async () =>
+        {
+            await Task.Delay(delay); // the watch can fill the pipe first
+            context.Request.Body.ReadExactly(new byte[count]);
+            await events.Writer.WriteAsync("some");
+        });
+        return Results.ServerSentEvents(events.Reader.ReadAllAsync());
+    }
+
+    static IResult Failing(HttpContext context)
+    {
+        var events = Channel.CreateBounded<string>(1);
+        Task.Run(async () =>
+        {
+            var error = Catch.Run(() => context.Request.Body.ReadByte());
+            await events.Writer.WriteAsync(error == null ? "read" : "failed");
+        });
+        return Results.ServerSentEvents(events.Reader.ReadAllAsync());
+    }
+
     static async Task Main(string[] args)
     {
         using var app = WebApplication.Create();
@@ -358,15 +397,13 @@ static class Program
             Task.Run(() => Catch.Run(() => ctx.Request.ReadAsString()));
             return Results.ServerSentEvents(Channel.CreateBounded<string>(1).Reader.ReadAllAsync());
         });
-        app.MapGet("/toolarge", ctx =>
+        app.MapGet("/toolarge", ctx => Failing(ctx));
+        app.MapGet("/stalled", ctx => Failing(ctx));
+        app.MapGet("/again", ctx =>
         {
-            var events = Channel.CreateBounded<string>(1);
-            Task.Run(async () =>
-            {
-                var error = Catch.Run(() => ctx.Request.Body.ReadByte());
-                await events.Writer.WriteAsync(error == null ? "read" : "failed");
-            });
-            return Results.ServerSentEvents(events.Reader.ReadAllAsync());
+            Check(!ctx.RequestAborted.IsCancellationRequested, "watching");
+            Check(Catch.Run(() => ctx.Request.Body.ReadByte()) != null, "too large");
+            return Catch.Run(() => ctx.Request.ReadAsString()) != null ? Results.Ok() : Results.StatusCode(500);
         });
         app.MapGet("/bytes", ctx =>
         {
@@ -379,16 +416,8 @@ static class Program
             }
             return same ? Results.Ok() : Results.StatusCode(500);
         });
-        app.MapGet("/partial", ctx =>
-        {
-            var events = Channel.CreateBounded<string>(1);
-            Task.Run(async () =>
-            {
-                ctx.Request.Body.ReadExactly(new byte[1000]);
-                await events.Writer.WriteAsync("some");
-            });
-            return Results.ServerSentEvents(events.Reader.ReadAllAsync());
-        });
+        app.MapGet("/partial", ctx => Partial(ctx, 0, 1000));
+        app.MapGet("/late", ctx => Partial(ctx, 50, 5000));
         app.MapGet("/progress", ctx => Progress(ctx, early: false));
         app.MapGet("/early", ctx => Progress(ctx, early: true));
         app.MapGet("/idle", ctx =>
@@ -436,6 +465,7 @@ static class Program
         }
         app.MaxConcurrentRequests = 1;
         app.StreamRequestBodies = true;
+        app.IoTimeoutMilliseconds = 2000;
         var running = app.RunAsync(0);
         Parser();
         RepeatedEvents();

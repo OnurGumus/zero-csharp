@@ -68,7 +68,7 @@ public sealed partial class HttpContext
         while (!done.IsCancellationRequested)
         {
             // After a failed read nobody can use the rest of the upload.
-            bool dropping = connection.ReadFailed;
+            bool dropping = connection.Failed != 0;
             bool uploading = !dropping && upload is { Finished: false };
             // A read in progress notices the client leaving by itself. At
             // the limit only a read makes room, so wait for one there too.
@@ -82,17 +82,10 @@ public sealed partial class HttpContext
             // wait with a receive in the pipe before the upload is complete.
             var space = dropping ? buffer : uploading ? default : input.ReserveReadAhead(Http11.MaxHeaders);
             var receive = space.IsEmpty
-                ? socket.ReceiveAsync(buffer.AsMemory(0, 1), SocketFlags.Peek, done)
-                : socket.ReceiveAsync(space, done);
+                ? socket.ReceiveQuietlyAsync(buffer.AsMemory(0, 1), SocketFlags.Peek, done)
+                : socket.ReceiveQuietlyAsync(space, SocketFlags.None, done);
             bool waited = !receive.IsCompleted;
-            int count;
-            if (receive.IsCompletedSuccessfully) count = receive.Result;
-            else
-            {
-                var read = receive.AsTask();
-                await ((Task)read).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-                count = read.IsCompletedSuccessfully ? read.Result : 0;
-            }
+            int count = await receive;
             // A successful receive can race the end of the handler.
             if (!dropping && !space.IsEmpty) input.CommitReadAhead(count);
             if (done.IsCancellationRequested) return;
@@ -123,13 +116,13 @@ public sealed partial class HttpContext
         }
     }
 
-    // After each read of the upload. Wait for half the pipe to be free, so
-    // a handler that reads byte by byte doesn't wake the watch every time.
+    // After each read of the upload. Wait for 1 KiB of room, so a handler
+    // that reads byte by byte doesn't wake the watch every time.
     internal void BodyRead()
     {
         var connection = Response.Connection;
-        if (_parked && (connection.ReadFailed || Request.Body is Http11.RequestBody { Finished: true } ||
-            connection.Input.Buffered <= Http11.MaxHeaders / 2)) Wake();
+        if (_parked && (connection.Failed != 0 || Request.Body is Http11.RequestBody { Finished: true } ||
+            connection.Input.Buffered <= Http11.MaxHeaders - 1024)) Wake();
     }
 
     void Wake()
