@@ -21,9 +21,97 @@ static class Program
         return "http://127.0.0.1:" + ((IPEndPoint)Listener.LocalEndpoint).Port + "/";
     }
 
-#if ESCAPE || ASYNC_ESCAPE
+#if ESCAPE || ASYNC_ESCAPE || TRY_ESCAPE || TRY_OUT
     static HttpResponseMessage saved;
+#elif TRY_OUTER
+    static readonly HttpRequestMessage Shared = new(HttpMethod.Get, "http://127.0.0.1:1/");
 #endif
+
+    // The length of the text, the status of a refusal, or -1 without a reply.
+    static int Ask(HttpClient client, string url, string tag)
+    {
+        using var scope = Temporary.Open();
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Add("X-Tag", tag.Trim());
+#if TRY_LOOP
+        for (int i = 0; i < 2; i++) request.Headers.Add("X-Try", tag);
+#elif TRY_OUT
+        client.TrySend(request, out saved, out _);
+#elif TRY_OUTER
+        client.TrySend(Shared, out _, out _);
+#endif
+        if (!client.TrySend(request, out var reply, out string error))
+            return string.IsNullOrEmpty(error) ? -2 : -1;
+#if TRY_ESCAPE
+        saved = reply;
+#endif
+        using (reply)
+        {
+            if (!reply.IsSuccessStatusCode) return (int)reply.StatusCode;
+            string text = reply.Content.ReadAsString();
+            if (text == "stop") return 0;
+            return text.Length;
+        }
+    }
+
+    static bool Save(HttpClient client, string url, string text)
+    {
+        using var scope = Temporary.Open();
+        using var request = new HttpRequestMessage(HttpMethod.Post, url);
+        request.Content = new StringContent(text.ToUpper(), Encoding.UTF8, "text/plain");
+        return client.TrySend(request, out var reply, out _) && reply.IsSuccessStatusCode;
+    }
+
+    // docs:try-send
+    static void ShowMessage(HttpClient client, string url)
+    {
+        using var scope = Temporary.Open();
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (client.TrySend(request, out var reply, out string error))
+            Console.WriteLine(reply.Content.ReadAsString());
+        else
+            Console.WriteLine(error);
+    }
+    // docs:end
+
+    // Answers "hello", 404, "hello", ... on one connection.
+    static void Answer(TcpListener listener, int requests)
+    {
+        using var peer = listener.AcceptTcpClient();
+        peer.ReceiveTimeout = 5000;
+        var stream = peer.GetStream();
+        byte[] buffer = new byte[2048];
+        for (int i = 0; i < requests; i++)
+        {
+            ReadRequest(stream, buffer);
+            if ((i & 1) == 0) stream.Write("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello"u8);
+            else stream.Write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"u8);
+        }
+    }
+
+    static async Task TrySendRounds()
+    {
+        const int Warm = 10, Rounds = 200;
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        string url = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port + "/";
+        var server = Task.Run(() => Answer(listener, 2 * (Warm + Rounds)));
+        using var client = new HttpClient();
+        long before = 0;
+        for (int i = 0; i < Warm + Rounds; i++)
+        {
+            if (i == Warm) before = GC.GetTotalAllocatedBytes();
+            // Port 1 is closed: a refused connection must close its round too.
+            if (Ask(client, url, " a ") != 5 || Ask(client, url, "b") != 404 ||
+                Ask(client, "http://127.0.0.1:1/", "c") != -1 || Save(client, "http://127.0.0.1:1/", "d"))
+                throw new Exception("TrySend round " + i);
+        }
+        long kept = (GC.GetTotalAllocatedBytes() - before) / Rounds;
+        Console.WriteLine($"TrySend keeps {kept} bytes per round");
+        await server;
+        listener.Stop();
+        ShowMessage(client, "http://127.0.0.1:1/");
+    }
 
     static int Status(HttpClient client, string url)
     {
@@ -136,6 +224,7 @@ static class Program
                 throw new Exception("GET round");
         }
         await server;
+        await TrySendRounds();
 #endif
         Client.Dispose();
         Listener.Stop();

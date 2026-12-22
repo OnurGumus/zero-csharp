@@ -129,7 +129,8 @@ Open it **inside** the loop body or in a helper called once per iteration,
 as above. The second line below illustrates what would stay live if
 all 1,000 lists shared one scope. The native SDK can reject a loop
 inside `Temporary.Open()` with `ZERO036` because it cannot verify the
-loop branch.
+jump back to the start of the loop. An `if` inside the scope is fine in
+builds newer than SDK 0.27.0.
 
 ```text
 One scope per order    [make list, count, close] [make list, count, close]

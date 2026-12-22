@@ -35,6 +35,67 @@ static class Program
 
     static int CountItems([Borrowed] List<string> order) => order.Count;
 
+    // An if, an early return and a value that only one branch makes.
+    static int Width(string row, bool trim)
+    {
+        using var scope = Temporary.Open();
+        string text = trim ? row.Trim() : row;
+        if (text == "") return 0;
+        if (text.Length > 100) text = text.Substring(0, 100);
+        return text.Length;
+    }
+
+#if BRANCH_FIELD
+    static string? s_text;
+    static void SaveOnOnePath(string row, bool trim)
+    {
+        using var scope = Temporary.Open();
+        s_text = trim ? row.Trim() : row;
+    }
+#elif BRANCH_LATE
+    static string LateOnOnePath(string row, bool trim)
+    {
+        using var scope = Temporary.Open();
+        string text = row;
+        if (trim) text = row.Trim();
+        return text;
+    }
+#elif BRANCH_CARRY
+    static void CarryOnOnePath(string[] rows)
+    {
+        string last = "none";
+        foreach (string row in rows)
+        {
+            using var scope = Temporary.Open();
+            if (row.Length > 3) last = row.Trim();
+            Console.WriteLine(last);
+        }
+    }
+#elif BRANCH_LIST
+    static readonly List<int> s_numbers = new();
+    static void GrowOnOnePath(bool shared)
+    {
+        using var scope = Temporary.Open();
+        var numbers = shared ? s_numbers : new List<int>();
+        numbers.Add(1);
+    }
+#elif FINALLY_FIELD
+    static string? s_text;
+    static void SaveInFinally(string row)
+    {
+        using var scope = Temporary.Open();
+        string text = "none";
+        try { text = row.Trim(); }
+        finally { s_text = text; }
+    }
+#elif INNER_LOOP
+    static void LoopInside(string row)
+    {
+        using var scope = Temporary.Open();
+        for (int i = 0; i < 3; i++) Console.WriteLine(row.Trim());
+    }
+#endif
+
 #if SAVE_FIELD
     static string? s_item;
 #elif SAVE_ARRAY
@@ -143,6 +204,7 @@ static class Program
         for (int i = 0; i < 1000; i++)
             if (ItemLength(row) != 9) return 1;
         if (GC.GetTotalAllocatedBytes() != before) return 1;
+        if (Width("  ab ", true) != 2 || Width("  ab ", false) != 5 || Width(" ", true) != 0) return 1;
         if (CountDishes() != 2 || CountLunch() != 2) return 1;
         if (Temporary.Run(static () => Receive(8).Length) != 8) return 1;
         if (Temporary.Run(static () => Receive(4)).Length != 4) return 1;

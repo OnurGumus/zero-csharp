@@ -180,9 +180,9 @@ This check is the reason to try a temporary scope first: the SDK finds the mista
 builds, and you don't have to look for it yourself. It works with SDK 0.27.0 or later.
 
 The check has a limit. It must understand everything the scope does, and it understands only simple
-code: steps that run one after the other. It refuses a loop or an `if` inside the scope, and most
-lambdas, with error `ZERO036`, even if the code is right. That is why the loop here is outside
-`CountDishes`. When your code needs them inside, use [an object scope](#an-object-scope), further
+code. It refuses a loop inside the scope, and most lambdas, with error `ZERO036`, even if the code is
+right. SDK 0.27.0 also refuses an `if`; newer builds accept it. That is why the loop here is outside
+`CountDishes`. When your code needs a loop inside, use [an object scope](#an-object-scope), further
 down.
 
 <div class="lang-text" data-lang="fsharp">
