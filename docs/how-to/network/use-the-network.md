@@ -305,8 +305,11 @@ Fiber.Run();
 `Same` compares two pieces of bytes.
 
 There are two forms of `Receive`. The one with a buffer writes into it and returns the number of
-bytes. The one with only `ref from` returns a new array each time, as in .NET. In a program that
-receives many datagrams, use the first, or each datagram leaves an array in memory. If the datagram is larger than the buffer, the rest of it is
+bytes. The one with only `ref from` returns a new array each time, as in .NET.
+Both make a new object for the sender's address. A program that receives many datagrams should use
+the form with a buffer, and handle each datagram in an [object
+scope](../../concepts/glossary.html#object-scope), as [above](#connect-again-and-again). The
+address is then freed too. If the datagram is larger than the buffer, the rest of it is
 lost.
 
 <a id="addresses"></a>

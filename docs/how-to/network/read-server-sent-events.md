@@ -225,7 +225,7 @@ for attempt in 1 .. 3 do
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** Each connection and each event stays in memory. Read the events with `PrintNext` [from above](#free-the-memory-of-each-event), and put each connection in an object scope on a second arena. The ID is needed after that: copy it with `CopyOut`, or keep it as a number.
+⚠️ **This leaks if it runs again and again.** Each connection and each event stays in memory. Read the events with `PrintNext` [from above](#free-the-memory-of-each-event), and put each connection in an object scope on a second arena. `PrintNext` prints only the data, so let it return the ID and the time as well. The ID must outlive both scopes. `CopyOut` takes it out of one scope only, so call it on the event's scope, and then on the connection's scope.
 
 </div>
 

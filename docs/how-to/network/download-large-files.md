@@ -90,46 +90,68 @@ each download inside an [object scope](../../concepts/glossary.html#object-scope
 go into an [arena](../../concepts/glossary.html#arena), a block of memory that is freed when the scope closes:
 
 ```csharp no-sample
-static long Download(Arena work, HttpClient client, string url,
-                     string path)
+static long Download(Arena work, HttpClient client, string name)
 {
     Arena.ObjectScope scope;
     // SAFETY: only a number leaves the block.
     unsafe { scope = work.OpenObjectScope(); }
     using (scope)
+        return Save(client, name);
+}   // everything that Save made is freed here
+
+static long Save(HttpClient client, string name)
+{
+    Stream stream = null;
+    long total = 0;
+    Exception error = Catch.Run(() =>
     {
-        using var stream = client.GetStream(url);
-        using var file = File.Create(path);
+        stream = client.GetStream("http://127.0.0.1:5080/" + name);
+        using var file = File.Create(name);
         var buffer = new byte[16384];
-        long total = 0;
         int count;
         while ((count = stream.Read(buffer, 0, buffer.Length)) > 0)
         {
             file.Write(buffer, 0, count);
             total += count;
         }
-        return total;
-    }   // the buffer, the file and the stream are freed here
+    });
+    stream?.Dispose();   // after an error too
+    if (error == null) return total;
+    Console.WriteLine(error.Message);
+    return -1;
 }
 ```
 
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-[<Safety "only a number leaves the scope">]
-let download (work: Arena) (client: HttpClient) (url: string) (path: string) =
-    arena work {
-        use stream = client.GetStream(url)
-        use file = File.Create(path)
+let save (client: HttpClient) (name: string) =
+    let stream: Stream ref = ref null
+    let work () =
+        stream.Value <- client.GetStream("http://127.0.0.1:5080/" + name)
+        use file = File.Create(name)
         let buffer: byte[] = Array.zeroCreate 16384
         let mutable total = 0L
-        let mutable count = stream.Read(buffer, 0, buffer.Length)
+        let mutable count = stream.Value.Read(buffer, 0, buffer.Length)
         while count > 0 do
             file.Write(buffer, 0, count)
             total <- total + int64 count
-            count <- stream.Read(buffer, 0, buffer.Length)
-        return total
-    }   // the buffer, the file and the stream are freed here
+            count <- stream.Value.Read(buffer, 0, buffer.Length)
+        total
+    let saved = Catch.result work
+    if not (isNull stream.Value) then
+        stream.Value.Dispose()   // after an error too
+    match saved with
+    | Ok total -> total
+    | Error e ->
+        Console.WriteLine(e.Message)
+        -1L
+
+[<Safety "only a number leaves the scope">]
+let download (work: Arena) (client: HttpClient) (name: string) =
+    arena work {
+        return save client name
+    }   // everything that save made is freed here
 ```
 
 Create the client and the arena once, before the loop. `names` is an array or a list with the names of the files:
@@ -138,8 +160,7 @@ Create the client and the arena once, before the loop. `names` is an array or a 
 var client = new HttpClient();
 Arena work = Arena.Create(64 * 1024);
 foreach (string name in names)
-    Console.WriteLine(Download(work, client,
-        "http://127.0.0.1:5080/" + name, name));
+    Console.WriteLine(Download(work, client, name));
 ```
 
 <div class="fs-alt"></div>
@@ -148,13 +169,17 @@ foreach (string name in names)
 let client = new HttpClient()
 let work = Arena.Create(64un * 1024un)
 for name in names do
-    printfn "%d" (download work client ("http://127.0.0.1:5080/" + name) name)
+    Console.WriteLine(download work client name)
 ```
 
 A download now leaves nothing in memory. Two downloads at the same time need two arenas: give each thread or task
-[an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena). `GetStream` throws if there is no answer or the status is an error. If
-your program should go on then, put a [`Catch.Run`](../errors/recover-from-errors.html) inside the scope, around the
-download.
+[an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+
+`GetStream` throws if there is no answer or the status is an error, and `File.Create` throws if it can't create the file.
+[`Catch.Run`](../errors/recover-from-errors.html) returns that exception, so your program can go on with the next file. A
+throw skips `using`, so it wouldn't close `stream`. That is why `stream` is declared outside, and closed after `Catch.Run`
+in every case. `Catch.Run` closes the file by itself. Keep the `Catch.Run` in a function of its own, called in the scope, so
+that everything it makes is freed too.
 
 ## Let other tasks run during the download
 

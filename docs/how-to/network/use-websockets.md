@@ -61,7 +61,9 @@ hello
 our test, 60,000 messages on one connection didn't make the server grow. When the handler returns, the server frees the
 buffer and everything else that it created. If you make new objects for each message, such as strings, they stay until the
 connection ends. Free those with an [object scope](../memory/run-dotnet-code-in-an-arena.html) for each message, on an arena
-that belongs to this connection, and don't `await` inside the scope.
+that belongs to this connection, and don't `await` inside the scope. The server doesn't free an arena that you create: call its
+`Destroy()` before the handler returns. If the handler can throw, register that right after you create the arena, with
+[`Catch.Defer`](../errors/clean-up-after-an-error.html#register-cleanup-with-catch.defer).
 
 What the handler does:
 

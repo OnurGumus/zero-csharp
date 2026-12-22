@@ -505,14 +505,15 @@ This function returns the name of an item, or `null` if there is no such item or
 copy the name to memory outside the scope:
 
 ```csharp no-sample
-static string NameOf(Arena work, HttpClient client, string url)
+static string NameOf(Arena work, HttpClient client, int id)
 {
     Arena.ObjectScope scope;
     // SAFETY: only the copied name leaves the block.
     unsafe { scope = work.OpenObjectScope(); }
     using (scope)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"http://127.0.0.1:5080/items/{id}");
         if (!client.TrySend(request, out var reply, out _)
             || !reply.IsSuccessStatusCode)
             return null;
@@ -527,8 +528,9 @@ static string NameOf(Arena work, HttpClient client, string url)
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
 [<Safety "only the copied name leaves the scope">]
-let nameOf (work: Arena) (client: HttpClient) (url: string) =
+let nameOf (work: Arena) (client: HttpClient) (id: int) =
     arena work {
+        let url = "http://127.0.0.1:5080/items/" + id.ToString()
         use request = new HttpRequestMessage(HttpMethod.Get, url)
         match client.TrySend(request) with
         | true, reply, _ when reply.IsSuccessStatusCode ->
@@ -544,8 +546,7 @@ Create the client and the arena once, before your loop:
 var client = new HttpClient();
 Arena work = Arena.Create(64 * 1024);
 for (int id = 7; id <= 8; id++)
-    Console.WriteLine(NameOf(work, client,
-        $"http://127.0.0.1:5080/items/{id}") ?? "not found");
+    Console.WriteLine(NameOf(work, client, id) ?? "not found");
 ```
 
 <div class="fs-alt"></div>
@@ -554,9 +555,9 @@ for (int id = 7; id <= 8; id++)
 let client = new HttpClient()
 let work = Arena.Create(64un * 1024un)
 for id in 7 .. 8 do
-    match nameOf work client $"http://127.0.0.1:5080/items/{id}" with
-    | null -> printfn "not found"
-    | name -> printfn "%s" name
+    match nameOf work client id with
+    | null -> Console.WriteLine("not found")
+    | name -> Console.WriteLine(name)
 ```
 
 If the server has only item 7, this prints:
@@ -566,7 +567,8 @@ Tea
 not found
 ```
 
-Each call leaves only the copy of the name, 28 bytes for `Tea`. If you only print the name, print it inside the scope and
+The function gets the number and builds the address itself, inside the scope. An address built in the loop would stay in
+memory after every call. So each call leaves only the copy of the name, 28 bytes for `Tea`. If you only print the name, print it inside the scope and
 copy nothing.
 
 ### Send data again and again

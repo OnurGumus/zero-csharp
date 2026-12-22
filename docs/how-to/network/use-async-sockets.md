@@ -139,9 +139,67 @@ if (error is OperationCanceledException)
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** The timer, the task and the exception stay in memory. To try again and again, use `TryConnect` in a function that isn't async, as in [Connect again and again](use-the-network.html#connect-again-and-again).
+⚠️ **This leaks if it runs again and again.** The timer, the task and the exception stay in memory. The next section shows a function that frees them.
 
 </div>
+
+### Connect again and again, with a time limit
+
+This function tries to connect, and gives up after 200 milliseconds. Everything it makes is in an
+[object scope](../../concepts/glossary.html#object-scope), so it is freed when the function
+returns. A scope can't stay open across an `await`, so the function waits with `Wait()`:
+
+```csharp no-sample
+static bool CanConnect(Arena work, IPAddress address, int port)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only true or false leaves the block.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+        return ConnectInTime(address, port);
+}   // the timer, the task and the exception are freed here
+
+static bool ConnectInTime(IPAddress address, int port)
+{
+    using var limit = new CancellationTokenSource(200);   // milliseconds
+    using var client = new TcpClient();
+    Exception error = Catch.Run(
+        () => client.ConnectAsync(address, port, limit.Token).AsTask().Wait());
+    if (error is OperationCanceledException)
+        Console.WriteLine("No answer in time.");
+    return error == null;
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let connectInTime (address: IPAddress) (port: int) =
+    use limit = new CancellationTokenSource(200)   // milliseconds
+    use client = new TcpClient()
+    let connect () =
+        client.ConnectAsync(address, port, limit.Token).AsTask().Wait()
+    match Catch.result connect with
+    | Ok () -> true
+    | Error (:? OperationCanceledException) ->
+        Console.WriteLine("No answer in time.")
+        false
+    | Error _ -> false
+
+[<Safety "only true or false leaves the scope">]
+let canConnect (work: Arena) (address: IPAddress) (port: int) =
+    arena work {
+        return connectInTime address port
+    }   // the timer, the task and the exception are freed here
+```
+
+Make the arena once, for example `Arena work = Arena.Create(16 * 1024);`, and pass it to every
+call. While one call waits, other tasks run, and none of them may use the same arena. Give each one
+[an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+
+`TryConnect`, from [Connect again and again](use-the-network.html#connect-again-and-again), needs
+no exception, but it has no time limit of its own: it waits until the system gives up, which can
+take a minute or longer.
 
 [Use async and await](../concurrency/use-async-and-await.html) explains tasks, cancellation and
 `Catch.RunAsync`.
