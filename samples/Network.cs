@@ -417,12 +417,80 @@ public static class Program
             dual.NoDelay = true;
             bool connected = dual.TryConnect("localhost", port, out SocketError error);
             Check($"a dual-mode socket connects by name ({error})", connected);
-            Check("its options stay", dual.NoDelay && dual.DualMode);
+            Check("its options stay", dual.NoDelay && dual.DualMode == (dual.AddressFamily == AddressFamily.InterNetworkV6));
             if (connected)
                 v4.AcceptSocket().Dispose();
         }
         v4.Stop();
         Section("Connect by name");
+    }
+
+    // One TcpClient for both kinds of address, with the options set before
+    // it connects. IPv4 comes and goes as ::ffff:127.0.0.1.
+    static async Task ConnectEitherWay()
+    {
+        var v4 = new TcpListener(IPAddress.Loopback, 0);
+        v4.Start();
+        int port = ((IPEndPoint)v4.LocalEndpoint).Port;
+        using (var client = new TcpClient { NoDelay = true, ReceiveTimeout = 1234 })
+        {
+            client.Connect(IPAddress.Loopback, port);
+            bool v6 = client.Client!.AddressFamily == AddressFamily.InterNetworkV6;
+            Same("remote", client.Client.RemoteEndPoint!.ToString(), (v6 ? "[::ffff:127.0.0.1]:" : "127.0.0.1:") + port);
+            Check("options", client.NoDelay && client.ReceiveTimeout == 1234);
+            v4.AcceptSocket().Dispose();
+        }
+        using (var client = new TcpClient("localhost", port))
+        {
+            Check("by name", client.Connected);
+            v4.AcceptSocket().Dispose();
+        }
+        using (var client = new TcpClient(AddressFamily.InterNetwork))
+        {
+            Exception? error = Catch.Run(() => client.Connect(IPAddress.IPv6Loopback, port));
+            Check($"an IPv4 client refuses IPv6 ({error?.Message})",
+                error is SocketException { SocketErrorCode: SocketError.AddressFamilyNotSupported });
+        }
+        v4.Stop();
+        Section("IPv4 by TcpClient");
+
+        // (A container may have no IPv6 address, not even ::1.)
+        TcpListener? listener = null;
+        Exception? none = Catch.Run(() => { listener = new TcpListener(IPAddress.IPv6Loopback, 0); listener.Start(); });
+        if (none == null)
+        {
+            port = ((IPEndPoint)listener!.LocalEndpoint).Port;
+            using (var client = new TcpClient())
+            {
+                client.Connect(IPAddress.IPv6Loopback, port);
+                Same("remote", client.Client!.RemoteEndPoint!.ToString(), "[::1]:" + port);
+                byte[] hello = [1, 2, 3], back = new byte[3];
+                using TcpClient other = listener.AcceptTcpClient();
+                client.GetStream().Write(hello);
+                other.GetStream().ReadExactly(back);
+                Check("sent", Same(back, hello));
+            }
+            using (var client = new TcpClient())
+            {
+                Task connecting = client.ConnectAsync(IPAddress.IPv6Loopback, port);
+                using TcpClient other = await listener.AcceptTcpClientAsync();
+                await connecting;
+                Check("async", client.Connected);
+            }
+            using (var client = new TcpClient())
+            {
+                client.Connect("::1", port);
+                Check("by its text", client.Connected);
+            }
+            listener.Stop();
+        }
+        else
+        {
+            Console.Error.WriteLine($"(no IPv6 here, not checked: {none.Message})");
+            for (int i = 0; i < 4; i++)
+                Check(none.Message, none is SocketException { SocketErrorCode: SocketError.AddressNotAvailable or SocketError.AddressFamilyNotSupported });
+        }
+        Section("IPv6 by TcpClient");
     }
 
     static async Task ConnectByNameAsync()
@@ -1382,6 +1450,7 @@ public static class Program
 
         ConnectByName();
         ConnectByNameAsync().Wait();
+        ConnectEitherWay().Wait();
         FailuresFaultTheTask().Wait();
         CloseFromAnotherThread();
         MadeOnFirstUse();

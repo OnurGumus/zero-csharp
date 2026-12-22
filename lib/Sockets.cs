@@ -202,6 +202,7 @@ public class SocketException : Exception
         SocketError.ConnectionAborted => "connection aborted",
         SocketError.AddressAlreadyInUse => "address already in use",
         SocketError.AddressNotAvailable => "address not available",
+        SocketError.AddressFamilyNotSupported => "address family not supported",
         SocketError.AccessDenied => "access denied",
         SocketError.TimedOut => "timed out",
         SocketError.HostNotFound => "host not found",
@@ -254,8 +255,24 @@ public partial class Socket : IDisposable
 
     /// <summary>A socket for the family, type and protocol. Failing throws a SocketException.</summary>
     public Socket(AddressFamily addressFamily, SocketType socketType, ProtocolType protocolType)
+        : this(addressFamily, socketType, protocolType, dual: false) { }
+
+    /// <summary>
+    /// An IPv6 socket that also takes IPv4 (DualMode), or on a system
+    /// without IPv6 an IPv4 one, as .NET makes it.
+    /// </summary>
+    public Socket(SocketType socketType, ProtocolType protocolType)
+        : this(AddressFamily.InterNetworkV6, socketType, protocolType, dual: true) { }
+
+    Socket(AddressFamily addressFamily, SocketType socketType, ProtocolType protocolType, bool dual)
     {
         SocketError error = SocketNative.Create(addressFamily, socketType, protocolType, out _fd);
+        if (dual && error == SocketError.AddressFamilyNotSupported)
+        {
+            dual = false;
+            addressFamily = AddressFamily.InterNetwork;
+            error = SocketNative.Create(addressFamily, socketType, protocolType, out _fd);
+        }
         if (error != SocketError.Success)
             throw new SocketException((int)error);
         unsafe { _ticket = Catch.Opened(_fd, &SocketNative.CloseHandle, &SocketNative.Abandon); } // SAFETY: CloseHandle closes a socket's number, Abandon only lists it
@@ -264,12 +281,9 @@ public partial class Socket : IDisposable
         ProtocolType = protocolType == ProtocolType.Unspecified
             ? (socketType == SocketType.Stream ? ProtocolType.Tcp : ProtocolType.Udp)
             : protocolType;
+        if (dual)
+            DualMode = true;
     }
-
-    /// <summary>An IPv6 socket that also takes IPv4 (DualMode), as .NET makes it.</summary>
-    public Socket(SocketType socketType, ProtocolType protocolType)
-        : this(AddressFamily.InterNetworkV6, socketType, protocolType)
-        => DualMode = true;
 
     internal Socket(int fd, AddressFamily family, SocketType type, ProtocolType protocol)
     {
@@ -758,7 +772,7 @@ public partial class Socket : IDisposable
             // An IPv4 address on a dual-mode IPv6 socket.
             if (AddressFamily == AddressFamily.InterNetworkV6 && ip.AddressFamily == AddressFamily.InterNetwork)
                 return new IPEndPoint(ip.Address.MapToIPv6(), ip.Port);
-            throw new ArgumentException("Socket: the address's family isn't the socket's");
+            throw new SocketException((int)SocketError.AddressFamilyNotSupported);
         }
         return ip;
     }
@@ -1053,27 +1067,18 @@ public partial class TcpClient : IDisposable
     NetworkStream? _stream;
     readonly ObjectHome _home = ObjectHome.Here(); // for the stream
 
-    /// <summary>An unconnected IPv4 client.</summary>
-    public TcpClient() : this(AddressFamily.InterNetwork) { }
+    /// <summary>An unconnected client, for IPv6 and IPv4 addresses. (It shows an IPv4 one as ::ffff:a.b.c.d.)</summary>
+    public TcpClient() => _socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
 
     /// <summary>An unconnected client of the family.</summary>
     public TcpClient(AddressFamily family) => _socket = new Socket(family, SocketType.Stream, ProtocolType.Tcp);
 
     /// <summary>A client connected to a host name's port. Failing throws a SocketException.</summary>
-    public TcpClient(string hostname, int port)
+    public TcpClient(string hostname, int port) : this()
     {
-        if (!Dns.TryGetHostAddresses(hostname, out IPAddress[]? addresses, out SocketError error))
-            throw new SocketException((int)error);
-        foreach (IPAddress address in addresses)
-        {
-            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
-            if (socket.TryConnect(new IPEndPoint(address, port), out error))
-            {
-                _socket = socket;
-                return;
-            }
-            socket.Close();
-        }
+        if (OpenSocket.TryConnect(hostname, port, out SocketError error))
+            return;
+        Dispose();
         throw new SocketException((int)error);
     }
 
