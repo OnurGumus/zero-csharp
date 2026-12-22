@@ -186,8 +186,9 @@ The function takes one `int` and returns a `Task<int>`. Inside it, SDK 0.27.0 ac
 <div class="lang-text" data-lang="csharp">
 
 - a `List<int>`, with `Add`, `Count` and `list[0]`. A list of strings or an array is refused;
-- `if` and loops. These are allowed here, although a [temporary
-  scope](temporary-scopes.html#when-the-sdk-refuses-a-scope) without `await` refuses them;
+- `if`, and loops with `for` and `while`. These are allowed here, although a [temporary
+  scope](temporary-scopes.html#when-the-sdk-refuses-a-scope) without `await` refuses them. A `foreach` over the
+  list is refused: use `for`, with `list.Count` and `list[i]`;
 - `+`, `-`, `*` and comparisons of numbers. `/` and `%` are refused;
 - waiting with `await Task.Yield()`, or for the task of a `static readonly TaskCompletionSource<int>`. That
   is an object with which another part of the program can send one number to the waiting function;

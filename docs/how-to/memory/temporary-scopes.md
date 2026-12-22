@@ -378,7 +378,8 @@ This is what SDK 0.27.0 accepts inside a temporary scope:
 - join strings with `+` and read their `Length`. One expression can have up to four parts. For more, join the
   first ones in a line of their own, and add the rest in the next line;
 - calculate with `+`, `-`, `*` and `/`, and compare two numbers for equality;
-- call your own functions in the same project, if they follow the same rules.
+- call your own static functions in the same project (in F#, functions in a module), if they follow the same
+  rules. A method or a property of an object is refused.
 
 A newer build also accepts [calls that change and print text](#process-text-inside-a-scope), and [loops,
 dictionaries and lambdas](temporary-scopes-newer.html).
@@ -528,6 +529,17 @@ closing the scope.
 inside the function, and return the number. You get the same error when you store the list, or put a string
 that you made in the scope into a list. [Fix errors ZERO035 and
 ZERO036](fix-temporary-scope-errors.html#fix-zero035-an-object-is-used-too-late) shows these cases.
+
+<a id="loop-over-one-temporary-array"></a>
+<a id="build-a-query-and-keep-its-length"></a>
+<a id="use-a-lambda-before-closing-the-scope"></a>
+<a id="count-the-digits-of-a-large-number"></a>
+<a id="reuse-an-arena-you-own"></a>
+
+## Use loops, dictionaries, lambdas and large numbers
+
+**This needs a newer build than SDK 0.27.0.** It has [a page of its own](temporary-scopes-newer.html), which also
+shows how to use the memory of an arena that you already have.
 
 <a id="process-text-inside-a-scope"></a>
 

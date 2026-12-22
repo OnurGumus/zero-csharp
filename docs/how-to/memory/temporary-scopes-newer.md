@@ -73,7 +73,7 @@ These work inside a scope:
 - calculating with `%`.
 
 A loop over a `List` or a `Dictionary` is still refused, and so is comparing two strings.
-[The table at the end](#what-is-still-refused) has the whole list.
+[The table at the end](#what-is-still-refused) lists the most common cases.
 
 <a id="build-a-query-and-keep-its-length"></a>
 
@@ -128,8 +128,9 @@ calls its `ToString()`, and the build doesn't know what that code does.
 
 **`UriBuilder`.** You can set its properties and read `Uri`.
 
-If one of these objects comes from outside the scope, you can't change it. It could keep a temporary object, or grow with memory
-that is about to be freed.
+**These objects must be made in the scope.** You can't change one that comes from outside, because it could keep a temporary object, or
+grow with memory that is about to be freed. You can't look something up in an outer dictionary either, or call `ToString()` on an
+outer `StringBuilder`. Only `Count` and `Length` work. If you need a value from an outer dictionary, read it before the scope opens.
 
 ### Look up a part of a string
 
@@ -317,7 +318,9 @@ freed.
 
 - **`System.Uri`:** you can make one in the scope and return a number from it, such as `Port`. Its strings, such as `Host`, are temporary. That is
   true even for a `Uri` from outside the scope, because reading a property can make a new string.
-- **Your own classes:** the build follows simple constructors in the same project. If a constructor stores the new object in a static
+- **Your own classes:** you can make an object and read its fields. The build follows simple constructors in the same project, but it
+  refuses to call a method of the object or to read a property, such as `dish.Price`. Use a public field, or a static function that
+  takes the object. If a constructor stores the new object in a static
   field, or in an object from outside the scope, the build stops, because the object could then be used later.
 
 ## What is still refused
@@ -327,6 +330,8 @@ freed.
 | A loop over a `List`, a `ResizeArray` or a `Dictionary` | a loop over an array |
 | Reading one item of a list, `list[0]` | an array |
 | Comparing strings with `==`, `!=` or `Equals`, or `=` in F#; reading one character, `text[0]` | do it before or after the scope |
+| A lookup in a dictionary from outside the scope | read the value before the scope opens |
+| A method or a property of your own object | a field, or a static function that takes the object |
 | LINQ; F# lists and their functions; `list.Sort()`; `HashSet` | an [object scope](temporary-scopes.html#use-an-object-scope-instead) |
 | `$"{n} dishes"` with a number, `n.ToString()`; `sprintf` in F# | a `StringBuilder` with `Append(n)` |
 | `printfn` in F# | [`Console.Write`](temporary-scopes.html#process-text-inside-a-scope) with one value at a time |
