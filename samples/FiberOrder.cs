@@ -38,6 +38,14 @@ public sealed class Log
             Ok = false;
     }
 
+    // A method, not Ok &= ok: that reads Ok first, and if working out ok
+    // waits, it then writes true over another fiber's false.
+    public void Expect(bool ok)
+    {
+        if (!ok)
+            Ok = false;
+    }
+
     // Each of 0 to count - 1, once.
     public bool Once(int count)
     {
@@ -50,6 +58,21 @@ public sealed class Log
     }
 }
 
+// What a lock or semaphore guards.
+public sealed class Room
+{
+    public int Inside, Most, Entered;
+
+    public void Enter()
+    {
+        Inside++;
+        Most = Math.Max(Most, Inside);
+        Entered++;
+    }
+
+    public void Leave() => Inside--;
+}
+
 public sealed class Round
 {
     public readonly Log Log = new Log();
@@ -60,7 +83,21 @@ public sealed class Round
     public System.Threading.Lock Lock = new System.Threading.Lock();
     public TaskCompletionSource<int> Source = new TaskCompletionSource<int>();
     public Pipe? Pipe;
-    public int Senders, Each, Inside, Most, Total, Limit;
+    public int Senders, Each, Total;
+    public readonly Room Room = new Room(), OtherRoom = new Room();
+
+    // Async methods the check started. Fiber.Run stops the program if a fiber
+    // can never go on, but knows nothing of an async method that can't.
+    readonly System.Collections.Generic.List<Task> _started = new();
+    public void Start(Task method) => _started.Add(method);
+
+    public bool AllEnded()
+    {
+        foreach (Task method in _started)
+            if (!method.IsCompletedSuccessfully)
+                return false;
+        return true;
+    }
 }
 
 public static class Program
@@ -117,7 +154,7 @@ public static class Program
                 {
                     r.Log.Add(value);
                     int sender = value / r.Each;
-                    r.Log.Ok &= value > last[sender];
+                    r.Log.Expect(value > last[sender]);
                     last[sender] = value;
                     MaybeYield();
                 }
@@ -185,7 +222,7 @@ public static class Program
                 int n = Math.Min(s_random.Next(1, 17), r.Each - at);
                 for (int i = 0; i < n; i++)
                     piece[i] = (byte)(at + i);
-                r.Log.Ok &= r.Pipe!.Write(piece.Slice(0, n));
+                r.Log.Expect(r.Pipe!.Write(piece.Slice(0, n)));
                 at += n;
                 MaybeYield();
             }
@@ -198,7 +235,7 @@ public static class Program
             while ((n = r.Pipe!.Read(piece.Slice(0, s_random.Next(1, 17)))) > 0)
             {
                 for (int i = 0; i < n; i++)
-                    r.Log.Ok &= piece[i] == (byte)r.Total++;
+                    r.Log.Expect(piece[i] == (byte)r.Total++);
                 MaybeYield();
             }
         });
@@ -233,7 +270,7 @@ public static class Program
                 for (int k = 0; k < s.round.Each; k++)
                     piece[k] = (byte)(s.i * s.round.Each + k);
                 MaybeYield();
-                s.round.Log.Ok &= s.round.Pipe!.Write(piece.Slice(0, s.round.Each));
+                s.round.Log.Expect(s.round.Pipe!.Write(piece.Slice(0, s.round.Each)));
                 if (--s.round.Senders == 0)
                     s.round.Pipe!.Close();
             });
@@ -242,36 +279,29 @@ public static class Program
         return round.Log.Once(all);
     }
 
-    static void Enter(Round r)
-    {
-        r.Inside++;
-        r.Most = Math.Max(r.Most, r.Inside);
-        r.Total++;
-    }
-
     // A semaphore, waited for by fibers and async methods, some of which give
     // up when a token is canceled: never too many inside, and every count
     // comes back.
     static bool Semaphores()
     {
         int limit = s_random.Next(1, 3);
-        var round = new Round { Gate = new SemaphoreSlim(limit), Limit = limit };
+        var round = new Round { Gate = new SemaphoreSlim(limit) };
         for (int i = s_random.Next(1, 4); i > 0; i--)
         {
             Fiber.Spawn(round, static r =>
             {
                 MaybeYield();
                 r.Gate.Wait();
-                Enter(r);
+                r.Room.Enter();
                 MaybeYield();
-                r.Inside--;
+                r.Room.Leave();
                 r.Gate.Release();
             });
-            _ = EnterAsync(round, i % 2 == 0);
+            round.Start(EnterAsync(round, i % 2 == 0));
         }
         Fiber.Spawn(round, static r => { MaybeYield(); r.Cancel.Cancel(); });
         Fiber.Run();
-        return round.Most <= limit && round.Inside == 0 && round.Gate.CurrentCount == limit;
+        return round.AllEnded() && round.Room.Most <= limit && round.Room.Inside == 0 && round.Gate.CurrentCount == limit;
     }
 
     static async Task EnterAsync(Round r, bool canGiveUp)
@@ -281,11 +311,13 @@ public static class Program
         await wait.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         if (wait.IsCanceled)
             return;
-        Enter(r);
+        r.Room.Enter();
         await MaybeYieldAsync();
-        r.Inside--;
+        r.Room.Leave();
         r.Gate.Release();
     }
+
+    static bool OneAtATime(Room room, int fibers) => room.Most == 1 && room.Inside == 0 && room.Entered == fibers;
 
     // Lock, and lock on an object, held across yields and taken twice.
     static bool Locks()
@@ -298,24 +330,23 @@ public static class Program
                 MaybeYield();
                 lock (r.Lock)
                 {
-                    Enter(r);
+                    r.Room.Enter();
                     MaybeYield();
                     lock (r.Lock)
                         MaybeYield();
-                    r.Inside--;
+                    r.Room.Leave();
                 }
                 lock (r.Log)
                 {
-                    Enter(r);
+                    r.OtherRoom.Enter();
                     MaybeYield();
                     lock (r.Log)
                         MaybeYield();
-                    r.Inside--;
+                    r.OtherRoom.Leave();
                 }
             });
-        // The two locks don't keep each other out: up to one in each.
         Fiber.Run();
-        return round.Most <= 2 && round.Inside == 0 && round.Total == fibers * 2;
+        return OneAtATime(round.Room, fibers) && OneAtATime(round.OtherRoom, fibers);
     }
 
     // Many wait for one task, blocking or with await: each gets its result.
@@ -326,11 +357,11 @@ public static class Program
         for (int i = 0; i < each; i++)
         {
             Fiber.Spawn(round, static r => { MaybeYield(); int value = r.Source.Task.Result; r.Total += value; });
-            _ = AddAsync(round);
+            round.Start(AddAsync(round));
         }
         Fiber.Spawn(round, static r => { MaybeYield(); r.Source.SetResult(7); });
         Fiber.Run();
-        return round.Total == each * 2 * 7;
+        return round.AllEnded() && round.Total == each * 2 * 7;
     }
 
     static async Task AddAsync(Round r)
@@ -347,10 +378,10 @@ public static class Program
     {
         var round = new Round { Each = s_random.Next(1, 5) };
         for (int i = 0; i < round.Each; i++)
-            _ = BlockAsync(round);
-        _ = CompleteAsync(round);
+            round.Start(BlockAsync(round));
+        round.Start(CompleteAsync(round));
         Fiber.Run();
-        return round.Total == round.Each * 7;
+        return round.AllEnded() && round.Total == round.Each * 7;
     }
 
     static async Task BlockAsync(Round r)
@@ -388,7 +419,7 @@ public static class Program
                 : Task.Run(() => { MaybeYield(); r.Log.Add(number); return number; });
         }
         Task<int> any = await Task.WhenAny(tasks);
-        r.Log.Ok &= any.IsCompleted;
+        r.Log.Expect(any.IsCompleted);
         int sum = 0;
         foreach (int number in await Task.WhenAll(tasks))
             sum += number;
@@ -414,9 +445,9 @@ public static class Program
             Each = s_random.Next(1, 9),
         };
         int all = round.Senders * round.Each;
-        _ = ReadCanceledAsync(round);
-        _ = ReadWhenReadyAsync(round);
-        _ = ReadAllAsync(round);
+        round.Start(ReadCanceledAsync(round));
+        round.Start(ReadWhenReadyAsync(round));
+        round.Start(ReadAllAsync(round));
         Fiber.Spawn(round, static r =>
         {
             while (r.Async.Reader.Read(out int value))
@@ -426,10 +457,10 @@ public static class Program
             }
         });
         for (int i = round.Senders - 1; i >= 0; i--)
-            _ = WriteAsync(round, i);
+            round.Start(WriteAsync(round, i));
         Fiber.Spawn(round, static r => { MaybeYield(); MaybeYield(); r.Cancel.Cancel(); });
         Fiber.Run();
-        return round.Log.Once(all) && round.Async.Reader.Completion.IsCompleted;
+        return round.AllEnded() && round.Log.Once(all) && round.Async.Reader.Completion.IsCompleted;
     }
 
     static async Task WriteAsync(Round r, int sender)
@@ -490,7 +521,7 @@ public static class Program
                     MaybeYield();
                     throw new InvalidOperationException(s.i.ToString());
                 });
-                s.round.Log.Ok &= error is InvalidOperationException && error.Message == s.i.ToString();
+                s.round.Log.Expect(error is InvalidOperationException && error.Message == s.i.ToString());
             });
         Fiber.Run();
         return round.Log.Once(fibers);
@@ -511,7 +542,7 @@ public static class Program
                     Environment.FailFast("an inner Scratch buffer was overwritten");
         });
         foreach (int value in outer)
-            s.round.Log.Ok &= value == s.i;
+            s.round.Log.Expect(value == s.i);
         s.round.Log.Add(s.i);
     }
 
@@ -521,12 +552,12 @@ public static class Program
         var round = new Round { Each = s_random.Next(1, 5) };
         for (int i = 0; i < round.Each; i++)
         {
-            Fiber.Spawn(round, static r => { MaybeYield(); r.Log.Ok &= !Fiber.Sleep(60_000, r.Cancel.Token); r.Total++; });
-            _ = DelayAsync(round);
+            Fiber.Spawn(round, static r => { MaybeYield(); r.Log.Expect(!Fiber.Sleep(60_000, r.Cancel.Token)); r.Total++; });
+            round.Start(DelayAsync(round));
         }
         Fiber.Spawn(round, static r => { MaybeYield(); r.Cancel.Cancel(); });
         Fiber.Run();
-        return round.Log.Ok && round.Total == round.Each * 2;
+        return round.AllEnded() && round.Log.Ok && round.Total == round.Each * 2;
     }
 
     static async Task DelayAsync(Round r)
@@ -534,7 +565,7 @@ public static class Program
         await MaybeYieldAsync();
         Task delay = Task.Delay(60_000, r.Cancel.Token);
         await delay.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        r.Log.Ok &= delay.IsCanceled;
+        r.Log.Expect(delay.IsCanceled);
         r.Total++;
     }
 
