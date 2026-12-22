@@ -72,6 +72,7 @@ static class CompilerCaches
             AssemblyResolver = resolver,
             ReadSymbols = true,
             SymbolReaderProvider = new DefaultSymbolReaderProvider(throwIfNoSymbol: false),
+            ThrowIfSymbolsAreNotMatching = false, // a .pdb of another build
         });
         MethodReference? call = null;
         foreach (TypeDefinition type in module.GetTypes())
@@ -113,21 +114,27 @@ static class CompilerCaches
     static List<IL> Places(IList<IL> code)
     {
         var places = new List<IL>();
-        for (int i = 0; i + 4 < code.Count; i++)
+        for (int i = 0; i + 2 < code.Count; i++)
         {
-            if (code[i].OpCode != OpCodes.Ldsfld || code[i + 1].OpCode != OpCodes.Dup
-                || (code[i + 2].OpCode != OpCodes.Brtrue && code[i + 2].OpCode != OpCodes.Brtrue_S) || code[i + 3].OpCode != OpCodes.Pop)
+            // ldsfld; dup; brtrue; pop, or ldsfld; brtrue when nothing uses
+            // the object (Func<int, int> unused = Method;).
+            if (code[i].OpCode != OpCodes.Ldsfld)
+                continue;
+            bool used = code[i + 1].OpCode == OpCodes.Dup;
+            IL branch = code[used ? i + 2 : i + 1];
+            if ((branch.OpCode != OpCodes.Brtrue && branch.OpCode != OpCodes.Brtrue_S) || (used && branch.Next?.OpCode != OpCodes.Pop))
                 continue;
             var cache = (FieldReference)code[i].Operand;
-            if (!IsCompilerCache(cache))
+            IL? first = used ? branch.Next.Next : branch.Next;
+            if (first == null || !IsCompilerCache(cache))
                 continue;
             // The store isn't always the last thing before the target: in
             // b ? x => 1 : x => 2, the first one's is where both end.
-            for (IL? next = code[i + 4]; next != null && next != code[i + 2].Operand; next = next.Next)
+            for (IL? next = first; next != null && next != branch.Operand; next = next.Next)
             {
                 if (next.OpCode != OpCodes.Stsfld || ((FieldReference)next.Operand).FullName != cache.FullName)
                     continue;
-                places.Add(code[i + 4]);
+                places.Add(first);
                 break;
             }
         }

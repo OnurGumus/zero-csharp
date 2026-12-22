@@ -688,6 +688,9 @@ public static class Program
                         + Apply(kind == 0 ? static x => x + 200 : static x => x - 200, 1);
                 case 6: // delegate types that name the method's own type parameter
                     return Same("four").Length + SameByMethod("four").Length + SameByLocal("four").Length;
+                case 8: // a delegate that nothing uses is kept all the same
+                    _ = (Func<int, int>)Halve;
+                    return kind;
                 default:
                     try
                     {
@@ -700,6 +703,8 @@ public static class Program
             }
         }
     }
+
+    static int Halve(int value) => value / 2;
 
 #nullable enable
     static T ApplyAny<T>(Func<T, T> change, T value) => change(value);
@@ -719,17 +724,17 @@ public static class Program
         Arena frame = Arena.Create(2048, "kept");
         Arena.DebugChecks = false;
         bool works = true;
-        int[] first = new int[8];
+        int[] first = new int[9];
         for (int round = 0; round < 20; round++)
         {
-            for (int kind = 0; kind < 8; kind++)
+            for (int kind = 0; kind < 9; kind++)
             {
                 int result = Keep(frame, kind);
                 if (round == 0)
                     first[kind] = result;
                 works &= result == first[kind];
             }
-            works &= s_change!(5) == 15;
+            works &= s_change!(5) == 15 && Apply(Halve, 8) == 4;
         }
         works &= first[0] == 6 && first[1] == -4 && first[3] == 11 && first[4] == 11 && first[5] == -98 && first[6] == 12 && first[7] == 16;
         unsafe { frame.Destroy(); } // SAFETY: nothing from it is used after this.
