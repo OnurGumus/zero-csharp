@@ -271,7 +271,7 @@ namespace System.Runtime
     }
 
     // Runtime/HeldMemory.cs: .NET runs the finally blocks that free it.
-    internal static unsafe class HeldMemory
+    internal static class HeldMemory
     {
         internal static unsafe void* Alloc(int count, int size)
         {

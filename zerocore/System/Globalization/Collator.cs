@@ -1248,7 +1248,7 @@ namespace System.Globalization
             // One block for them and the text's below: up to two for each
             // element, and for the text's an int each for low and high.
             int most = ss.Length * 2;
-            room = HeldMemory.Alloc(checked(vs.Length * 2 + most * 2), sizeof(ulong));
+            room = HeldMemory.Alloc((nuint)vs.Length * 2 + (nuint)most * 2, sizeof(ulong));
             ulong* all = (ulong*)room;
             Span<ulong> ps = new Span<ulong>(all, most);
             int* places = (int*)(all + most);

@@ -14,9 +14,12 @@ namespace System.Runtime
             public nint Padding;            // four words: what follows can be longs, on 32 bits too
         }
 
-        internal static void* Alloc(int count, int size)
+        internal static void* Alloc(int count, int size) => Alloc((nuint)count, size);
+
+        // Too much for an nuint is out of memory, too (NativeMemory.Alloc).
+        internal static void* Alloc(nuint count, int size)
         {
-            Header* block = (Header*)NativeMemory.Alloc(checked((nuint)count * (nuint)size + (nuint)sizeof(Header)));
+            Header* block = (Header*)NativeMemory.Alloc(count + (nuint)((sizeof(Header) + size - 1) / size), (nuint)size);
             block->Owner = CatchFrames.Own(&block->Held);
             return block + 1;
         }
