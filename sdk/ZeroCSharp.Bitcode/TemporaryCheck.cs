@@ -418,9 +418,13 @@ static partial class TemporaryCheck
                 case Code.Conv_I: case Code.Conv_I4: case Code.Conv_I8:
                 case Code.Conv_U: case Code.Conv_U4: case Code.Conv_U8:
                 case Code.Castclass: case Code.Isinst: break;
+                // A comparison, such as reply != null, gives a bool. It can leave.
+                case Code.Ceq: case Code.Cgt: case Code.Cgt_Un:
+                case Code.Clt: case Code.Clt_Un:
+                    Pop(); Pop(); stack.Push(null);
+                    break;
                 case Code.Add: case Code.Sub: case Code.Mul: case Code.Div:
-                case Code.And: case Code.Or: case Code.Xor: case Code.Ceq:
-                case Code.Cgt: case Code.Cgt_Un: case Code.Clt: case Code.Clt_Un:
+                case Code.And: case Code.Or: case Code.Xor:
                 // F# indexes a string[] with typed ldelem, C# with ldelem.ref.
                 case Code.Ldelem_Any when op.Operand is TypeReference { MetadataType: MetadataType.String }:
                 case Code.Ldelem_Ref:

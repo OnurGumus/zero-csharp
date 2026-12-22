@@ -62,6 +62,17 @@ static class Program
         return client.TrySend(request, out var reply, out _) && reply.IsSuccessStatusCode;
     }
 
+    static bool Answered(HttpClient client, string url)
+    {
+        using var scope = Temporary.Open();
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        client.TrySend(request, out var reply, out string error);
+        s_failed = error != null;
+        return reply != null;
+    }
+
+    static bool s_failed;
+
     // docs:try-send
     static void ShowMessage(HttpClient client, string url)
     {
@@ -95,19 +106,25 @@ static class Program
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         string url = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port + "/";
-        var server = Task.Run(() => Answer(listener, 2 * (Warm + Rounds)));
+        var server = Task.Run(() => Answer(listener, 2 * (Warm + Rounds) + 1));
         using var client = new HttpClient();
         long before = 0;
         for (int i = 0; i < Warm + Rounds; i++)
         {
             if (i == Warm) before = GC.GetTotalAllocatedBytes();
-            // Port 1 is closed: a refused connection must close its round too.
-            if (Ask(client, url, " a ") != 5 || Ask(client, url, "b") != 404 ||
-                Ask(client, "http://127.0.0.1:1/", "c") != -1 || Save(client, "http://127.0.0.1:1/", "d"))
+            if (Ask(client, url, " a ") != 5 || Ask(client, url, "b") != 404)
                 throw new Exception("TrySend round " + i);
+            // Port 1 is closed: a refused connection must close its round too.
+            // Once before the measurement and once in it, as Windows takes
+            // up to two seconds to refuse one.
+            if (i % Warm == 0 && i <= Warm &&
+                (Ask(client, "http://127.0.0.1:1/", "c") != -1 || Save(client, "http://127.0.0.1:1/", "d") ||
+                 Answered(client, "http://127.0.0.1:1/")))
+                throw new Exception("refused TrySend round " + i);
         }
-        long kept = (GC.GetTotalAllocatedBytes() - before) / Rounds;
-        Console.WriteLine($"TrySend keeps {kept} bytes per round");
+        long kept = GC.GetTotalAllocatedBytes() - before;
+        if (kept != 0) throw new Exception("TrySend keeps " + kept + " bytes");
+        if (!Answered(client, url)) throw new Exception("TrySend has no reply");
         await server;
         listener.Stop();
         ShowMessage(client, "http://127.0.0.1:1/");

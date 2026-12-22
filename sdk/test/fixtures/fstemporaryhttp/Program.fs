@@ -96,8 +96,10 @@ let main _ =
         let result = handler.RunAsync(i).AsTask().Result
         if result <> 205 + i || handler.Outstanding <> 0 then failwith "GET round"
     for _ in 1 .. 50 do
-        if ask client (url + "ask") " a " <> 5 || ask client (url + "none") "b" <> 404 ||
-           ask client "http://127.0.0.1:1/" "c" <> -1 then failwith "TrySend round"
+        if ask client (url + "ask") " a " <> 5 || ask client (url + "none") "b" <> 404 then
+            failwith "TrySend round"
+    // Once: Windows takes up to two seconds to refuse a connection.
+    if ask client "http://127.0.0.1:1/" "c" <> -1 then failwith "refused TrySend"
 #endif
     showMessage client "http://127.0.0.1:1/"
     client.Dispose()
