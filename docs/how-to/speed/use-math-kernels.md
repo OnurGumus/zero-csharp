@@ -27,7 +27,7 @@ unsafe
         Kernels.Softmax(p, scores.Length);
 }
 foreach (float s in scores)
-    Console.WriteLine(s.ToString("F4"));
+    Console.WriteLine($"{s:F4}");
 Console.WriteLine(Kernels.Path);
 ```
 
@@ -45,6 +45,10 @@ than you expected.
 
 The kernels take pointers, and a pointer doesn't know how many numbers it covers. That is why the call is in an `unsafe` block: you promise that
 there are as many numbers as you say. `fixed` gives you the pointer to an array.
+
+**The kernels create nothing**, so you can call them in a loop for as long as you like. Look at the code around them instead. A native
+Zero program has no garbage collector, so make an array such as `scores` once and use it for every round.
+`Console.WriteLine($"{s:F4}")` prints a number directly. `s.ToString("F4")` would leave a string in memory each time.
 
 The length can be anything. Each kernel does the bulk with vectors and the last few numbers one by one.
 

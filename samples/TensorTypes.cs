@@ -14,7 +14,7 @@ using System.Numerics.Tensors;
 // docs:create
 Tensor<float> a = Tensor.Create(new float[] { 1, 2, 3, 4, 5, 6 }, [2, 3]);
 Console.WriteLine(a.ToString([2, 3]));
-Console.WriteLine("a[1, 2] = " + a[1, 2].ToString());
+Console.WriteLine($"a[1, 2] = {a[1, 2]}");
 // docs:end
 
 // docs:broadcast
@@ -28,7 +28,7 @@ Console.WriteLine(scaled.ToString([2, 3]));
 // docs:views
 // A column is a view with stride 3: no copy, and writes go to a.
 TensorSpan<float> column = a.AsTensorSpan().Slice([NRange.All, 1..2]);
-Console.WriteLine("column sum = " + Tensor.Sum<float>(column).ToString());
+Console.WriteLine($"column sum = {Tensor.Sum<float>(column)}");
 column.Fill(0);
 Console.WriteLine(a.ToString([2, 3]));
 // Transpose is a view too, with the strides swapped: [3, 2].
@@ -81,30 +81,32 @@ Console.WriteLine(joined.ToString([4, 3]));
 float max = Tensor.Max<float>(joined);
 nint at = Tensor.IndexOfMax<float>(joined);
 float mean = Tensor.Average<float>(joined);
-Console.WriteLine("max " + max.ToString() + " at " + at.ToString()
-    + ", mean " + mean.ToString());
+Console.WriteLine($"max {max} at {at}, mean {mean}");
 // docs:end
 
-// docs:arena
-// Tensors made over and over go in an arena's object scope, which frees
-// them when the block ends; nothing is left on the ordinary heap.
-Arena frame = Arena.Create(64 * 1024);
+// docs:arena-use
+Arena work = Arena.Create(64 * 1024); // made once, outside the loop
 long before = GC.GetTotalAllocatedBytes();
 float total = 0;
 for (int step = 0; step < 1000; step++)
+    total += HalfSum(work, a, row);
+long left = GC.GetTotalAllocatedBytes() - before;
+Console.WriteLine($"1000 steps: total {total}, heap bytes {left}");
+// docs:end
+
+// docs:arena
+// Makes two tensors in the arena. Both are freed when the block ends.
+static float HalfSum(Arena work, Tensor<float> a, Tensor<float> row)
 {
-    Arena.ObjectScope objects;
-    // SAFETY: nothing created inside is used after the block.
-    unsafe { objects = frame.OpenObjectScope(); }
-    using (objects)
+    Arena.ObjectScope scope;
+    // SAFETY: only a number leaves the block.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
     {
         Tensor<float> next = Tensor.Multiply(a + row, 0.5f);
-        total += Tensor.Sum<float>(next);
+        return Tensor.Sum<float>(next);
     }
 }
-long leaked = GC.GetTotalAllocatedBytes() - before;
-Console.WriteLine("1000 steps: total " + total.ToString()
-    + ", heap bytes " + leaked.ToString());
 // docs:end
 
 // docs:matmul-function
