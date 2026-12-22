@@ -56,6 +56,12 @@ return 0;
 HTTP/1.1 200 OK
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** One connection leaves about 40 KB. [Free the memory of each connection](#free-each-connections-memory) shows the fix.
+
+</div>
+
 The important steps:
 
 1. `TcpClient` opens a normal connection. 443 is the port for HTTPS.
@@ -220,6 +226,9 @@ arena](../memory/run-dotnet-code-in-an-arena.html) explains this in more detail.
 
 The simpler `Temporary.Open()` can't be used here, because the SDK can't check network calls inside
 it.
+
+Connections that use the same arena must come one after another. For several at the same time, give each thread or task
+[an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 
 What the library keeps for the whole run, such as the list of root certificates, is stored outside
 your arena, so the first connection can be inside a scope too.

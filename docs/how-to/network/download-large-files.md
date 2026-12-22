@@ -66,6 +66,12 @@ For a file of three million bytes it prints:
 saved 3000000 bytes
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each download leaves about 22 KB, however large the file is. [Download many files](#download-many-files) shows a function that frees it.
+
+</div>
+
 `GetStream` returns as soon as the server has started to answer. The content is still on its way. Each `Read` waits for the next
 piece, puts it in `buffer`, and returns how many bytes it got. 0 means the end.
 
@@ -76,6 +82,79 @@ reached](use-httpclient.html#handle-a-server-that-cant-be-reached) shows how to 
 
 `GetStream` doesn't exist in .NET. If you also [build the program for .NET](../platforms/build-for-dotnet.html), use
 `GetStreamAsync` as in the next section.
+
+## Download many files
+
+A native Zero program has no garbage collector. For a program that downloads files all day, make the client once, and do
+each download inside an [object scope](../../concepts/glossary.html#object-scope). The buffer, the file and the stream then
+go into an [arena](../../concepts/glossary.html#arena), a block of memory that is freed when the scope closes:
+
+```csharp no-sample
+static long Download(Arena work, HttpClient client, string url,
+                     string path)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only a number leaves the block.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        using var stream = client.GetStream(url);
+        using var file = File.Create(path);
+        var buffer = new byte[16384];
+        long total = 0;
+        int count;
+        while ((count = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            file.Write(buffer, 0, count);
+            total += count;
+        }
+        return total;
+    }   // the buffer, the file and the stream are freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "only a number leaves the scope">]
+let download (work: Arena) (client: HttpClient) (url: string) (path: string) =
+    arena work {
+        use stream = client.GetStream(url)
+        use file = File.Create(path)
+        let buffer: byte[] = Array.zeroCreate 16384
+        let mutable total = 0L
+        let mutable count = stream.Read(buffer, 0, buffer.Length)
+        while count > 0 do
+            file.Write(buffer, 0, count)
+            total <- total + int64 count
+            count <- stream.Read(buffer, 0, buffer.Length)
+        return total
+    }   // the buffer, the file and the stream are freed here
+```
+
+Create the client and the arena once, before the loop. `names` is an array or a list with the names of the files:
+
+```csharp no-sample
+var client = new HttpClient();
+Arena work = Arena.Create(64 * 1024);
+foreach (string name in names)
+    Console.WriteLine(Download(work, client,
+        "http://127.0.0.1:5080/" + name, name));
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let client = new HttpClient()
+let work = Arena.Create(64un * 1024un)
+for name in names do
+    printfn "%d" (download work client ("http://127.0.0.1:5080/" + name) name)
+```
+
+A download now leaves nothing in memory. Two downloads at the same time need two arenas: give each thread or task
+[an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena). `GetStream` throws if there is no answer or the status is an error. If
+your program should go on then, put a [`Catch.Run`](../errors/recover-from-errors.html) inside the scope, around the
+download.
 
 ## Let other tasks run during the download
 
@@ -130,6 +209,12 @@ let look (client: HttpClient) (url: string) = task {
     return stream.ReadByte()   // read the content here
 }
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** For many downloads, use the function in [Download many files](#download-many-files). Inside its scope, `client.Get` with the same `ResponseHeadersRead` returns the response without `await`, and `reply.Content.ReadAsStream()` opens the stream.
+
+</div>
 
 `SendAsync` accepts the same argument. Once you have opened the stream, don't also ask for the content as a string or an array.
 

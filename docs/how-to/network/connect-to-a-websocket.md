@@ -65,6 +65,12 @@ main.Wait()
 hello
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** One such conversation leaves about 25 KB. [Connect again and again](#connect-again-and-again) shows how to free it.
+
+</div>
+
 1. `ConnectAsync` opens the connection. The address starts with `ws://`, or with `wss://` for an encrypted connection. It is a
    string, while .NET wants a `Uri` and a cancellation token.
 2. `SendAsync` sends bytes, so the text is turned into UTF-8 first. `Text` tells the other side that these bytes are text. Use
@@ -136,11 +142,89 @@ let reply = Text.Encoding.UTF8.GetString(buffer, 0, used)
 socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye").Wait()
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Put the whole conversation in a function with an object scope, as in [Connect again and again](#connect-again-and-again). For one long conversation, make the two buffers once and use them for every message.
+
+</div>
+
 A reply of more than 128 bytes stops this program. Always have such a limit. Otherwise the server decides how much memory your
 program uses.
 
 If the server closes the connection, `ReceiveAsync` returns a part with the type `WebSocketMessageType.Close`. `CloseStatus` says why.
 Answer with `CloseOutputAsync`, and stop reading.
+
+## Connect again and again
+
+A native Zero program has no garbage collector, so the objects of each conversation stay in memory until the program ends. If
+you connect every minute, free them. Open an [object scope](../../concepts/glossary.html#object-scope), and everything made
+in it goes into an [arena](../../concepts/glossary.html#arena), a block of memory that is freed when the scope closes. A scope
+can't stay open across an `await`, so this function waits with `Wait()` and `Result`:
+
+```csharp no-sample
+static void Ask(Arena work, string url, string text)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: the reply is printed here, and nobody keeps it.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        using var socket = new ClientWebSocket();
+        socket.ConnectAsync(url).Wait();
+        socket.SendAsync(Encoding.UTF8.GetBytes(text),
+            WebSocketMessageType.Text, true).GetAwaiter().GetResult();
+        var buffer = new byte[128];
+        var part = socket.ReceiveAsync(buffer.AsMemory()).Result;
+        Console.WriteLine(Encoding.UTF8.GetString(buffer, 0, part.Count));
+        socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye")
+            .Wait();
+    }   // the socket, its tasks and the texts are freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "the reply is printed here, and nobody keeps it">]
+let ask (work: Arena) (url: string) (text: string) =
+    arena work {
+        use socket = new ClientWebSocket()
+        socket.ConnectAsync(url).Wait()
+        let message = Encoding.UTF8.GetBytes(text)
+        socket.SendAsync(ReadOnlyMemory<byte>(message),
+                         WebSocketMessageType.Text, true)
+            .GetAwaiter().GetResult()
+        let buffer: byte[] = Array.zeroCreate 128
+        let part = socket.ReceiveAsync(buffer.AsMemory()).Result
+        Console.WriteLine(Encoding.UTF8.GetString(buffer, 0, part.Count))
+        socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye").Wait()
+    }   // the socket, its tasks and the texts are freed here
+```
+
+Make the arena once, before the loop:
+
+```csharp no-sample
+Arena work = Arena.Create(64 * 1024);
+foreach (string text in new[] { "hello", "again" })
+    Ask(work, "ws://127.0.0.1:5080/ws", text);
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let work = Arena.Create(64un * 1024un)
+for text in [ "hello"; "again" ] do
+    ask work "ws://127.0.0.1:5080/ws" text
+```
+
+```text
+hello
+again
+```
+
+A call now leaves nothing in memory. While it waits, other tasks and fibers run, and none of them may use the same arena, or
+the program crashes. Give each one that talks to a server [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+If the connection can fail, put a [`Catch.Run`](../errors/recover-from-errors.html) inside the scope, not around it.
 
 <a id="subprotocols"></a>
 

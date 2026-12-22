@@ -57,6 +57,12 @@ socket.onmessage = event => {
 hello
 ```
 
+**This handler doesn't leak**, even if a connection stays open for days. It makes one buffer and uses it for every message. In
+our test, 60,000 messages on one connection didn't make the server grow. When the handler returns, the server frees the
+buffer and everything else that it created. If you make new objects for each message, such as strings, they stay until the
+connection ends. Free those with an [object scope](../memory/run-dotnet-code-in-an-arena.html) for each message, on an arena
+that belongs to this connection, and don't `await` inside the scope.
+
 What the handler does:
 
 1. `IsWebSocketRequest` is `false` for an ordinary request, for example when somebody opens the

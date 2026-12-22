@@ -46,6 +46,12 @@ tick 2
 tick 1
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The texts of every event stay in memory. For more than a few events, read on in [Free the memory of each event](#free-the-memory-of-each-event).
+
+</div>
+
 - `GetStreamAsync` returns when the server starts to answer. It doesn't wait for the end, which may never come.
 - `SseParser.Create` makes a parser, an object that turns the bytes of the stream into events.
 - The loop waits for the next event. It ends when the server ends the answer.
@@ -216,6 +222,12 @@ for attempt in 1 .. 3 do
     listen ()
     Task.Delay(pause.Value).Wait()
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each connection and each event stays in memory. Read the events with `PrintNext` [from above](#free-the-memory-of-each-event), and put each connection in an object scope on a second arena. The ID is needed after that: copy it with `CopyOut`, or keep it as a number.
+
+</div>
 
 `Catch.RunAsync` in C# and `Catch.result` in F# give you the exception if the connection fails, so the loop can go on. In a native
 Zero program a `catch` block never runs.

@@ -137,6 +137,12 @@ if (error is OperationCanceledException)
     Console.WriteLine("No answer in time.");
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The timer, the task and the exception stay in memory. To try again and again, use `TryConnect` in a function that isn't async, as in [Connect again and again](use-the-network.html#connect-again-and-again).
+
+</div>
+
 [Use async and await](../concurrency/use-async-and-await.html) explains tasks, cancellation and
 `Catch.RunAsync`.
 

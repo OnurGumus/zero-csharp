@@ -79,6 +79,9 @@ POST /theme 204
 GET /none 404
 ```
 
+Middleware doesn't leak. What it creates belongs to the request, and the server frees it after the answer, like the objects of
+a handler. So copy what you want to keep, as in [Keep data between requests](serve-http.html#keep-data-between-requests).
+
 The code before `next` runs before the handler, and the code after it runs after the handler. If you
 add several, the first one is on the outside:
 

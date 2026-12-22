@@ -94,6 +94,11 @@ What the code does:
 - `app.Run(5080)` starts accepting requests on port 5080, and returns only when the server stops.
   Map all your routes before this line.
 
+**The handlers of this page don't leak.** A native Zero program has no garbage collector, but the server frees everything
+that a handler created when its answer has been sent. You need no `Temporary` and no arena in a handler. The other side of
+this: you can't keep these objects for later without a copy. [Keep data between requests](#keep-data-between-requests) shows
+how.
+
 The C# version also has a `POST` route, which sends back what it gets. A `POST` request carries
 data, called the **body**. `ReadAsString` returns it as text:
 
@@ -287,6 +292,13 @@ app.MapGet("/names", () => visits + ": " + string.Join(", ", names));
 ```
 
 After posting `Ann`, `Bo` and `Cem`, a `GET` returns `3: Ann, Bo, Cem`.
+
+<div class="leak-note">
+
+⚠️ **This list grows for ever.** Every name stays in `kept` until the server ends, and any client can add more. In a real
+server, set a limit, or use a database, as described below.
+
+</div>
 
 With `names.Add(name)` instead, the program compiles, and the list points to freed memory. A Debug
 build stops at the next use of it:
