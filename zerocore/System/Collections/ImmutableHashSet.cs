@@ -304,7 +304,8 @@ public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySe
             if (_index < _root.Count) _index++;
             return _index < _root.Count;
         }
-        public void Reset() => this = _builder == null ? new Enumerator(_root) : _builder.GetEnumerator();
+        // Back to the items the loop started with, as in .NET.
+        public void Reset() => this = new(_root, _builder);
         public void Dispose() { }
     }
 

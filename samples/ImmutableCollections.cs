@@ -80,6 +80,7 @@ public static class Program
             !Stops(() => map.AddRange(map)) || map.Count != 2) return false;
         var keys = map.Keys.GetEnumerator();
         map.KeyComparer = map.KeyComparer;
+        map.ValueComparer = new Collision();
         if (!keys.MoveNext()) return false;
         map[3] = 3;
         if (Catch.Run(() => keys.MoveNext()) is not InvalidOperationException)

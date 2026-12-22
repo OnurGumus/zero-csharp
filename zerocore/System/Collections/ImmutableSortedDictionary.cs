@@ -328,7 +328,8 @@ public sealed class ImmutableSortedDictionary<TKey, TValue> :
                 throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
             return _cursor.MoveNext();
         }
-        public void Reset() => this = _builder == null ? new Enumerator(_source) : _builder.GetEnumerator();
+        // Back to the items the loop started with, as in .NET.
+        public void Reset() => this = new(_source, _builder);
         public void Dispose() { }
     }
 
@@ -392,7 +393,8 @@ public sealed class ImmutableSortedDictionary<TKey, TValue> :
             {
                 ArgumentNullException.ThrowIfNull(value);
                 if (value == ValueComparer) return;
-                using (_home.Enter()) Update(ToImmutable().WithComparers(KeyComparer, value));
+                // Not a change to a loop, as in .NET.
+                using (_home.Enter()) _value = ToImmutable().WithComparers(KeyComparer, value);
             }
         }
         public IEnumerable<TKey> Keys => ToImmutable().Keys;

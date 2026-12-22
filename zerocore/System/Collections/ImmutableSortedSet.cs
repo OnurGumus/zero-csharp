@@ -270,7 +270,8 @@ public sealed class ImmutableSortedSet<T> :
                 throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
             return _cursor.MoveNext();
         }
-        public void Reset() => this = _builder == null ? new Enumerator(_source, null, _reverse) : _builder.GetEnumerator();
+        // Back to the items the loop started with, as in .NET.
+        public void Reset() => this = new(_source, _builder, _reverse);
         public void Dispose() { }
     }
 
@@ -301,8 +302,9 @@ public sealed class ImmutableSortedSet<T> :
             _version++;
         }
         public Enumerator GetEnumerator() => new(ToImmutable(), this);
-        IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
-        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+        // Only a loop over the builder itself stops after an edit, as in .NET.
+        IEnumerator<T> IEnumerable<T>.GetEnumerator() => ToImmutable().GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => ToImmutable().GetEnumerator();
         bool ICollection<T>.IsReadOnly => false;
         void ICollection<T>.CopyTo(T[] array, int arrayIndex) =>
             ((ICollection<T>)ToImmutable()).CopyTo(array, arrayIndex);
@@ -342,7 +344,8 @@ public sealed class ImmutableSortedSet<T> :
         public bool SetEquals(IEnumerable<T> other) => ToImmutable().SetEquals(other);
         public void UnionWith(IEnumerable<T> other)
         {
-            using (_home.Enter()) Update(ToImmutable().Union(other));
+            ArgumentNullException.ThrowIfNull(other);
+            foreach (T item in other) Add(item);
         }
         public void ExceptWith(IEnumerable<T> other)
         {

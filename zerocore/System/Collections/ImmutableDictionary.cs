@@ -316,7 +316,8 @@ public sealed class ImmutableDictionary<TKey, TValue> :
             if (_index < _root.Count) _index++;
             return _index < _root.Count;
         }
-        public void Reset() => this = _builder == null ? new Enumerator(_root) : _builder.GetEnumerator();
+        // Back to the items the loop started with, as in .NET.
+        public void Reset() => this = new(_root, _builder);
         public void Dispose() { }
     }
 
@@ -362,7 +363,8 @@ public sealed class ImmutableDictionary<TKey, TValue> :
             {
                 ArgumentNullException.ThrowIfNull(value);
                 if (value == ValueComparer) return;
-                using (_home.Enter()) Update(ToImmutable().WithComparers(KeyComparer, value));
+                // Not a change to a loop, as in .NET.
+                using (_home.Enter()) _value = ToImmutable().WithComparers(KeyComparer, value);
             }
         }
         // Read as the loop goes on, as in .NET: an edit stops the loop.

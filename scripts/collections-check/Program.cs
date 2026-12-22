@@ -51,6 +51,7 @@ static class Program
         Immutable(iterations, EqualityComparer<int>.Default);
         Immutable(iterations, new FewHashes());
         Sequences(iterations);
+        BuilderLoops();
         BuilderSnapshots(iterations);
         SortedSnapshots(iterations);
         SortedComparers();
@@ -302,6 +303,73 @@ static class Program
         }
     }
 
+    // What a loop over a builder does after each kind of edit.
+    static void BuilderLoops()
+    {
+        var other = EqualityComparer<int>.Create((a, b) => a == b, x => x & 7);
+        var down = Comparer<int>.Create((a, b) => b.CompareTo(a));
+        KeyValuePair<int, int>[] fine = { new(5, 5) }, bad = { new(5, 5), new(1, 9) };
+        var both = new (string, Action<dynamic, bool>)[]
+        {
+            ("Clear", (b, _) => b.Clear()),
+            ("Remove", (b, _) => b.Remove(1)),
+            ("Remove missing", (b, _) => b.Remove(9)),
+            ("ToImmutable", (b, _) => b.ToImmutable()),
+            ("same KeyComparer", (b, _) => b.KeyComparer = b.KeyComparer),
+            ("KeyComparer", (b, sorted) => { if (sorted) b.KeyComparer = down; else b.KeyComparer = other; }),
+        };
+        var maps = new (string, Action<dynamic, bool>)[]
+        {
+            ("set", (b, _) => b[1] = 7), ("set same", (b, _) => b[1] = 1), ("set new", (b, _) => b[4] = 4),
+            ("Add", (b, _) => b.Add(4, 4)), ("Add same", (b, _) => b.Add(1, 1)), ("Add bad", (b, _) => b.Add(1, 7)),
+            ("AddRange", (b, _) => b.AddRange(fine)), ("AddRange none", (b, _) => b.AddRange(new KeyValuePair<int, int>[0])),
+            ("AddRange bad", (b, _) => b.AddRange(bad)), ("AddRange self", (b, _) => b.AddRange(b)),
+            ("RemoveRange", (b, _) => b.RemoveRange(new[] { 1, 9 })), ("RemoveRange Keys", (b, _) => b.RemoveRange(b.Keys)),
+            ("ValueComparer", (b, _) => b.ValueComparer = other), ("same ValueComparer", (b, _) => b.ValueComparer = b.ValueComparer),
+        };
+        var sets = new (string, Action<dynamic, bool>)[]
+        {
+            ("Add", (b, _) => b.Add(4)), ("Add same", (b, _) => b.Add(1)),
+            ("UnionWith", (b, _) => b.UnionWith(new[] { 1, 6 })), ("UnionWith none", (b, _) => b.UnionWith(new int[0])),
+            ("UnionWith self", (b, _) => b.UnionWith(b)), ("ExceptWith self", (b, _) => b.ExceptWith(b)),
+            ("IntersectWith self", (b, _) => b.IntersectWith(b)), ("SymmetricExceptWith self", (b, _) => b.SymmetricExceptWith(b)),
+            ("SymmetricExceptWith", (b, _) => b.SymmetricExceptWith(new[] { 1, 8 })),
+        };
+        static string Try(Func<object> f) { try { return f()?.ToString(); } catch (Exception e) { return e.GetType().Name; } }
+        static string Loop<T>(IEnumerable<T> b, Action<dynamic, bool> edit, bool sorted, bool own)
+        {
+            // The builder's own enumerator, or the interface's.
+            IEnumerator Start() => own ? (IEnumerator)((dynamic)b).GetEnumerator() : b.GetEnumerator();
+            IEnumerator open = Start(), fresh = Start();
+            open.MoveNext();
+            var keys = (b as IDictionary<int, int>) == null ? null : ((IEnumerable<int>)((dynamic)b).Keys).GetEnumerator();
+            string text = Try(() => { edit(b, sorted); return "edited"; }) + " " + Try(() => open.MoveNext()) + " " +
+                Try(() => fresh.MoveNext()) + " " + (keys == null ? "" : Try(() => keys.MoveNext()));
+            open.Reset();
+            return text + " " + open.MoveNext() + " " + System.Linq.Enumerable.Count(b);
+        }
+        void Same<T>(string name, bool sorted, Func<IEnumerable<T>> net, Func<IEnumerable<T>> zero, (string, Action<dynamic, bool>)[] more)
+        {
+            foreach (bool own in new[] { true, false })
+            foreach (var (what, edit) in System.Linq.Enumerable.Concat(both, more))
+            {
+                string expected = Loop(net(), edit, sorted, own), actual = Loop(zero(), edit, sorted, own);
+                s_checks++;
+                if (expected != actual) Fail($"A loop over the {name} builder ({(own ? "own" : "interface")}) after {what}: [{expected}] vs [{actual}]");
+            }
+        }
+        static IEnumerable<KeyValuePair<int, int>> Map(IDictionary<int, int> b) { b[1] = 1; b[2] = 2; b[3] = 3; return b; }
+        static IEnumerable<int> Set(ISet<int> b) { b.Add(1); b.Add(2); b.Add(3); return b; }
+        Same("dictionary", false, () => Map(BclImmutable.ImmutableDictionary.CreateBuilder<int, int>()),
+            () => Map(ZeroCollections.ImmutableDictionary.CreateBuilder<int, int>()), maps);
+        Same("sorted dictionary", true, () => Map(BclImmutable.ImmutableSortedDictionary.CreateBuilder<int, int>()),
+            () => Map(ZeroCollections.ImmutableSortedDictionary.CreateBuilder<int, int>()), maps);
+        Same("set", false, () => Set(BclImmutable.ImmutableHashSet.CreateBuilder<int>()),
+            () => Set(ZeroCollections.ImmutableHashSet.CreateBuilder<int>()), sets);
+        Same("sorted set", true, () => Set(BclImmutable.ImmutableSortedSet.CreateBuilder<int>()),
+            () => Set(ZeroCollections.ImmutableSortedSet.CreateBuilder<int>()), sets);
+    }
+
     // Builders change their own nodes in place. Nothing published before
     // may change: not a snapshot, nor an enumeration already started.
     static void BuilderSnapshots(int iterations)
@@ -364,7 +432,7 @@ static class Program
                 var values = items.ToArray();
                 var (a, b, c, d, e) = (map.ToImmutable(), sorted.ToImmutable(), set.ToImmutable(),
                     ordered.ToImmutable(), list.ToImmutable());
-                var open = (IEnumerator<KeyValuePair<int, int>>)map.GetEnumerator();
+                var open = (IEnumerator<KeyValuePair<int, int>>)a.GetEnumerator();
                 if (pairs.Length > 0) open.MoveNext();
                 saved.Enqueue((() =>
                 {
