@@ -442,6 +442,13 @@ static class Program
     // The end of each round runs after a continue and a return, too.
     static int s_rounds;
 
+    static void PrintTrimmed(string row)
+    {
+        using var scope = Temporary.Open();
+        try { Console.Write(row.Trim()); }
+        finally { s_rounds++; }
+    }
+
     static int WidthUntilStop(string[] rows)
     {
         using var scope = Temporary.Open();
@@ -623,6 +630,8 @@ static class Program
         if (GC.GetTotalAllocatedBytes() != before) return 1;
         if (Width("  ab ", true) != 2 || Width("  ab ", false) != 5 || Width(" ", true) != 0) return 1;
         if (WidthUntilStop([" ab", "", "c "]) != 4 || WidthUntilStop([" ab", "", "stop ", "c"]) != 2 || s_rounds != 6) return 1;
+        PrintTrimmed("  ");
+        if (s_rounds != 7) return 1;
         if (CountDishes() != 2 || CountLunch() != 2) return 1;
         if (Temporary.Run(static () => Receive(8).Length) != 8) return 1;
         if (Temporary.Run(static () => Receive(4)).Length != 4) return 1;

@@ -129,8 +129,9 @@ static partial class TemporaryCheck
     {
         var store = open.Next;
         int slot = Local(store);
-        var block = method.Body.ExceptionHandlers.FirstOrDefault(h =>
-            h.HandlerType == ExceptionHandlerType.Finally && h.TryStart == store.Next);
+        // The outermost: a using or try right after Open starts there as well.
+        var block = method.Body.ExceptionHandlers.Where(h =>
+            h.HandlerType == ExceptionHandlerType.Finally && h.TryStart == store.Next).MaxBy(h => h.TryEnd.Offset);
         if (slot < 0 || !store.OpCode.Name.StartsWith("stloc") || block == null
             || block.HandlerStart != block.TryEnd || block.HandlerEnd == null)
             throw Unknown(method, open, "an unpaired Open");
