@@ -228,7 +228,7 @@ using Microsoft.AspNetCore.Http;
 
 const int MaxBrowsers = 32;
 using var app = WebApplication.Create();
-app.MaxConcurrentRequests = MaxBrowsers;
+app.MaxConcurrentRequests = MaxBrowsers + 8;   // 8 for other requests
 
 // Made before the server starts, so they don't belong to a request.
 var seats = new Seat[MaxBrowsers];
@@ -259,7 +259,7 @@ sealed class Seat
 sealed class Prices(Seat[] seats)
     : IAsyncEnumerable<string>, IAsyncEnumerator<string>
 {
-    Seat _seat;
+    Seat _seat;   // null: no seat was free
     CancellationToken _left;
     int _price;
 
@@ -267,18 +267,23 @@ sealed class Prices(Seat[] seats)
     public IAsyncEnumerator<string> GetAsyncEnumerator(
         CancellationToken left = default)
     {
-        int i = 0;
-        while (seats[i].Taken)
-            i++;
-        _seat = seats[i];
-        _seat.Taken = true;
-        while (_seat.Events.Reader.TryRead(out _)) { }
         _left = left;
+        foreach (Seat seat in seats)
+        {
+            if (seat.Taken)
+                continue;
+            _seat = seat;
+            _seat.Taken = true;
+            while (_seat.Events.Reader.TryRead(out _)) { }
+            break;
+        }
         return this;
     }
 
     public async ValueTask<bool> MoveNextAsync()
     {
+        if (_seat == null)
+            return false;
         _price = await _seat.Events.Reader.ReadAsync(_left);
         return true;
     }
@@ -288,7 +293,8 @@ sealed class Prices(Seat[] seats)
     // The browser has left: free the seat for the next one.
     public ValueTask DisposeAsync()
     {
-        _seat.Taken = false;
+        if (_seat != null)
+            _seat.Taken = false;
         return default;
     }
 }
@@ -311,30 +317,33 @@ type Seat() =
 
 // The events for one browser. This object belongs to its request.
 type Prices(seats: Seat[]) =
-    let mutable seat = seats[0]
+    let mutable seat: Seat option = None // None: no seat was free
     let mutable left = CancellationToken.None
     let mutable price = 0
 
     interface IAsyncEnumerable<string> with
         // The browser is here: take a free seat, and empty its channel.
         member this.GetAsyncEnumerator(token) =
-            let mutable i = 0
-            while seats[i].Taken do
-                i <- i + 1
-            seat <- seats[i]
-            seat.Taken <- true
-            let mutable old = 0
-            while seat.Events.Reader.TryRead(&old) do
-                ()
             left <- token
+            seat <- seats |> Array.tryFind (fun s -> not s.Taken)
+            match seat with
+            | Some s ->
+                s.Taken <- true
+                let mutable old = 0
+                while s.Events.Reader.TryRead(&old) do
+                    ()
+            | None -> ()
             this
 
     interface IAsyncEnumerator<string> with
         member _.MoveNextAsync() =
             let step = task {
-                let! next = seat.Events.Reader.ReadAsync left
-                price <- next
-                return true
+                match seat with
+                | Some s ->
+                    let! next = s.Events.Reader.ReadAsync left
+                    price <- next
+                    return true
+                | None -> return false
             }
             ValueTask<bool>(step)
 
@@ -342,12 +351,14 @@ type Prices(seats: Seat[]) =
 
         // The browser has left: free the seat for the next one.
         member _.DisposeAsync() =
-            seat.Taken <- false
+            match seat with
+            | Some s -> s.Taken <- false
+            | None -> ()
             ValueTask()
 
 let maxBrowsers = 32
 let app = WebApplication.Create()
-app.MaxConcurrentRequests <- maxBrowsers
+app.MaxConcurrentRequests <- maxBrowsers + 8 // 8 for other requests
 
 // Made before the server starts, so they don't belong to a request.
 let seats = Array.init maxBrowsers (fun _ -> Seat())
@@ -383,8 +394,10 @@ event: price
 data: 42
 ```
 
-- **There is always a free seat.** The server works on at most `MaxConcurrentRequests` requests at once,
-  and there are as many seats. More browsers than that have to wait until one leaves.
+- **Leave room for other requests.** Each open stream counts as one of the `MaxConcurrentRequests` until it
+  ends. If browsers could take all of them, the `POST` with the next price would have to wait until a browser
+  leaves. So the limit is higher than the number of seats.
+- **When no seat is free,** the stream ends at once. `EventSource` tries again by itself after a few seconds.
 - **The channels carry numbers.** A number is copied into the channel. A text would still belong to the
   `POST` request, which ends before the browsers have read it.
 - **The server calls `DisposeAsync` when the events end**, also if the browser just disappears. That is the
@@ -410,5 +423,5 @@ everything that waits, as both programs above do, so that the request can end.
 
 Every open event connection counts as an active request until it ends. By default the server handles
 only four of these at once, so a fifth browser waits. Set
-[`MaxConcurrentRequests`](configure-the-http-server.html#settings) to the number of browsers you
-expect.
+[`MaxConcurrentRequests`](configure-the-http-server.html#settings) higher than the number of browsers
+you expect. If the streams use up the whole limit, every other request has to wait too.

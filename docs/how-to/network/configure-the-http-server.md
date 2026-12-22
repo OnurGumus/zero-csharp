@@ -44,7 +44,8 @@ This works because the server gives each connection a *worker*. A worker is a
 `MaxConcurrentRequests` limits how many requests are between "read" and "sent" at the same time.
 More clients than that have to wait. Raise it if your handlers wait a lot, or if clients keep long
 connections open: **every open [event stream](send-server-sent-events.html) and
-[WebSocket](use-websockets.html) counts as a request until it ends.**
+[WebSocket](use-websockets.html) counts as a request until it ends.** If such connections use up the whole
+limit, no other request gets through. So set it higher than the number of long connections you expect.
 
 A higher number doesn't make calculations faster, because there is still only one thread.
 

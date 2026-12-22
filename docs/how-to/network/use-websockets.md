@@ -202,7 +202,7 @@ Afterwards `socket.SubProtocol` is the agreed name, or `null`. To set the ping i
 ## Limits
 
 - Each open WebSocket counts as an active request. By default the server handles only four at once.
-  Set [`MaxConcurrentRequests`](configure-the-http-server.html#settings) to the number of clients
-  you expect.
+  Set [`MaxConcurrentRequests`](configure-the-http-server.html#settings) higher than the number
+  of clients you expect. If the WebSockets use up the whole limit, every other request has to wait too.
 - The client must use WebSocket version 13, over HTTP/1.1. All current browsers do.
 - Messages aren't compressed.
