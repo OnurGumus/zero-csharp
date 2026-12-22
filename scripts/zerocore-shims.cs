@@ -43,6 +43,16 @@ namespace System
 // way: .NET's Span constructor and array stores check the type themselves.
 namespace System
 {
+    // Exceptions.cs's: these programs can always catch.
+    internal static class ArgumentFailure
+    {
+        internal static bool MayAllocate => true;
+        internal static void Null(string paramName) => throw new ArgumentNullException(paramName);
+        internal static void OutOfRange(string paramName) => throw new ArgumentOutOfRangeException(paramName);
+        internal static void Stop(Internal.Runtime.CompilerHelpers.RuntimeFailure failure, string line)
+            => Internal.Runtime.CompilerHelpers.ThrowHelpers.Fail(failure, line);
+    }
+
     internal static class ArrayTypeCheck
     {
         internal static void ForWriting<T>(T[] array) => _ = new Span<T>(array);

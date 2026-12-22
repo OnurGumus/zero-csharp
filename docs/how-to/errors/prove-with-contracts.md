@@ -350,7 +350,7 @@ reason. It keeps a known mistake under test:
 
 <!-- sample: scripts/prove/specs/Specs.cs prove-fails -->
 ```csharp
-[ProveFails("calls FailFast")]
+[ProveFails("throws")]
 static bool WriteInt32BigEndianTooShort(Span<byte> s, int v)
 {
     Prove.Assume(s.Length < 4);
@@ -363,7 +363,7 @@ When it fails as it should, the line starts with `ok` and says "fails, as it mus
 the problem. Had it been marked `[Prove]`, the line would be:
 
 ```text
-FAIL WriteInt32BigEndianTooShort (nint 32): calls FailFast at System.Buffers.Binary.BinaryPrimitives::TooShort IL_0005 when v = 0 (0x0), s = 0 items [] [3426 ms]
+FAIL WriteInt32BigEndianTooShort (nint 32): throws at System.Buffers.Binary.BinaryPrimitives::TooShort IL_0006 when v = 0 (0x0), s = 0 items [] [3426 ms]
 ```
 
 A reason that starts with `skipped:`, such as `[ProveFails("skipped: a type test (Car)")]`,
