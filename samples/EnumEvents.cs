@@ -163,8 +163,21 @@ public static class Program
         public bool MoveNext() => _done = !_done;
     }
 
+    public enum Plain { Value = 1 }
+    public enum Grown { Value = 1 }
+    union Grows<A, B>(A, B, Grows<(A, int), B>, Grows<(int, A), B>, Grows<List<A>, B>, Grown);
+    class Hand : IEnumerable<Plain>
+    {
+        readonly List<Plain> _cards = [Plain.Value];
+        public System.Collections.IEnumerator GetEnumerator() => _cards.GetEnumerator();
+        IEnumerator<Plain> IEnumerable<Plain>.GetEnumerator() => _cards.GetEnumerator();
+    }
+
     static bool Deeper()
     {
+        object?[] hand = [.. new Hand()];
+        var grown = new Grows<int, List<List<List<List<List<List<List<int>>>>>>>>(Grown.Value);
+        if (hand[0]!.ToString() != "Value" || grown.Value!.ToString() != "Value") return false;
         Printer<ByArgument> printer = default;
         var result = new Result<List<List<List<List<List<List<int>>>>>>>(Missing.Value);
         object[] counted = [.. new Once()];

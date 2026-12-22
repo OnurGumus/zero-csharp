@@ -89,7 +89,7 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         {
             var found = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
             // A union printed directly shows no case: it has no ToString.
-            Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), certain ? 0 : MaxDepth(type));
+            Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), certain ? null : new List<ITypeSymbol>());
             foreach (var t in found)
                 if (t.TypeKind != kind || !Closed(t)) continue;
                 else if (model.Compilation.IsSymbolAccessibleWithin(t, model.Compilation.Assembly) && Nameable(t))
@@ -196,24 +196,31 @@ public sealed class InvocationGenerator : IIncrementalGenerator
     // value, the items of a tuple, a pair or a record struct, and what a
     // union's Value can be. (The compiler's own unions box a case where no
     // code shows it.)
-    static void Printed(ITypeSymbol? type, HashSet<INamedTypeSymbol> found, HashSet<ITypeSymbol> seen, int depth)
+    static void Printed(ITypeSymbol? type, HashSet<INamedTypeSymbol> found, HashSet<ITypeSymbol> seen,
+        List<ITypeSymbol>? unions)
     {
         if (type is not INamedTypeSymbol t || !seen.Add(t)) return;
         if (t.TypeKind is TypeKind.Enum or TypeKind.Delegate) found.Add(t);
         else if (t.IsValueType)
         {
-            foreach (var argument in t.TypeArguments) Printed(argument, found, seen, depth);
-            if (t.IsRecord) foreach (var member in PrintedMembers(t)) Printed(member, found, seen, depth);
-            if (Union(t) && Depth(t) <= depth)
-                foreach (var constructor in t.InstanceConstructors)
-                    if (constructor.Parameters.Length == 1) Printed(constructor.Parameters[0].Type, found, seen, depth);
+            foreach (var argument in t.TypeArguments) Printed(argument, found, seen, unions);
+            if (t.IsRecord) foreach (var member in PrintedMembers(t)) Printed(member, found, seen, unions);
+            // unions has the ones this is a case of (null: don't look at
+            // cases). One can hold a larger one of its own kind, such as
+            // union Nest<T>(T, Nest<T[]>), without end.
+            if (unions == null || !Union(t) ||
+                unions.Count(u => SymbolEqualityComparer.Default.Equals(u, t.OriginalDefinition)) == 5) return;
+            unions.Add(t.OriginalDefinition);
+            foreach (var constructor in t.InstanceConstructors)
+                if (constructor.Parameters.Length == 1) Printed(constructor.Parameters[0].Type, found, seen, unions);
+            unions.RemoveAt(unions.Count - 1);
         }
     }
 
     static bool NeedsTable(ITypeSymbol type)
     {
         var found = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), MaxDepth(type));
+        Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), new List<ITypeSymbol>());
         return found.Count > 0;
     }
 
@@ -224,17 +231,6 @@ public sealed class InvocationGenerator : IIncrementalGenerator
     // A type's own type arguments and those of the types it's declared in.
     static IEnumerable<ITypeSymbol> Arguments(INamedTypeSymbol type) =>
         type.ContainingType == null ? type.TypeArguments : type.TypeArguments.Concat(Arguments(type.ContainingType));
-
-    static int Depth(ITypeSymbol? type) => type switch
-    {
-        IArrayTypeSymbol array => 1 + Depth(array.ElementType),
-        INamedTypeSymbol t => 1 + Arguments(t).Select(Depth).DefaultIfEmpty(0).Max(),
-        _ => 0
-    };
-
-    // How deep the unions inside a type may be. One can hold a larger one of
-    // its own kind, such as union Nest<T>(T, Nest<T[]>), without end.
-    static int MaxDepth(ITypeSymbol? type) => Depth(type) + 5;
 
     // The union an expression gives. However it was made, only through one
     // of these can code read it.
@@ -359,14 +355,15 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         if (type is IArrayTypeSymbol array) return array.ElementType;
         if (type is ITypeParameterSymbol parameter)
             return parameter.ConstraintTypes.Select(Item).FirstOrDefault(t => t != null);
-        for (var t = type; t != null; t = t.BaseType)
+        ITypeSymbol? item = null;
+        for (var t = type; t != null && item == null; t = t.BaseType)
             foreach (var method in t.GetMembers("GetEnumerator").OfType<IMethodSymbol>())
                 if (method is { IsStatic: false, Parameters.Length: 0, DeclaredAccessibility: Accessibility.Public })
-                    for (var e = method.ReturnType; e != null; e = e.BaseType)
-                        if (e.GetMembers("Current").OfType<IPropertySymbol>().FirstOrDefault() is { } current)
-                            return current.Type;
-        return type?.AllInterfaces.FirstOrDefault(i =>
-            i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)?.TypeArguments[0];
+                    for (var e = method.ReturnType; e != null && item == null; e = e.BaseType)
+                        item = e.GetMembers("Current").OfType<IPropertySymbol>().FirstOrDefault()?.Type;
+        // A plain IEnumerator gives objects, boxed where no code shows it.
+        return item is { SpecialType: not SpecialType.System_Object } ? item : type?.AllInterfaces.FirstOrDefault(i =>
+            i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)?.TypeArguments[0] ?? item;
     }
 
     // The type a node has before it's converted to one of the wide types.
