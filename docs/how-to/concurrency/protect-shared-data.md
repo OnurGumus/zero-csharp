@@ -170,6 +170,8 @@ the array `Hits` in it, and `TestData` is a helper of this sample that creates t
 
 ## Replace a collection that several threads read
 
+**This needs a newer build than SDK 0.27.0.**
+
 An [immutable collection](../memory/choose-a-collection.html#keep-a-collection-that-nobody-can-change)
 never changes, so any number of threads can read it. A change makes a new version, which you put into
 the same variable. But two threads can start from the same version. Each adds its own order, and the

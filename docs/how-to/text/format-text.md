@@ -247,11 +247,14 @@ zero mode; use a standard one such as "F2".` Use `F2` for `0.00` and `N0` for `#
 **A missing brace**, as in `string.Format("{0:F2", x)`. This also throws a `FormatException`: `Input
 string was not in a correct format.`
 
-**An object, a struct or an enum in a hole.** `Console.WriteLine($"{day}")` with a `DayOfWeek` doesn't
+**An object or a struct in a hole.** `Console.WriteLine($"{point}")` with a struct of your own doesn't
 compile. The error (CS0315) says that there is no conversion to `System.ISpanFormattable`. Holes take
 numbers, `bool`, `char`, strings, spans and types that implement `ISpanFormattable`. For anything
-else, write its fields, or call `ToString()`, which creates a string. An enum's `ToString()` gives
-its number, not its name.
+else, write its fields, or call `ToString()`, which creates a string.
+
+**An enum prints a number.** `{day}` with a `DayOfWeek` prints its name, such as `Monday`. On the C64, the
+Commander X16 and microcontrollers, and in a native library, it prints the number. In SDK 0.27.0 an enum in a
+hole doesn't compile, and its `ToString()` gives the number.
 
 ## Limits
 

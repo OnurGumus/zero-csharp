@@ -81,13 +81,15 @@ Ticket 41 is new: False
 
 `Add` on a `HashSet` returns false when the item is already there, which answers the last question.
 
-`BitArray` is there too, for a long row of true and false values. .NET's `PriorityQueue` and
-`LinkedList` are not. The [table of arena collections](#pick-an-arena-collection-by-what-you-store)
-below has one for each.
+`BitArray` is there too, for a long row of true and false values. So are .NET's `PriorityQueue`,
+`LinkedList`, `SortedDictionary` and `SortedSet`, in a newer build than SDK 0.27.0. The
+[table of arena collections](#pick-an-arena-collection-by-what-you-store) below has a type for the first
+two that keeps its items in an arena.
 
 ### Keep a collection that nobody can change
 
 The last two rows of the table are for data that must not change while something still reads it.
+**This needs a newer build than SDK 0.27.0.**
 
 A **frozen** collection is a copy that you can only read. `prices.ToFrozenDictionary()` makes one from a
 dictionary, and `dishes.ToFrozenSet()` from a list or a set. A later change to `prices` doesn't show in the
@@ -292,7 +294,7 @@ foreach (string word in new[] { "a", "b", "a", "c", "a" })
 gives you the items of a `List<T>` in place. As in .NET, use such a reference or span only until the
 collection next changes, because a change can move the items to a new array.
 
-**You can look up a piece of a text without making a string.** If the word is a part of a longer line, call
+**You can look up a piece of a text without making a string**, in a newer build than SDK 0.27.0. If the word is a part of a longer line, call
 `wordCounts.GetAlternateLookup<ReadOnlySpan<char>>()` once. The result takes a span as the key, and you can
 also pass it to `GetValueRefOrAddDefault` in place of the dictionary. A string is made only when the word is
 new.

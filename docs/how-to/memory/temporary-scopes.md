@@ -142,6 +142,8 @@ queue doesn't copy the dishes.
 
 ## Loop over one temporary array
 
+**This needs a newer build than SDK 0.27.0.**
+
 Count the distinct digits in an array. For `[1, 2, 1, 0]` the result
 is `3`. An input outside the range 0 through 9 ends the scan with `-1`.
 Open one scope around the loop because every iteration needs the same
@@ -191,6 +193,8 @@ those arrays until the loop ends. Put the scope inside the loop when
 each iteration can release its own work.
 
 ## Reuse an arena you own
+
+**This needs a newer build than SDK 0.27.0.**
 
 If a worker already has an arena, pass it to `Temporary.Open(arena)`.
 The native SDK checks the same lifetime rules as `Temporary.Open()`.
@@ -260,6 +264,8 @@ in both forms of `Temporary.Open`.
 
 ## Count the digits of a large number
 
+**This needs a newer build than SDK 0.27.0.**
+
 The factorial of 100 has 158 decimal digits. To count them, multiply the
 integers from 2 through 100 and measure the length of the decimal string.
 Only the count needs to survive the call.
@@ -306,6 +312,8 @@ parsing with one. It also rejects calls with output parameters such as
 `TryParse` and `DivRem`.
 
 ## Build a query and keep its length
+
+**This needs a newer build than SDK 0.27.0.**
 
 Suppose a request needs a count in its query string. Build the dictionary,
 the query and the URI inside the scope. The path and query `/a?n=2` have
@@ -374,6 +382,8 @@ caller. For example, putting an older builder in a new dictionary and
 reading it back does not make the builder safe to grow in this scope.
 
 ## Use a lambda before closing the scope
+
+**This needs a newer build than SDK 0.27.0.**
 
 The C# helper `SumPair` calls its callback twice and returns `16`. The
 callback captures `cells`, so keeping it after disposal would also keep
