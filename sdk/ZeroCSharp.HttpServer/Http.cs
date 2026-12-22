@@ -39,6 +39,19 @@ public sealed partial class HttpContext
     public WebSocketManager WebSockets => new(this);
 }
 
+/// <summary>Headers, query or route values by name, ignoring case. A name that isn't there
+/// reads as null, as in ASP.NET Core: the client decides what it sends.</summary>
+public sealed class HttpValues : Dictionary<string, string>
+{
+    internal HttpValues() : base(StringComparer.OrdinalIgnoreCase) { }
+
+    public new string this[string name]
+    {
+        get => TryGetValue(name, out string value) ? value : null;
+        set => base[name] = value;
+    }
+}
+
 public sealed class HttpRequest : IHasCollectionHome
 {
     CollectionHome _home = CollectionHome.Here();
@@ -54,9 +67,9 @@ public sealed class HttpRequest : IHasCollectionHome
     public string Method { get; }
     public string RawTarget { get; }
     public string Path { get; }
-    public Dictionary<string, string> RouteValues { get; } = new(StringComparer.OrdinalIgnoreCase);
-    public Dictionary<string, string> Query { get; } = new(StringComparer.OrdinalIgnoreCase);
-    public Dictionary<string, string> Headers { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HttpValues RouteValues { get; } = new();
+    public HttpValues Query { get; } = new();
+    public HttpValues Headers { get; } = new();
     RequestCookies _cookies;
     public RequestCookies Cookies
     {
@@ -135,7 +148,7 @@ public sealed class HttpResponse : IHasCollectionHome
         Connection = connection;
     }
 
-    public Dictionary<string, string> Headers { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HttpValues Headers { get; } = new();
     ResponseCookies _cookies;
     public ResponseCookies Cookies
     {

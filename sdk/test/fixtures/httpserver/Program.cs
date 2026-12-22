@@ -467,6 +467,9 @@ static partial class Program
             ctx.Response.Headers["X-Result"] = "yes";
             return ctx.Request.Query["q"] + ctx.Request.Headers["X-Client"];
         });
+        app.MapGet("/optional", ctx => Results.Text((ctx.Request.Query["q"] == null) + " " +
+            (ctx.Request.Headers["X-Missing"] == null) + " " + (ctx.Request.RouteValues["id"] == null) + " " +
+            (ctx.Response.Headers["X-Missing"] == null)));
         app.MapPost("/message", ctx =>
             Results.Text(ctx.Request.ReadFromJson(AppJson.Default.Message).Text));
         app.MapGet("/slow", async ctx =>
@@ -505,6 +508,9 @@ static partial class Program
         Check((int)(await client.GetAsync(url + "/hello//")).StatusCode == 404, "empty parameter");
         var query = await client.GetAsync(url + "/search?q=a+b%21");
         Check(query.Headers.Contains("x-result") && query.Content.ReadAsString() == "a b!!", "query");
+        // A client decides what it sends: a value that isn't there reads as null, as in ASP.NET Core.
+        Check(await client.GetStringAsync(url + "/optional") == "True True True True", "missing values");
+        Check(await client.GetStringAsync(url + "/optional?Q=1") == "False True True True", "query name ignores case");
         string exact = new string('x', 64);
         var echo = await client.PostAsync(url + "/echo", new StringContent(exact));
         Check(echo.Content.ReadAsString() == exact, "body at limit");
