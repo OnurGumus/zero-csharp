@@ -360,7 +360,7 @@ namespace System.Runtime
         {
             internal static ExceptionSlot NullReference, IndexOutOfRange, Overflow,
                 DivideByZero, ArrayTypeMismatch, InvalidCast, ArgumentOutOfRange,
-                ArgumentNull, Argument;
+                ArgumentNull, Argument, Format;
         }
 
         // Both cores can get here first. Install each word only once,
@@ -397,6 +397,8 @@ namespace System.Runtime
                 MethodTable.Of<ArgumentOutOfRangeException>(), nameof(ArgumentOutOfRangeException)),
             RuntimeFailure.ArgumentNull => Reserved(ref InterruptErrors.ArgumentNull,
                 MethodTable.Of<ArgumentNullException>(), nameof(ArgumentNullException)),
+            RuntimeFailure.Format => Reserved(ref InterruptErrors.Format,
+                MethodTable.Of<FormatException>(), nameof(FormatException)),
             _ => Reserved(ref InterruptErrors.Argument,
                 MethodTable.Of<ArgumentException>(), nameof(ArgumentException)),
         };

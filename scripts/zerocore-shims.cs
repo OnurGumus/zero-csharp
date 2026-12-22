@@ -83,6 +83,7 @@ namespace Internal.Runtime.CompilerHelpers
         ArgumentOutOfRange,
         ArgumentNull,
         Argument,
+        Format,
     }
 
     internal static class ThrowHelpers
@@ -93,6 +94,7 @@ namespace Internal.Runtime.CompilerHelpers
             RuntimeFailure.ArgumentOutOfRange => new System.ArgumentOutOfRangeException(null, line),
             RuntimeFailure.ArgumentNull => new System.ArgumentNullException(null, line),
             RuntimeFailure.Overflow => new System.OverflowException(line),
+            RuntimeFailure.Format => new System.FormatException(line),
             _ => new System.ArgumentException(line),
         };
 

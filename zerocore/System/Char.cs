@@ -42,7 +42,7 @@ namespace System
             {
                 if (System.Runtime.CatchFrames.s_throw != null && ArgumentFailure.MayAllocate)
                     throw new FormatException("String must be exactly one character long.");
-                ArgumentFailure.Stop(RuntimeFailure.Argument, "char.Parse: the string must be exactly one character long");
+                ArgumentFailure.Stop(RuntimeFailure.Format, "char.Parse: the string must be exactly one character long");
             }
             return s[0];
         }

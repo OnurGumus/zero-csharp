@@ -484,8 +484,8 @@ namespace System.Text
                 case Failure.TooSmall: ArgumentFailure.Stop(RuntimeFailure.Argument, "Encoding: the destination is too small"); break;
                 case Failure.TooManyChars:
                 case Failure.TooManyBytes:
-                case Failure.Overflow:
                     ArgumentFailure.Stop(RuntimeFailure.ArgumentOutOfRange, "Encoding: the number of bytes doesn't fit in an int"); break;
+                case Failure.Overflow: ArgumentFailure.Stop(RuntimeFailure.Argument, "Encoding: the number of bytes doesn't fit in an int"); break;
                 default: ArgumentFailure.Stop(RuntimeFailure.ArgumentOutOfRange, "Encoding: an index or count is out of range"); break;
             }
         }

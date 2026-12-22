@@ -3,6 +3,7 @@
 using System;
 using System.Runtime;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using Hardware;
 
@@ -17,6 +18,9 @@ public static class Program
     static Exception? s_first;
     static int s_index;
     static int[]? s_missing = null;
+    static string s_text = "ab";
+    // The first use of Encoding.ASCII allocates: not in a handler.
+    static readonly Encoding s_ascii = Encoding.ASCII;
     static readonly int[] s_values = [1, 2, 3];
 
     static readonly object[] s_strings = new string[1];
@@ -45,6 +49,11 @@ public static class Program
     static readonly Action Range = () => s_values[0] = s_missing![0..1].Length;
     static readonly Action Copy = () => new ReadOnlySpan<int>(s_values).CopyTo(default);
 
+    static readonly Action Parse = () => s_values[0] = char.Parse(s_text);
+    static readonly Action ParseNull = () => s_values[0] = char.Parse(null!);
+    static readonly Action TooSmall = () =>
+        s_values[0] = s_ascii.GetBytes(s_text, default(Span<byte>));
+
     // Use the same exception again on the next interrupt, including
     // when the timer takes over from the interrupt line.
     static string? CheckFailures()
@@ -66,6 +75,10 @@ public static class Program
         if (Catch.Run(Range) is not ArgumentNullException) return "range";
         if (Catch.Run(Copy) is not ArgumentException
             { Message: "ArgumentException" }) return "copy";
+        if (Catch.Run(Parse) is not FormatException) return "char.Parse";
+        if (Catch.Run(ParseNull) is not ArgumentNullException) return "null text";
+        if (Catch.Run(TooSmall) is not ArgumentException
+            { Message: "ArgumentException" }) return "encoding";
         return null;
     }
 
