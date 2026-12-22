@@ -23,7 +23,7 @@
 #   that fails on macOS only (.NET's cryptography is each system's own).
 #   The same with linux and windows.
 #
-# On Windows it runs in Git Bash, with dotnet/out/win-*/zerocompat.dll there
+# On Windows it runs in Git Bash, with dotnet/out/win-*/libzerocompat.dll there
 # already (dotnet/native/build.sh), on x64 or arm64.
 #
 # Exit code: the number of samples that didn't do as the lists say.
@@ -72,6 +72,8 @@ HEAP_MEASURED=" Arena Collections TensorTypes FirstPort "
 # (Catches); a "FAIL <section> (n checks)" line isn't a check.
 failed_lines() { grep -vE '^FAIL .* \([0-9]+ checks\)$' | sed -nE -e 's/^ *failed: (.*)$/\1/p' -e 's/^ *FAIL: (.*)$/\1/p' -e 's/^FAIL (.*)$/\1/p'; }
 failed_checks() { failed_lines | sort -u; }
+# What .NET says stopped the run, if anything did (its message comes before the stack).
+uncaught() { grep -m1 -E '^(Unhandled exception|Process terminated)' || true; }
 # Compares the failed checks (standard input) with a sample's entries ($1) and
 # prints what doesn't agree; nothing if all is as listed. An entry ending in
 # "*" stands for every check that starts so (for names with a number in
@@ -178,7 +180,7 @@ judge() {
     echo "$out" > "$OUT/$name.out.txt"
     expected=tests/expected/$name.txt
     known=$(known_checks "$name")
-    if [ "$status" = 142 ]; then echo "FAIL $name: timed out"; return 3
+    if [ "$status" = 142 ]; then echo "FAIL $name: timed out, after:"; echo "$out" | tail -3 | sed 's/^/       /'; return 3
     elif [ -n "$known" ]; then
         # Exactly the listed checks must fail (and nothing may crash: a
         # sample's exit code is its number of failed checks).
@@ -197,12 +199,12 @@ $verdict}"
         fi
         echo "FAIL $name: exit code $status; failed checks aren't the ones in $KNOWN"
         echo "$verdict" | head -8 | sed 's/^/       /'
-        echo "$out" | tail -2 | sed 's/^/       /'
+        { echo "$out" | uncaught; echo "$out" | tail -2; } | sed 's/^/       /'
         [ "$status" -ge 100 ] && return 3
         return 1
     elif [ "$status" != 0 ]; then
         echo "FAIL $name: exit code $status"
-        { echo "$out" | grep -E '^ *(failed:|FAIL:? )' | head -5; echo "$out" | tail -3; } | sed 's/^/       /'
+        { echo "$out" | grep -E '^ *(failed:|FAIL:? )' | head -5; echo "$out" | uncaught; echo "$out" | tail -3; } | sed 's/^/       /'
         [ "$status" -ge 100 ] && return 3
         return 1
     elif [[ "$TIMED$HEAP_MEASURED" == *" $name "* ]]; then echo "ok   $name (exit code only)"; return 0

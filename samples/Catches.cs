@@ -720,10 +720,10 @@ public static class Program
         // What the library throws is .NET's exception, with .NET's message.
         byte[] four = { 1, 2, 3, 4 };
         e = Catch.Run(() => Convert.ToHexString(four, 3, 2));
-        Check(e is ArgumentOutOfRangeException && e.Message == "offset ('3') must be less than or equal to '2'. (Parameter 'offset')\nActual value was 3.",
+        Check(e is ArgumentOutOfRangeException && e.Message == "offset ('3') must be less than or equal to '2'. (Parameter 'offset')" + Environment.NewLine + "Actual value was 3.",
             "Convert.ToHexString past the end names offset, as .NET does");
         e = Catch.Run(() => Convert.ToHexStringLower(four, 0, -1));
-        Check(e is ArgumentOutOfRangeException && e.Message == "length ('-1') must be a non-negative value. (Parameter 'length')\nActual value was -1.",
+        Check(e is ArgumentOutOfRangeException && e.Message == "length ('-1') must be a non-negative value. (Parameter 'length')" + Environment.NewLine + "Actual value was -1.",
             "and a negative length");
         e = Catch.Run(() => Convert.ToHexString((byte[])null!));
         Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 'inArray')",
@@ -873,6 +873,7 @@ public static class Program
         pending!.Wait();
         Check(e is IOException && pending.IsCompletedSuccessfully && !writing!.CanWrite && Length("catches-async.tmp") == AsyncWriteSize,
             "a file in use on the I/O thread is closed once its write is done");
+        writing!.Dispose(); // .NET's own is still open, and Windows deletes no open file
         File.Delete("catches-async.tmp");
 
         // A plain File handle is closed too, and every copy of it knows.
@@ -977,6 +978,12 @@ public static class Program
         Check(error is IOException && failedCopies == 1, "Copy reports a missing source");
         e = Copy(Path, "copy.tmp");
         Check(e == null && Length("copy.tmp") == 3, "Copy copies");
+#if ZERO_DOTNET_BCL
+        // .NET's own stream above ("lost") is open until the GC finds it, and
+        // Windows deletes no open file.
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+#endif
         File.Delete(Path);
         File.Delete("copy.tmp");
 
@@ -1459,22 +1466,22 @@ public static class Program
         Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 'value')", "string.Contains(null) throws ArgumentNullException");
         // .NET 11's messages for these checks, with the value that was wrong.
         e = Catch.Run(() => abc.IndexOf(new System.Text.Rune('a'), -1));
-        Check(e?.Message == "startIndex ('-1') must be a non-negative value. (Parameter 'startIndex')\nActual value was -1.",
+        Check(e?.Message == "startIndex ('-1') must be a non-negative value. (Parameter 'startIndex')" + Environment.NewLine + "Actual value was -1.",
             "string.IndexOf(Rune) names a negative start as .NET does");
         e = Catch.Run(() => abc.IndexOf(new System.Text.Rune('a'), 4));
-        Check(e?.Message == "startIndex ('4') must be less than or equal to '3'. (Parameter 'startIndex')\nActual value was 4.",
+        Check(e?.Message == "startIndex ('4') must be less than or equal to '3'. (Parameter 'startIndex')" + Environment.NewLine + "Actual value was 4.",
             "string.IndexOf(Rune) names a start past the end as .NET does");
         e = Catch.Run(() => abc.LastIndexOf(new System.Text.Rune('a'), 3));
-        Check(e?.Message == "startIndex ('3') must be less than '3'. (Parameter 'startIndex')\nActual value was 3.",
+        Check(e?.Message == "startIndex ('3') must be less than '3'. (Parameter 'startIndex')" + Environment.NewLine + "Actual value was 3.",
             "string.LastIndexOf(Rune) names a start at the end as .NET does");
         e = Catch.Run(() => abc.LastIndexOf('c', 3, 4, StringComparison.OrdinalIgnoreCase));
-        Check(e?.Message == "startIndex ('3') must be less than '3'. (Parameter 'startIndex')\nActual value was 3.",
+        Check(e?.Message == "startIndex ('3') must be less than '3'. (Parameter 'startIndex')" + Environment.NewLine + "Actual value was 3.",
             "string.LastIndexOf(char) ignoring case names its start as .NET does");
         e = Catch.Run(() => abc.CopyTo(1, new char[5], 0, 3));
-        Check(e?.Message == "sourceIndex ('3') must be less than or equal to '2'. (Parameter 'sourceIndex')\nActual value was 3.",
+        Check(e?.Message == "sourceIndex ('3') must be less than or equal to '2'. (Parameter 'sourceIndex')" + Environment.NewLine + "Actual value was 3.",
             "string.CopyTo names a count past the end as .NET does");
         e = Catch.Run(() => abc.ToCharArray(-1, 1));
-        Check(e?.Message == "startIndex ('4294967295') must be less than or equal to '3'. (Parameter 'startIndex')\nActual value was 4294967295.",
+        Check(e?.Message == "startIndex ('4294967295') must be less than or equal to '3'. (Parameter 'startIndex')" + Environment.NewLine + "Actual value was 4294967295.",
             "string.ToCharArray compares a negative start as uint, as .NET does");
         // A throw from inside string.Join's enumerator, after the text has
         // outgrown its stack buffer: Join's native buffer is freed by this mark.
