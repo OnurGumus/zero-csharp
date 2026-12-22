@@ -13,6 +13,8 @@
 // Build: ./build.sh Leaks
 
 using System;
+using System.Globalization;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -156,6 +158,23 @@ public static class Program
         }
     }
 
+    // Text and numbers too long for the stack, refused halfway: a throw
+    // skips the code that frees their buffers, so Catch.Run does it.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static bool RefuseNumbers()
+    {
+        byte[] text = new byte[200];
+        text.AsSpan().Fill((byte)'1');
+        BigInteger large = BigInteger.Pow(10, 200);
+        return Catch.Run(() => Read<char>(text)) is FormatException &&
+            Catch.Run(() => large.ToString("Z")) is FormatException &&
+            Catch.Run(() => int.TryParsePartial(text, (NumberStyles)(-1),
+                null, out _, out _)) is ArgumentException;
+    }
+
+    static T Read<T>(byte[] text) where T : INumberBase<T> =>
+        T.Parse(text, NumberStyles.Integer, null);
+
     public static int Main()
     {
         s_forever = Arena.Create(name: "forever");
@@ -173,6 +192,9 @@ public static class Program
             ParseRight();
         for (int i = 0; i < 2; i++)
             Interop();
+        for (int i = 0; i < 3; i++)
+            if (!RefuseNumbers())
+                return 1;
         nint name = KeepName(), title = KeepTitle();
 
         // 600 passes, 1200 Restores: one line from Grow (past 1024, not

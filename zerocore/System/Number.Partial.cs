@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
-using System.Runtime.InteropServices;
+using System.Runtime;
 
 namespace System;
 
@@ -99,10 +99,11 @@ internal static unsafe partial class Number
     internal static bool Partial<T>(ReadOnlySpan<byte> utf8, NumberStyles style,
         IFormatProvider? provider, [MaybeNullWhen(false)] out T result, out int consumed) where T : INumberBase<T>
     {
-        Span<char> space = stackalloc char[128];
+        char* heap = utf8.Length > 128 ? (char*)HeldMemory.Alloc(utf8.Length, sizeof(char)) : null;
+        Span<char> space = heap == null ? stackalloc char[128] : new Span<char>(heap, utf8.Length);
         // Ignore malformed bytes beyond the token. Reparse the original bytes
         // so culture-specific UTF-8 separator rules and validation still apply.
-        var s = Utf16(utf8, space, out char* heap, out _);
+        var s = Utf16(utf8, space, out _, out _);
         try
         {
             int chars = Prefix<T>(s, style, provider, true);
@@ -119,6 +120,6 @@ internal static unsafe partial class Number
             consumed = 0;
             return false;
         }
-        finally { NativeMemory.Free(heap); }
+        finally { HeldMemory.Free(heap); }
     }
 }

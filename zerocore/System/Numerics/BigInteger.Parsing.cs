@@ -1,6 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Runtime.InteropServices;
+using System.Runtime;
 
 namespace System.Numerics;
 
@@ -37,14 +37,15 @@ public readonly partial struct BigInteger
         IFormatProvider? provider, out BigInteger result)
     {
         Number.ValidateIntegerStyle(style);
-        Span<char> space = stackalloc char[128];
-        var s = Number.Utf16(utf8Text, space, out char* heap, out bool valid);
+        char* heap = utf8Text.Length > 128 ? (char*)HeldMemory.Alloc(utf8Text.Length, sizeof(char)) : null;
+        Span<char> space = heap == null ? stackalloc char[128] : new Span<char>(heap, utf8Text.Length);
+        var s = Number.Utf16(utf8Text, space, out _, out bool valid);
         try
         {
             if (!valid) { result = default; return false; }
             return TryReadNumber(s, style, provider, true, out result);
         }
-        finally { NativeMemory.Free(heap); }
+        finally { HeldMemory.Free(heap); }
     }
 
     private static unsafe bool TryReadNumber(ReadOnlySpan<char> s, NumberStyles style,
@@ -55,7 +56,7 @@ public readonly partial struct BigInteger
             return TryReadRadix(s, style, out result);
 
         byte* space = stackalloc byte[128];
-        byte* heap = s.Length > 128 ? (byte*)NativeMemory.Alloc((nuint)s.Length) : null;
+        byte* heap = s.Length > 128 ? (byte*)HeldMemory.Alloc(s.Length, 1) : null;
         try
         {
             Number.NumberText n = default;
@@ -82,7 +83,7 @@ public readonly partial struct BigInteger
             result = new BigInteger(n.Negative ? -1 : 1, groups);
             return true;
         }
-        finally { NativeMemory.Free(heap); }
+        finally { HeldMemory.Free(heap); }
     }
 
     private static bool TryReadRadix(ReadOnlySpan<char> s, NumberStyles style, out BigInteger result)

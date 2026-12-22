@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+using System.Runtime;
 using System.Text;
 
 namespace System
@@ -23,14 +23,14 @@ namespace System
                         return false;
                     }
                     int length = chars.Length > destination.Length / 2 ? destination.Length : chars.Length * 2;
-                    NativeMemory.Free(heap);
+                    HeldMemory.Free(heap);
                     heap = null;
-                    heap = (char*)NativeMemory.Alloc((nuint)length, sizeof(char));
+                    heap = (char*)HeldMemory.Alloc(length, sizeof(char));
                     chars = new Span<char>(heap, length);
                 }
                 return Encoding.UTF8.TryGetBytes(chars.Slice(0, written), destination, out bytesWritten);
             }
-            finally { NativeMemory.Free(heap); }
+            finally { HeldMemory.Free(heap); }
         }
     }
 }

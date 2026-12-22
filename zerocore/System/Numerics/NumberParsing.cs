@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
-using System.Runtime.InteropServices;
+using System.Runtime;
 
 namespace System.Numerics
 {
@@ -78,27 +78,29 @@ namespace System
         internal static T ParseUtf8<T>(ReadOnlySpan<byte> utf8, NumberStyles style,
             IFormatProvider? provider, bool styled) where T : INumberBase<T>
         {
-            Span<char> space = stackalloc char[128];
-            ReadOnlySpan<char> s = Utf16(utf8, space, out char* heap, out bool valid);
+            char* heap = utf8.Length > 128 ? (char*)HeldMemory.Alloc(utf8.Length, sizeof(char)) : null;
+            Span<char> space = heap == null ? stackalloc char[128] : new Span<char>(heap, utf8.Length);
+            ReadOnlySpan<char> s = Utf16(utf8, space, out _, out bool valid);
             try
             {
                 if (!valid) throw new FormatException();
                 return styled ? T.Parse(s, style, provider) : T.Parse(s, provider);
             }
-            finally { NativeMemory.Free(heap); }
+            finally { HeldMemory.Free(heap); }
         }
 
         internal static bool TryParseUtf8<T>(ReadOnlySpan<byte> utf8, NumberStyles style,
             IFormatProvider? provider, bool styled, [MaybeNullWhen(false)] out T result) where T : INumberBase<T>
         {
-            Span<char> space = stackalloc char[128];
-            ReadOnlySpan<char> s = Utf16(utf8, space, out char* heap, out bool valid);
+            char* heap = utf8.Length > 128 ? (char*)HeldMemory.Alloc(utf8.Length, sizeof(char)) : null;
+            Span<char> space = heap == null ? stackalloc char[128] : new Span<char>(heap, utf8.Length);
+            ReadOnlySpan<char> s = Utf16(utf8, space, out _, out bool valid);
             try
             {
                 if (!valid) { result = default; return false; }
                 return styled ? T.TryParse(s, style, provider, out result) : T.TryParse(s, provider, out result);
             }
-            finally { NativeMemory.Free(heap); }
+            finally { HeldMemory.Free(heap); }
         }
     }
 }

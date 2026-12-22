@@ -1,5 +1,5 @@
 using System.Globalization;
-using System.Runtime.InteropServices;
+using System.Runtime;
 
 namespace System.Numerics;
 
@@ -14,14 +14,14 @@ public readonly partial struct BigInteger
         int length = Format(stack, 128, Number.AsSpan(format), provider);
         if (length <= 128) return Number.FromChars(stack, length);
 
-        char* heap = (char*)NativeMemory.Alloc((nuint)length, sizeof(char));
+        char* heap = (char*)HeldMemory.Alloc(length, sizeof(char));
         try
         {
             int written = Format(heap, length, Number.AsSpan(format), provider);
             if (written > length) throw new FormatException();
             return Number.FromChars(heap, written);
         }
-        finally { NativeMemory.Free(heap); }
+        finally { HeldMemory.Free(heap); }
     }
 
     public unsafe bool TryFormat(Span<char> destination, out int charsWritten,
@@ -77,7 +77,7 @@ public readonly partial struct BigInteger
     {
         int size = checked(_length * 9);
         byte* stack = stackalloc byte[128];
-        byte* heap = size > 128 ? (byte*)NativeMemory.Alloc((nuint)size) : null;
+        byte* heap = size > 128 ? (byte*)HeldMemory.Alloc(size, 1) : null;
         try
         {
             byte* digits = heap == null ? stack : heap;
@@ -96,13 +96,13 @@ public readonly partial struct BigInteger
                 Scale = size - start, Negative = Sign < 0 };
             Number.EmitInteger(ref n, format, precision, ref sink);
         }
-        finally { NativeMemory.Free(heap); }
+        finally { HeldMemory.Free(heap); }
     }
 
     private unsafe void FormatRadix(ref Number.Sink sink, int width, char ten, int precision)
     {
         uint* stack = stackalloc uint[64];
-        uint* heap = _length > 64 ? (uint*)NativeMemory.Alloc((nuint)_length, sizeof(uint)) : null;
+        uint* heap = _length > 64 ? (uint*)HeldMemory.Alloc(_length, sizeof(uint)) : null;
         try
         {
             var words = new Span<uint>(heap == null ? stack : heap, _length);
@@ -119,6 +119,6 @@ public readonly partial struct BigInteger
                 sink.Add((char)(digit < 10 ? '0' + digit : ten + digit - 10));
             }
         }
-        finally { NativeMemory.Free(heap); }
+        finally { HeldMemory.Free(heap); }
     }
 }
