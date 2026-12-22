@@ -2,7 +2,7 @@ namespace System;
 
 // Shared by Uri and IPAddress. The dotted end of an IPv6 address takes only
 // decimal numbers without leading zeros; an IPv4 address alone takes more forms
-// (UriHost.TryIPv4).
+// (TryParseAnyV4).
 internal static class IpLiteral
 {
     // A non-final component takes one octet and must leave another
@@ -33,6 +33,48 @@ internal static class IpLiteral
                 return false;
             i++;
         }
+    }
+
+    // IPAddress and network URIs accept one to four components in decimal, octal
+    // or hexadecimal. The last one fills the remaining address bits.
+    internal static bool TryParseAnyV4(ReadOnlySpan<char> host, out uint address)
+    {
+        address = 0;
+        int index = 0;
+        for (int part = 0; part < 4 && index < host.Length; part++)
+        {
+            uint radix = 10;
+            if (host[index] == '0')
+            {
+                radix = 8;
+                if (index + 1 < host.Length && (host[index + 1] is 'x' or 'X'))
+                {
+                    radix = 16;
+                    index += 2;
+                }
+            }
+            uint value = 0;
+            int start = index;
+            while (index < host.Length && host[index] != '.')
+            {
+                int digit = HexValue(host[index++]);
+                if ((uint)digit >= radix) return false;
+                ulong next = (ulong)value * radix + (uint)digit;
+                if (next > uint.MaxValue) return false;
+                value = (uint)next;
+            }
+            if (start == index) return false;
+            bool last = index == host.Length;
+            if (!FitsIPv4Part(value, part, last)) return false;
+            if (last)
+            {
+                address |= value;
+                return true;
+            }
+            address |= value << (24 - part * 8);
+            index++;
+        }
+        return false;
     }
 
     // Up to eight hexadecimal groups of 1-4 digits, separated by ':', with at

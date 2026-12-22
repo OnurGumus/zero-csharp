@@ -32,7 +32,7 @@ internal static class UriHost
             return IpLiteral.TryParseV6(host, groups)
                 ? UriHostNameType.IPv6 : UriHostNameType.Unknown;
         }
-        if (char.IsAsciiDigit(host[0]) && TryIPv4(host, out address) && (!dotted || IsDotted(host, address)))
+        if (char.IsAsciiDigit(host[0]) && IpLiteral.TryParseAnyV4(host, out address) && (!dotted || IsDotted(host, address)))
             return UriHostNameType.IPv4;
 
         // A label starting with '_' or '-' can be part of a network
@@ -71,48 +71,6 @@ internal static class UriHost
             else if (dots > 1 && host[i] is ('-' or '_') && host[i - 1] is ('.' or '。' or '．' or '｡')) return false;
         }
         return letter;
-    }
-
-    // Network URIs accept one to four components in decimal, octal
-    // or hexadecimal. The last one fills the remaining address bits.
-    internal static bool TryIPv4(ReadOnlySpan<char> host, out uint address)
-    {
-        address = 0;
-        int index = 0;
-        for (int part = 0; part < 4 && index < host.Length; part++)
-        {
-            uint radix = 10;
-            if (host[index] == '0')
-            {
-                radix = 8;
-                if (index + 1 < host.Length && (host[index + 1] is 'x' or 'X'))
-                {
-                    radix = 16;
-                    index += 2;
-                }
-            }
-            uint value = 0;
-            int start = index;
-            while (index < host.Length && host[index] != '.')
-            {
-                int digit = IpLiteral.HexValue(host[index++]);
-                if ((uint)digit >= radix) return false;
-                ulong next = (ulong)value * radix + (uint)digit;
-                if (next > uint.MaxValue) return false;
-                value = (uint)next;
-            }
-            if (start == index) return false;
-            bool last = index == host.Length;
-            if (!IpLiteral.FitsIPv4Part(value, part, last)) return false;
-            if (last)
-            {
-                address |= value;
-                return true;
-            }
-            address |= value << (24 - part * 8);
-            index++;
-        }
-        return false;
     }
 
     private static bool IsDotted(ReadOnlySpan<char> host, uint address)

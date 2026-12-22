@@ -213,7 +213,7 @@ public class IPAddress
         address = null;
         if (ipSpan.IndexOf(':') < 0)
         {
-            if (!UriHost.TryIPv4(ipSpan, out uint v4))
+            if (!IpLiteral.TryParseAnyV4(ipSpan, out uint v4))
                 return false;
             address = new IPAddress(v4);
             return true;
