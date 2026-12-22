@@ -278,7 +278,9 @@ stays open until you have finished reading and disposed the stream.
 `Get` throws if there is no answer. To handle that yourself, use `TrySend` in
 an ordinary temporary scope. It returns `false` instead, with the reason in
 `error`. The request, the reply and its text are freed at the end of the
-function:
+function. **This needs a build newer than SDK 0.27.0**, which stops with the
+error `ZERO036` here. With 0.27.0,
+[use an arena](../network/use-httpclient.html#use-an-arena):
 
 <!-- sample: sdk/test/fixtures/cstemporaryhttp/Program.cs try-send -->
 ```csharp no-check reason="Built by the temporary_http SDK test with the NuGet packages"
