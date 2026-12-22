@@ -52,9 +52,12 @@ public sealed partial class HttpContext
         }
         if (_upgraded || _watch is { IsCompleted: false }) return;
         using var home = Response.Home.Enter();
-        _done ??= new CancellationTokenSource();
         if (Request.Body is Http11.RequestBody { Finished: false }) _wake ??= Channel.CreateBounded<bool>(1);
-        _watch = WatchDisconnect(connection, _done.Token);
+        // EndWatch joins the task whenever _done is set. Either the
+        // channel or the task can fail to allocate in the request arena.
+        var done = _done ?? new CancellationTokenSource();
+        _watch = WatchDisconnect(connection, done.Token);
+        _done = done;
     }
 
     // An idle handler may never write again. Preserve pipelined data in
