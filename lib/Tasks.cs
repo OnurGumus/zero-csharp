@@ -2062,24 +2062,24 @@ namespace System.Runtime.CompilerServices
         }
 
 #if ZERO_TEST_HOOKS
-        // Moves a random continuation to the front of the ready ones.
-        static Continuation BringForward(Continuation head)
+        // Moves a random continuation to the front of the queue.
+        static void BringForward(ref Continuation? head, ref Continuation? tail)
         {
             int count = 0;
             for (Continuation? box = head; box != null; box = box.NextReady)
                 count++;
             int skip = FiberOrder.Pick(count);
             if (skip == 0)
-                return head;
-            Continuation before = head;
+                return;
+            Continuation before = head!;
             for (int i = 1; i < skip; i++)
                 before = before.NextReady!;
             Continuation chosen = before.NextReady!;
             before.NextReady = chosen.NextReady;
-            if (t_readyTail == chosen)
-                t_readyTail = before;
+            if (tail == chosen)
+                tail = before;
             chosen.NextReady = head;
-            return t_readyHead = chosen;
+            head = chosen;
         }
 #endif
 
@@ -2105,6 +2105,10 @@ namespace System.Runtime.CompilerServices
                             return;
                         Fiber.t_dispatcher = me;
                     }
+#if ZERO_TEST_HOOKS
+                    if (FiberOrder.t_random)
+                        BringForward(ref t_readyHead, ref t_readyTail);
+#endif
                     Continuation? box = t_readyHead;
                     if (box == null)
                     {
@@ -2125,10 +2129,6 @@ namespace System.Runtime.CompilerServices
                         t_yieldedHead = t_yieldedTail = null;
                         continue;
                     }
-#if ZERO_TEST_HOOKS
-                    if (FiberOrder.t_random)
-                        box = BringForward(box);
-#endif
                     t_readyHead = box.NextReady;
                     if (t_readyHead == null)
                         t_readyTail = null;
