@@ -683,6 +683,11 @@ public static class Program
                     return length;
                 case 4:
                     return $"{new Shown()} {new Shown()}".Length;
+                case 5: // two in one expression, whose code ends in one place
+                    return Apply(kind == 5 ? static x => x + 100 : static x => x - 100, 1)
+                        + Apply(kind == 0 ? static x => x + 200 : static x => x - 200, 1);
+                case 6: // delegate types that name the method's own type parameter
+                    return Same("four").Length + SameByMethod("four").Length + SameByLocal("four").Length;
                 default:
                     try
                     {
@@ -696,16 +701,28 @@ public static class Program
         }
     }
 
+#nullable enable
+    static T ApplyAny<T>(Func<T, T> change, T value) => change(value);
+    static T Id<T>(T value) => value;
+    static T Same<T>(T value) => ApplyAny<T>(static x => x, value);
+    static T SameByMethod<T>(T value) => ApplyAny<T>(Id<T>, value);
+    static T SameByLocal<T>(T value)
+    {
+        static T Local(T x) => x;
+        return ApplyAny<T>(Local, value);
+    }
+#nullable restore
+
     static void KeptOtherwise()
     {
         Arena.DebugChecks = true;
         Arena frame = Arena.Create(2048, "kept");
         Arena.DebugChecks = false;
         bool works = true;
-        int[] first = new int[6];
+        int[] first = new int[8];
         for (int round = 0; round < 20; round++)
         {
-            for (int kind = 0; kind < 6; kind++)
+            for (int kind = 0; kind < 8; kind++)
             {
                 int result = Keep(frame, kind);
                 if (round == 0)
@@ -714,7 +731,7 @@ public static class Program
             }
             works &= s_change!(5) == 15;
         }
-        works &= first[0] == 6 && first[1] == -4 && first[3] == 11 && first[4] == 11 && first[5] == 14;
+        works &= first[0] == 6 && first[1] == -4 && first[3] == 11 && first[4] == 11 && first[5] == -98 && first[6] == 12 && first[7] == 16;
         unsafe { frame.Destroy(); } // SAFETY: nothing from it is used after this.
         Console.WriteLine($"What else the compiler keeps, first made in a scope: {works}");
     }

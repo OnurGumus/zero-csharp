@@ -51,7 +51,13 @@ static class CompilerCaches
         {
             string copy = Path.Combine(folder, Path.GetFileName(assembly));
             if (next == null || !Change(assembly, copy, next, resolver))
+            {
                 File.Copy(assembly, copy, overwrite: true);
+                // fsc's and csc's debug information is a file beside the assembly.
+                string symbols = Path.ChangeExtension(assembly, ".pdb");
+                if (File.Exists(symbols))
+                    File.Copy(symbols, Path.ChangeExtension(copy, ".pdb"), overwrite: true);
+            }
             return copy;
         }).ToArray();
     }
@@ -113,19 +119,29 @@ static class CompilerCaches
                 || (code[i + 2].OpCode != OpCodes.Brtrue && code[i + 2].OpCode != OpCodes.Brtrue_S) || code[i + 3].OpCode != OpCodes.Pop)
                 continue;
             var cache = (FieldReference)code[i].Operand;
-            IL? store = ((IL)code[i + 2].Operand).Previous;
-            if (IsCompilerCache(cache) && store?.OpCode == OpCodes.Stsfld && store.Previous.OpCode == OpCodes.Dup
-                && ((FieldReference)store.Operand).FullName == cache.FullName)
+            if (!IsCompilerCache(cache))
+                continue;
+            // The store isn't always the last thing before the target: in
+            // b ? x => 1 : x => 2, the first one's is where both end.
+            for (IL? next = code[i + 4]; next != null && next != code[i + 2].Operand; next = next.Next)
+            {
+                if (next.OpCode != OpCodes.Stsfld || ((FieldReference)next.Operand).FullName != cache.FullName)
+                    continue;
                 places.Add(code[i + 4]);
+                break;
+            }
         }
         return places;
     }
 
-    // Names C# code can't have.
+    // Names C# code can't have: <>c and <>c__1`1 (lambdas), <>O and
+    // <Method>O__1_0`1 (static methods), <PrivateImplementationDetails>
+    // (arrays). Not a file-local type's <File>F0123__Name: its fields are the
+    // program's.
     static bool IsCompilerCache(FieldReference field)
     {
         string type = field.DeclaringType.Name;
-        return type is "<>O" or "<PrivateImplementationDetails>"
-            || (type.StartsWith("<>c", StringComparison.Ordinal) && field.Name.StartsWith("<>9__", StringComparison.Ordinal));
+        return type.StartsWith("<>", StringComparison.Ordinal) || type == "<PrivateImplementationDetails>"
+            || (type.StartsWith('<') && type.Contains(">O__", StringComparison.Ordinal));
     }
 }
