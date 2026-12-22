@@ -5,66 +5,46 @@ index: 1
 
 # Your first program
 
-By the end of this page you'll have a native program that you built, changed and ran on its
-own, with no .NET behind it. All you install yourself is the .NET SDK; everything else comes
-from NuGet, .NET's package site.
-
-```text
- 1. check the .NET SDK         dotnet --version
- 2. make a project             dotnet new install ZeroCSharp.Templates
-                               dotnet new zero -o Hello   (F#: -lang F#)
-                               cd Hello
- 3. run it                     dotnet run
- 4. read it and change it      one line of Program.cs (or Program.fs)
- 5. run the program by itself  bin/Debug/zero03/Hello (Hello.exe on Windows)
-```
+On this page you make a small program that asks for your name and greets you. You run it, change it, and
+then run the finished file on its own, without .NET. The only thing you install yourself is the .NET SDK.
 
 <a id="what-you-need"></a>
 
 ## 1. Check the .NET SDK
 
-You need the **.NET SDK, version 10.0.400 or newer** (a .NET 11 SDK works too), on Linux (x64
-or arm64), Windows (x64) or a Mac with Apple Silicon. Check the version:
+You need the **.NET SDK, version 10.0.400 or newer**. A .NET 11 SDK works too. Your computer must be a Linux
+machine (x64 or arm64), a Windows x64 machine, or a Mac with Apple Silicon. Check the version:
 
 ```bash
 dotnet --version
 ```
 
-If it prints 10.0.4xx or higher, go on to step 2.
+If it prints `10.0.400` or a higher number, go on to step 2.
 
-If `dotnet` isn't found, install the SDK from [Microsoft's download
-page](https://dotnet.microsoft.com/download) first.
-
-**If it prints anything older than 10.0.400**, the build stops with error `ZERO014`. On
-Windows or macOS, install the current .NET 10 SDK from the download page above. On Linux it is
-usually the distribution's own package (Ubuntu's `apt install dotnet-sdk-10.0`, or Fedora's or
-RHEL's), which is the older 10.0.1xx line; install Microsoft's SDK beside it and put it first
-on `PATH`:
-
-```bash
-curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 10.0
-export PATH="$HOME/.dotnet:$PATH"
-```
-
-The `export` line lasts only for this terminal; add it to your shell profile (`~/.bashrc`, for
-example) to keep it.
-
-**On an Intel Mac** programs can't be built. **On Windows arm64** they can't be built yet, but
-a program built on another machine for `win-arm64` runs there
-([Build for another target](../how-to/platforms/build-for-another-target.html)). Either way,
-you can still [try the samples in your browser](browser.html).
+If your terminal can't find `dotnet`, install the SDK from
+[Microsoft's download page](https://dotnet.microsoft.com/download). If the number is lower, see
+[The .NET SDK is too old](#the-net-sdk-is-too-old) at the end of this page.
 
 ## 2. Make a project
 
-Install the project templates (once per machine), then make a project in a new folder,
-`Hello`. Pick one language:
+A project starts from a **template**, a set of ready-made files. Install the templates first. You do this
+only once per computer:
 
 ```bash
 dotnet new install ZeroCSharp.Templates
+```
 
-dotnet new zero -o Hello              # C#
-dotnet new zero -lang F# -o Hello     # or F#
+Then make a project in a new folder called `Hello`, and go into that folder:
 
+```bash
+dotnet new zero -o Hello
+cd Hello
+```
+
+<div class="fs-alt" data-format="bash"></div>
+
+```bash
+dotnet new zero -lang F# -o Hello
 cd Hello
 ```
 
@@ -74,22 +54,18 @@ cd Hello
 dotnet run
 ```
 
-The first run downloads [the Zero C# SDK](../concepts/glossary.html#the-sdk) (the
-`ZeroCSharp.Sdk` package) and its compiler, bflat, from NuGet, about 100 MB, so it takes
-longer than the next ones. The program asks for your name and greets you:
+The first run takes longer than the later ones, because it downloads the Zero C# SDK and its compiler from
+NuGet, .NET's package site. Together they are about 100 MB. Then the program asks for your name. Type one and
+press Enter:
 
 ```text
 What's your name? Ann
 Hello, Ann!
 ```
 
-On Linux arm64, the program needs a kernel with 4 KB memory pages (`getconf PAGESIZE` prints
-4096); on a kernel with 16 KB or 64 KB pages it doesn't start, and the program has to be
-[built from the repository](../concepts/targets.html#in-the-zero-csharp-repository) instead.
-
 ## 4. Read it and change it
 
-Open `Program.cs` (or `Program.fs`). This is the whole program:
+Open `Program.cs` or `Program.fs`. This is the whole program:
 
 <!-- sample: sdk/ZeroCSharp.Templates/content/zero/Program.cs file -->
 ```csharp
@@ -131,49 +107,60 @@ Out.Line "!"
 
 <div class="lang-text" data-lang="csharp">
 
-In .NET you'd write `string? name = Console.ReadLine();`. That makes a new string, and in zero
-mode [nothing frees it](index.html#the-biggest-difference). Once is fine; in a
-loop it adds up. So the template shows the zero-mode habit instead:
+On .NET you would probably write `string? name = Console.ReadLine();`. That works here too. But it makes a
+new string, and a zero program has no garbage collector to remove the string when you are done with it. The
+string [stays in memory until the program ends](index.html#the-biggest-difference). For one name that is no
+problem. In a program that reads a million lines it is. The template therefore shows the way that makes no
+string at all:
 
-- `stackalloc char[64]` makes room for 64 characters on the stack, the memory a method gets
-  for its local variables. It goes back by itself when the method ends, here when the
-  program does.
-- `Span<char>` is a view of that room: a [span](../concepts/glossary.html#span) points at
-  characters that live somewhere else, so reading into it makes no new string.
-- `In.ReadLine(buffer)` reads a line into the room (`In` is the library's input class,
-  [Out and In](../concepts/glossary.html#out-and-in)) and returns the line's length, or `-1`
-  when there is no more input. A line longer than 64 characters still returns its full
-  length; the buffer keeps its first 64, and the rest is skipped.
-- The `switch` picks what to greet: `world` for an empty line or no input (`<= 0`), all 64
-  characters when the line was too long, and otherwise just the part that was filled.
+- `stackalloc char[64]` makes room for 64 characters. The room is on the **stack**, the memory where a method
+  keeps its local variables. It is given back automatically when the method ends.
+- `Span<char>` is the type of `buffer`. A **span** points at characters that are stored somewhere else, here in
+  that room, and knows how many there are.
+- `In.ReadLine(buffer)` reads one line and puts its characters into the buffer. `In` is a class in zero mode's
+  own library for reading input. The method returns the length of the line, or `-1` when there is no more
+  input.
+- The `switch` decides what to print after `Hello, `. If the line was empty or there was no input, it is
+  `world`. If the line was longer than 64 characters, it is the first 64, because the rest didn't fit. In all
+  other cases it is `buffer.Slice(0, length)`, the part of the buffer that was filled.
 
 </div>
 
 <div class="lang-text" data-lang="fsharp">
 
-In .NET you'd write `let name = Console.ReadLine()`. That makes a new string, and in zero mode
-[nothing frees it](index.html#the-biggest-difference). Once is fine; in a loop it
-adds up. So the template shows the zero-mode habit instead:
+On .NET you would probably write `let name = Console.ReadLine()`. That works here too. But it makes a new
+string, and a zero program has no garbage collector to remove the string when you are done with it. The string
+[stays in memory until the program ends](index.html#the-biggest-difference). For one name that is no problem.
+In a program that reads a million lines it is. The template therefore shows a way that makes no new string for
+a line:
 
-- `Array.zeroCreate<char> 64` makes room for 64 characters. Like any array or object, it stays
-  until the program ends, but it's made once and could be reused for every line read.
-- `Span<char>(buffer)` is a view of that room: a [span](../concepts/glossary.html#span)
-  points at characters that live somewhere else, so reading into it makes no new string.
-- `In.ReadLine` reads a line into the room and returns the line's length, or `-1` when there
-  is no more input. A line longer than 64 characters still returns its full length; the
-  array keeps its first 64, and the rest is skipped.
-- `Out.Write` and `Out.Line` are the library's output functions
-  ([Out and In](../concepts/glossary.html#out-and-in)); `Out.Write` prints the span's
-  characters directly. The program prints `world` for an empty line or no input, and
-  otherwise the name, cut at 64 characters.
+- `Array.zeroCreate<char> 64` makes an array with room for 64 characters. The array also stays until the
+  program ends, but it is made only once. A program that reads many lines can use the same array for all of
+  them.
+- `Span<char>(buffer)` makes a **span**. A span points at characters that are stored somewhere else, here in the
+  array, and knows how many there are. It doesn't copy them.
+- `In.ReadLine` reads one line and puts its characters into the array. `In` is a class in zero mode's own library
+  for reading input. The method returns the length of the line, or `-1` when there is no more input.
+- `Out.Write` and `Out.Line` print text. `Out` is the library's class for output. `Out.Line` also ends the line.
+- The `if` decides what to print after `Hello, `. If the line was empty or there was no input, it is `world`.
+  Otherwise it is the part of the array that was filled. `min length buffer.Length` is there for a line longer
+  than 64 characters: only the first 64 fit.
 
 </div>
 
-Now make it yours. Change `"Hello, "` to `"Welcome, "`, save, and run it again:
+Now change the program. Replace the greeting `Hello` with `Welcome`:
 
-```bash
-dotnet run
+```csharp no-sample
+Console.Write("Welcome, ");
 ```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="one line of the template, changed for the exercise"
+Out.Write "Welcome, "
+```
+
+Save the file and run it again with `dotnet run`:
 
 ```text
 What's your name? Ann
@@ -182,7 +169,8 @@ Welcome, Ann!
 
 ## 5. Run the program by itself
 
-`dotnet run` built a native program and put it in `bin/Debug/zero03/`. Run that file directly:
+`dotnet run` did two things: it built the program, and then it started it. The program is an ordinary file on
+your disk, and you can start it yourself, without `dotnet`:
 
 ```bash
 ./bin/Debug/zero03/Hello              # Linux or macOS
@@ -192,31 +180,85 @@ Welcome, Ann!
 .\bin\Debug\zero03\Hello.exe          # Windows PowerShell
 ```
 
-That one file is the whole program. The other files in the folder are by-products of the
-build: `Hello.dll`, the compiler's IL (in F#, what bflat compiled the program from), `Hello.map` for naming functions in crash traces,
-and on Windows `Hello.pdb` for the debugger. The program doesn't need them.
+This one file is the whole program. The folder also holds some other files that the build made, such as
+`Hello.dll` and `Hello.map`. The program doesn't need them to run.
 
-This is a Debug build, made for finding mistakes, so it's bigger and slower than it needs to
-be. To share a program, make the Release build:
+`zero03` in the path is the name that a zero project uses where a .NET project has `net10.0`.
+
+You have now built a program that runs without .NET.
+
+**Next, [build the quiz](../tutorial/index.html).** It starts from a project like this one and explains, step by
+step, how a longer program uses its memory.
+
+## Give the program to somebody else
+
+The program you just ran is a **Debug** build. It contains extra checks and information that help you find
+mistakes, so it is larger and slower than it has to be. For other people, make a **Release** build:
 
 ```bash
-dotnet publish                        # bin/Release/zero03/publish/Hello
+dotnet publish
 ```
 
-Copy that file to another computer with the same operating system and processor, and it runs
-there with no .NET installed, using only the system's own libraries. A few limits apply:
-macOS 12 or newer, Linux with glibc (for Alpine, [build with musl](../how-to/platforms/build-for-another-target.html#build-a-static-linux-program)), and on Linux arm64 a kernel
-with 4 KB memory pages ([Targets](../concepts/targets.html) has the details for each
-system). On a Mac, a copy that arrives by download, AirDrop or mail is quarantined and
-blocked; `xattr -d com.apple.quarantine Hello` lets it run. On Linux, a downloaded copy may
-need `chmod +x Hello` first.
-[How a project builds](../concepts/how-a-project-builds.html#debug-and-release) explains
-Debug and Release.
+The file is `bin/Release/zero03/publish/Hello` (`Hello.exe` on Windows). Copy it to another computer with the
+same operating system and the same kind of processor, and start it there. That computer doesn't need .NET.
 
-`zero03` in the path is the project's target framework, the zero-mode counterpart of
-`net10.0`; the SDK sets it for you ([zero03](../concepts/glossary.html#zero03)). The project
-file names that SDK in its `<Project>` line, after a comment (an F# project's file also lists
-`Program.fs`):
+A few things to know about the other computer:
+
+- **Mac.** It needs macOS 12 or newer. A program that arrives by download, AirDrop or mail is blocked at first.
+  This command allows it: `xattr -d com.apple.quarantine Hello`.
+- **Linux.** A downloaded copy may need `chmod +x Hello` before it can start. The program uses glibc, the C
+  library of most Linux systems. Alpine Linux has another one, so for Alpine
+  [build a static program](../how-to/platforms/build-a-static-linux-program.html).
+- **Linux on arm64.** The system must use memory pages of 4 KB. `getconf PAGESIZE` prints `4096` if it does.
+
+To make a program for a different system, for example a Windows program on a Mac, see
+[Build for another target](../how-to/platforms/build-for-another-target.html).
+
+## If something goes wrong
+
+<a id="the-net-sdk-is-too-old"></a>
+
+### The .NET SDK is too old
+
+If the SDK is older than 10.0.400, the build stops with this error:
+
+```text
+error ZERO014: ZeroCSharp.Sdk needs the .NET SDK 10.0.400 or newer
+```
+
+On Windows or macOS, install the current SDK from
+[Microsoft's download page](https://dotnet.microsoft.com/download).
+
+On Linux the old version usually comes from the system's own package, for example `apt install dotnet-sdk-10.0`
+on Ubuntu, or the packages of Fedora and RHEL. Those are the older 10.0.1xx versions. Install Microsoft's SDK
+beside it, and let your terminal find the new one first:
+
+```bash
+curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 10.0
+export PATH="$HOME/.dotnet:$PATH"
+```
+
+The `export` line works only in the terminal where you type it. To keep it, add it to your shell's settings
+file, for example `~/.bashrc`.
+
+### The computer can't build programs
+
+- **A Mac with an Intel processor** can't build zero programs.
+- **Windows on arm64** can't build them yet. It can run a program that was built on another computer for
+  [`win-arm64`](../how-to/platforms/build-for-another-target.html).
+
+On both you can still [run the samples in your browser](browser.html).
+
+### The program doesn't start on Linux arm64
+
+Some arm64 Linux systems use memory pages of 16 KB or 64 KB, and the program doesn't start there. To check,
+run `getconf PAGESIZE`; it should print `4096`. For the other sizes the program has to be
+[built from the repository](../concepts/targets.html#in-the-zero-csharp-repository).
+
+## What is in the project file
+
+You don't have to change this file for the tutorial. This is `Hello.csproj` without its comment. An F#
+project's file also lists `Program.fs`:
 
 ```xml
 <Project Sdk="ZeroCSharp.Sdk/0.27.0">
@@ -226,30 +268,21 @@ file names that SDK in its `<Project>` line, after a comment (an F# project's fi
 </Project>
 ```
 
-## Next
+The first line is what makes this a zero project. It names `ZeroCSharp.Sdk`, the NuGet package that changes what
+`dotnet build` does, and its version. [How a project builds](../concepts/how-a-project-builds.html) explains the
+build, its folders, and Debug and Release in detail.
 
-- [Run your first temporary scope](../how-to/memory/temporary-scopes.html).
-  Replace the greeting with a loop that counts 1,000 orders and keeps just the total.
+## More pages for later
 
-- **[Build the quiz](../tutorial/index.html).** Make one project and keep going: read
-  answers into a buffer you reuse and decide which ones to keep.
-- **[Build for another target](../how-to/platforms/build-for-another-target.html)**, such as
-  Windows or WebAssembly, from this same project.
-- **[How a project builds](../concepts/how-a-project-builds.html):** Debug and Release, the
-  folders the build makes, editors and what `dotnet build` does underneath.
-
-When you need them later:
-
-- [SDK properties](../concepts/sdk-properties.html): every property a project can set, with
-  its defaults in Debug and Release.
-- [Write a program in F#](../how-to/fsharp/write-fsharp.html), built the same way.
-- [Create a reusable library](../how-to/libraries/create-a-library.html) with `dotnet new zerolib`.
-- [Debug a program](../how-to/errors/debug-a-program.html) in VS Code; the project's `.vscode`
-  folder is already set up for it.
-- [Run a language model](../how-to/speed/run-a-language-model.html) with
-  `dotnet new zerollama`, or [build a full-stack todo list](../how-to/web/todomvc.html).
-- [Write programs with Codex or Claude Code](../how-to/write-with-claude-code.html)
-  using the Zero skill bundled with the compatibility checker.
+- [SDK properties](../concepts/sdk-properties.html): every setting a project file can have.
+- [Debug a program](../how-to/errors/debug-a-program.html) in VS Code. The project already contains the settings
+  for it, in its `.vscode` folder.
+- [Write a program in F#](../how-to/fsharp/write-fsharp.html): what works in F# and what differs.
+- [Create a library](../how-to/libraries/create-a-library.html) that several programs can use.
+- [Build a todo list web application](../how-to/web/todomvc.html), or
+  [run a small language model](../how-to/speed/run-a-language-model.html).
+- [Write programs with Codex or Claude Code](../how-to/write-with-claude-code.html), with instructions for the
+  AI tool that know about zero mode.
 
 <script>
 // Sections that moved off this page: an old link to one of them goes on to its new place.

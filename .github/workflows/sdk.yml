@@ -19,13 +19,14 @@ on:
     tags: ['sdk-v*', 'zeroscript-v*']
   # A pull request that changes only what the packages and their tests don't
   # read doesn't start this workflow: the .NET harnesses and other scripts
-  # (but the Llama model script, which a test runs), the must-not-compile
+  # (but the two scripts that tests run), the must-not-compile
   # programs, test.sh, the other workflows and the Markdown at the top.
   pull_request:
     paths:
       - '**'
       - '!scripts/**'
       - 'scripts/llama-model-cs.sh'
+      - 'scripts/doc-programs.py'
       - '!tests/must-not-compile/**'
       - '!test.sh'
       - '!*.md'

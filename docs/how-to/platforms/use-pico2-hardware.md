@@ -1,63 +1,57 @@
 ---
-title: Use a Pico 2's pins and buses
-index: 6
+title: Use a Pico 2's pins
+index: 9
 ---
 
-# Use a Pico 2's pins and buses
+# Use a Pico 2's pins
 
-A program on a microcontroller is about what is wired to it: an LED to light, a button to read, a
-sensor to ask, a display to draw on. The Pico 2's chip, the RP2350, has hardware for each of those:
-pins it can drive and read, controllers for the buses sensors and displays use, timers, PWM, an ADC,
-a second core, and PIO, small state machines that run protocols no controller has. This page takes
-them one at a time. For each part it says what the part is for, which pins it uses, the C#, and what
-you see when it runs.
+This page connects simple parts to a Raspberry Pi Pico 2 and uses them from C#. You will blink
+the board's own light, read a button, make an LED brighter and darker, and measure a voltage.
+You don't need to know any electronics. Each section shows which wire goes where, and explains
+why.
 
-[Build for microcontrollers](build-for-microcontrollers.html) comes first: it makes a Pico 2
-project, runs it in the emulator, and installs it on a real board. This page assumes you have done
-that.
+Parts that need more than one signal, such as sensors and displays, are on the next page:
+[Connect sensors and displays](connect-sensors-and-displays.html).
 
-## Run an example
+You need a real Pico 2 and must have installed a program on it once, as in [Run on a real Pico
+2](run-on-a-real-pico-2.html). The emulator has none of the hardware used here.
 
-Every example on this page needs a real Pico 2. The emulator, QEMU, has no RP2350, so it can't run
-the pins, buses or the second core ([What has been tested where](#what-has-been-tested-where)).
+## Before you connect anything
 
-1. Make a project from the `zeropico` template, as in
-   [Run a program in the emulator](build-for-microcontrollers.html#run-a-program-in-the-emulator).
-2. In its `Program.cs`, take out what the template's `Program` class holds (`s_ticks`, `OnTick`
-   and the body of `Main`) and put the example there:
+**You need a breadboard and some jumper wires.** A breadboard is a plastic board full of holes.
+You push parts and wires into the holes, and nothing is soldered. Inside, the five holes of
+each short row are joined. Two wires in the same short row are therefore connected to each
+other. The Pico 2 (with headers) sits across the gap in the middle, so that each of its pins
+gets a row of its own.
 
-   - An example that is only statements goes inside `Main`, before a `return 0;`.
-   - An example with methods and fields of its own (`Button`, `Ring`, `Core1`) goes in the class
-     beside `Main`, and `Main` calls that method: `Button(); return 0;`.
+**Electricity needs a way back.** Current flows from a pin through your part and back to a pin
+called **GND** (ground), which is the 0 V that everything is measured from. A part with only
+one wire connected does nothing.
 
-   Add these lines at the top:
+Four rules protect the board:
 
-   ```csharp no-sample
-   using System.Device.Gpio;
-   using System.Threading;
-   using Hardware;
-   using Rp2350;
-   ```
+- **Unplug the USB cable before you change any wire.** Plug it in again when you have checked
+  the wiring.
+- **Never give a GP pin more than 3.3 V.** Pin 40 (VBUS) carries the 5 V of the USB cable, so
+  don't connect it to a GP pin.
+- **Never connect a power pin straight to GND.** Those are pins 36 (3V3), 39 (VSYS) and 40
+  (VBUS). That is a short circuit.
+- **Always put a resistor in series with an LED.** A resistor limits the current. Without it,
+  an LED can take more than the pin can give, and either of them can be damaged.
 
-3. Wire the part as the section shows.
-4. Install it and watch its console, as in
-   [Run it on a real Pico 2](build-for-microcontrollers.html#run-it-on-a-real-pico-2):
+A pin can drive an LED, but not a motor. It gives only a few thousandths of an ampere.
 
-   ```bash
-   dotnet run -p:ZeroRun=board
-   ```
+<a id="the-pins"></a>
 
-The names are .NET's where .NET has the thing: `PinMode`, `PinValue` and `PinEventTypes` from
-`System.Device.Gpio`, `I2cDevice`'s and `SpiDevice`'s methods, `PwmChannel`'s properties,
-`Parity` and `StopBits` from `System.IO.Ports`. The Pico 2's own types live in the `Rp2350`
-namespace, and `RingBuffer` and `CriticalSection` in `Hardware`; the
-[reference](../../reference/index.html) has every member.
+## Which pin is which
 
-## The pins
+Hold the board with the USB connector at the top. The pins are numbered 1 to 40 around it, down
+the left side and up the right side. Those are the numbers in square brackets on this page.
 
-The Pico 2's two rows of pins are numbered 1 to 40 around the board; most are GPIO pins, GP0 to
-GP28, which a program can drive high (3.3 V) or low (0 V), or read. This page names GPIO numbers;
-the board's pin numbers are in brackets.
+Most pins also have a name such as GP15. This is the number that you use in C#. **GPIO** stands
+for "general-purpose input/output": a pin that your program can use as it likes. The program
+can **drive** a GPIO pin, which means that it puts 3.3 V (high) or 0 V (low) on the pin. Or it
+can **read** the pin, which tells whether something outside makes it high or low.
 
 ```text
              USB
@@ -76,13 +70,53 @@ the board's pin numbers are in brackets.
       +--------------+
 ```
 
-- **GP0 and GP1** are the console's UART (the Debug Probe's). Leave them free.
-- **GP25** is the board's own LED.
+- Leave **GP0 and GP1** free. The program's printed output goes through them to the Debug
+  Probe.
+- **GP25** has no pin on the outside. It is connected to the board's own LED.
+- **3V3 (out)**, pin 36, gives 3.3 V to the parts that you connect.
+
+<a id="run-an-example"></a>
+
+## Set up the project
+
+Make a project as in [Build for
+microcontrollers](build-for-microcontrollers.html#run-a-program-in-the-emulator), and put these
+lines at the top of `Program.cs`:
+
+```csharp no-sample
+using System;
+using System.Device.Gpio;
+using System.Threading;
+using Hardware;
+using Rp2350;
+```
+
+Then take out what the template's `Program` class contains and put in the example that you want
+to try. Here is the whole file for the first one:
+
+```csharp no-sample
+public static class Program
+{
+    public static int Main()
+    {
+        // the example's lines go here
+        return 0;
+    }
+}
+```
+
+The button example has a field and methods of its own. Put those in the class, next to `Main`,
+and call the method from `Main` with `Button();`.
+
+Connect the part, plug the board in with the BOOTSEL button held down, and run:
+
+```bash
+dotnet run -p:ZeroRun=board
+```
 
 ## Turn a pin on and off
 
-An output pin switches whatever is wired to it on and off. This example blinks the board's own LED,
-so it needs no wiring. `Pin.Open` hands a pin to the program, as an output or an input:
+This example blinks the board's own LED, so there is nothing to connect:
 
 <!-- sample: samples/PicoHardware.cs blink -->
 ```csharp
@@ -94,19 +128,21 @@ for (int i = 0; i < 10; i++)
 }
 ```
 
-**What you see:** the LED turns over ten times, every quarter of a second: five blinks in two and a
-half seconds. `Fiber.Sleep(250)` waits 250 milliseconds; inside a
-[fiber](../../concepts/glossary.html#fiber) it lets the other fibers run meanwhile.
+The LED changes ten times, once every quarter of a second. That makes five blinks in two and a
+half seconds.
 
-`High`, `Low` and `Toggle` are each one store to the chip's SIO block: with a constant pin number, a
-`mov` and a `str`, nothing to read first, nothing an interrupt could come in between.
+`Pin.Open(25, PinMode.Output)` prepares pin GP25 for your program to drive. It starts low, so
+the LED is off. `Toggle()` switches it to the other state. `High()` and `Low()` set a state
+directly.
+
+`Fiber.Sleep(250)` waits 250 milliseconds. In a program with several
+[fibers](../../concepts/glossary.html#fiber), which are functions that take turns, the others
+run in the meantime.
 
 ## Read a button
 
-An input pin tells the program whether something connects it to 3.3 V or to ground. A button
-connects a pin to ground when pressed. Unpressed, the pin is connected to nothing and reads
-whatever it picks up, so `PinMode.InputPullUp` turns on a resistor inside the chip that pulls it up
-to 3.3 V: it reads `High` until the button pulls it `Low`.
+A push button is two pieces of metal that touch while you press it. Connect one side to GP15
+and the other side to GND:
 
 ```text
  GP15 [20] ----+
@@ -116,7 +152,23 @@ to 3.3 V: it reads `High` until the button pulls it `Low`.
  GND  [18] ----+
 ```
 
-Instead of reading it over and over, `OnChange` calls a method each time the pin changes:
+While you press the button, GP15 is connected to 0 V, so the program reads `Low`. But when you
+let go, the pin is connected to nothing at all. It then picks up electrical noise from around
+it and reads high or low at random.
+
+The cure is a **pull-up resistor**. It connects the pin weakly to 3.3 V. With the button up,
+the pin reads `High`. With the button down, the direct connection to 0 V wins, and the pin
+reads `Low`. The chip has such resistors built in, and `PinMode.InputPullUp` turns one on, so
+you don't need to add a part:
+
+| Button | GP15 is connected to | The program reads |
+|---|---|---|
+| up | 3.3 V, through the pull-up | `High` |
+| down | 0 V, directly | `Low` |
+
+The program below doesn't ask for the state again and again. `OnChange` tells the chip to call
+`OnPressed` each time the pin goes from high to low (`Falling`), which is each time the button
+goes down:
 
 <!-- sample: samples/PicoHardware.cs button -->
 ```csharp
@@ -141,126 +193,44 @@ static void Button()
 }
 ```
 
-**What you see:** `not pressed` (or `pressed`, if you hold the button as it starts), then, after
-five presses, `pressed 5 times`.
-
-`OnPressed` runs in an interrupt: between any two instructions of the rest of the program, as soon as
-the pin changes. Keep it short (count, set a flag), don't allocate or print in it, and share data with
-the main program through static fields read and written with `Volatile` or `Interlocked`, as here.
-The build checks part of this: warning ZERO027 reports a handler that allocates or may wait for a
-lock, in its own code or in what it calls, and `[NoAlloc]` or `[NoLock]` on a helper of yours gets
-the same check
-([Run code on a timer](build-for-microcontrollers.html#run-code-on-a-timer-interrupts)).
-`Board.StartTicks` handlers, as in [the ring buffer example](#share-data-with-an-interrupt-handler),
-are checked the same way.
-
-- **Bounce:** a real button bounces, closing and opening a few times in a millisecond; a program
-  that must count presses exactly ignores changes that come too soon after the last.
-
-## Talk to a sensor over I2C
-
-I2C lets one pair of wires carry many devices: temperature and pressure sensors, most small
-displays. The two wires are SDA (data) and SCL (clock), and each device answers at its own address.
-The bus needs pull-up resistors, which breakout boards nearly always have.
+It prints `not pressed` (or `pressed`, if you hold the button down as it starts), and after
+five presses it prints the second line:
 
 ```text
- Pico 2              sensor
- 3V3  [36] -------- VCC
- GND  [38] -------- GND
- GP4  [6]  -------- SDA
- GP5  [7]  -------- SCL
+not pressed
+pressed 5 times
 ```
 
-<!-- sample: samples/PicoHardware.cs sensor -->
-```csharp
-I2cController i2c = I2cController.Open(0, sdaPin: 4, sclPin: 5);
-I2cTarget sensor = i2c.Target(0x76);     // a BME280's address
-Span<byte> id = stackalloc byte[1];
-I2cError error = sensor.TryWriteRead([0xd0], id); // register 0xd0
-if (error == I2cError.None)
-    Console.WriteLine($"chip id 0x{id[0]:x2}");  // 0x60: a BME280
-else if (error == I2cError.AddressNotAcknowledged)
-    Console.WriteLine("nothing answers at 0x76: check the wiring");
-else
-    Console.WriteLine("the bus failed (no pull-ups?)");
-```
+`OnPressed` is an interrupt handler. The chip stops `Main` between two instructions, runs the
+method and lets `Main` go on. So keep it short, and don't create objects or print in it. The
+count is changed with `Interlocked` and read with `Volatile`, so that `Main` always sees the
+newest value. [Run code on a timer](use-timers-and-interrupts.html#keep-the-handler-short)
+explains these rules, and the warning that the build gives when a handler breaks one.
 
-**What you see:** with a BME280 sensor wired up, `chip id 0x60`. With nothing at that address, the
-line that says to check the wiring.
+**One press may count as two.** The metal inside a button bounces: it closes and opens a few
+times within about a millisecond. If you must count exactly, ignore a change that comes too
+soon after the last one.
 
-`WriteRead` writes the register's number and reads its value without letting go of the bus, as most
-sensors want.
+<a id="dim-an-led"></a>
 
-- **Errors:** the `Try` methods return what went wrong as an `I2cError` (no answer at the address, a
-  refused byte, another controller took the bus, a timeout); `Read`, `Write` and `WriteRead` throw
-  `IOException` instead, as .NET's do.
-- **.NET IoT drivers:** a driver written for .NET IoT (dotnet/iot) takes a
-  `System.Device.I2c.I2cDevice`: `sensor.AsSystemDevice()` gives it one.
+## Make an LED brighter and darker
 
-## Send and receive over a serial line
+A pin is either on or off, so it can't give half the light. But it can switch on and off so
+fast that you can't see it. If it is on for half of the time, the LED looks half as bright.
 
-A UART sends bytes one bit at a time on one wire and receives on another. GPS modules, other
-boards and USB-serial adapters talk this way. Cross the wires: one side's TX goes to the other's RX.
+The share of the time that the pin is on is called the **duty cycle**. It goes from 0 (always
+off) to 1 (always on):
 
 ```text
- Pico 2              the other side
- GP4  [6]  (TX) ---> RX
- GP5  [7]  (RX) <--- TX
- GND  [8]  -------- GND
+ duty cycle 0.25   ██______██______██______██______    dim
+ duty cycle 0.75   ██████__██████__██████__██████__    bright
 ```
 
-<!-- sample: samples/PicoHardware.cs serial -->
-```csharp
-Uart uart = Uart.Open(1, txPin: 4, rxPin: 5, baudRate: 9600);
-uart.Write("hello\r\n");
-while (true)
-{
-    int b = uart.ReadByte();             // waits for one
-    uart.WriteByte((byte)b);             // and sends it back
-}
-```
+This method is called **PWM** (pulse-width modulation). The chip has hardware that does the
+switching, so your program only sets the duty cycle.
 
-**What you see:** on the other side, at 9600 baud, `hello`, and then every byte it sends comes back.
-The program runs until you stop it.
-
-- **The console's UART:** UART0 on GP0 and GP1 is the program's console; use UART1, or UART0 on
-  other pins.
-- **Waiting bytes:** the chip keeps 32 received bytes; `DataAvailable` says whether one is waiting.
-
-## Talk to a display or memory over SPI
-
-SPI connects displays, SD cards and flash chips. It is faster than I2C and has a wire per direction
-plus a clock, and a chip select for each device.
-
-```text
- Pico 2              device
- GP18 [24] -------- SCK (clock)
- GP19 [25] -------- MOSI / SDI / DIN
- GP16 [21] -------- MISO / SDO
- GP17 [22] -------- CS
- 3V3  [36] -------- VCC
- GND  [23] -------- GND
-```
-
-<!-- sample: samples/PicoHardware.cs spi -->
-```csharp
-SpiController spi = SpiController.Open(0, sckPin: 18, txPin: 19,
-    rxPin: 16, chipSelectPin: 17, clockFrequency: 1_000_000);
-Span<byte> answer = stackalloc byte[4];
-spi.TransferFullDuplex([0x9f, 0, 0, 0], answer); // "who are you?"
-Console.WriteLine($"{answer[1]:x2} {answer[2]:x2} {answer[3]:x2}");
-```
-
-**What you see:** with a flash chip wired up, three bytes in hexadecimal: its maker and its part.
-
-Every byte out brings a byte back. `0x9f` asks a flash chip for its maker and part; the chip select
-goes low around each transfer, as most devices want. For a .NET IoT driver,
-`spi.AsSystemDevice(settings)` gives a `System.Device.Spi.SpiDevice`.
-
-## Dim an LED
-
-An LED is on or off; dimming it means switching it faster than an eye can follow and changing how
-much of each cycle it is on. PWM hardware does the switching, so the program only sets the share.
+You need an LED and a 330 Ω resistor. The resistor's direction doesn't matter, but the LED's
+does. Its longer leg goes towards the resistor:
 
 ```text
  GP15 [20] ---[ 330 Ω ]---|>|--- GND [18]
@@ -279,17 +249,33 @@ for (int step = 0; step <= 100; step++)
 led.Stop();
 ```
 
-**What you see:** the LED goes from off to fully on over about two seconds (101 steps of 20 ms).
+The LED goes from off to fully on in about two seconds. There are 101 steps of 20 milliseconds
+each. The `frequency` of 1000 means that the pin goes on and off 1000 times a second, which is
+too fast to see.
 
-- **Other uses:** servos, motor speed controllers and buzzers take PWM too: a servo wants 50 Hz and
-  a pulse 5 to 10% of each period.
-- **Pairs:** the two pins of a pair (GP14 and GP15, say) share a frequency.
+If the LED stays dark, turn it around.
 
-## Measure a voltage, and the chip's temperature
+PWM controls more than light. A small **servo**, a motor that turns to an angle, expects 50
+pulses a second, each 5 to 10% of the time long, and the length sets the angle. Motor speed
+controllers and buzzers use PWM too. Connect only the signal wire of a servo to a GP
+pin. Its power has to come from somewhere else, because a pin can't give enough. Join the GND of
+that power supply to a GND pin of the Pico 2 too, or the servo can't read the signal.
 
-The ADC turns a voltage on GP26, GP27 or GP28 into a number from 0 (0 V) to 4095 (3.3 V): a
-potentiometer, a light sensor, a battery through a divider. The chip has a temperature sensor too,
-which needs no wiring.
+Neighbouring pins work in pairs, such as GP14 and GP15. Both pins of a pair always have the
+same frequency, though each has its own duty cycle.
+
+<a id="measure-a-voltage-and-the-chips-temperature"></a>
+
+## Measure a voltage
+
+Some parts don't say just on or off. A knob or a light sensor gives a voltage somewhere between
+0 and 3.3 V. The chip can measure it with its **ADC** (analog-to-digital converter), which
+turns a voltage into a number from 0 (0 V) to 4095 (3.3 V).
+
+Only three pins can do this: GP26, GP27 and GP28. In C# they are inputs 0, 1 and 2. Input 0 is
+GP26, which is pin 31 on the board.
+
+The chip has a temperature sensor inside too, so you can try this without connecting anything:
 
 <!-- sample: samples/PicoHardware.cs temperature -->
 ```csharp
@@ -298,178 +284,75 @@ int raw = Adc.Read(0);                   // GP26: 0 .. 4095
 Console.WriteLine($"{celsius:F1} C, GP26 at {raw * 3.3 / 4096:F2} V");
 ```
 
-**What you see:** one line with the chip's temperature in degrees Celsius and the voltage on GP26.
+It prints one line with the temperature of the chip in degrees Celsius and the voltage on GP26.
+With nothing connected to GP26, that voltage means nothing.
 
-The first read starts the 48 MHz clock the ADC needs; a program that never reads doesn't pay for it.
+A battery often has more than 3.3 V, and that would damage the pin. It has to go through a
+**voltage divider** first: two resistors in a row that pass on only a fixed part of the
+voltage.
 
-## Share data with an interrupt handler
+## If it doesn't work
 
-An interrupt handler can come between any two instructions of the main program. A handler that
-writes several fields while the program reads them can leave the program seeing half an update.
-`RingBuffer` is a queue for exactly one writer and one reader that never locks: the handler writes,
-the program reads, and neither waits for the other.
+- **Nothing happens at all.** Run the first example, which needs no wiring. If the board's own
+  LED blinks, the program and the board are fine, and the problem is in the wires.
+- **Check the pin numbers.** GP15 is the pin with the number 20 on the board. It is easy to use
+  pin 15 by mistake.
+- **Check that every part has a wire to GND.**
+- **`The RP2350's pins are GPIO 0 to 47.`** An `ArgumentOutOfRangeException` with this text
+  means that the number given to `Pin.Open` is not a GPIO number at all. The Pico 2 has fewer
+  than that on the outside: GP0 to GP22 and GP26 to GP28.
 
-Here a timer calls the handler 100 times a second, through `Board.StartTicks`
-([Run code on a timer](build-for-microcontrollers.html#run-code-on-a-timer-interrupts)):
+## The names are .NET's
 
-<!-- sample: samples/PicoHardware.cs ring -->
-```csharp
-static readonly RingBuffer<int> s_samples = new(64);
-static int s_count;
+If you have used .NET IoT on a Raspberry Pi, you know many of these names. `PinMode`,
+`PinValue` and `PinEventTypes` come from `System.Device.Gpio`, and `PwmChannel` has the same
+properties as .NET's. What only the Pico 2 has is in the `Rp2350` namespace. The
+[reference](../../reference/index.html) lists every member.
 
-// 100 times a second, in an interrupt: write, never wait.
-[UnmanagedCallersOnly]
-static void OnTick()
-{
-    s_count++;
-    s_samples.TryWrite(s_count);             // false (dropped) if full
-}
+`High`, `Low` and `Toggle` are fast. With a constant pin number, each is two machine
+instructions, and no interrupt can come in the middle of the change.
 
-static void Ring()
-{
-    // SAFETY: a static [UnmanagedCallersOnly] method.
-    unsafe { Board.StartTicks(100, &OnTick); }
-    int got = 0;
-    while (got < 300)
-    {
-        while (s_samples.TryRead(out int sample))
-        {
-            got++;
-            if (sample % 100 == 0)
-                Console.WriteLine(sample);
-        }
-        Board.WaitForInterrupt();
-    }
-    Board.StopTicks();
-}
-```
+<a id="the-console-over-usb"></a>
+<a id="use-the-second-core"></a>
+<a id="share-data-with-an-interrupt-handler"></a>
+<a id="talk-to-a-sensor-over-i2c"></a>
+<a id="talk-to-a-display-or-memory-over-spi"></a>
+<a id="send-and-receive-over-a-serial-line"></a>
+<a id="run-your-own-protocol-on-pio"></a>
 
-**What you see:** `100`, `200` and `300`, a second apart: the program prints every hundredth sample
-the handler wrote.
+## Where to go next
 
-When both sides must change several fields together, `CriticalSection` holds interrupts off on this
-core (and keeps the other core out) for a few lines: `using (s_lock.EnterScope()) { ... }`. Keep it
-short; every interrupt waits for it.
+| You want to | Read |
+|---|---|
+| connect a sensor, a display, a GPS module or a light strip | [Connect sensors and displays](connect-sensors-and-displays.html) |
+| run code at a steady rate, or pass data out of a handler | [Run code on a timer](use-timers-and-interrupts.html) |
+| use the chip's second processor core | [Use the Pico 2's second core](use-the-second-core.html) |
+| see printed output without a Debug Probe | [See the output without a probe](run-on-a-real-pico-2.html#see-the-output-without-a-probe) |
 
-- **Static constructors:** once a program has a handler, static constructors run with interrupts
-  held off, so that no handler finds one half done. Keep static setup short, and never wait in it
-  for something a handler does: do the waiting in `Main`.
-- **`Lazy<T>`:** if a handler needs a `Lazy<T>` value, initialize it before enabling the interrupt.
-  The handler can read a ready value, but it can't wait for a factory that's already running.
-
-## Use the second core
-
-The RP2350 has two cores, so two pieces of work can run at the same time. `Multicore.LaunchCore1`
-starts a C# method on the second, running at the same time as `Main`:
-
-<!-- sample: samples/PicoHardware.cs core1 -->
-```csharp
-static readonly RingBuffer<int> s_results = new(16);
-
-// Core 1: work, no printing, no new objects; results through a ring.
-[UnmanagedCallersOnly]
-static void Core1Main()
-{
-    for (int n = 2; n < 1000; n++)
-    {
-        bool prime = true;
-        for (int d = 2; d * d <= n && prime; d++)
-            prime = n % d != 0;
-        if (prime)
-            while (!s_results.TryWrite(n)) { }
-    }
-    while (!s_results.TryWrite(0)) { }       // done
-}
-
-static void Core1()
-{
-    // SAFETY: a static [UnmanagedCallersOnly] method.
-    unsafe { Multicore.LaunchCore1(&Core1Main); }
-    int count = 0;
-    while (true)
-    {
-        if (!s_results.TryRead(out int prime))
-            continue;
-        if (prime == 0)
-            break;
-        count++;
-    }
-    Console.WriteLine($"core 1 found {count} primes below 1000");
-}
-```
-
-**What you see:** `core 1 found 168 primes below 1000`.
-
-Core 1 keeps an interrupt handler's rules: no printing and no `new` (the console and the heap were
-written for one core; both stop the program with a message if core 1 uses them). It hands its
-results to core 0 through a `RingBuffer`, `Volatile` and `Interlocked`, or a `CriticalSection`.
-
-## Run your own protocol on PIO
-
-Some devices, such as WS2812 LEDs, want signals with exact timing that no controller on the chip
-makes. PIO makes them: three blocks of four tiny state machines, each running a program of its own,
-one instruction a clock cycle, on the pins. It can also add serial ports beyond the chip's own.
-Programs are written in pioasm, the language of the pico-sdk's `.pio` files, which
-`PioProgram.Assemble` reads:
-
-<!-- sample: samples/PicoHardware.cs pio -->
-```csharp
-PioProgram square = PioProgram.Assemble("""
-    .program square
-    .wrap_target
-        set pins, 1 [31]
-        set pins, 0 [31]
-    .wrap
-    """);
-PioStateMachine sm = PioStateMachine.Start(square, new PioConfig
-{
-    SetPinBase = 15, SetPinCount = 1,     // drives GP15
-    Frequency = 6400,                    // 64 cycles: 100 Hz
-});
-```
-
-**What you see:** GP15 switches on and off 100 times a second, driven by the state machine. The
-full example then waits five seconds (`Fiber.Sleep(5000)`) and stops the machine with
-`sm.Stop()`.
-
-`Put` and `Get` go through each machine's FIFOs; `DmaChannel` moves a whole buffer to or from one
-without the processor (`dma.Write<uint>(pixels, sm.TxFifoAddress, sm.TxRequest)`).
-
-## The console over USB
-
-With `UsbSerial.Start`, the board's own USB port becomes a serial port on the computer, and the
-console goes there too: no Debug Probe, no wiring.
-
-<!-- sample: samples/PicoHardware.cs usb -->
-```csharp
-UsbSerial.Start();
-while (!UsbSerial.IsConnected)           // until a terminal opens it
-    Board.WaitForInterrupt();
-Console.WriteLine("hello over USB");
-string? line = Console.ReadLine();
-Console.WriteLine($"you typed {line}");
-```
-
-**What you see:** on a Mac, `screen /dev/cu.usbmodem* 115200` opens the port (Ctrl-A K to leave).
-The terminal shows `hello over USB`; type a line, and it answers `you typed` and the line.
-
-Output waits while a terminal has the port open and is dropped while none does, so an unplugged
-cable never stops a program.
+<a id="what-has-been-tested-where"></a>
 
 ## What has been tested where
 
-QEMU, which runs every other sample here, has no RP2350: it tests what is the same on its boards
-(the processor, the interrupt controller, the SPI controller, the PIO assembler, the ring buffer and
-critical section). The pins, I2C, UART, PWM, ADC, PIO, DMA, the second core, USB and the 150 MHz
-clock run only on the chip, and the repository's test programs `Pins`, `Buses`, `Cores`, `Pio` and
-`UsbConsole` check them there, without wiring. If one fails on your board, that is a bug to report.
+Not everything on the microcontroller pages can be tested automatically, because the emulator
+has no RP2350, which is the Pico 2's chip.
+
+| Part | How it is tested |
+|---|---|
+| the processor, timer interrupts, `RingBuffer`, `CriticalSection`, the SPI controller, the PIO assembler | automatically, in the emulator |
+| pins, I2C, UART, PWM, ADC, PIO, DMA, the second core, USB, the 150 MHz clock | only on the chip, by the repository's test programs, which somebody starts by hand |
+
+The test programs for the chip need no wiring. So they check the chip and the library, but not
+a particular sensor or display. The blinking program, the pin tests and the button example have
+been run on a real board. If something on these pages fails on yours, please [report
+it](https://github.com/OnurGumus/zero-csharp/issues).
 
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself, with a clone of the repository.
 
-Every example on this page is a part of `samples/PicoHardware.cs`. Build it, then run one part on
-the board with its wiring in place; with no part, it blinks the LED and prints the temperature:
+Every example here and on [Connect sensors and displays](connect-sensors-and-displays.html) is
+a part of `samples/PicoHardware.cs`. Build it, then run one part on the board with its wiring
+in place. With no part, it blinks the LED and prints the temperature:
 
 ```bash
 ./build.sh --pico2 PicoHardware
@@ -477,5 +360,5 @@ the board with its wiring in place; with no part, it blinks the LED and prints t
                                                 # ring, core1, pio, usb
 ```
 
-The checks named in [What has been tested where](#what-has-been-tested-where) are
-`samples/Pins.cs`, `Buses.cs`, `Cores.cs`, `Pio.cs` and `UsbConsole.cs`.
+The tests to run on a real board are `samples/Pins.cs`, `Buses.cs`, `Cores.cs`, `Pio.cs` and
+`UsbConsole.cs`.

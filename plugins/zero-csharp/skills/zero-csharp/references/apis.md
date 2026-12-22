@@ -43,15 +43,16 @@ For JSON and XML use the generators described in
 
 ## F# and concurrency
 
-Read `docs/how-to/fsharp/write-fsharp.md` for the supported FSharp.Core
+Read `docs/how-to/fsharp/fsharp-features.md` for the supported FSharp.Core
 subset. In repeated work, prefer `Console.Write` for direct output or
 `Arena.Sprintf` for arena text. Native `printf` calls can allocate every
 iteration. Bind a stack-allocated span separately, outside loops and
 exception handlers. Never return it from its allocating function.
 
 See `docs/how-to/fsharp/fsharp-async-and-agents.md`,
-`docs/how-to/concurrency/use-async-and-await.md` and
-`docs/how-to/concurrency/use-fibers.md` for waits and channels. Check
-`docs/how-to/errors/recover-from-errors.md` for cleanup across a throw.
+`docs/how-to/concurrency/use-async-and-await.md`,
+`docs/how-to/concurrency/use-fibers.md` and
+`docs/how-to/concurrency/use-channels.md` for waits and channels. Check
+`docs/how-to/errors/clean-up-after-an-error.md` for cleanup across a throw.
 Use `docs/how-to/errors/check-at-build-time.md` for diagnostics and
 `docs/how-to/errors/prove-with-contracts.md` for verification.

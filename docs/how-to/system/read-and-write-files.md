@@ -79,7 +79,7 @@ Text is read and written as .NET's `File` does it:
 
 To make sense of a binary file's bytes, `BinaryPrimitives` reads numbers out of them in either byte
 order: `BinaryPrimitives.ReadUInt32LittleEndian(header[4..])` (see
-[Binary formats](../../concepts/what-works.html#binary-formats-hex-and-base64)).
+[Binary formats](../../concepts/bits-and-bytes.html#binary-formats-hex-and-base64)).
 
 ## Where the strings and arrays live
 
@@ -403,7 +403,7 @@ Some things differ from .NET:
   stopped.
 - **Failures.** A file that can't be opened throws an `IOException`, which faults the task and
   ends the program unless a `Catch.Run` catches it (see
-  [Recover from errors](../errors/recover-from-errors.html#async-code)). Open with
+  [Recover from errors](../errors/catch-errors-in-async-code.html#async-code)). Open with
   `FileStream.TryOpen`, or check `File.Exists`, where that can happen.
 
 ## When something goes wrong
@@ -457,7 +457,7 @@ let missing = File.OpenRead("dirs.tmp/none", &error)
 | UEFI | on the volume it was loaded from | no | Paths start at the root of that volume; `/` and `\` both work |
 | Pico 2, Uno R4, RISC-V | in QEMU, or with a debugger attached | no | Files are the host's, through [semihosting](../../concepts/glossary.html#semihosting) |
 | Pico 2, the real board | no | no | Opening a file fails |
-| Commander X16 | yes | yes | On its SD card: four files open at once, no asynchronous functions; see [Build for the Commander X16](../retro/build-for-cx16.html#files-on-the-disk) |
+| Commander X16 | yes | yes | On its SD card: four files open at once, no asynchronous functions; see [Build for the Commander X16](../retro/use-files-on-the-x16.html) |
 | C64 | no | no | A program that uses `File` or `Directory` fails to link, so you find out at build time |
 
 A program built for .NET has files too ([What works where](../../concepts/targets.html#what-works-where)).

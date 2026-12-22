@@ -59,10 +59,13 @@ type Chain =
         else n.Next.Value.Prev <- n.Prev
 // docs:end
 
+// docs:use
 let mutable chain = Chain(arena)
 for i in 1 .. 4 do
     chain.AddLast(i)
 chain.Remove(chain.First.Value.Next)
+// docs:end
+// docs:walk
 let chainText =
     let mutable node = chain.First
     let mutable text = ""
@@ -70,6 +73,7 @@ let chainText =
         text <- text + string node.Value.Number
         node <- node.Value.Next
     text
+// docs:end
 check "chain" (chainText = "134")
 
 [<Struct>]
@@ -236,12 +240,14 @@ type RoadMap =
         this.Towns.Remove(town) |> ignore
     // docs:end
 
+// docs:trip
 [<Struct>]
 type Trip =
     val Map: RoadMap
     val From: Handle<Town>
     val To: Handle<Town>
     new(map, from, ``to``) = { Map = map; From = from; To = ``to`` }
+// docs:end
 
 // docs:distance
 // The shortest way by road, in km, or -1 if there is none. The search's own

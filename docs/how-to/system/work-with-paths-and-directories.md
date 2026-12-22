@@ -5,25 +5,43 @@ index: 2
 
 # Work with paths and directories
 
-A file picker shows `today.txt`, but opening the file requires
-`logs/2026/today.txt`. To save a backup beside the original, you need
-the folder, the name without its extension and a new ending, `.bak`.
+This page shows how to take a file path apart and build a new one with `Path`, and how to create,
+list and delete directories with `Directory`. Both classes work as they do in .NET.
 
-```text
-logs/2026/today.txt   ->   logs/2026  +  today  +  .bak
-                           logs/2026/today.bak
+`Path` only works on text. It never looks at the disk, so the file doesn't have to exist.
+`Directory` works on the real directories.
+
+## Build the name of a backup file
+
+Say you want to save a copy of `logs/2026/today.txt` next to it, as `today.bak`. One call gives you
+the new path:
+
+```csharp no-sample
+string original = "logs/2026/today.txt";
+string backup = Path.ChangeExtension(original, ".bak");
+Console.WriteLine(backup);
 ```
 
-`Path` works on the text alone. It can split the path before the file
-even exists. To find out what's actually in the folder, use `Directory`.
-[Directory support varies by target](read-and-write-files.html#on-each-target).
-The examples come from `samples/Paths.cs` and `samples/Directories.cs`.
+```text
+logs/2026/today.bak
+```
+
+In both languages, start the file with `using System.IO;` or `open System.IO`.
+
+Pass `null` instead of `".bak"` to remove the extension. An empty string removes the letters but
+keeps the dot: `b.txt` becomes `b.`.
 
 ## The parts of a path
 
-With a string path, `GetFileName`, `GetFileNameWithoutExtension`, `GetExtension` and
-`GetDirectoryName` return strings. With a `ReadOnlySpan<char>` they return slices of the input
-and allocate nothing.
+A path has a directory, a name and an extension:
+
+```text
+ logs/2026/today.txt
+ ---------             GetDirectoryName
+           ---------   GetFileName
+           -----       GetFileNameWithoutExtension
+                ----   GetExtension
+```
 
 <!-- sample: samples/Paths.cs parts -->
 ```csharp
@@ -50,19 +68,27 @@ let parts (path: string) =
     && extension = ".txt" && folder = Path.Combine("logs", "2026")
 ```
 
-They follow .NET's `Path`: `GetExtension("archive.tar.gz")` is `.gz`, a name that starts with a dot
-(`.profile`) is all extension, and `GetDirectoryName` of a name on its own is empty. `IsPathRooted` says
-whether a path starts from a root rather than the current directory, and `GetPathRoot` returns that root.
-For a root like `/`, `GetDirectoryName(string)` returns null. The span overload returns an empty span.
+<div class="lang-text" data-lang="csharp">
 
-`/` separates names everywhere. On Windows, DOS and UEFI `\` does too, and a root can also be a drive
-(`C:\`, or `C:` for that drive's current directory) or a share (`\\server\share\`). On Linux and macOS
-`\` is an ordinary character in a name. `Path.Separator` is the one the system writes, and
-`Path.IsSeparator` tells you whether a character separates names.
+The path in this example is a `ReadOnlySpan<char>`: a view of text that already exists. The results
+are views of parts of that same text, so no new strings are made. If you pass a `string`, you get
+strings back.
+
+</div>
+
+A few cases that are easy to get wrong. They are the same in .NET:
+
+| Call | Result |
+|---|---|
+| `GetExtension("archive.tar.gz")` | `.gz`, only the last part |
+| `GetExtension(".profile")` | `.profile`. A name that starts with its only dot is all extension |
+| `GetDirectoryName("today.txt")` | an empty string, because there is no directory in it |
+| `GetDirectoryName("/")` | `null` for a string, an empty span for a span |
 
 ## Join and tidy paths
 
-`Combine` joins paths with the system's separator and returns a new string:
+Use `Path.Combine` to put a name after a directory. It adds the separator (`/` or `\`) that the
+system uses:
 
 <!-- sample: samples/Paths.cs combine -->
 ```csharp
@@ -82,12 +108,13 @@ let log = Path.Combine("logs", "today.txt") // logs/today.txt
 let other = Path.Combine("logs", "/tmp/x")   // /tmp/x
 ```
 
-`Join` keeps both paths even if the second is rooted. For example, `Path.Join("a", "/b")` is
-`a/b`, while `Path.Combine("a", "/b")` is `/b`. Both take two or three parts. `TryCombine`
-writes into a span and returns false if the result doesn't fit. `ChangeExtension("a/b.txt", ".md")`
-swaps the extension. Pass null to remove it or an empty string to leave a final dot.
+Look at the second line. `/tmp/x` is a **rooted** path: it starts at the top of the disk, not in the
+current directory. `Combine` then ignores the first part. If the second part comes from a user, that
+may not be what you want. `Path.Join` keeps both parts: `Path.Join("a", "/b")` is `a/b`.
 
-`Normalize` tidies a path from its text alone:
+`Combine` and `Join` accept two or three parts.
+
+`Normalize` cleans up a path that contains `.` (this directory) or `..` (the directory above):
 
 <!-- sample: samples/Paths.cs normalize -->
 ```csharp
@@ -105,19 +132,26 @@ string tidy = Path.Normalize("logs/./old/../today.txt"); // logs/today.txt
 let tidy = Path.Normalize("logs/./old/../today.txt") // logs/today.txt
 ```
 
-A relative path keeps any `..` it can't take away (`../..`), a rooted one stops at its root, and a path
-that ends up empty is `.`. Normalize doesn't look at the disk, so it doesn't know about symbolic links:
-`link/..` may not be where the system would go. `TryNormalize` writes into a span. `GetFullPath`
-combines a relative path with the current directory and normalizes the result. It needs the current
-directory, so it works where directories do. `GetRelativePath("logs", "logs/today.txt")` gives
-`today.txt`, and `GetRelativePath` returns `.` when both paths name the same place.
-`GetTempPath()` returns the temporary directory with a trailing separator. On Unix it uses
-`TMPDIR` or falls back to `/tmp/`. Check that the directory is accessible on restricted targets.
+`Normalize` works on the text only. If `link` is a symbolic link, a file that points to another
+place on the disk, then `link/..` can be a different directory from the one `Normalize` gives.
+When there is nothing left to remove, a relative path keeps its `..` (`../..` stays `../..`) and a
+rooted path stops at the top (`/../a` becomes `/a`). A path that becomes empty is `.`.
+
+Two more calls work with the current directory, where relative paths start:
+
+- `GetFullPath("today.txt")` puts the current directory in front and normalizes the result.
+- `GetRelativePath("logs", "logs/today.txt")` does the opposite and gives `today.txt`. If both paths
+  are the same place, it gives `.`.
+
+<a id="the-temporary-directory"></a>
+
+For temporary files, `Path.GetTempPath()` gives the system's temporary directory, with a separator
+at the end. On Linux and macOS it is the value of the `TMPDIR` variable, or `/tmp/` without one. It
+doesn't check that you can write there.
 
 ## Create and delete directories
 
-`Directory.CreateDirectory` makes any missing parents and returns a `DirectoryInfo`.
-Its `Name` is the last part, `FullName` is the absolute path, and `Parent` gives the directory above it.
+`Directory.CreateDirectory` creates a directory, and any directories above it that are missing:
 
 <!-- sample: samples/Directories.cs create -->
 ```csharp
@@ -133,9 +167,11 @@ DirectoryInfo logs = Directory.CreateDirectory("dirs.tmp/logs/2026");
 let logs = Directory.CreateDirectory("dirs.tmp/logs/2026")
 ```
 
-Creating an existing directory succeeds. A file in its place causes an `IOException`.
-`Directory.Exists` is true only for directories and `File.Exists` only for files.
-`Directory.Delete` expects an empty directory unless you ask it to delete the contents too.
+It returns a `DirectoryInfo`. Its `Name` is `2026`, its `FullName` is the absolute path and its
+`Parent` is the directory above. If the directory exists already, that is fine and nothing changes.
+
+`Directory.Delete` normally deletes only an empty directory. Ask for `recursive` to delete the
+contents as well:
 
 <!-- sample: samples/Directories.cs delete -->
 ```csharp
@@ -151,28 +187,46 @@ Directory.Delete("dirs.tmp", recursive: true);
 Directory.Delete("dirs.tmp", recursive = true)
 ```
 
-Recursive deletion removes symbolic links without following them. `Directory.Move` moves or
-renames a directory within one file system. If the new name is taken it throws an `IOException`.
-For error codes, pass a span. For example, `Directory.Delete(path.AsSpan())` returns
-`FileError.NotEmpty` for a nonempty directory. `CreateDirectory`, `Move` and `SetCurrentDirectory`
-also have span overloads.
+If there is a symbolic link inside, the link is deleted and the place it points to is left alone.
+
+`Directory.Move(from, to)` renames a directory, or moves it to another place on the same file
+system. `Directory.Exists` is true only for a directory, and `File.Exists` only for a file.
 
 ## List a directory
 
-`Directory.GetFiles` and `GetDirectories` return arrays of paths. `EnumerateFiles` and
-`EnumerateDirectories` let you read them one at a time. Each path includes the directory you
-passed in. For example, listing `logs` can give `logs/today.txt`. Pass an absolute path to get
-absolute results. These calls list one level. A missing directory throws `DirectoryNotFoundException`.
+`Directory.GetFiles` returns the files in a directory, and `GetDirectories` the directories in it:
 
-Suppose you just need to know how many files there are and whether
-`snö☃.txt` is among them. `Directory.Enumerate` reuses one name buffer.
-The native SDK can't verify `GetFiles` or `GetDirectories` inside
-[`Temporary.Open()`](read-and-write-files.html#list-a-directory).
+```csharp no-sample
+foreach (string file in Directory.GetFiles("logs"))
+    Console.WriteLine(file);
+```
 
-Run this scan before the deletion example above. The sample creates
-`dirs.tmp/notes.txt`, `dirs.tmp/snö☃.txt` and `dirs.tmp/logs/` first.
-Expect two files, one folder and `sawSnow` equal to `true`. The scan skips
-`.` and `..`. Its result is independent of directory order.
+With two files in `logs`, this prints, for example:
+
+```text
+logs/two.txt
+logs/one.txt
+```
+
+Three things to know about the result:
+
+- Each path starts with what you passed in, here `logs`. Pass an absolute path to get absolute
+  paths.
+- The order is whatever the system gives. Sort the array if the order matters.
+- Only this directory is listed, not the directories inside it.
+
+`GetFiles` creates an array and a string for every file. `EnumerateFiles` and `EnumerateDirectories`
+create no array and give you one path at a time.
+
+### List a large directory without creating strings
+
+A native Zero program has no garbage collector, so the strings from `GetFiles` normally stay in
+memory until the program ends. That matters if you list a directory again and again, or if it holds
+very many files. `Directory.Enumerate` reads one entry at a time and reuses the same memory for each
+name.
+
+This example counts files and directories, and looks for a file called `snö☃.txt`. The sample
+created `dirs.tmp` with two files and one directory in it:
 
 <!-- sample: samples/Directories.cs enumerate -->
 ```csharp
@@ -206,27 +260,81 @@ for entry in Directory.Enumerate("dirs.tmp") do
     sawSnow <- sawSnow || entry.Name.SequenceEqual("snö☃.txt".AsSpan())
 ```
 
-Each entry's `Name` is a span over a buffer the listing reuses, so it's good until the next entry. Copy
-it (`Str.ToArenaString`, or `Path.Combine` with the directory) if you need it later. `IsDirectory`,
-`IsFile` and `IsSymbolicLink` say what kind of entry it is. A symbolic link to a directory counts as a
-link, not a directory.
+At the end, `files` is 2, `folders` is 1 and `sawSnow` is `true`.
 
-The listing holds the directory open, and `foreach` closes it at the end. If the directory can't be
-read, `Error` says why (`NotFound`, `NotADirectory`, `AccessDenied`) and there are no entries. If you
-call `Enumerate` without looping over the result, call `Dispose` on it yourself.
+`entry.Name` is only valid until the loop goes to the next entry, because the next name is written
+over it. To keep a name, make a string from it. `Path.Combine("dirs.tmp", entry.Name)` in C# gives
+the whole path as a new string. `Str.ToArenaString` puts the string in an
+[arena](../../concepts/glossary.html#arena), a block of memory that you free yourself.
+
+`IsFile`, `IsDirectory` and `IsSymbolicLink` tell you what an entry is. A symbolic link to a
+directory counts as a link, not as a directory.
+
+`foreach` (or `for` in F#) closes the directory at the end. If you call `Enumerate` without looping
+over the result, call `Dispose` on it yourself.
+
+You can't use `GetFiles` or `GetDirectories` inside a
+[temporary scope](../../concepts/glossary.html#temporary-scope) (`Temporary.Open()`), because the
+SDK can't check these calls. See
+[Read and write files](read-and-write-files.html#list-a-directory).
+
+## When something goes wrong
+
+The methods that take a string throw, as in .NET. In a native Zero program a throw ends the program,
+unless [`Catch.Run`](../errors/recover-from-errors.html) waits for it. `Catch.Run` is this
+library's replacement for `try`/`catch`: it runs your code and returns the exception, or `null`.
+
+| Mistake | Exception |
+|---|---|
+| listing a directory that doesn't exist | `DirectoryNotFoundException`: `Could not find a part of the path '...'.` |
+| deleting a directory that isn't empty, without `recursive` | `IOException`: `Directory not empty : '...'` |
+| creating a directory where a file has that name | `IOException`: `The file '...' already exists.` |
+| moving a directory to a name that is taken | `IOException`: `The file '...' already exists.` |
+
+If you expect a failure, you can also get it as a value. Pass the path as a span, and `Delete`,
+`CreateDirectory`, `Move` and `SetCurrentDirectory` return a `FileError` and don't throw:
+
+```csharp no-sample
+FileError error = Directory.Delete("logs".AsSpan());
+if (error == FileError.NotEmpty)
+    Console.WriteLine("logs still has files in it");
+```
+
+`Directory.Enumerate` doesn't throw either. If it can't read the directory, the loop runs zero times
+and the `Error` property of what it returned says why: `NotFound`, `NotADirectory` or
+`AccessDenied`.
 
 ## The current directory
 
-`Directory.GetCurrentDirectory` returns the current directory as an absolute path, and
-`SetCurrentDirectory` changes it. Relative paths start from there. Under wasmtime, a WebAssembly
-program starts in `/`, and `./run.sh --wasm` grants it the directory you run it from.
+Relative paths start from the current directory. `Directory.GetCurrentDirectory` returns it as an
+absolute path, and `SetCurrentDirectory` changes it for the whole program. A WebAssembly program
+under wasmtime starts in `/`.
 
-## On each target
+## Differences between systems
 
-Paths work everywhere. Directories, and the `FileError` forms of `File`'s functions, work on Linux,
-macOS, Windows, Android, WebAssembly and the Commander X16. Elsewhere a program that uses them still
-builds, and the span overloads report failure through `FileError`. The list of targets, and what differs on each, is in
-[Read and write files](read-and-write-files.html#on-each-target).
+**Separators.** `/` works everywhere. On Windows, DOS and UEFI, `\` is a separator too. On Linux and
+macOS, `\` is an ordinary character that can be part of a name. `Path.Separator` is the separator
+that the system writes, and `Path.IsSeparator(c)` checks a character.
+
+**Roots.** `IsPathRooted` tells you whether a path has a root, and `GetPathRoot` returns it. On
+Linux and macOS the root is `/`. On Windows, DOS and UEFI it can also be a drive (`C:\`), a drive's
+current directory (`C:`) or a network share (`\\server\share\`).
+
+**Where directories work.** `Path` works everywhere. `Directory` works on Linux, macOS, Windows,
+Android, WebAssembly and the Commander X16. On other systems a program that uses it still builds,
+and the methods that take a span return an error. The table in
+[Read and write files](read-and-write-files.html#on-each-target) lists every system.
+
+## Without creating strings
+
+`TryCombine` and `TryNormalize` write their result into a span that you give them, and return
+`false` if it doesn't fit. Use them in a loop that builds many paths.
 
 See also: [Read and write files](read-and-write-files.html), and the
-[`Path`](../../reference/path.html) and [`Directory`](../../reference/directory.html) reference.
+[`Path`](../../reference/path.html) and [`Directory`](../../reference/directory.html) references.
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects. The examples come
+from `samples/Paths.cs`, `samples/Directories.cs` and `samples/Files.fs`. `./run.sh --wasm` gives
+the program access to the directory you run it from.

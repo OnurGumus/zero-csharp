@@ -1,52 +1,51 @@
 ---
 title: Use random numbers
-index: 7
+index: 8
 ---
 
 # Use random numbers
 
-A six-sided die never rolls a six. Before blaming the generator, check
-the upper bound. `Next(1, 6)` stops just before 6, so the only possible
-answers are 1 through 5. To include 6, ask for the range ending at 7.
+Use `Random.Shared` to roll a die, pick a card or shuffle a list. When you need the same "random"
+numbers again, for example to replay a game that failed, use `SeededRandom`. This page shows both,
+and says which one to use for passwords and keys (neither).
+
+## Get a random number
+
+This line rolls a six-sided die:
 
 ```csharp no-sample
-int roll = Random.Shared.Next(1, 7);   // 1 to 6
+int roll = Random.Shared.Next(1, 7);   // 1, 2, 3, 4, 5 or 6
 ```
 
-`Next(min, max)` excludes `max`, as in .NET, and every number in the range is equally likely.
-`NextDouble`, `NextSingle`, `NextInt64`, `NextBytes` and `Shuffle` work as .NET's do.
+The second number is 7, because `Next(min, max)` never returns `max`. This is the same rule as in
+.NET. If you write `Next(1, 6)`, you never see a 6. Every number in the range is equally likely.
 
-## Which one to use
+`Random.Shared` is one generator that the whole program shares. You don't create it, and several
+threads can use it at the same time. Its other methods work as they do in .NET:
 
-| You want | Use |
-|---|---|
-| random numbers, anywhere in the program | `Random.Shared` |
-| a generator of your own | `new Random()` |
-| the same numbers on every run, the ones .NET gives for that seed | `new Random(seed)`, with an `int` seed |
-| the same numbers on every run, without allocating | `new SeededRandom(seed)`, with a `ulong` seed |
-| keys, tokens or passwords | [`RandomNumberGenerator`](../network/use-cryptography.html#random-bytes) |
+```csharp no-sample
+string[] names = { "Ann", "Bo", "Cem" };
 
-`Random.Shared` is safe to call from several threads.
+// From 0 up to, but not including, 1:
+double part = Random.Shared.NextDouble();
+// One of the names:
+string winner = names[Random.Shared.Next(names.Length)];
+// The same names in a new order:
+Random.Shared.Shuffle(names);
+```
 
-`Random` is a class, so two things follow:
+`NextSingle`, `NextInt64` and `NextBytes` are there too.
 
-- **Assigning it shares it.** A second variable is the same generator, not a copy.
-- **Each `new Random()` allocates.** Keep one generator for the entire
-  sequence. If a game rolls dice every turn, the generator's state needs
-  to survive from one turn to the next.
+<a id="roll-dice"></a>
 
-`new Random()` picks its own starting point from the clock and a counter, so two generators
-made in the same instant still differ. On a board with no running clock, two boots can
-produce the same sequence.
+## Get the same numbers on every run
 
-## Roll dice
+Suppose a player reports that your game breaks after a certain series of rolls. To find the bug you
+want the same rolls again. A **seed** makes that possible: it is a starting number, and a generator
+that starts from the same seed gives the same numbers in the same order.
 
-A player reports that the game breaks after a particular run of rolls.
-To replay it, save the starting number (the *seed*) and make the same calls
-in the same order. An extra roll in the middle changes which result comes next.
-`SeededRandom` gives them: for a given seed its numbers are the same on every target, from a
-Commodore 64 to a Mac. It is a struct, so making one allocates nothing. The generator behind
-it is xoshiro256**.
+`SeededRandom` is a generator that you make from a seed. This program rolls a die ten times,
+counts how often each side comes up in 60,000 rolls, and shuffles ten cards:
 
 <!-- sample: samples/Dice.cs dice -->
 ```csharp
@@ -75,6 +74,8 @@ foreach (int card in cards)
 Console.WriteLine();
 ```
 
+It prints exactly this, every time you run it:
+
 ```text
 Ten rolls: 1 3 5 6 6 5 5 6 5 4
 1: 10094
@@ -86,27 +87,77 @@ Ten rolls: 1 3 5 6 6 5 5 6 5 4
 Shuffled: 10 5 9 1 8 3 4 2 6 7
 ```
 
-## Pass a `SeededRandom` to a method
+The output is the same on every machine too, from a Commodore 64 to a Mac. (`stackalloc int[7]` in
+the example makes a small array that disappears by itself when the method returns.)
 
-Because `SeededRandom` is a struct, copying it copies its position in the sequence. The copy
-and the original then give the same numbers. That is useful for replaying what comes next,
-and a surprise when a method was meant to advance the caller's generator. For that, pass it
-by `ref`:
+To replay a game, save its seed and then make **the same calls in the same order**. One extra roll
+in the middle takes a number out of the series, so everything after it changes.
+
+## Let a method use your generator
+
+`SeededRandom` is a struct, so a method that takes it as an ordinary parameter gets a copy. The copy
+rolls the die, and your own generator doesn't move. You then get the same number again:
 
 ```csharp no-sample
+var game = new SeededRandom(42);
+RollCopy(game);                          // gives 1
+Console.WriteLine(game.Next(1, 7));      // prints 1 again
+
+static int RollCopy(SeededRandom random) => random.Next(1, 7);
+```
+
+To let the method move your generator forward, pass it by `ref`:
+
+```csharp no-sample
+var game = new SeededRandom(42);
+Roll(ref game);                          // gives 1
+Console.WriteLine(game.Next(1, 7));      // prints 3, the next number
+
 static int Roll(ref SeededRandom random) => random.Next(1, 7);
 ```
 
-`default(SeededRandom)` is a generator with seed zero.
+A copy is useful when you want it: it lets you look at the numbers that are coming without using
+them up.
+
+## Choose a generator
+
+| You want | Use |
+|---|---|
+| random numbers, anywhere in the program | `Random.Shared` |
+| a generator of your own | `new Random()` |
+| the same numbers on every run, on every machine, without creating an object | `new SeededRandom(seed)`, with a `ulong` seed |
+| the numbers that .NET gives for a seed | `new Random(seed)`, with an `int` seed |
+| keys, tokens or passwords | [`RandomNumberGenerator`](../network/use-cryptography.html#random-bytes) |
+
+Don't use `Random` or `SeededRandom` for anything secret. Someone who sees a few of their numbers
+can work out the rest.
+
+`SeededRandom` and `Random` give different numbers for the same seed. Pick one and stay with it if
+you save seeds.
+
+`Random` is a class, and that has two effects:
+
+- If you assign it to a second variable, both variables use the same generator.
+- Each `new Random()` creates an object. A native Zero program has no garbage collector, so the
+  object normally stays in memory until the program ends. Create one generator and keep it, instead
+  of making a new one for each roll.
+
+## Details
+
+- `new Random()` chooses its own starting point from the clock and a counter, so two generators
+  made at the same moment still give different numbers. A board that has no running clock can give
+  the same numbers each time it starts.
+- `default(SeededRandom)` works, and is a generator with seed 0.
+- `SeededRandom` uses the xoshiro256** algorithm.
 
 <a id="port-an-existing-seed"></a>
 
-## Coming from an earlier SDK
+### Coming from an earlier SDK
 
-Earlier versions of the SDK had their own `Random`, whose `new Random(42)` gave the sequence
-that `SeededRandom` gives now. If a program relied on those numbers, change it to
-`new SeededRandom(42)`. `new Random(42)` now follows .NET's sequence for that seed, and
+Earlier versions of the SDK had a `Random` of their own. There, `new Random(42)` gave the numbers
+that `new SeededRandom(42)` gives now. If your program depends on those numbers, change it to
+`new SeededRandom(42)`. Today `new Random(42)` gives .NET's numbers for that seed, and
 `default(Random)` is `null`, as for any class.
 
-See the [Random](../../reference/random.html) and
-[SeededRandom](../../reference/seeded-random.html) references.
+See also the [`Random`](../../reference/random.html) and
+[`SeededRandom`](../../reference/seeded-random.html) references.

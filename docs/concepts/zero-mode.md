@@ -5,15 +5,14 @@ index: 1
 
 # Zero mode
 
-An ordinary .NET program needs the .NET runtime to run: either .NET is installed on the
-machine, or the program carries the runtime and its libraries with it, megabytes of code
-before your own. Neither works on a machine with a few kilobytes to spare, or with no
-operating system at all.
+An ordinary .NET program doesn't run by itself. It needs the **.NET runtime**, a large program
+that starts yours, translates its code for the processor, and frees the memory it no longer
+needs. Either the user has .NET installed, or you ship the runtime with your program, which adds
+megabytes. On a machine with a few kilobytes, or with no operating system, neither is possible.
 
-Zero mode is C# (and F#) without that runtime. The compiler turns your program into machine
-code ahead of time and links it into one file that needs nothing but the system's C library.
-This program, built in zero mode, is a 12 KB executable on Linux and runs on a machine
-without .NET:
+**Zero mode** is C# and F# without that runtime. The compiler turns your program into code for
+the processor while you build, and puts it in one file. That file needs only what the system
+itself brings. This program is a 12 KB file on Linux, and it runs on a machine without .NET:
 
 <!-- sample: samples/Hello.cs program -->
 ```csharp
@@ -41,13 +40,12 @@ printfn "Hello from zero-mode!"
 Hello from zero-mode!
 ```
 
-It looks like any .NET program, and you build it with `dotnet build` and `dotnet run`.
-[Your first program](../get-started/install-with-dotnet.html) walks you through making and running
-it.
+The code looks like any .NET program, and you use `dotnet build` and `dotnet run` as always.
+[Your first program](../get-started/install-with-dotnet.html) shows how to make a project.
 
-What changes is underneath. The runtime did three jobs for you, and in zero mode nobody does
-them: it collected garbage, it ran your `catch` blocks, and it answered questions about types
-at run time. This page shows what each loss means in code, then what you keep.
+The runtime also did three jobs for you, and in zero mode nobody does them. It freed memory, it
+ran your `catch` blocks, and it answered questions about types while the program ran. This page
+shows what that means for your code, and then what still works as before.
 
 <a id="why-give-up-the-runtime"></a>
 
@@ -55,24 +53,21 @@ at run time. This page shows what each loss means in code, then what you keep.
 
 | | .NET | Zero mode |
 |---|---|---|
-| Memory | The garbage collector frees objects nothing points to | Default heap allocations last until exit. Use a [temporary scope](../how-to/memory/temporary-scopes.html) for work you repeat. |
-| Errors | `catch` gets the exception | `catch` blocks don't run: a `throw` ends the program, unless [`Catch.Run`](../how-to/errors/recover-from-errors.html) is waiting for it |
-| Reflection | `GetType().Name`, `Activator`, attributes read at run time | Source generators or [opt-in reflection](../how-to/libraries/use-reflection.html) for selected types |
-| Library | The whole base class library | The common `System` types, and a library for the rest |
-| Size | A self-contained program carries the runtime | Hello is 12 KB on Linux x64; the smallest program about 6 KB |
-| Start | The JIT compiler turns code into machine code as it runs | No JIT: the program is machine code before it starts |
-| Where it runs | Where .NET is installed or published for | Linux, macOS, Windows, Android, the iOS simulator, WebAssembly, DOS, UEFI with no operating system, the Commodore 64 and the Commander X16, microcontrollers, and .NET itself, from the same source ([Targets](targets.html)) |
+| Memory | The garbage collector frees objects nobody uses | An object from `new` stays until the program ends, unless you create it in a [temporary scope](memory.html#a-temporary-scope) or another place that frees it |
+| Errors | `catch` gets the exception | `catch` blocks don't run. An exception ends the program, unless you use [`Catch.Run`](../how-to/errors/recover-from-errors.html) |
+| Reflection (asking about types while the program runs) | `GetType().Name`, `Activator`, attributes | Only for types you select, with [opt-in reflection](../how-to/libraries/use-reflection.html), or code made while building |
+| Library | All of .NET's library | The common `System` types, and a library of its own for the rest |
+| Size | A program that brings its own runtime is megabytes | The program above is 12 KB on Linux x64. The smallest one is about 6 KB |
+| Start | Code is translated for the processor as it runs | It is already translated |
+| Where it runs | Where .NET runs | Linux, macOS, Windows, Android, the iOS simulator, WebAssembly, DOS, PCs without an operating system (UEFI), the Commodore 64 and the Commander X16, microcontrollers, and .NET itself, from the same source ([Targets](targets.html)) |
 
-The project's README sums it up as "C with proper generics": C#'s syntax, type safety and
-generics, with programs the size of a C program's.
-
-The next three sections go through the first three rows.
+The next three sections explain the first three rows.
 
 ## Nothing is freed for you
 
-`new` works as in .NET. So do boxing, `List<T>` and `a + b` on strings. They all take memory,
-and with no garbage collector, nothing gives it back. Each pass of this loop makes a string
-that stays for the rest of the run:
+`new` works as in .NET. It takes a piece of memory for the object. So do `List<T>`, joining
+strings with `+`, and storing a number in an `object`. But with no garbage collector, nothing
+gives that memory back. Each pass of this loop makes a string that stays until the end:
 
 ```csharp no-sample
 for (int i = 0; i < 1_000_000; i++)
@@ -82,28 +77,39 @@ for (int i = 0; i < 1_000_000; i++)
 }
 ```
 
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a fragment, not a whole program"
+for i in 0 .. 999_999 do
+    let line = "n=" + string i   // a new string each time, never freed
+    Console.WriteLine(line)
+```
+
 ```text
  memory as the loop runs
 
  | "n=0" | "n=1" | "n=2" | "n=3" | ... grows until the program ends
 ```
 
-For a program that runs and ends, such as a tool or a test, that is fine: the memory goes back
-when the program exits. In a loop that runs for long, it is a leak. Here
-`Console.WriteLine($"n={i}")` writes the line without making a string at all. When the program
-needs temporary objects, open a [temporary scope](../how-to/memory/temporary-scopes.html)
-inside the loop. The native SDK checks that the code finishes using them
-before the scope closes. [Memory without a GC](memory.html) explains what can survive.
+If your program does its work and ends, that is fine. The system takes the memory back when the
+program exits. If your program runs for a long time, you have to do something about such a loop,
+and there are easy ways. Here `Console.WriteLine($"n={i}")` in C# prints the line without making
+a string. In F#, `Console.Write "n="` and then `Console.WriteLine i` does. When a loop really needs
+new objects, one line, `using var scope = Temporary.Open();`, frees them at the end of each round.
+
+[Memory without a GC](memory.html) shows the ways and helps you choose.
 
 ## catch blocks don't run
 
-In .NET a `throw` unwinds the stack: each `finally` and `using` on the way runs, and the
-nearest matching `catch` gets the exception. Zero mode has no runtime to unwind the stack. A
-`throw`, a failed cast or an index out of range prints the exception's message and ends the
-program. `try`, `catch` and `finally` still compile, but a `catch` block never runs.
+In .NET, a `throw` leaves the current method and every method that called it, until it finds a
+matching `catch`. On the way it runs each `finally` block and closes each `using`. The runtime does
+that work, so in zero mode it doesn't happen. A `throw` prints the exception's message and ends the
+program. So does a wrong cast, or an index outside an array. `try`, `catch` and `finally` still
+compile, but the code in a `catch` block never runs.
 
-To get past a failure, such as a missing file, you wrap the code in `Catch.Run`. It runs a
-lambda and returns the exception the lambda threw, or `null` if it returned:
+Many failures are normal, though, such as a file that isn't there. To go on after one, put the code
+in `Catch.Run`. It runs a function and gives you the exception as a return value, or `null` if
+everything went well. In F#, `Catch.result` gives you a `Result`:
 
 <!-- sample: samples/Catches.cs copy -->
 ```csharp
@@ -128,94 +134,106 @@ let copy (from: string) (``to``: string) =
         source.CopyTo(target))
 ```
 
-The caller tests the result with `is IOException` where .NET would have a `catch (IOException)`
-clause. [Recover from errors](../how-to/errors/recover-from-errors.html) has the whole story,
-including what happens to the `using`s that are skipped.
+The code that calls `Copy` then looks at the result. Where .NET code has
+`catch (IOException)`, you test `if (error is IOException)`.
+
+The `using` lines are safe here, because `Catch.Run` itself closes the files that were opened inside
+it. [Recover from errors](../how-to/errors/recover-from-errors.html) has a complete program, and
+says what you have to release yourself.
 
 <a id="no-reflection"></a>
 
 ## Reflection is opt-in
 
-By default the program keeps no member descriptions. You can compare two `Type` values,
-but `Type.Name` and `System.Reflection` are unavailable. If you need to choose a property
-or method at run time, the SDK can [generate reflection code](../how-to/libraries/use-reflection.html)
-for selected types. This experimental feature is called `Zero.Reflection`.
+**Reflection** means asking about types while the program runs: what a type is called, which
+properties it has. .NET stores a description of every type for this. A zero program doesn't,
+because the descriptions would make it bigger. So you can compare two `Type` values, but
+`Type.Name` and `System.Reflection` aren't there.
 
-[JSON serialization](../how-to/text/serialize-json.html) uses a source generator and
-works with reflection turned off.
+You may not miss it. [JSON serialization](../how-to/text/serialize-json.html), which often uses
+reflection in .NET, works here with code that is made while you build. If you do need to
+find a property or a method by name, the SDK can
+[add descriptions for the types you select](../how-to/libraries/use-reflection.html). This feature,
+`Zero.Reflection`, is experimental.
 
 <a id="two-libraries-zerocore-and-lib"></a>
 
-## What is still there
+## What still works
 
 Most of what you write every day:
 
-- **The language:** classes, structs, generics, interfaces, records, pattern matching, lambdas,
-  spans, `async` and `await`. In F#, unions, pattern matching, `async` and `task`.
-- **The common `System` types:** `string` and number formatting, dates, cultures, `List<T>`,
-  `Dictionary`, `HashSet<T>`, `Math`, `Span<T>`, the vectors and `System.Numerics`.
-- **A library for the rest:** [arenas](glossary.html#arena) and the collections that live in
-  them, `Console` and text, files, processes, sockets, TLS, JSON and XML,
-  [fibers](glossary.html#fiber) and tasks, and each machine's own API (`Dos`, `Uefi`, `C64`, the
-  Pico 2's `Board`). The [reference](../reference/index.html) lists its types.
+- **The language.** Classes, structs, generics, interfaces, records, pattern matching, lambdas,
+  spans, `async` and `await`. In F#, also unions, `async { }` and `task { }`.
+- **The common `System` types.** `string`, numbers and their formats, dates, cultures, `List<T>`,
+  `Dictionary`, `HashSet<T>`, `Math`, `Span<T>` and `System.Numerics`.
+- **Input and output.** `Console`, files, other programs, network connections, JSON and XML.
 
-[What works as in .NET](what-works.html) goes through the parts with details worth knowing.
-[Limits](limits.html) lists what doesn't port and what to use instead, and
-[What to use instead](../from-dotnet/what-to-use-instead.html) maps .NET's libraries to this
-one's.
+There are also things that .NET doesn't have, for example [arenas](glossary.html#arena), which
+free many objects at once, [fibers](glossary.html#fiber), which are very light threads, and
+access to the hardware of small machines. The [reference](../reference/index.html) lists all
+types.
 
-One difference catches people who use SIMD. Zero mode can't ask the processor what it supports
-while the program runs, so a check such as `Avx2.IsSupported` is decided when you build. It is
-`false` unless the project names that instruction set in its `ZeroInstructionSet` property
-([Use SIMD](../how-to/speed/use-simd.html#know-what-issupported-means-here)).
+[What works as in .NET](what-works.html) goes through the details, [Limits](limits.html) lists
+what doesn't work and what to do instead, and
+[What to use instead](../from-dotnet/what-to-use-instead.html) goes from .NET's libraries to
+the ones here.
 
-## Shipping a program
+One difference is easy to miss. Newer processors have extra instructions that work on several
+numbers at once (SIMD). .NET code checks for them with, for example, `Avx2.IsSupported`, while the
+program runs. In zero mode the answer is fixed when you build, and it is `false` unless you name
+the instructions in the project's `ZeroInstructionSet` property. The program still works, but it
+takes the slower path. [Use SIMD](../how-to/speed/use-simd.html#know-what-issupported-means-here)
+explains the setting.
 
-You may ship what you build. The library is MIT licensed, and nothing under bflat's AGPL licence
-goes into your program. Some of the library is ported from other MIT-licensed code (.NET, F#'s
-core library and BearSSL). A program that contains those parts must pass on their notices when
-you distribute it, for example in a file next to it. The SDK package carries them in its
-`THIRD-PARTY-NOTICES.txt`.
+## May I ship what I build?
+
+Yes. The library has the MIT license. The compiler, bflat, has the AGPL license, but none of its
+code goes into your program.
+
+Some parts of the library come from other projects with the MIT license: .NET, F#'s core library
+and BearSSL. A program that contains those parts must come with their notices, for example in a
+text file next to it. The SDK package has them in `THIRD-PARTY-NOTICES.txt`.
 
 ## How it works
 
-Every C# program needs a core library: the code that defines `object`, `int` and `string`, and
-that the compiler calls to allocate an object, check a cast or set up a static field. In .NET
-that is part of the runtime. In zero mode that code is all the runtime there is, and it is
-ordinary C#.
+You don't need this part to use zero mode.
 
-A zero program is built from two libraries:
+A C# program always needs some code that it didn't bring itself: something must define `object`
+and `string`, find memory for `new`, and check a cast. In .NET the runtime does this. In zero
+mode it is an ordinary library, written in C#, and only the parts you use go into your program.
+
+There are two libraries, and both come with the SDK:
 
 ```text
  your program
      |  uses
      v
  lib        arenas, collections, Console, files, sockets, fibers ...
-     |  built on
+     |  uses
      v
  zerocore   object, string, int, Span<T>, List<T> ...
-            and the code the compiler calls: allocation, casts,
-            interface calls, static fields, startup
-     |  calls
+            and what the compiler needs: finding memory, casts,
+            interface calls, static fields, starting the program
+     |  uses
      v
  the system's C library (calloc, write ...)
 ```
 
-The split follows one rule: [zerocore](glossary.html#zerocore-and-lib) holds what the compiler
-requires, and lib holds what programs choose to use. Both come with the SDK as IL, not machine
-code. So each build compiles only the parts your program uses, makes generic code for your own
-types, and generates code for the instruction set you named.
+[zerocore](glossary.html#zerocore-and-lib) holds what every C# program needs. lib holds what you
+may want to use as well.
 
-Every `new`, every box and every string concatenation calls the C library's `calloc`, which
-zeroes the memory as C# requires. Nothing calls `free` for them.
+The system's C library is the lowest layer. Every operating system has one, and C programs use
+it too. Zero mode calls its function `calloc` for each `new`. `calloc` finds memory and fills it
+with zeros. A C program would later call `free` to give the memory back, but zero mode doesn't do
+that for an object, because it can't know when you are done with it.
 
-The compiler is [bflat](glossary.html#bflat), a C# compiler that produces native programs. The
-SDK downloads it and runs it; you don't call it yourself.
+The compiler is [bflat](glossary.html#bflat). The SDK downloads it and runs it for you.
+[How a project builds](how-a-project-builds.html) follows a build step by step.
 
 ## Where to go next
 
-- [Memory without a GC](memory.html) explains the biggest change from .NET.
-- [Limits](limits.html) lists what doesn't port, and [What works as in .NET](what-works.html)
+- [Memory without a GC](memory.html) explains the biggest difference from .NET.
+- [Limits](limits.html) lists what doesn't work, and [What works as in .NET](what-works.html)
   what does.
 - [Your first program](../get-started/install-with-dotnet.html) builds and runs one.
 

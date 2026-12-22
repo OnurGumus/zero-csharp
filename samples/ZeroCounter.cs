@@ -12,6 +12,7 @@ using Web;
 
 namespace ZeroCounterSample;
 
+// docs:counter
 // One counter element. Plain struct in a table made once: a click allocates
 // nothing, so no arena grows however long the page stays open.
 struct Counter
@@ -19,13 +20,16 @@ struct Counter
     public int Host, Value, Label, Minus, Plus;
     public bool Live;
 }
+// docs:end
 
 public static class Program
 {
+    // docs:table
     const int KindCounter = 1;
     const int MaxCounters = 64;
 
     static readonly Counter[] s_counters = new Counter[MaxCounters];
+    // docs:end
 
     const string Style =
         ":host{display:inline-flex;gap:.5em;align-items:center;font:16px system-ui}" +
@@ -76,12 +80,14 @@ public static class Program
     }
     // docs:end
 
+    // docs:disconnected
     [UnmanagedCallersOnly(EntryPoint = "zero_disconnected")]
     static void Disconnected(int slot)
     {
         if ((uint)slot < MaxCounters)
             s_counters[slot].Live = false;
     }
+    // docs:end
 
     // docs:event
     [UnmanagedCallersOnly(EntryPoint = "zero_event")]
@@ -95,6 +101,7 @@ public static class Program
     }
     // docs:end
 
+    // docs:show-start
     static void Show(ref Counter c)
     {
         Span<char> text = stackalloc char[12];
@@ -112,4 +119,5 @@ public static class Program
         return length > 0 && length <= buffer.Length
             && int.TryParse(buffer[..length], out int value) ? value : 0;
     }
+    // docs:end
 }

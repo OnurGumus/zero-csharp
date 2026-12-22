@@ -1,24 +1,37 @@
 ---
 title: Build for UEFI
-index: 4
+index: 6
 ---
 
 # Build for UEFI
 
-UEFI is the firmware of a modern PC: the code that runs when the machine is switched on, before
-any operating system. It can start a program of its own, an `.efi` file, with no operating system
-underneath and no C library either. This page builds your C# program as such a file, runs it in
-QEMU, an emulator, and then boots a real PC with it.
+When you switch on a PC, a program that is stored in the machine runs first and then starts
+Windows or Linux. That first program is the **firmware**, and on modern PCs it follows a standard
+called **UEFI**. The firmware can also start a program of yours, with no operating system on the
+machine at all.
 
-The program has only the firmware, this project's library and a few C functions under it. Minimal
-is about 11 KB; Llama, with its language model inside, is 1.1 MB and boots straight into telling a
-story. There is no .NET equivalent: .NET needs an operating system under it.
+On this page you build a C# or F# program for UEFI, run it in an emulator, and then start a real
+PC with it. The program is about 16 KB. .NET can't do this, because it needs an operating system.
 
 <a id="build-and-run"></a>
 
 ## Build a program
 
-Any project builds for UEFI, for x64 or arm64. Set the target in the project file:
+Your project needs no changes. This page uses the `Hello` project from [Your first
+program](../../get-started/install-with-dotnet.html), which prints one line. Build it with the
+target `uefi-x64`, or `uefi-arm64` for a machine with an arm64 processor:
+
+```bash
+dotnet build -c Release -p:ZeroTarget=uefi-x64
+```
+
+This makes one file, which is the whole program:
+
+```text
+bin/Release/zero03/uefi-x64/Hello.efi
+```
+
+To always build for UEFI, put the target in the project file:
 
 ```xml
 <Project Sdk="ZeroCSharp.Sdk/0.27.0">
@@ -29,56 +42,76 @@ Any project builds for UEFI, for x64 or arm64. Set the target in the project fil
 </Project>
 ```
 
-Or leave the project as it is and give the target on the command line:
+## Run it in an emulator
 
-```bash
-dotnet build -c Release -p:ZeroTarget=uefi-x64
-```
+`dotnet run` can't start an `.efi` file. QEMU can. It is an emulator: a program that behaves like
+a whole PC. Install it with `brew install qemu` on a Mac, or
+`sudo apt install qemu-system-x86 ovmf` on Ubuntu.
 
-The build makes one file, `bin/Release/zero03/uefi-x64/Hello.efi` for a project named `Hello`.
-That file is the whole program.
-
-## Run it in QEMU
-
-`dotnet run` doesn't start a firmware. QEMU does, with OVMF, a UEFI firmware for it. The firmware
-looks for a program on removable media at `EFI/BOOT/BOOTX64.EFI`, so put the program there, in a
-folder that QEMU shows to the firmware as a disk:
+The PC inside QEMU needs a disk with your program on it. The firmware looks for a program at one
+fixed place on a disk, `EFI/BOOT/BOOTX64.EFI`. So make a folder `esp` with that path in it, and
+copy the program there:
 
 ```bash
 mkdir -p esp/EFI/BOOT
 cp bin/Release/zero03/uefi-x64/Hello.efi esp/EFI/BOOT/BOOTX64.EFI
+```
+
+QEMU also needs a UEFI firmware, which is a file called OVMF. Set `OVMF` to where it is:
+
+| QEMU from | File |
+|---|---|
+| Homebrew | `/opt/homebrew/share/qemu/edk2-x86_64-code.fd` |
+| Ubuntu | the `OVMF_CODE` file of the `ovmf` package |
+
+```bash
+OVMF=/opt/homebrew/share/qemu/edk2-x86_64-code.fd
 qemu-system-x86_64 -nographic -net none -m 512 \
   -drive if=pflash,format=raw,readonly=on,file=$OVMF \
   -drive format=raw,file=fat:rw:esp
 ```
 
-`$OVMF` is the firmware file:
+The two `-drive` lines give the PC its firmware and its disk. `fat:rw:esp` shows the folder `esp`
+as a disk. `-nographic` puts the PC's screen in your terminal, so you see:
 
-| QEMU from | x64 firmware file |
-|---|---|
-| Homebrew (`brew install qemu`) | `/opt/homebrew/share/qemu/edk2-x86_64-code.fd` |
-| Ubuntu | the `OVMF_CODE` file of the `ovmf` package |
+```text
+Hello from zero-mode!
+```
 
-The program's output appears in the terminal. When the program ends, the firmware moves on to its
-setup screen. Ctrl+A, then X, quits QEMU.
+When the program ends, the firmware goes on and shows its setup menu. Press Ctrl+A and then X to
+quit QEMU.
 
-For arm64 the file is `BOOTAA64.EFI`, the command is `qemu-system-aarch64 -M virt -cpu max`, and
-the firmware is `edk2-aarch64-code.fd` (the `qemu-efi-aarch64` package on Ubuntu).
+**For arm64,** change three things: name the file `BOOTAA64.EFI`, start QEMU with
+`qemu-system-aarch64 -M virt -cpu max`, and use the firmware `edk2-aarch64-code.fd` (on Ubuntu,
+from the package `qemu-efi-aarch64`).
 
-## Draw, read keys, keep files
+## Start a real PC with it
 
-The program prints with `Console`, as on other targets. For graphics, keys and files there is
-[`Uefi`](../../reference/uefi.html), which has the same members as [`Dos`](../../reference/dos.html):
+1. Format a USB stick as FAT32. This deletes everything on it.
+2. Copy the program to `\EFI\BOOT\BOOTX64.EFI` on the stick, or to `BOOTAA64.EFI` in that folder
+   for arm64.
+3. Turn off **Secure Boot** in the PC's firmware settings. With it on, the firmware starts only
+   programs signed with a key that it knows, and yours isn't.
+4. Restart the PC and choose the stick in its boot menu.
 
-- a 320x200 picture with 256 colors, scaled up on the real screen;
-- keys with PC scan codes;
-- files on the volume the program was loaded from;
-- the PC speaker, on x64.
+The output appears on the screen. When the program ends, the firmware goes on with the next thing
+it can start, usually the operating system. A program started this way gets no arguments. To give
+it some, start it from a UEFI Shell, which is a simple command line that some firmware has.
 
-`Uefi` alone also has `Shutdown` and `Reboot`.
+## Draw, read keys and keep files
 
-A program written for one runs on the other with one alias. The Vga game, a small game written for
-DOS, does that:
+`Console` prints text, as everywhere. For the rest, the library has a class
+[`Uefi`](../../reference/uefi.html), which can:
+
+- draw a picture of 320 by 200 pixels in 256 colors, made larger to fill the screen;
+- read which keys are pressed;
+- read and write files on the disk that the program was started from;
+- play tones on the PC speaker, on x64;
+- turn the machine off or restart it, with `Shutdown` and `Reboot`.
+
+Apart from the last two, [`Dos`](../../reference/dos.html) has the same members. So a program
+written for one also runs on the other. `Vga`, a small game among the project's samples, chooses
+the class once at the top:
 
 <!-- sample: samples/Vga.cs machine -->
 ```csharp
@@ -89,10 +122,10 @@ using Machine = Dos;
 #endif
 ```
 
-When you select `uefi-x64` or `uefi-arm64`, both the SDK's first compile and bflat define
-`UEFI`. In SDK 0.22.0 only bflat defined it, so the editor showed the `Dos` branch.
-
-Then each frame is drawn into a buffer and shown at once:
+The SDK defines the symbol `UEFI` when you build for `uefi-x64` or `uefi-arm64`. (In SDK 0.22.0
+an editor didn't see it, and showed the `Dos` line as the active one.) The rest of the game says
+`Machine`. For example, this shows one frame. `Draw` fills an array with the colors of the
+picture, and `Show` copies it to the screen:
 
 <!-- sample: samples/Vga.cs frame -->
 ```csharp
@@ -101,24 +134,11 @@ Machine.WaitFrame();
 Machine.Show(picture);
 ```
 
-[Draw on the VGA screen](../retro/draw-on-vga.html) goes through the game: the palette, drawing,
-frames and keys.
+[Draw on the VGA screen](../retro/draw-on-vga.html) explains the whole game.
 
-- **Keys held down:** UEFI reports key presses but not releases, so `KeyDown` counts a key as held
-  until its repeats stop: about half a second after a single press.
-
-## Boot a real PC
-
-1. Format a USB stick as FAT32. This erases it.
-2. Copy the program to `\EFI\BOOT\BOOTX64.EFI` on the stick (`BOOTAA64.EFI` for arm64). That is
-   where the firmware looks for a program on removable media.
-3. Choose the stick in the PC's boot menu.
-
-**Secure Boot has to be off**, because the program isn't signed with a key the firmware trusts.
-
-Started by the firmware this way, the program gets no arguments, its output goes to the screen, and
-when it ends the firmware moves on to its next boot option. To run it with arguments, start it from a
-UEFI Shell instead.
+**Keys that are held down** work a little differently here. The firmware says when a key is
+pressed, but not when it is let go. `KeyDown` therefore treats a key as held until the firmware
+stops repeating it, which is about half a second after a single press.
 
 <a id="whats-different"></a>
 
@@ -126,27 +146,29 @@ UEFI Shell instead.
 
 | | On UEFI |
 |---|---|
-| Threads | one processor, one thread: a thread runs to its end when it's created, as on DOS. [Fibers](../concurrency/use-fibers.html) work: they take turns on that thread. |
-| Stack | 8 MB |
-| Files | yes, on the volume the program was loaded from; no `Directory` |
-| Network, other programs | no sockets, no [`Process`](../system/start-programs.html) |
-| Null references, division by zero | a null reference isn't caught, nor a division by zero on x64 (on arm64 it always throws): check for them yourself ([Catch null references and faults](../errors/catch-null-references.html#what-differs-by-target)) |
-| Debug checks | off by default |
-| Clock | the processor's counter: on x64 the time-stamp counter, measured against the firmware's `Stall` when first used; on arm64 the generic timer |
-| Math | from musl, so `Exp`, `Log`, `Pow`, `Sin` and the like can differ from Linux's in the last digit |
-| C functions | only those the UEFI runtime defines: `[DllImport("libc")]` of anything else fails to link ([Call C libraries](call-c-libraries.html#on-the-other-targets)) |
-| Memory | the firmware's pool, as much as the machine has |
-| Tested | in QEMU on every pull request; not on real PCs by the tests |
+| Threads | One. When you start a thread, it runs to its end before the program goes on. [Fibers](../concurrency/use-fibers.html), which are functions that take turns on one thread, work |
+| Stack (the memory for local variables) | 8 MB |
+| Other memory | As much as the machine has |
+| Files | On the disk that the program was started from. There is no `Directory` class |
+| Network and other programs | No sockets, and no [`Process`](../system/start-programs.html) |
+| Null references | Not caught: `Catch.Run` doesn't get them, so test for `null` yourself ([What differs by target](../errors/catch-null-references.html#what-differs-by-target)) |
+| Division by zero | Not caught on x64. On arm64 it always throws |
+| Checks of a Debug build | Off, unless you turn them on ([SDK properties](../../concepts/sdk-properties.html#checks-and-reports)) |
+| Time | Measured with a counter in the processor. On x64 the program compares it with the firmware's clock when it first needs it |
+| `Math` | `Exp`, `Log`, `Pow`, `Sin` and similar functions can differ from Linux's in the last digit, because they come from another C library, musl |
+| Calling C | `[DllImport("libc")]` works only for the few functions that the library itself brings. Any other stops the build ([Call C libraries](call-c-libraries.html#on-the-other-targets)) |
+| Tested | In QEMU, for every change to the library. The automatic tests don't use real PCs |
 
-See also: [Build for DOS](../retro/build-for-dos.html) and
-[How the targets work](../../concepts/targets.html#uefi-with-no-operating-system).
+See also [Build for DOS](../retro/build-for-dos.html), and
+[Targets](../../concepts/targets.html#uefi-with-no-operating-system) for how this target is
+built.
 
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself, with a clone of the repository.
 
-`./build.sh --uefi` builds the samples for the machine's architecture (`BFLAT_ARCH=x64` or `arm64`
-picks one), into `bin/uefi/<Sample>.efi`, and `./run.sh --uefi` runs one in QEMU:
+`./build.sh --uefi` builds the samples into `bin/uefi/<Sample>.efi`, for the machine's own
+architecture. `BFLAT_ARCH=x64` or `arm64` chooses one. `./run.sh --uefi` runs a sample in QEMU:
 
 ```bash
 ./build.sh --uefi Vga                # just one
@@ -156,22 +178,24 @@ picks one), into `bin/uefi/<Sample>.efi`, and `./run.sh --uefi` runs one in QEMU
 ./test.sh --uefi                     # every sample
 ```
 
-It needs QEMU with OVMF (`UEFI_FIRMWARE` names another firmware file), a clang with the Windows
-targets as for `--win`, and Python 3, for `dos/fat16.py`, which makes the disk image.
+It needs QEMU with OVMF (`UEFI_FIRMWARE` names another firmware file), a clang that can build for
+Windows, as `--win` does, and Python 3, for `dos/fat16.py`, which makes the disk image.
 
-- **How `run.sh` runs it:** it puts the program on a disk with a `STARTUP.NSH`, which the UEFI Shell
-  built into OVMF runs. Without `--window`, the program's input, output and errors are files on that
-  disk, which `run.sh` fills and prints, and it exits with the program's exit code.
-- **Time limit:** a run that hasn't finished after `UEFI_TIMEOUT` seconds (default 300) is stopped
+- **How `run.sh` runs it:** it puts the program on a disk with a `STARTUP.NSH`, which the UEFI
+  Shell in OVMF runs. Without `--window`, the program's input, output and errors are files on
+  that disk. `run.sh` fills and prints them, and exits with the program's exit code.
+- **Time limit:** a run that takes longer than `UEFI_TIMEOUT` seconds (default 300) is stopped
   and exits with 125.
 - **Memory:** QEMU gets 1 GB (`UEFI_MEMORY`).
-- **Speed:** a program for the Mac's own processor (arm64 on Apple Silicon) runs at full speed under
-  Hypervisor.framework; one for the other architecture is emulated, which is much slower.
+- **Speed:** a program for the Mac's own processor (arm64 on Apple Silicon) runs at full speed
+  under Hypervisor.framework. One for the other architecture is emulated, which is much slower.
 - **Samples left out:** those that need directories, the network or `Process` (`NOT_UEFI` in
   `build.sh`).
+- **Sizes:** `Minimal` is about 11 KB. `Llama`, which holds a language model and tells a story,
+  is 1.1 MB.
 - **A USB stick:** `scripts/uefi-usb.sh /dev/diskN bin/uefi/Llama.efi` erases the stick at
   `/dev/diskN` (`/dev/sdX` on Linux), makes it a FAT32 disk, and copies the program to
   `\EFI\BOOT\BOOTX64.EFI` (or `BOOTAA64.EFI`). It accepts only an external disk and asks before
-  erasing it.
-- **The C side:** `efi/` supplies the C functions the library calls on UEFI
+  it erases anything.
+- **The C side:** `efi/` has the C functions that the library calls on UEFI
   ([Targets](../../concepts/targets.html#uefi-with-no-operating-system)).

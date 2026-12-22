@@ -3,59 +3,110 @@ title: Language reference
 index: 1
 ---
 
-# Language reference
+# ZeroScript language reference
 
-A ZeroScript program contains optional integer functions followed by
-statements. Finish the main program with a top-level `return` of an integer
-or a string. Finish each function with a top-level integer return.
-Statements end with `;`. Blocks require braces.
+This page lists everything you can write in a ZeroScript rule. To follow along, run the examples with the
+[command-line tool](index.html), or paste them in the
+[box in your browser](../how-to/libraries/run-zeroscript.html). In the box, `input` is always 0 and `text` is empty.
 
-## Names and values
+Three parts of the language are newer than the published command-line tool, preview.9: `scope` blocks, array
+queries, and `.length` of an array. They work in a program with `ZeroCSharp.Script` 0.26.0 or later, in the browser, and in a command-line tool
+that you [build from source](index.html#build-from-source). The text below says so again.
 
-Identifiers start with an ASCII letter or underscore. Later characters
-may also be decimal digits. Names are case-sensitive. Use `let` for a
-read-only binding and `var` for a mutable binding. Assignment preserves
-the type. A block's bindings are local to that block. The language has
-no imports or comments.
+## A complete rule
 
-| Value | Example | Rules |
+```text
+fn discount(price: int) -> int {
+    return price / 5;
+}
+var total = input;
+if (text == "gold") {
+    total = total - discount(total);
+}
+return total;
+```
+
+With `--input 2500 --text gold` the result is `2000`.
+
+A rule has two parts. First come its functions, if it has any. Then come the statements that are run, from top to
+bottom. The rule must end with a `return` of an integer or a string, outside any block.
+
+- Every statement ends with `;`.
+- The braces `{ }` after `if`, `else` and `while` are required, also around a single statement.
+- There are no comments, and a rule can't import other files.
+
+## The inputs
+
+Each rule gets two values from outside. `input` is an integer and `text` is a string. If nobody sets them, they are 0
+and empty. You can read them but not change them.
+
+A program that runs the rule can add fields and functions of its own. See
+[Rules inside a program](#rules-inside-a-program).
+
+## Variables
+
+`let` gives a name to a value that doesn't change. `var` makes a variable that you can change:
+
+```text
+let rate = 5;
+var total = input;
+total = total - total / rate;
+return total;
+```
+
+A variable keeps its type. If it started as a number, you can't put a string in it. A variable made inside a block
+`{ }` exists only in that block.
+
+A name starts with a letter from A to Z, in upper or lower case, or with `_`. After that it can also have digits.
+Upper and lower case are different, so `Total` and `total` are two names. These names are taken: `input`, `text`,
+`true`, `false`, `array`, `if`, `else`, `while`, `return`, `var`, `let`, `fn`, `int`, `await`, `scope` and `yield`.
+
+## Types
+
+| Type | Example | Notes |
 |---|---|---|
-| Integer | `input * 2` | Signed 32-bit. Decimal literals range from 0 to 2147483647. |
-| Boolean | `input >= 0` | Conditions require `true` or `false`. |
-| String | `"Hello " + text` | Double quotes. Up to 256 UTF-16 units per string. |
-| Array | `array(3)` | Zeroed integers with zero-based indexing. |
-| Record | `{ amount: input, paid: input > 0 }` | Immutable named fields, declared with `let`. |
+| Integer | `input * 2` | A whole number of 32 bits with a sign, like C#'s `int`. You can write numbers from 0 to 2147483647. For a negative one, put `-` in front. There are no fractions. |
+| Boolean | `input >= 0` | `true` or `false`. The condition of `if` and `while` must be one. |
+| String | `"Hello " + text` | In double quotes, with at most 256 characters (UTF-16 units). |
+| Array | `array(3)` | A fixed number of integers. They are all 0 at first. |
+| Record | `{ amount: input, paid: input > 0 }` | A few named values together. |
 
-The read-only inputs `input` and `text` are an integer and a string.
-The other reserved names are `true`, `false`, `array`, `if`, `else`,
-`while`, `return`, `var`, `let`, `fn`, `int`, `await`, `scope` and `yield`.
+One type is never changed into another by itself. For example, `if (input)` is a `TypeError`. Write
+`if (input != 0)`.
 
-## Expressions
+## Operators
 
-Use parentheses for grouping. After calls, indexing and member access,
-operators bind in the following order, strongest first.
+From the strongest to the weakest. Use parentheses when you need another order.
 
 | Operators | Meaning |
 |---|---|
-| `!`, unary `-` | Boolean negation and integer negation |
-| `*`, `/`, `%` | Integer multiplication, division and remainder |
-| `+`, `-` | Integer addition and subtraction, or string concatenation with `+` |
-| `<`, `<=`, `>`, `>=` | Integer comparisons |
-| `==`, `!=` | Equality and inequality of two integers, booleans or strings of the same type |
+| `!`, `-` in front of a value | not, and the negative of a number |
+| `*`, `/`, `%` | multiply, divide, remainder |
+| `+`, `-` | add and subtract; `+` also joins two strings |
+| `<`, `<=`, `>`, `>=` | compare two integers |
+| `==`, `!=` | equal and not equal, for two integers, two booleans or two strings |
 
-Integer arithmetic wraps at 32 bits. Division truncates toward zero.
-Division and remainder report `ArithmeticError` for a zero divisor or
-the minimum integer divided by −1. There are no implicit conversions.
+There is no "and" or "or" operator. Put one `if` inside another instead.
 
-Strings compare ordinally. Escape sequences are `\"`, `\\`, `\n`, `\r`
-and `\t`. The expression `text.length` counts UTF-16 units. The expression
-`text[0]` returns the first unit as a number and fails with
-`IndexOutOfRange` for empty input.
+- **Dividing** cuts off the fraction: `-7 / 2` is `-3`, and `-7 % 2` is `-1`.
+- **Dividing by zero** stops the rule with `ArithmeticError`. So does dividing the smallest integer, -2147483648,
+  by -1.
+- **A number that gets too large** continues at the other end, as in C#: `2147483647 + 1` is `-2147483648`.
 
-## Branches, arrays and loops
+## Strings
 
-This rule sums three consecutive numbers starting at `input`.
-With `--input 4` it returns `15`.
+`text.length` is the number of characters. `text[0]` is the first one, as a number: for `Ann` it is 65, the code of
+`A`. If there is no character at that place, the rule stops with `IndexOutOfRange`.
+
+Both count in UTF-16 units, as .NET does, so an emoji counts as two. Two strings are equal only if all their characters
+are the same, so `"Gold"` and `"gold"` are different.
+
+Inside the quotes you can write `\"`, `\\`, `\n` (new line), `\r` and `\t` (tab).
+
+## Decide and repeat
+
+`if` with an optional `else` runs one of two blocks. `while` repeats a block for as long as its condition is true.
+This rule adds three numbers, starting with `input`. With `--input 4` it adds 4, 5 and 6 and returns `15`:
 
 ```text
 var values = array(3);
@@ -69,17 +120,106 @@ while (i < 3) {
 return total;
 ```
 
-Assignment shares array storage. A write requires a mutable binding.
-A negative index or an index past the last element stops execution with
-`IndexOutOfRange`. Arrays and strings share a 1,024-word heap per run.
-Each allocation uses a header word plus one word per element or UTF-16
-unit. Space lasts until the next start unless an explicit scope releases it.
+## Arrays
 
-## Reuse temporary storage
+`array(3)` makes an array with the places 0, 1 and 2. Reading or writing any other place stops the rule with
+`IndexOutOfRange`. `values.length` is the number of places (not in preview.9 of the command-line tool).
 
-In a [source build](index.html#build-from-source), wrap temporary work in
-`scope { ... }` to reuse the same heap space on each iteration. This loop
-runs 1,000 times using just 11 heap words. It returns 1,000.
+To change the numbers in an array, make it with `var`. With `let` you can only read them.
+
+If you assign an array to a second variable, both names mean the same array. After `let b = a;`, a change to `a[0]`
+is also visible in `b[0]`.
+
+Arrays and strings use the rule's memory, which has 1,024 words of 32 bits. Each array takes one word for each number
+and one more. Each string takes one word for each character and one more. This memory isn't given back while the rule
+runs. If it is full, the rule stops with `MemoryLimitExceeded`.
+
+## Records
+
+A record keeps a few values under names. It can hold integers, booleans and strings. After it is made, it can't be
+changed, so it is always made with `let`:
+
+```text
+let order = { total: input, tier: text };
+var label = "unpaid";
+if (order.total > 0) {
+    if (order.tier == "gold") { label = "priority"; }
+    else { label = "paid"; }
+}
+return label;
+```
+
+You can't put a record inside another one, give it to a function, or return it.
+
+## Functions
+
+A function takes up to four integers and returns an integer. Its parameters can't be changed. It must be written before
+the main part of the rule, and it can call itself and the functions above it. With `--input 5`, this rule returns
+`120`:
+
+```text
+fn factorial(n: int) -> int {
+    if (n <= 1) { return 1; }
+    return n * factorial(n - 1);
+}
+return factorial(input);
+```
+
+Like the rule itself, a function must end with a `return` outside any block. If functions call each other more than 16
+levels deep, the rule stops with `CallDepthExceeded`.
+
+<a id="query-integer-arrays"></a>
+
+## Query integer arrays
+
+This needs `ZeroCSharp.Script` 0.26.0 or later, or a [tool built from source](index.html#build-from-source).
+
+Instead of writing a loop, you can filter an array and compute a result from it in one expression. The names are those
+of LINQ in C#. With `input` set to 20, this rule returns 42:
+
+```text
+var values = array(3);
+values[0] = input;
+values[1] = 1;
+return values.Where(x => x > 0).Select(x => x * 2).Sum();
+```
+
+Read it from left to right. Take the numbers in `values`, keep those above 0, double each, and add them up. You start
+with an array in a variable, or with an array field that the program added. Then you may use `Where` and `Select`, as
+often as you like, and you end with one of the last four:
+
+| Operation | Result |
+|---|---|
+| `Where(x => x > 0)` | Keeps the numbers for which the condition is true |
+| `Select(x => x * 2)` | Replaces each number with a new one |
+| `Sum()` or `Sum(x => x * 2)` | The sum. For an empty array it is 0. |
+| `Count()` or `Count(x => x > 0)` | How many there are, or how many match |
+| `Any()` or `Any(x => x > 0)` | Whether there is one, or one that matches. It stops at the first. |
+| `All(x => x > 0)` | Whether all match. It stops at the first that doesn't. For an empty array it is true. |
+
+The part `x => x > 0` is a small function that is used for each number. It can use the other variables and functions of
+the rule. Its name, here `x`, must not be the name of another variable, and it can't contain another query.
+
+A query must stand alone. It can be the whole value of a variable, the whole value of a `return` that gives an integer,
+or the whole condition of an `if` or `while`. To compute with the result, put it in a variable first:
+
+```text
+let a = array(3);
+let total = a.Sum();
+if (a.Any(x => x < 0)) { return -1; }
+return total + input;
+```
+
+A query makes no extra arrays. It costs fuel for each number, also for those that are filtered out.
+
+<a id="reuse-temporary-storage"></a>
+
+## Free memory inside a loop
+
+This needs `ZeroCSharp.Script` 0.26.0 or later, or a [tool built from source](index.html#build-from-source).
+
+A rule's memory isn't given back while it runs, so a loop that makes an array each time soon stops with
+`MemoryLimitExceeded`. Put the work in a `scope` block. At its end, everything that was made inside it is freed:
 
 ```text
 var i = 0;
@@ -93,10 +233,13 @@ while (i < 1000) {
 return i;
 ```
 
-To keep one result, use a scope as the entire initializer of a `let` or
-`var`, or as the right side of an assignment to a variable. Finish it with
-one top-level `yield`. This example keeps a summary of three sales and
-releases the original array. The total is 42.
+The loop makes 1,000 arrays but never uses more than 11 words, because each array takes the place of the one before. The
+result is 1000.
+
+### Keep one result of a scope
+
+To take something out of a scope, use the scope as the value of a variable, and end it with `yield`. This rule makes an
+array with three sales, keeps a short summary with the number of sales and their sum, and frees the rest. It returns 42:
 
 ```text
 let summary = scope {
@@ -113,20 +256,25 @@ let summary = scope {
 return summary[1];
 ```
 
-You can yield an integer, boolean, string or integer array. An array from
-outside keeps its identity. A new array or string survives in the enclosing
-scope. All the temporary data and the result must fit together before exit.
-Here the heap peaks at seven words and drops to three. Assigning another
-array to a variable later does not free the previous array.
+```text
+ inside the scope    [ sales: 1 + 3 words ][ row: 1 + 2 words ]     7 words
+ after the scope     [ row: 1 + 2 words   ]                         3 words
+```
 
-Inside a scope you can update outer numbers, booleans and array elements.
-Rebinding an outer array or string is a type error. Use `yield` to take
-the result out instead. A standalone scope has no `yield`. Neither form
-allows `return` inside it. Each scope uses one hidden local slot.
+You can `yield` an integer, a boolean, a string or an array.
 
-Scopes can nest. Each `yield` keeps its result for one more level. Here
-the inner scope keeps the string for the outer scope, which reads its
-length and releases the string. The result is 5 and the heap is empty.
+### Rules for scopes
+
+- Inside a scope you can change numbers, booleans and the places of arrays that were made outside. You can't put
+  another array or string into a variable from outside, because it might be freed at the end. Use `yield` for that.
+- A scope that is the value of a variable has exactly one `yield`, as its last statement. A scope that stands alone has
+  none.
+- There can be no `return` inside a scope.
+- The data in the scope and the result must fit in memory together, until the scope ends.
+- If you give a variable a new array later, the old one isn't freed.
+
+Scopes can stand inside each other. Each `yield` takes its value one level out. In this rule the inner scope gives the
+string to the outer one, which returns only its length. The result is 5, and no memory is in use at the end:
 
 ```text
 let size = scope {
@@ -139,93 +287,34 @@ let size = scope {
 return size;
 ```
 
-The limit is 16 nested blocks (four in compact mode), including `if` and
-`while` blocks. The local slot limit still applies.
+## Limits
 
-## Query integer arrays
-
-In a [source build](index.html#build-from-source), use a LINQ-style query
-to filter and transform values in one pass. With `input` set to 20 this
-returns 42. These operations are newer than preview.9.
-
-```text
-var values = array(3);
-values[0] = input;
-values[1] = 1;
-return values.Where(x => x > 0).Select(x => x * 2).Sum();
-```
-
-Start with a named integer array or an array field from the host.
-Use zero or more `Where` and `Select` calls and finish with one of the
-last four operations below. Use `values.length` for the original size.
-
-| Operation | Result |
+| What | At most |
 |---|---|
-| `Where(x => x > 0)` | Keep items for which the condition is true. |
-| `Select(x => x * 2)` | Map each current item to an integer. |
-| `Sum()` or `Sum(x => x * 2)` | Add integers, wrapping at 32 bits. Empty input gives zero. |
-| `Count()` or `Count(x => x > 0)` | Count all remaining items or only matches. |
-| `Any()` or `Any(x => x > 0)` | Stop at the first match. Empty input gives false. |
-| `All(x => x > 0)` | Stop at the first failure. Empty input gives true. |
+| Length of a rule | 4,096 characters (UTF-16 units) |
+| Words and signs in it (tokens) | 2,048, unless the program that runs it changes this |
+| Instructions after compiling | 512 |
+| Functions | 16 |
+| Calls inside each other | 16 |
+| Blocks inside each other, with `if`, `while` and `scope` | 16 |
+| Values kept while an expression is computed | 64 |
+| Memory for arrays and strings | 1,024 words |
 
-A lambda has one integer parameter and an expression body. It can read
-outer bindings and call available functions. Its parameter cannot shadow
-another binding. Lambdas cannot escape the query or contain another query.
+A rule that is too large for the compiler gives `CompileLimitExceeded`. Each function, and the main part, also has a
+limited number of places for variables: 32. A query uses three of them and a scope uses one.
 
-Use the query as the entire initializer of a variable, the right side of
-a variable assignment, an integer return value or a boolean condition in
-`if` or `while`. To use the result in arithmetic, bind it first.
+Programs for very small machines can use a compact version, with much lower limits, for example 4 blocks inside each other.
 
-```text
-let a = array(3);
-let total = a.Sum();
-if (a.Any(x => x < 0)) { return -1; }
-return total + input;
-```
+<a id="embedded-rules"></a>
 
-Each query compiles to one loop and uses three local slots. The loop
-spends fuel even on rejected items. It creates no intermediate arrays.
-Ordinary costs and limits apply to the lambda body, including allocations
-and host calls. A host can pause between instructions with `Step(1)`.
+## Rules inside a program
 
-## Records
-
-A record groups integer, boolean and string fields. Fields have unique
-names. Records cannot be nested, passed to a function or returned.
+A C# or F# program that runs a rule can add fields, such as `order.total`, and functions, such as `price(7)`. If a
+function has to wait for something, the program adds it as an async function, and the rule must write `await` in front of
+the call:
 
 ```text
-let order = { total: input, tier: text };
-var label = "unpaid";
-if (order.total > 0) {
-    if (order.tier == "gold") { label = "priority"; }
-    else { label = "paid"; }
-}
-return label;
+return await price(input);
 ```
 
-## Functions
-
-A function accepts zero to four read-only integer arguments. It can
-call itself or an earlier function. The main program counts as depth
-zero. This rule returns `120` for `--input 5`.
-
-```text
-fn factorial(n: int) -> int {
-    if (n <= 1) { return 1; }
-    return n * factorial(n - 1);
-}
-return factorial(input);
-```
-
-A standard engine allows 16 functions, 16 active calls and 64 shared
-operand slots. The compiler accepts up to 4,096 UTF-16 source units,
-2,048 tokens by default and 512 instructions. Exceeding a compiler
-limit returns `CompileLimitExceeded`.
-
-## Embedded rules
-
-Standalone rules have script functions, arrays and queries. An embedding
-application can register fields, functions and named host methods.
-The keyword `await` precedes a call to a registered asynchronous function.
-The [embedding guide](../how-to/libraries/run-zeroscript.html) covers
-permissions, timeouts and how to resume a paused rule.
+[Give a rule access to your data](../how-to/libraries/call-your-code-from-a-rule.html) shows the program's side.

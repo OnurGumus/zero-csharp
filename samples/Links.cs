@@ -171,12 +171,14 @@ public struct Map
     // docs:end
 }
 
+// docs:trip
 public struct Trip
 {
     public Map Map;
     public Handle<Town> From;
     public Handle<Town> To;
 }
+// docs:end
 
 public static class Program
 {
@@ -261,6 +263,7 @@ public static class Program
         }
     }
 
+    // docs:walk
     // The numbers front to back, then back to front, as one number each.
     static int Forward(Chain chain)
     {
@@ -269,6 +272,7 @@ public static class Program
             digits = digits * 10 + p.Value.Number;
         return digits;
     }
+    // docs:end
 
     static int Backward(Chain chain)
     {

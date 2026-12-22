@@ -1,66 +1,30 @@
 ---
-title: Read and write JSON
-index: 4
+title: Read and write JSON piece by piece
+index: 15
 ---
 
-# Read and write JSON
+# Read and write JSON piece by piece
 
-A reader wants to know when Ada was born. You receive this record.
+You want to write JSON with exactly the layout you choose, or take one value out of a document without
+loading all of it into objects. `Utf8JsonWriter` and `Utf8JsonReader` do this. They use the least
+memory of .NET's JSON types, and they need the most code from you.
 
-```json
-{"name":"Ada","born":1815,"tags":["math","poetry"]}
-```
+Most programs are better served by one of the two other pages:
 
-Look for the property named `born`, then read the next number. You can
-stop at `1815` without storing the tags. This still works if the sender
-puts the tags first or spreads the record over several lines.
-
-A **token** is one meaningful piece of JSON, such as a property name, a
-number or the start of an array. `Utf8JsonReader` gives you one at a time.
-`Utf8JsonWriter` does the reverse. You give it a string as a value and it
-takes care of quoting it, even when the value itself contains quotes.
-
-Use `System.Text.Json` in both zero mode and .NET. `samples/Json.cs`
-runs the examples and `samples/JsonErrors.cs` exercises the errors.
-For XML, see [Read and write XML](read-and-write-xml.html).
-
-Which of .NET's JSON APIs to use, and where each is:
-
-| In .NET | Here |
+| You want to | Use |
 |---|---|
-| `Utf8JsonWriter`, `Utf8JsonReader` | the same, on this page |
-| `JsonDocument`, `JsonElement`, `JsonNode` | the same: [Use JSON documents](use-json-documents.html) |
-| `JsonSerializer.Serialize(value)` | requires a generated `[JsonSerializable]` context. See [Turn objects into JSON and back](serialize-json.html) |
-| F#: `JsonSerializer`, FSharp.SystemTextJson | Thoth.Json, which comes with the SDK: [Read and write JSON with Thoth.Json](../fsharp/write-fsharp.html#read-and-write-json-with-thoth.json) |
+| save and load objects of your own classes | [Turn objects into JSON and back](serialize-json.html) |
+| look up or change some values in a document | [Use JSON documents](use-json-documents.html) |
+| write or read the pieces yourself | this page |
 
-Trace the reader through the first five tokens. The opening brace counts
-as one. The fourth token is the name `born` and the fifth is its value.
-Depth tells you how far inside the document you are.
-
-```text
-{"name":"Ada","born":1815,"tags":["math","poetry"]}
-││      │     │      │    │      ││      │       ││
-││      │     │      │    │      ││      │       │└ EndObject, depth 0
-││      │     │      │    │      ││      │       └ EndArray, depth 1
-││      │     │      │    │      ││      └ String "poetry", depth 2
-││      │     │      │    │      │└ String "math", depth 2
-││      │     │      │    │      └ StartArray, depth 1
-││      │     │      │    └ PropertyName "tags", depth 1
-││      │     │      └ Number 1815, depth 1
-││      │     └ PropertyName "born", depth 1
-││      └ String "Ada", depth 1
-│└ PropertyName "name", depth 1
-└ StartObject, depth 0
-```
-
-The writer is called once per token, and the reader returns one per `Read`. When the code wants to
-look at the document in its own order instead, `JsonDocument` reads it once and keeps it, and
-`JsonNode` lets the code change it: see [Use JSON documents](use-json-documents.html).
+All of these are in `System.Text.Json` and work as in .NET. In F#, you can also use
+[Thoth.Json](../fsharp/fsharp-json.html), which comes with the SDK.
 
 ## Write
 
-A `Utf8JsonWriter` writes to an `IBufferWriter<byte>`, such as an `ArrayBufferWriter<byte>`, or to a
-`Stream`:
+You tell the writer what comes next: an object starts, a property with this name and value, an array
+starts, and so on. The writer adds the quotes, commas and brackets. The output goes to an
+`ArrayBufferWriter<byte>`, which is an array of bytes that grows, or to a `Stream`:
 
 <!-- sample: samples/Json.cs write -->
 ```csharp
@@ -79,17 +43,41 @@ using (var json = new Utf8JsonWriter(output))
 Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan));
 ```
 
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let output = ArrayBufferWriter<byte>()
+let writeAda () =
+    use json = new Utf8JsonWriter(output)
+    json.WriteStartObject()
+    json.WriteString("name", "Ada")
+    json.WriteNumber("born", 1815)
+    json.WriteStartArray("tags")
+    json.WriteStringValue("math")
+    json.WriteStringValue("poetry")
+    json.WriteEndArray()
+    json.WriteEndObject()
+writeAda ()
+printfn "%s" (Encoding.UTF8.GetString(output.WrittenSpan))
+```
+
 ```text
 {"name":"Ada","born":1815,"tags":["math","poetry"]}
 ```
 
-The text collects in the writer until `Flush`, or `Dispose` at the end of the `using`, hands it to the
-output; before that, `output` is empty. Each call checks that the result stays JSON: a value in an
-object with no property name before it, an end with no start, or a second value at the top level
-throws `InvalidOperationException`, with .NET's message. The writer's buffer and the
-`ArrayBufferWriter`'s array come from wherever objects come from, which can be an arena.
+The types come from `System.Buffers`, `System.Text` and `System.Text.Json`.
 
-Options set the layout and how strings are escaped:
+Look at where the `using` block ends. The writer collects its text first, and gives it to `output` only
+when you call `Flush` or `Dispose`. The end of the `using` block calls `Dispose`. If you read `output`
+earlier, it is empty.
+
+If a value contains a quote or another special character, the writer escapes it, so the result is
+always valid JSON. It also checks the order of your calls. A value in an object without a name, an end
+without a start, or a second value after the document is complete throws `InvalidOperationException`.
+
+### Indent, and choose how characters are escaped
+
+Pass a `JsonWriterOptions`. This example writes the same object twice, with different options:
 
 <!-- sample: samples/Json.cs options -->
 ```csharp
@@ -120,17 +108,23 @@ foreach (JsonWriterOptions options in new[] { pretty, relaxed })
 {"note":"say \"hi\" <b>","ratio":0.5}
 ```
 
-The default encoder escapes everything outside printable ASCII, and the characters HTML gives a
-meaning to, so the text can go into a web page as it is. `UnsafeRelaxedJsonEscaping` escapes only what
-JSON requires (and characters that would be invisible), which is easier to read but not safe to put
-into HTML. Numbers are written as .NET writes them: as few digits as read back to the same value
-(`0.1`, `1E+20`), and a `decimal` with its scale (`1.50`).
+In the first output, the quotes and the `<` are written as `\u0022` and `\u003C`. That is the default.
+The writer escapes everything that isn't plain ASCII, and all characters that mean something in HTML,
+so you can put the text into a web page. A JSON reader turns the codes back into the characters.
+
+The second output is easier to read. `UnsafeRelaxedJsonEscaping` escapes only what JSON requires, and
+characters that would be invisible. "Unsafe" means that you must not put this text into HTML.
+
+Numbers are written as in .NET. A `double` gets as few digits as are needed to read the same value back
+(`0.1`, `1E+20`), and a `decimal` keeps its zeros (`1.50`).
+
+<a id="read"></a>
 
 ## Read
 
-A `Utf8JsonReader` reads a whole document from a span. It is a `ref struct`, so it lives on the stack
-and allocates nothing while it reads; `ValueSpan` points into the text. To pick out properties, read
-until a `PropertyName`, compare it with `ValueTextEquals`, and `Read` once more for its value:
+The reader goes through the document from start to end. Each call to `Read()` moves to the next
+**token**, which is one piece of JSON: a bracket, a property name or a value. To find a value, read
+until you are at the right property name, and then read once more:
 
 <!-- sample: samples/Json.cs read -->
 ```csharp
@@ -158,51 +152,110 @@ while (reader.Read())
 }
 ```
 
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let show (document: byte[]) =
+    let mutable reader = Utf8JsonReader(document)
+    while reader.Read() do
+        if reader.TokenType = JsonTokenType.PropertyName then
+            if reader.ValueTextEquals("name") then
+                reader.Read() |> ignore
+                printfn "name: %s" (reader.GetString())
+            elif reader.ValueTextEquals("born") then
+                reader.Read() |> ignore
+                printfn "born: %d" (reader.GetInt32())
+            else
+                reader.Skip() // past the whole value: here, the array
+
+show ("""{"name":"Ada","born":1815,"tags":["math","poetry"]}"""B)
+```
+
 ```text
 name: Ada
 born: 1815
 ```
 
-`Skip` on a property name moves to its value, past everything inside it if it is an object or an
-array, so the loop never looks at what it doesn't want. `GetString` unescapes the text and makes a
-string; `ValueTextEquals` and `CopyString` compare and copy without one.
+The code asks for names and not for positions, so it still works when the sender changes the order of
+the properties. For a property it doesn't know, it calls `Skip`, which jumps over the whole value,
+even if that is a large array or object.
 
-The number getters follow .NET's rules. `GetInt32`, `GetInt64` and the other integer getters take
-only whole numbers that fit: `1.5`, `1e2` and `99999999999` (as an `int`) are a `FormatException`, and
-`TryGetInt32` returns false for them instead. `GetDouble` takes any number (too large is infinity),
-and `GetDecimal` keeps the scale (`1.50` stays `1.50`).
+These are the tokens of the document, in the order in which `Read()` returns them. The depth says how
+many objects and arrays you are inside of:
 
-`JsonReaderOptions` lets the reader take more than strict JSON: comments, skipped or returned as
-`Comment` tokens, a comma after the last item, several values one after another, and a depth limit
-other than 64.
-
-## Guids
-
-A `Guid` goes in as a string in the "D" format, and comes back out of one with `GetGuid`, as in .NET:
-
-<!-- sample: samples/Json.cs guids -->
-```csharp
-using (var json = new Utf8JsonWriter(output))
-{
-    json.WriteStartObject();
-    json.WriteString("id", id);
-    json.WriteEndObject();
-}
-// {"id":"ca761232-ed42-11ce-bacd-00aa0057b223"}
-var reader = new Utf8JsonReader(output.WrittenSpan);
-reader.Read();
-reader.Read();
-reader.Read();
-Guid back = reader.GetGuid();
+```text
+{"name":"Ada","born":1815,"tags":["math","poetry"]}
+││      │     │      │    │      ││      │       ││
+││      │     │      │    │      ││      │       │└ EndObject, depth 0
+││      │     │      │    │      ││      │       └ EndArray, depth 1
+││      │     │      │    │      ││      └ String "poetry", depth 2
+││      │     │      │    │      │└ String "math", depth 2
+││      │     │      │    │      └ StartArray, depth 1
+││      │     │      │    └ PropertyName "tags", depth 1
+││      │     │      └ Number 1815, depth 1
+││      │     └ PropertyName "born", depth 1
+││      └ String "Ada", depth 1
+│└ PropertyName "name", depth 1
+└ StartObject, depth 0
 ```
 
-`GetGuid` takes only that format (either case, escapes undone), as .NET's does: braces, parentheses
-or the 32 digits without dashes throw `FormatException`, and `TryGetGuid` says `false` instead.
+### The reader uses almost no memory
+
+The reader is a `ref struct`, a type that can exist only in local variables, so creating one puts
+nothing on the heap. It reads directly from your bytes. The whole document must be in memory, in one
+piece, before you start.
+
+`GetString` does create a string. That matters in
+[zero mode](../../concepts/glossary.html#zero-mode), where by default a string stays in memory until
+the program ends. If you only want to compare a text, use `ValueTextEquals`. To put it into a buffer
+of your own, use `CopyString`. Neither creates a string.
+
+### Numbers
+
+`GetInt32` and the other calls for whole numbers accept only a whole number that fits. For `1.5`, `1e2`
+or `99999999999` they throw a `FormatException`. `TryGetInt32` returns false instead.
+
+`GetDouble` accepts every number, and gives infinity for one that is too large. `GetDecimal` keeps zeros
+at the end, so `1.50` stays `1.50`.
+
+### JSON with comments or extra commas
+
+Strict JSON has no comments and no comma after the last item. `JsonReaderOptions` allows them, and also
+several values one after another. It can also change how deep the document may be, which is 64 levels by
+default.
+
+<a id="text-that-isnt-json"></a>
+
+## When the text isn't JSON
+
+The reader throws a `JsonException`, whose message says what is wrong and where. In zero mode, an
+exception ends the program unless you run the code with [`Catch.Run`](../errors/recover-from-errors.html).
+It takes the place of `try`/`catch` and gives you the exception as a value:
+
+<!-- sample: samples/JsonErrors.cs catch -->
+```csharp
+byte[] broken = Encoding.UTF8.GetBytes("[1,\n 2,\n x]");
+Exception? error = Catch.Run(() =>
+{
+    var reader = new Utf8JsonReader(broken);
+    while (reader.Read()) { }
+});
+if (error is JsonException json)
+    Console.WriteLine(json.Message);
+```
+
+```text
+'x' is an invalid start of a value. LineNumber: 2 | BytePositionInLine: 1.
+```
+
+Both numbers count from 0. So line 2 is the third line, and position 1 is its second byte.
+
+<a id="dates"></a>
 
 ## Dates
 
-`DateTime` and `DateTimeOffset` go in as ISO 8601 strings and come back out with `GetDateTime` and
-`GetDateTimeOffset`, as in .NET:
+JSON has no type for dates. .NET writes them as strings in the ISO 8601 form, and so does the writer
+here. `GetDateTime` and `GetDateTimeOffset` read them back:
 
 <!-- sample: samples/Json.cs dates -->
 ```csharp
@@ -227,9 +280,17 @@ reader.Read();
 DateTimeOffset there = reader.GetDateTimeOffset(); // +03:00
 ```
 
-The writer uses the round-trip "O" format without the fraction's trailing zeros: `Z` for a UTC
-`DateTime`, the offset for a local one or a `DateTimeOffset`, nothing for one of no kind. The reader
-takes what .NET's does:
+The end of the text says which time zone is meant:
+
+| The text ends with | Written for | `GetDateTime` returns |
+|---|---|---|
+| `Z` | a UTC `DateTime` | a UTC `DateTime` |
+| an offset, such as `+03:00` | a local `DateTime`, or a `DateTimeOffset` | the same moment in local time |
+| nothing | a `DateTime` without a kind | a `DateTime` without a kind |
+
+`GetDateTimeOffset` reads a date that has neither `Z` nor an offset as local time.
+
+The reader accepts these forms, as .NET does:
 
 ```text
   2026-12-01                          a date alone, at midnight
@@ -241,42 +302,52 @@ takes what .NET's does:
   2026-12-01T09:30-02                 (not +0300: the colon is needed)
 ```
 
-With `Z`, `GetDateTime` gives a UTC `DateTime`; with an offset, that moment in local time; with
-neither, one of no kind. `GetDateTimeOffset` reads a date with neither as local time. Anything
-else (a space for the `T`, February 30th, an offset past 14 hours) throws `FormatException`, and
-`TryGetDateTime` says `false` instead.
+Anything else throws `FormatException`, for example a space in place of the `T`, February 30, or an
+offset of more than 14 hours. `TryGetDateTime` returns false instead.
 
-## Text that isn't JSON
+## Guids
 
-Text that isn't JSON throws `JsonException`, whose message says what was wrong and where, as .NET's
-does. Lines and positions count from 0, positions in bytes:
+A `Guid` is written as a string with dashes, and `GetGuid` reads it back. `id` is a `Guid` made
+earlier:
 
-<!-- sample: samples/JsonErrors.cs catch -->
+<!-- sample: samples/Json.cs guids -->
 ```csharp
-byte[] broken = Encoding.UTF8.GetBytes("[1,\n 2,\n x]");
-Exception? error = Catch.Run(() =>
+using (var json = new Utf8JsonWriter(output))
 {
-    var reader = new Utf8JsonReader(broken);
-    while (reader.Read()) { }
-});
-if (error is JsonException json)
-    Console.WriteLine(json.Message);
+    json.WriteStartObject();
+    json.WriteString("id", id);
+    json.WriteEndObject();
+}
+// {"id":"ca761232-ed42-11ce-bacd-00aa0057b223"}
+var reader = new Utf8JsonReader(output.WrittenSpan);
+reader.Read();
+reader.Read();
+reader.Read();
+Guid back = reader.GetGuid();
 ```
 
-```text
-'x' is an invalid start of a value. LineNumber: 2 | BytePositionInLine: 1.
-```
+There are three `Read()` calls because the third token is the value, after `{` and the name.
 
-A throw ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is waiting for it.
+`GetGuid` accepts only this form, in upper or lower case. A Guid in braces, or without dashes, throws
+`FormatException`. `TryGetGuid` returns false instead.
 
-## What differs from .NET
+## Differences from .NET
 
-- The reader takes the whole document as one span, not a `ReadOnlySequence`, and not in pieces.
+- The reader needs the whole document as one span. In .NET it can also read a document in several
+  parts, or from a `ReadOnlySequence`.
 - The writer has no `FlushAsync`, `DisposeAsync` or `JsonEncodedText`.
-- `JavaScriptEncoder` has .NET's two ready-made encoders but no way to make another.
-- On .NET, the reader's exception is a `JsonReaderException`, an internal type derived from
-  `JsonException`, with the same message.
+- `JavaScriptEncoder` has the two encoders shown above. You can't create another one.
+- In .NET the reader's exception is a `JsonReaderException`, an internal type derived from
+  `JsonException`. The message is the same.
 
-`scripts/json-check` compares the reader, the writer and `JsonDocument` with .NET 11's over millions
-of random documents and writer calls, right and wrong: the bytes written, every token's type, position
-and text, the values read, every element's answers, and the message of every exception.
+See also: [Read and write XML piece by piece](read-and-write-xml.html).
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects.
+
+- `samples/Json.cs` runs the C# examples, and `samples/JsonErrors.cs` checks the exceptions. The F#
+  examples have no sample.
+- `scripts/json-check` compares the reader, the writer and `JsonDocument` with .NET 11's over millions of
+  random documents and writer calls, right and wrong: the bytes written, every token's type, position and
+  text, the values read, every element's answers, and the message of every exception.

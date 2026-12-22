@@ -27,6 +27,7 @@ public static class Program
     static readonly Mistake[] mistakes = new Mistake[Questions];
     // docs:end
 
+    // docs:start
     static int Play()
     {
         s_seed = 2026;
@@ -34,6 +35,7 @@ public static class Program
         // Each answer is read into this; nothing is allocated per question.
         Span<char> buffer = stackalloc char[32];
         int right = 0, asked = 0;
+        // docs:end
 
         Console.WriteLine($"{Questions} questions. An empty answer skips one.");
         for (int i = 1; i <= Questions; i++)

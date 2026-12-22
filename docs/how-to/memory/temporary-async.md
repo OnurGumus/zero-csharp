@@ -1,6 +1,6 @@
 ---
 title: Keep temporary objects across an await
-index: 1
+index: 2
 ---
 
 # Keep temporary objects across an await

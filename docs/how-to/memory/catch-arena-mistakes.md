@@ -1,63 +1,338 @@
 ---
 title: Catch arena mistakes
-index: 9
+index: 24
 ---
 
 # Catch arena mistakes
 
-In .NET a reference keeps its object alive. An [arena](../../concepts/memory.html) doesn't work
-that way: it frees everything in it at once, whether or not something still points there. What
-is left is a stale pointer, and the trouble with a stale pointer is that it usually still works.
+An [arena](../../concepts/glossary.html#arena) is a block of memory that your program fills with
+objects and lists, and then frees all at once. Nothing stops you from keeping a variable that
+still refers to something in it. If you use that variable after the arena was freed, the program
+reads memory that may already hold something else.
 
-This program takes an `int` from an arena, frees the arena's memory with `Reset`, and reads the
-`int` again:
+In a Debug build on Linux, macOS or Windows, the SDK checks for this. The program stops at the
+mistake and prints a message. This page shows how to read the message. Then it goes through the
+mistakes one at a time: the code, the message, and the fix.
+
+## What a mistake looks like
+
+This program makes two players. Each one is made in an
+[object scope](../../concepts/glossary.html#object-scope): a `using` block in which `new` takes
+its memory from the arena, and at whose end that memory is free again.
 
 ```csharp no-sample
-Arena frame = Arena.Create(4096, "frame");
-unsafe
+using System;
+
+class Player
 {
-    int* count = frame.Alloc<int>();
-    *count = 7;
-    frame.Reset();
-    Console.WriteLine(*count);   // invalid read, even if it prints 7
+    public string Name = "";
+    public int Score;
+}
+
+static class Program
+{
+    static Player MakePlayer(Arena round, string name, int score)
+    {
+        unsafe
+        {
+            using (round.OpenObjectScope())
+                return new Player { Name = name, Score = score };
+        }   // the scope ends here and frees the player
+    }
+
+    static void Main()
+    {
+        Arena round = Arena.Create(4096, "round");
+        Player best = MakePlayer(round, "Ada", 90);
+        Player next = MakePlayer(round, "Bob", 40);
+        Console.WriteLine($"best: {best.Name}, {best.Score}");
+    }
 }
 ```
 
-```text
- before Reset                       after Reset
+<div class="fs-alt"></div>
 
- frame: | 7 |   free ...   |        frame: |   free ...        |
-          ^                                  ^
-          count                              count still points here,
-                                             and the 7 is still in memory
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0: a mistake on purpose"
+open System
+
+type Player = { Name: string; Score: int }
+
+[<Safety "wrong on purpose: the player is used after its scope">]
+let makePlayer (round: Arena) name score =
+    use _ = round.OpenObjectScope()
+    { Name = name; Score = score }
+    // the scope ends here and frees the player
+
+let round = Arena.Create(4096un, "round")
+let best = makePlayer round "Ada" 90
+let next = makePlayer round "Bob" 40
+printfn "best: %s, %d" best.Name best.Score
 ```
 
-With protection off it can print 7 and look right. That result tells you what
-bytes happened to be there. It tells you nothing about whether the program
-still has permission to read them. It goes wrong later, when the arena gives those
-bytes to something else and `count` reads that instead. The wrong value then shows up far from
-the line that caused it, and perhaps only on some runs.
+The best player is Ada, with 90 points. A Release build (`dotnet run -c Release`) has no checks,
+and it prints this:
 
-Two checks turn such a mistake into a stop at the line that made it. This page says what they
-are, when they are on, and then goes through the mistakes they catch, one at a time.
+```text
+best: Bob, 40
+```
 
-## The two checks
+Nothing crashed, but the answer is wrong. Ada's memory was free after the first scope, so Bob was
+written into the same place. The variable `best` still refers to that place:
 
-| | Debug checks | Page protection |
+```text
+ after the first MakePlayer            after the second MakePlayer
+
+ round: |  free (was Ada, 90) |        round: |  free (was Bob, 40) |
+           ^                                     ^
+           best                                  best and next
+```
+
+It could also have printed `Ada, 90`. The old values stay in memory until something overwrites
+them, so such a program can look correct for a long time.
+
+Now run the same program with plain `dotnet run`, which makes a Debug build. It stops when it
+reads `best`:
+
+```text
+Arena "round":
+Arena.PageProtection: memory was used after Arena.Restore, or the end of a scope, freed it
+at +0xc6f8 +0x7da4 +0x8714 +0x5438 +0x5260 +0xecec +0xf338
+   at BflatLib_Arena__FreedMemoryUsed +0x118
+   at BflatLib_Arena__OnFault +0x140
+   at zero_native_osx_arm64_Program__Main +0xbc
+   at zero_native_osx_arm64__Module___StartupCodeMain +0x38
+```
+
+<a id="name-your-arenas"></a>
+
+## Read the message
+
+The message has three parts:
+
+1. **The arena.** `Arena "round":` is the name given to `Arena.Create(4096, "round")`. Give every
+   arena a name, because in a program with several arenas this is the first thing you need to
+   know. The arena doesn't copy the name, so pass a string that lives at least as long as the
+   arena. A literal always does.
+2. **What happened.** `memory was used after ... the end of a scope, freed it`. The word before
+   the colon, here `Arena.PageProtection`, is the check that found it.
+3. **Where.** The lines that start with `at` are the calls the program was in, innermost first.
+   Skip the ones that start with `BflatLib_`, which are the library's. The first one after them is
+   your method. Here the mistake is in `Program.Main`.
+
+The names of the methods come from `dotnet run`. If you start the program file directly, you get
+only the line of numbers. [Find where a program stopped](../errors/find-where-a-program-stopped.html)
+shows how to turn such a line into names, and [Debug a program](../errors/debug-a-program.html) how to
+stop in a debugger on the exact line.
+
+Two messages have no arena line: `collection used after its arena was reset or restored`, and a
+list index that is out of range.
+
+The program then ends with a non-zero exit code. You can't catch this error with
+[`Catch.Run`](../errors/recover-from-errors.html), the way you would catch an exception. After
+such a mistake the program's memory can't be trusted, so there is nothing safe to go on with.
+
+### Find your message
+
+| The message contains | Go to |
+|---|---|
+| `memory was used after Arena.Restore, or the end of a scope, freed it` | [An object used after its scope ended](#use-after-free) |
+| `memory was used after Arena.Reset freed it`, or `after Arena.Destroy freed it` | [A list](#a-collection-used-after-its-arena-was-reset) or [a pointer or span](#a-pointer-or-span-used-after-a-reset) used after a reset |
+| `an arena was used after Arena.Destroy` | [A list used after its arena was reset](#a-collection-used-after-its-arena-was-reset) |
+| `collection used after its arena was reset or restored` | [A list used after its arena was reset](#a-collection-used-after-its-arena-was-reset) |
+| `collection's buffer was freed` | [A list that grew inside a scope](#a-collection-that-grew-inside-a-scope) |
+| `memory just past the end of an allocation was used`, or `just before the start` | [Find writes outside an allocation](find-writes-outside-an-allocation.html), on another page |
+| `used by two threads at once` | [Two threads using one arena or list](#two-threads-using-one-arena-or-collection) |
+| `the mark was already freed by restoring an older one` | [Marks restored in the wrong order](#marks-restored-in-the-wrong-order) |
+| `a static field points at an object it is about to free` | [Fix objects that outlive their scope](fix-objects-that-outlive-a-scope.html), on another page |
+
+<a id="the-two-checks"></a>
+<a id="debug-builds-have-the-first-two-on"></a>
+<a id="sdk-defaults"></a>
+
+## Are they on already?
+
+There are two checks. They find different mistakes, so a Debug build uses both where it can:
+
+- **Page protection** asks the operating system to block all access to memory that was freed. Any
+  read or write there stops the program, whatever kind of variable it goes through.
+- **Debug checks** are tests inside the library. Each time you use an `ArenaList` or another arena
+  collection, it first checks that its own memory is still allocated. Freed memory is also filled
+  with the byte `0xDD`, so old values don't look valid.
+
+| Build | Debug checks | Page protection |
 |---|---|---|
-| Setting | `Arena.DebugChecks` | `Arena.PageProtection` |
-| How it works | The library checks its own records every time you use a collection, and overwrites freed memory with the byte `0xDD`. | The operating system takes away access to freed memory, so any read or write there is a fault. |
-| Catches | A list, dictionary or string builder used after its memory was freed, two threads using one arena, a static field left pointing into freed memory. | Anything that touches freed memory: a pointer, a span, an object, a field. With a stronger setting, also one step past either end of an allocation. |
-| Where | Every target. | Linux, macOS, Windows, Android and iOS. |
-| Cost | Small: a check on every collection call and a fill on every free. | Large: every block of memory takes at least a whole page. For testing only. |
+| Debug, for Linux, macOS, Windows or the iOS simulator | on | on |
+| Debug, for Android or .NET, or a native library | on | off |
+| Debug, for WebAssembly, DOS, UEFI, the C64, the X16 or a microcontroller | off | off |
+| Release (`-c Release`), any target | off | off |
 
-When either one finds a mistake, the program prints a message and stops with a non-zero exit
-code. Under a debugger it stops at the offending line. This is not an exception:
-[`Catch.Run`](../errors/recover-from-errors.html) can't recover from it, because the program's
-memory can no longer be trusted.
+So on a desktop you don't have to turn anything on. If your program is for a small machine and
+misbehaves there, first run it as a Debug build on your own computer. The mistake will usually
+show up there.
 
-With page protection on, the program above no longer prints 7. The first line is the only
-change:
+[Choose which arena checks run](arena-check-settings.html) explains the reasons behind this table,
+and how to turn a check on or off yourself.
+
+<a id="use-after-free"></a>
+<a id="turn-on-arena.guardpages"></a>
+<a id="a-pointer-span-or-object-used-after-its-memory-was-freed"></a>
+
+## An object used after its scope ended
+
+This is the mistake in the program at the top of this page. An object made in a scope was
+returned from the scope, and used later.
+
+```text
+Arena "round":
+Arena.PageProtection: memory was used after Arena.Restore, or the end of a scope, freed it
+```
+
+**Which check finds it:** page protection. Reading `best.Name` is an ordinary memory read, with no
+library code in between that could look for the mistake. Only the system can stop it.
+
+**Fix:** before the scope ends, copy out what you need later. If that is one number, assign it to
+a variable declared outside the scope. A number is copied, so it doesn't depend on the arena:
+
+```csharp no-sample
+int bestScore;
+unsafe
+{
+    using (round.OpenObjectScope())
+    {
+        var best = new Player { Name = "Ada", Score = 90 };
+        bestScore = best.Score;     // copied: safe to use later
+    }
+}
+Console.WriteLine(bestScore);       // 90
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+[<Safety "only the score leaves the scope">]
+let bestScore (round: Arena) =
+    use _ = round.OpenObjectScope()
+    let best = { Name = "Ada"; Score = 90 }
+    best.Score      // copied: safe to use later
+
+printfn "%d" (bestScore round)      // 90
+```
+
+If you need the whole object, make a second arena that lives longer and copy the object into it.
+`AllocateObjectsHere` says where new objects go from now on, and `CopyOut` makes the copy:
+
+```csharp no-sample
+static Player MakePlayer(Arena round, Arena kept, string name, int score)
+{
+    unsafe
+    {
+        using (round.OpenObjectScope())
+        {
+            var player = new Player { Name = name, Score = score };
+            using (kept.AllocateObjectsHere())
+                return round.CopyOut(player);   // the copy is in `kept`
+        }
+    }
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+[<Safety "only the copy in `kept` leaves the scope">]
+let makePlayer (round: Arena) (kept: Arena) name score =
+    use _ = round.OpenObjectScope()
+    let player = { Name = name; Score = score }
+    use _ = kept.AllocateObjectsHere()
+    round.CopyOut(player)                       // the copy is in `kept`
+```
+
+With this version the program prints `best: Ada, 90`.
+[Keep a result with `CopyOut`](run-dotnet-code-in-an-arena.html#keep-a-result-with-copyout) says
+what exactly is copied, and [Keep a string](keep-a-string.html) covers text.
+
+## A collection used after its arena was reset
+
+`Reset` empties an arena so that you can use it again. It frees everything in the arena. For an
+`ArenaList` that means the items and also the list itself, because the list's own data is in the
+arena too. The variable `list` is still there, but what it refers to is gone:
+
+<!-- sample: samples/Guards.cs list-after-reset -->
+```csharp
+Arena.DebugChecks = true;
+Arena arena = Arena.Create(256);
+ArenaList<int> list = ArenaList<int>.Create(arena);
+list.Add(1);
+unsafe { arena.Reset(); }
+list.Add(2);
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0: a mistake on purpose"
+[<Safety "wrong on purpose: the list is used after the reset">]
+let listAfterReset () =
+    let arena = Arena.Create(256un)
+    let list = ArenaList<int>.Create(arena)
+    list.Add(1) |> ignore
+    arena.Reset()
+    list.Add(2) |> ignore       // stops here
+```
+
+With both checks on, as in a Debug build on a desktop, page protection notices it first:
+
+```text
+Arena.PageProtection: memory was used after Arena.Reset freed it
+```
+
+Where only the debug checks are on, for example on Android, the message is a different one for the
+same mistake:
+
+```text
+Arena.DebugChecks: collection used after its arena was reset or restored
+```
+
+`Destroy` gives the arena's memory back to the system, and using a list after it is the same
+mistake. The message then says `after Arena.Destroy`.
+
+**Which check finds it:** either one. `ArenaList`, `Dict`, `StrBuilder`, `StrDict`, `RefList` and
+`RefDict` all test on every call that their memory is still allocated. With no checks, the second
+`Add` works as if nothing were wrong, and writes into memory that belongs to nobody.
+
+**Fix:** create the list again after the reset.
+
+```csharp no-sample
+unsafe { arena.Reset(); }
+list = ArenaList<int>.Create(arena);   // a new list, in the empty arena
+list.Add(2);
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let mutable list = ArenaList<int>.Create(arena)
+// ...
+arena.Reset()
+list <- ArenaList<int>.Create(arena)   // a new list, in the empty arena
+list.Add(2) |> ignore
+```
+
+If the list has to keep its items across the reset, create it in another arena that you don't
+reset at that moment.
+
+## A pointer or span used after a reset
+
+`Alloc` gives you a pointer: the address of a value in the arena. A pointer knows nothing about
+the arena, so it goes on pointing at the same address after a reset. A
+[span](../../concepts/glossary.html#span) from `AllocSpan` has the same problem.
+
+<div class="lang-text" data-lang="fsharp">
+
+F# reads and writes through a pointer with `NativePtr`, which is in
+`Microsoft.FSharp.NativeInterop`. Put `#nowarn "9"` at the top of the file, because F# warns about
+every use of it.
+
+</div>
 
 <!-- sample: samples/Guards.cs pages-pointer-after-reset -->
 ```csharp
@@ -72,209 +347,59 @@ unsafe
 }
 ```
 
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0: a mistake on purpose"
+[<Safety "wrong on purpose: count is read after the reset">]
+let pointerAfterReset () =
+    let frame = Arena.Create(4096un, "frame")
+    let count = frame.Alloc<int>()
+    NativePtr.write count 7
+    frame.Reset()
+    printfn "%d" (NativePtr.read count)     // stops here
+```
+
 ```text
 Arena "frame":
 Arena.PageProtection: memory was used after Arena.Reset freed it
 ```
 
-So the same last line does one of three things:
+**Which check finds it:** page protection. The same last line gives three different results,
+depending on what is on:
 
-| Checks | `Console.WriteLine(*count)` |
+| Checks | What the last line does |
 |---|---|
-| none | prints `7`, until a later allocation reuses the memory |
-| debug checks only | prints `-572662307`: the freed memory was filled with `0xDD`, and that is `0xDDDDDDDD` read as an `int` |
+| none | prints `7`, or something else once the arena has given that memory to another value |
+| debug checks only | prints `-572662307` |
 | page protection | stops the program with the message above |
 
-A value of `0xDDDDDDDD` in a debugger or in a program's output is therefore a clue in itself:
-something read freed memory. (Memory allocated with `zero: false` and never written holds the
-same bytes.)
+The odd number in the middle row is what the four bytes `0xDDDDDDDD` give when they are read as an
+`int`. If you see `-572662307` in your output, or `0xDDDDDDDD` in a debugger, the program probably
+read freed memory. (Memory you allocated with `zero: false` and never wrote to holds the same
+bytes.)
 
-<a id="debug-builds-have-the-first-two-on"></a>
-<a id="sdk-defaults"></a>
+**Fix:** read the value before the reset, and keep the value, not the pointer.
 
-## Are they on already?
-
-Usually, yes. A Debug build (`dotnet build`, `dotnet run`) turns them on for you where the
-target can afford them. A Release build (`-c Release`) has both off.
-
-| Debug build for | Debug checks | Page protection |
-|---|---|---|
-| Linux, macOS, Windows, the iOS simulator | on | on |
-| Android, .NET, a native library | on | off |
-| WebAssembly, DOS, UEFI, C64, X16, microcontrollers | off | off |
-
-So if a program misbehaves on a small machine, build it in Debug for your own computer and run
-it there first. It is the same code with far more checking.
-
-The second and third rows have reasons:
-
-- Android has less address space to set aside for freed pages.
-- A native library runs inside someone else's program and shares that program's fault handling.
-- On small targets the debug checks alone add 2 to 3 KB, which a Commodore 64 can't spare.
-
-You can still ask for a check that is off by default, as the next section shows. Page
-protection is the exception: where the system can't protect pages (the last row, and .NET), the
-setting does nothing and reads back as `PageProtection.None`.
-
-<a id="standard-checks"></a>
-
-## Turn them on yourself
-
-Set a preset as the first thing in `Main`, before the program creates an arena or starts a
-thread. An arena keeps the page layout and the fill of freed memory it was created with, so
-for those a preset set later applies only to arenas made after it. The checks that
-collections run on themselves follow the setting at once, for collections that already exist
-too.
-
-<!-- sample: samples/BuildGuards.cs standard -->
-```csharp
-Arena.Diagnostics = ArenaDiagnostics.Standard;
+```csharp no-sample
+int value = *count;     // read it while the memory is still allocated
+frame.Reset();
+Console.WriteLine(value);
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Memory.fs standard -->
-```fsharp no-check reason="the SDK tests build and run the Memory sample"
-Arena.Diagnostics <- ArenaDiagnostics.Standard
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let value = NativePtr.read count    // read it while the memory is allocated
+frame.Reset()
+printfn "%d" value
 ```
-
-A preset sets both checks at once:
-
-| `ArenaDiagnostics` | Debug checks | Page protection | Use it |
-|---|---|---|---|
-| `Off` | off | `None` | to measure speed or memory use |
-| `Standard` | on | `UseAfterFree` | day to day; it is what Debug builds use on a desktop |
-| `Overruns` | on | `Overruns` | when a pointer or C code may [write past the end](#past-the-end) |
-| `Underruns` | on | `Underruns` | when something may [write before the start](#before-the-start) |
-
-`Overruns` and `Underruns` both include `UseAfterFree`. They can't be combined: run the program
-once with each.
-
-<a id="choose-individual-checks"></a>
-
-### One check without the other
-
-After a preset, each setting can be read or changed alone. A test that runs for hours may need
-to reuse freed addresses, for example, which page protection never does:
-
-```csharp no-sample
-Arena.Diagnostics = ArenaDiagnostics.Standard;
-Arena.PageProtection = PageProtection.None;   // debug checks stay on
-```
-
-| Setting | Values |
-|---|---|
-| `Arena.DebugChecks` | `true` or `false` |
-| `Arena.PageProtection` | `None`, `UseAfterFree`, `Overruns` or `Underruns` |
-
-Collections follow the current `DebugChecks` setting, so it can change while the program
-runs. Page protection, and whether freed memory is filled with `0xDD`, are fixed for an arena
-when it is created.
-
-### For the whole project
-
-Two properties in the project file set what the program starts with, in any configuration.
-This keeps the debug checks a Debug build has and turns page protection off:
-
-```xml
-<PropertyGroup>
-  <ZeroGuardPages>false</ZeroGuardPages>
-</PropertyGroup>
-```
-
-`ZeroDebugChecks` does the same for debug checks. A setting the program makes itself, before
-its first arena, wins over both.
-
-## A collection used after its arena was reset
-
-`Reset` frees everything in the arena, and that includes the list's own memory, not only its
-items. The variable `list` is still there, pointing at memory the arena will hand out again.
-
-<!-- sample: samples/Guards.cs list-after-reset -->
-```csharp
-Arena.DebugChecks = true;
-Arena arena = Arena.Create(256);
-ArenaList<int> list = ArenaList<int>.Create(arena);
-list.Add(1);
-unsafe { arena.Reset(); }
-list.Add(2);
-```
-
-```text
-Arena.DebugChecks: collection used after its arena was reset or restored
-```
-
-**Caught by:** debug checks. `ArenaList`, `Dict`, `StrBuilder`, `StrDict`, `RefList` and
-`RefDict` all check, on every call, that their memory is still allocated.
-
-**Fix:** create the list again after the reset. A list that must survive belongs in an arena
-that isn't reset.
-
-<a id="turn-on-arena.guardpages"></a>
-<a id="use-after-free"></a>
-
-## A pointer, span or object used after its memory was freed
-
-A collection can check itself because every use goes through its methods. A raw pointer, a
-span or an ordinary object has no method to put a check in: reading it is a single machine
-instruction. Here `best` is an object made inside a scope, and the scope frees it at its
-closing brace:
-
-<!-- sample: samples/Guards.cs pages-object-after-scope -->
-```csharp
-Arena.Diagnostics = ArenaDiagnostics.Standard;
-Arena frame = Arena.Create(4096, "frame");
-Player best;
-Arena.ObjectScope objects;
-unsafe { objects = frame.OpenObjectScope(); }
-using (objects)
-{
-    best = new Player { Name = "Ada", Score = Opaque(90) };
-}   // best's memory is freed here
-Console.WriteLine(ScoreOf(best));   // stops here
-```
-
-```text
-Arena "frame":
-Arena.PageProtection: memory was used after Arena.Restore, or the end of a scope, freed it
-```
-
-With both checks off, this can print `90` and hide the bug until another allocation reuses
-the memory.
-
-**Caught by:** page protection. It gives every block of the arena whole pages of its own. When
-`Reset`, `Restore`, `Destroy` or the end of a scope frees a block, the system takes away all
-access to those pages and never gives the addresses out again:
-
-```text
- while the scope is open           after the scope ends
-
- | older data | scope's objects |  | older data | no access, for good |
-              ^ the scope starts a new block here
-```
-
-It works for pointers, spans, collections, objects, static fields and copies of a destroyed
-arena.
-
-**Fix:** copy what must outlive the scope before the scope ends.
-[Keep a result with `CopyOut`](run-dotnet-code-in-an-arena.html#keep-a-result-with-copyout)
-does it for objects and [Keep a string](keep-a-string.html) for text.
-
-Things to know about page protection:
-
-- **It finds only mistakes that run.** Test the paths you care about.
-- **It is slow and uses a lot of memory.** Each block is at least a page (16 KB on Apple
-  hardware), and every scope starts a new block. `Capacity`, `BlockCount` and `Dump()` show
-  different numbers than without it.
-- **Freed addresses are never reused,** so a test that runs for a long time can use up its
-  address space. Turn page protection off for such a test.
-- **Memory you supply isn't protected.** That is an arena made with `FromBuffer`, and objects
-  made with `new` outside an object scope, which are never freed anyway.
 
 ## A collection that grew inside a scope
 
-A scope frees what was allocated after it opened. A list made *before* the scope can still
-allocate *inside* it: when it runs out of room and grows, its new buffer is new memory.
+A [scope](../../concepts/glossary.html#scope) from `OpenScope` frees everything that was allocated
+in the arena after the scope began. A list that you made *before* the scope can still allocate
+*inside* it, because a full list needs more memory for the next item. The end of the scope frees
+that extra memory, but the list still counts on it:
 
 ```text
  before the scope     inside the scope            after the scope
@@ -303,97 +428,73 @@ using (temp)
 list.Get(0);
 ```
 
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0: a mistake on purpose"
+[<Safety "wrong on purpose: the list grows inside the scope">]
+let addTen (arena: Arena) (list: ArenaList<int>) =
+    use _ = arena.OpenScope()
+    for i in 0 .. 9 do
+        list.Add(i) |> ignore
+
+let arena = Arena.Create(256un, "in place")
+let list = ArenaList<int>.Create(arena, 4)
+addTen arena list
+list.Get(0) |> ignore       // stops here
+```
+
 ```text
 Arena "in place":
 Arena.DebugChecks: collection's buffer was freed (it grew after Save() and was used after Restore(), or its arena was reset)
 ```
 
-**Caught by:** debug checks. Without them nothing reports this, and the list keeps reading
-memory that later allocations overwrite.
+The message says `Save()` and `Restore()` because a scope is made of these two calls: opening it
+calls `Save`, and its end calls `Restore`.
 
-**Fix:** inside a scope, add only to collections created inside it. Or do the temporary work
-in [scratch memory](use-scratch-memory.html), which is separate from your arenas, and copy the
-result out. [The Restore hazard](../../concepts/memory.html#the-restore-hazard) has the longer
-explanation.
+**Which check finds it:** debug checks. On their own they can miss it, if something new was
+allocated over the freed part before you use the list again. With page protection on too, as in a
+Debug build on a desktop, freed memory is never given out again, so this can't happen.
 
-<a id="turn-on-arena.guardoverruns"></a>
-<a id="past-the-end"></a>
+**Fix:** create the list inside the scope that fills it, and take only the result out.
 
-## One step past the end
-
-Spans and collections check their indexes. A raw pointer doesn't, and neither does C code that
-was given one. A loop that runs one step too far writes into whatever comes next in the arena,
-usually the next allocation, and the damage shows up somewhere else, later.
-
-The `Overruns` preset puts a page without access right after every allocation:
-
-```text
- one allocation, with Overruns:
-
- | bookkeeping | unused |   the allocation's bytes   | no access |
-                                                     ^ page boundary
-```
-
-The first byte past the end is on that page, so touching it stops the program there:
-
-<!-- sample: samples/Guards.cs pages-overrun-pointer -->
-```csharp
-Arena.Diagnostics = ArenaDiagnostics.Overruns;
-Arena frame = Arena.Create(4096, "frame");
-int* totals = frame.AllocArray<int>(count);
-unsafe
+```csharp no-sample
+int sum = 0;
+using (temp)
 {
-    for (int i = 0; i <= count; i++)   // <= : one too many
-        totals[i] = i;                 // stops at i == count
+    ArenaList<int> list = ArenaList<int>.Create(arena, 4);
+    for (int i = 0; i < 10; i++)
+        list.Add(i);
+    for (int i = 0; i < list.Count; i++)
+        sum += list.Get(i);
 }
+Console.WriteLine(sum);     // 45
 ```
 
-```text
-Arena "frame":
-Arena.PageProtection: memory just past the end of an allocation was used (an overrun)
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+[<Safety "the list is made and used inside the scope">]
+let sumOfTen (arena: Arena) =
+    use _ = arena.OpenScope()
+    let list = ArenaList<int>.Create(arena, 4)
+    for i in 0 .. 9 do
+        list.Add(i) |> ignore
+    let mutable sum = 0
+    for i in 0 .. list.Count - 1 do
+        sum <- sum + list.Get(i)
+    sum
+
+printfn "%d" (sumOfTen arena)       // 45
 ```
 
-**Caught by:** page protection set to `Overruns`. It is much slower than `UseAfterFree`, so use
-it for one test run, not all the time:
-
-- **Every allocation gets pages of its own,** at least two, and several system calls. Objects
-  made in an object scope count too. On Linux a program with very many live allocations can
-  reach the system's limit on memory mappings.
-- **Nothing grows in place,** so collections copy when they grow, and `Used`, `Capacity` and
-  `BlockCount` differ from a normal run.
-- **Only past the end.** A write before the start goes unnoticed; that is the next section.
-- **Odd sizes leave a small gap.** `Alloc<T>`, `AllocArray<T>` and `AllocSpan<T>` end exactly
-  at the protected page. `Alloc(size, align)` with a size that isn't a multiple of `align`
-  leaves up to `align - 1` unprotected bytes after it.
-
-<a id="turn-on-arena.guardunderruns"></a>
-<a id="before-the-start"></a>
-
-## One step before the start
-
-A negative index writes over whatever sits just before the allocation, often the arena's own
-bookkeeping. The `Underruns` preset puts the page without access in front instead:
-
-```text
- one allocation, with Underruns:
-
- | bookkeeping | no access |   the allocation's bytes   | unused |
-                           ^ first byte
-```
-
-```text
-Arena "prefix":
-Arena.PageProtection: memory just before the start of an allocation was used (an underrun)
-```
-
-**Caught by:** page protection set to `Underruns`, with the same costs as `Overruns`. An
-allocation can have its protected page at one end only, which is why the two are separate
-runs.
+If the list has to live longer than the scope, do the temporary work in
+[scratch memory](use-scratch-memory.html) in place of the scope. Scratch memory is a separate
+arena, so your list can grow in its own arena while the work goes on.
 
 ## Two threads using one arena or collection
 
-Arenas, `ArenaList` and `Dict` aren't thread-safe. Two threads adding at the same moment lose
-items or receive the same memory twice, and nothing says so.
+Arenas, `ArenaList` and `Dict` may be used by only one thread at a time. When two threads add at
+the same moment, items get lost, or both threads receive the same piece of memory.
 
 <!-- sample: samples/Guards.cs threads-list -->
 ```csharp
@@ -403,30 +504,66 @@ ArenaList<int> results = ArenaList<int>.Create(shared);
 Parallel.For(0, 1_000_000, results, static (list, i) => list.Add(i));
 ```
 
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0: a mistake on purpose"
+let shared = Arena.Create(4096un, "shared")
+let results = ArenaList<int>.Create(shared)
+Parallel.For(0, 1_000_000, fun i -> results.Add(i) |> ignore) |> ignore
+```
+
+With no checks, one run of this program on a 12-core Mac ended with about 256,000 items in place
+of a million, and no error. With debug checks on, it stops almost at once:
+
 ```text
 Arena "shared":
 Arena.DebugChecks: an ArenaList was used by two threads at once. Give each thread its own, or take a lock around it.
 ```
 
-**Caught by:** debug checks, on targets that have threads (Linux, macOS, Windows, Android,
-iOS). They see two operations that overlap in time, which a shared list in a `Parallel.For`
-does almost at once. Handing a list from one thread to another, one after the other, is fine.
-`StrBuilder` and the other collections aren't checked.
+**Which check finds it:** debug checks, on targets that have threads: Linux, macOS, Windows,
+Android and iOS. They see it only when two operations really overlap in time. Passing a list from
+one thread to another is fine, if the first has finished with it. `StrBuilder` and the other
+collections aren't checked.
 
-**Fix:** give each thread its own arena and list, and gather the results after the loop.
-[Give each thread its own arena](../concurrency/run-in-parallel.html#give-each-thread-its-own-arena)
-shows how.
+The build also looks for this mistake in the code, and gives warning ZERO028 for most cases before
+you run anything
+([Check memory shared by threads](../errors/check-memory-shared-by-threads.html)).
 
-The build finds most of these before the program runs, as warning ZERO028. See
-[An arena or list shared between threads](../errors/check-at-build-time.html#an-arena-or-list-shared-between-threads-zero028).
+**Fix:** let each step of the loop write to its own place in an array. No two threads then touch
+the same element. After the loop, a single thread puts the results into the list:
+
+```csharp no-sample
+int[] squares = new int[1000];
+Parallel.For(0, squares.Length, squares, static (all, i) => all[i] = i * i);
+
+ArenaList<int> results = ArenaList<int>.Create(arena);
+foreach (int square in squares)     // one thread again
+    results.Add(square);
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let squares: int[] = Array.zeroCreate 1000
+Parallel.For(0, squares.Length, fun i -> squares[i] <- i * i) |> ignore
+
+let results = ArenaList<int>.Create(arena)
+for square in squares do            // one thread again
+    results.Add(square) |> ignore
+```
+
+If the threads need arenas for their own work, give each thread one:
+[Give each thread its own arena](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena)
+has an example. A `lock` around every `Add` is also correct, but then the threads wait for each
+other.
 
 <a id="use-openscope-instead-of-save-and-restore"></a>
 
 ## Marks restored in the wrong order
 
-`Save()` returns a mark, and `Restore(mark)` frees everything allocated since. Marks must be
-restored newest first. Restoring an older mark also ends every mark saved after it, and
-restoring one of those stops the program:
+`Save()` returns a mark, which remembers how full the arena is. `Restore(mark)` frees everything
+allocated since then. If you have two marks, restore the newer one first. Restoring the older one
+frees more, including the place the newer mark stands for:
 
 <!-- sample: samples/Guards.cs restore-order -->
 ```csharp
@@ -442,51 +579,82 @@ unsafe
 }
 ```
 
-```text
-Arena "order":
-Arena.Restore: the mark was already freed by restoring an older one
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0: a mistake on purpose"
+[<Safety "wrong on purpose: the marks are restored in the wrong order">]
+let restoreOrder () =
+    let arena = Arena.Create(256un, "order")
+    let outer = arena.Save()
+    arena.AllocArray<byte>(64) |> ignore
+    let inner = arena.Save()
+    arena.AllocArray<byte>(64) |> ignore
+    arena.Restore(outer)    // also ends `inner`
+    arena.Restore(inner)    // stops here
 ```
 
-**Caught by:** the arena itself, in every build, with neither check on. The check can miss an ended mark once enough
-has been allocated again to cover its position.
+```text
+Arena "order":
+Arena.Restore: the mark was already freed by restoring an older one (restore marks newest first)
+```
 
-**Fix:** use `OpenScope()` in place of `Save()` and `Restore()`. It is the same thing as a
-`using` block, and leaving the block by any path, an early `return` included, restores the
-mark in the right order. The example under
-[A collection that grew inside a scope](#a-collection-that-grew-inside-a-scope) uses it.
-`OpenScope` is `unsafe` because everything allocated inside the block is freed when it ends.
+**Which check finds it:** neither of the two. `Restore` itself tests the mark, in every build,
+Release included. It can miss the mistake if enough was allocated again in the meantime to reach
+the mark's old position.
 
-<a id="name-your-arenas"></a>
+**Fix:** use `OpenScope()` in place of `Save()` and `Restore()`. It returns something you put in a
+`using`, and the end of the `using` block does the restore. Blocks inside each other always end in
+the right order, and also when you leave one early with `return`:
 
-## Read the message
+```csharp no-sample
+unsafe
+{
+    using (arena.OpenScope())
+    {
+        arena.AllocArray<byte>(64);
+        using (arena.OpenScope())
+        {
+            arena.AllocArray<byte>(64);
+        }   // frees the inner 64 bytes
+    }       // frees the outer 64 bytes
+}
+```
 
-Give each arena a name: `Arena.Create(size, "frame")`. Most messages then start with a line
-saying which arena it was, as in the examples above. In a program with several arenas that
-is the first thing you need to know. The arena keeps a reference to the name and doesn't copy
-it, so pass a string that outlives the arena, such as a literal.
+<div class="fs-alt"></div>
 
-The arena's name goes to standard output and the message to standard error. The program then
-aborts with a non-zero exit code. To see the line, run the program under a debugger:
-[Debug a program](../errors/debug-a-program.html#when-a-program-stops) shows how, and what the
-crash trace of a program run without one means.
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+[<Safety "nothing from the scope is used after it">]
+let inner (arena: Arena) =
+    use _ = arena.OpenScope()
+    arena.AllocArray<byte>(64) |> ignore    // freed when inner returns
 
-Two messages have no name line: a collection whose own header was freed, and a list index out
-of range.
+[<Safety "nothing from the scope is used after it">]
+let outer (arena: Arena) =
+    use _ = arena.OpenScope()
+    arena.AllocArray<byte>(64) |> ignore    // freed when outer returns
+    inner arena
+```
+
+`OpenScope` needs `unsafe` in C# and `[<Safety>]` in F#, because the compiler can't check that you
+don't keep something from inside the block.
 
 <a id="what-the-checks-cant-catch"></a>
 
 ## What the checks miss
 
-- **Debug checks alone** miss stale pointers, spans, strings and objects. Those need page
+- **Code that didn't run.** Both checks look at what the program does, not at its text. Test the
+  parts you care about.
+- **Memory that doesn't belong to an arena.** Page protection doesn't cover an arena made with
+  `Arena.FromBuffer`, which uses a buffer of yours. Objects made with `new` outside a scope aren't
+  covered either, but they are never freed, so this mistake can't happen to them.
+- **Pointers, spans, strings and objects, when only the debug checks are on.** Those need page
   protection.
-- **Page protection** sees only the accesses that happen in the runs you make, and only to
-  memory an arena owns. A buffer you lent to an arena and objects on the ordinary heap are
-  outside it.
-- **Neither** runs on a C64 or a microcontroller in a Release build. Find the mistake on a
+- **Everything, where the checks are off.** That is every Release build, and also a Debug build for a
+  small machine such as the C64 or a microcontroller. Look for the mistake in a Debug build on a
   desktop first.
 
-For objects made in a scope, the [NoEscape](../errors/prove-with-contracts.html#check-row-lifetimes-with-noescape)
-check can also follow an object through helper methods without running the program.
+Another tool can follow an object made in a scope through your methods without running the
+program: [check row lifetimes with NoEscape](../errors/prove-nothing-outlives-a-scope.html#check-row-lifetimes-with-noescape).
 
 <a id="throw-instead-of-checking-for-null"></a>
 <a id="stop-at-a-budget"></a>
@@ -498,21 +666,23 @@ check can also follow an object through helper methods without running the progr
 <a id="memory-growth-and-limits"></a>
 <a id="other-checks"></a>
 
-## Related checks
+## Other memory problems
 
-These find other kinds of mistake. Only the check on static fields and queued async work
-depends on the settings above: it needs debug checks on in the scope's arena. The others
-work with every setting.
+The checks on this page are about memory that is used after it was freed. These pages are about other
+problems:
 
 | The problem | Where to look |
 |---|---|
+| A loop with a pointer goes one step too far and overwrites another value | [Find writes outside an allocation](find-writes-outside-an-allocation.html) |
 | Memory keeps growing, or an arena is never destroyed | [Find memory leaks](find-memory-leaks.html) |
-| A loop must allocate nothing, or stay within a budget | [Test memory usage](test-memory-usage.html) |
-| A method must use no allocator at all, an arena included, checked when it is built | [Check that a method never allocates or waits](check-a-method-never-allocates.html) |
-| A static field filled the first time it is used, inside a scope (build warning ZERO025) | [Caches filled on first use](run-dotnet-code-in-an-arena.html#caches-filled-on-first-use) |
-| A static field or queued async work still pointing into a scope when it ends (with debug checks on, the program stops) | [What must not outlive the scope](run-dotnet-code-in-an-arena.html#what-must-not-outlive-the-scope) |
-| A fiber that never yields and keeps the others waiting | [Find a fiber that keeps the others waiting](../concurrency/use-fibers.html#find-a-fiber-that-keeps-the-others-waiting) |
-| A stack that runs out on a C64, DOS or a microcontroller | [Fit in 50 KB](../retro/fit-in-50-kb.html) |
+| Many objects made with `new` stay on the heap | [Find what fills the heap](find-heap-allocations.html) |
+| An arena must stay within a size | [Limit how much memory an arena uses](limit-an-arena.html) |
+| A test should fail when a loop allocates | [Test memory usage](test-memory-usage.html) |
+| A method must never allocate, checked when it is built | [Check that a method never allocates](check-a-method-never-allocates.html) |
+| A static field is filled for the first time inside a scope (build warning ZERO025) | [Fix objects that outlive their scope](fix-objects-that-outlive-a-scope.html) |
+| A static field, or async work that hasn't finished, still refers to an object when its scope ends. With debug checks on, the program stops | [Fix objects that outlive their scope](fix-objects-that-outlive-a-scope.html) |
+| One fiber keeps all the others waiting | [Find a fiber that keeps the others waiting](../concurrency/use-fibers.html#find-a-fiber-that-keeps-the-others-waiting) |
+| The stack runs out on a C64, DOS or a microcontroller | [Fit in 50 KB](../retro/fit-in-50-kb.html) |
 
 <a id="what-the-library-stops-the-program-for"></a>
 
@@ -520,22 +690,12 @@ work with every setting.
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-The failing examples on this page come from
+Most of the failing C# examples on this page come from
 [`samples/Guards.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/Guards.cs),
 which makes one mistake per run, well over a hundred in all.
 [`tests/expected/Guards.fail`](https://github.com/OnurGumus/zero-csharp/blob/master/tests/expected/Guards.fail)
 has one line per case with the message it must print, so that file is the full list of what
 is caught. Run one with `./run.sh Guards <case>`.
-
-`test.sh` can run every sample with a check turned on from the start:
-
-| Variable | What it turns on | CI runs it on |
-|---|---|---|
-| `ZERO_GUARDS=1` | what an SDK Debug build has: both checks from the first arena | |
-| `ZERO_GUARD_PAGES=1` | page protection, `UseAfterFree` | x64 Linux |
-| `ZERO_GUARD_OVERRUNS=1` | page protection, `Overruns` | arm64 Linux |
-| `ZERO_FIBER_WATCHDOG=1` | the fiber watchdog at 200 ms | |
-| `ZERO_STACK_CHECK=1` | stack checks, with `--c64`, `--dos`, `--pico2` or `--r4`; `2` also prints how much each run used | |
 
 For `lib/` and zerocore, CI also reads the compiled code with `scripts/static-stores/check.sh`
 and reports every static field or instance field filled with a new object outside a static

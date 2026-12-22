@@ -364,11 +364,13 @@ public static class Program
     // ---- exceptions ----------------------------------------------------------
 
     // Throws after waiting: on the dispatcher, not on the caller's stack.
+    // docs:fail-late
     static async Task FailLate(string message)
     {
         await Task.Yield();
         throw new IOException(message);
     }
+    // docs:end
 
     static async Task<int> FailLateWith(int value)
     {

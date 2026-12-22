@@ -5,64 +5,108 @@ index: 0
 
 # From .NET
 
-Start with one job your program already does. Run it on .NET and save
-the output. Then build the same code with Zero and compare the results.
-If you have a project ready, [check its compatibility](check-compatibility.html)
-to find missing APIs and dependencies first.
+You know C# or F# on .NET, and you want to run your code in [zero mode](../concepts/zero-mode.html): as one
+small file that needs no .NET. Much of your code will compile without a change. The work is in a few places
+where zero mode behaves differently. This page shows what those places are, and then which page helps with
+each part of the job.
 
-## Try a word counter
+If you haven't built a zero program yet, start with
+[Your first program](../get-started/install-with-dotnet.html).
 
-[Your first port](first-port.html) comes with complete C# and F# programs.
-Both read a file, count words and print the three most common ones. The
-dictionary and sorting code work unchanged. Here's the first report.
+## What is different
 
-```text
-8 different words in notes.tmp
-  the    5
-  on     2
-  sat    2
+The .NET runtime is a part of .NET that works in the background while your program runs. In zero mode it
+isn't there, and you notice this in four ways.
+
+### Unused objects stay in memory
+
+There is no garbage collector. An object that you make with `new`, a string that you make with `+`, and a list
+that LINQ makes for you normally stay in memory until the program ends.
+
+A program that does its work once and then ends usually needs no change. A server, or a loop that runs all
+day, does. The simplest tool is a **temporary scope**. It marks the work inside a loop as temporary, so that
+the next pass can use the same memory again. Here `copy` is temporary, and `length` is kept:
+
+```csharp no-sample
+for (int i = 0; i < copies; i++)
+{
+    string heading = headings[i % 2];
+    using var scope = Temporary.Open();
+    string copy = heading + report;
+    length += copy.Length;
+}
 ```
 
-If the program prints one report and exits, you can stop here. Now
-suppose it sends a personalized copy to each of 1,000 readers.
+<div class="fs-alt"></div>
 
-## What changes in a loop?
-
-Each copy starts with a heading such as `For Ann`. The program adds the
-length of each finished copy to a running total. Once it has counted
-those characters, it can discard that copy. On native Zero, assigning
-the next copy to the same variable leaves the previous string on the heap.
-
-The sample runs the loop twice. In the second loop, it opens a
-[temporary scope](../how-to/memory/temporary-scopes.html) just before
-joining the heading and the report. The original report and the total
-stay outside the scope. Compare the two lines it prints on native Zero.
-
-```text
-1000 reports: the heap grew every round
-1000 reports in a scope: the heap grew 0
+```fsharp no-sample no-check reason="the loop of samples/FirstPort.fs, without its measurements"
+for i in 0 .. copies - 1 do
+    let heading = headings[i % 2]
+    use scope = Temporary.Open()
+    let copy = heading + text
+    length <- length + copy.Length
 ```
 
-Both loops count 72,000 characters. The second still makes 1,000 strings.
-It can reuse each string's storage on the next iteration.
-[See where to put `Temporary.Open()` and how to measure the difference](first-port.html#step-2-free-each-round).
+### A catch block doesn't run
 
-## What happens if the file is missing?
+`try` and `catch` compile, but when something throws, the program prints the message and stops. To go on
+after an error, run the code with `Catch.Run`. It returns the exception, or `null` if there was none:
 
-On .NET you might catch `FileNotFoundException`. In native Zero a throw
-skips ordinary `catch` and synchronous F# `try/with` handlers. The sample
-uses [`Catch.Run`](first-port.html#step-3-recover-with-catch.run) to handle the
-missing file and report which path failed.
-
-```text
-no report: missing.tmp isn't there
+```csharp no-sample
+Exception e = Catch.Run(static () =>
+{
+    Console.WriteLine(File.ReadAllText("missing.txt"));
+});
+if (e is FileNotFoundException)
+    Console.WriteLine("no such file");
+else if (e != null)
+    throw e;
 ```
 
-## Port your own project
+<div class="fs-alt"></div>
 
-- [Port a .NET program](port-a-dotnet-program.html) one component at a
-  time while keeping the .NET build working.
-- [Find replacements for familiar APIs](what-to-use-instead.html),
-  including options for serialization and reflection.
-- [Build for .NET](../how-to/platforms/build-for-dotnet.html) to use
-  the debugger and compare results with your native build.
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+match Catch.Run(fun () ->
+    Console.WriteLine(File.ReadAllText "missing.txt")) with
+| null -> ()
+| :? FileNotFoundException -> printfn "no such file"
+| error -> raise error
+```
+
+### Most of reflection is missing
+
+Code that looks at types while the program runs, such as `GetProperties()` or `Activator.CreateInstance`,
+doesn't compile. This also affects libraries that work this way inside, such as many serializers and
+dependency injection containers. The usual replacement is code that is generated during the build.
+`JsonSerializer`, for example, works with a generated context.
+
+### Packages for .NET don't work
+
+A NuGet package that was made for .NET needs the .NET runtime, so a zero project refuses it. You can use
+packages that were made for zero mode, C libraries, or source code that you add to your own project.
+
+## Which page to read
+
+**To learn how a port works**
+
+- [Your first port](first-port.html) takes a small word counter from .NET to zero mode, and shows
+  each of the changes above in real code. Read this first.
+
+**To move your own program**
+
+- [Check compatibility](check-compatibility.html) shows a tool that reads your project and lists what won't
+  compile and what needs a closer look. It doesn't change your project.
+- [Port a .NET program](port-a-dotnet-program.html) goes through a port step by step, from the project file to
+  measuring memory. It also shows how to move a large application one part at a time while it still runs on
+  .NET.
+
+**To look something up**
+
+- [What to use instead](what-to-use-instead.html) lists the .NET types you know, and says for each one whether it
+  is the same here or what replaces it.
+- [What behaves differently](what-behaves-differently.html) lists code that compiles but gives a different result.
+- [Limits](../concepts/limits.html) has the complete list of what zero mode can't do.
+
+You don't have to choose between .NET and zero mode for ever. The same project can also be
+[built for .NET](../how-to/platforms/build-for-dotnet.html), where you have .NET's debugger and can compare the
+results of both builds.

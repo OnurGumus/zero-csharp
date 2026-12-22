@@ -260,11 +260,13 @@ let work (token: CancellationToken) =
     }
 // docs:end
 
+// docs:fail-late
 let failLate (message: string) : Task =
     task {
         do! Task.Delay(5)
         raise (IOException(message))
     }
+// docs:end
 
 let main =
     task {
