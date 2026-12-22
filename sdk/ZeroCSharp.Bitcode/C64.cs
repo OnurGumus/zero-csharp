@@ -103,7 +103,10 @@ static class C64
             var docker = new List<string> { "run", "--rm" };
             var folders = new[] { ilcFolder, outDir, Path.GetDirectoryName(input)!, Path.GetDirectoryName(core)! }
                 .Concat(references.Select(r => Path.GetDirectoryName(r)!))
-                .Distinct(StringComparer.Ordinal);
+                .Distinct(StringComparer.Ordinal)
+                // outDir's own folders come with it. Mounted by themselves,
+                // Docker could still hold them when the next build deletes them.
+                .Where(f => !f.StartsWith(outDir.TrimEnd('/') + "/", StringComparison.Ordinal));
             foreach (string folder in folders)
                 docker.AddRange(["-v", $"{folder}:{folder}"]);
             // The tools are Linux arm64 builds: say so, or a local ubuntu:24.04
