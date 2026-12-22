@@ -273,6 +273,45 @@ ends. Saving the task to await later, polling its awaiter or dropping
 the task fails with `ZERO036`. For streaming, use a separate scope that
 stays open until you have finished reading and disposed the stream.
 
+### Handle a request that fails
+
+`Get` throws if there is no answer. To handle that yourself, use `TrySend` in
+an ordinary temporary scope. It returns `false` instead, with the reason in
+`error`. The request, the reply and its text are freed at the end of the
+function:
+
+<!-- sample: sdk/test/fixtures/cstemporaryhttp/Program.cs try-send -->
+```csharp no-check reason="Built by the temporary_http SDK test with the NuGet packages"
+static void ShowMessage(HttpClient client, string url)
+{
+    using var scope = Temporary.Open();
+    using var request = new HttpRequestMessage(HttpMethod.Get, url);
+    if (client.TrySend(request, out var reply, out string error))
+        Console.WriteLine(reply.Content.ReadAsString());
+    else
+        Console.WriteLine(error);
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/fstemporaryhttp/Program.fs try-send -->
+```fsharp no-check reason="Built by the temporary_http SDK test with the NuGet packages"
+let showMessage (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    use request = new HttpRequestMessage(HttpMethod.Get, url)
+    match client.TrySend(request) with
+    | true, reply, _ -> Console.WriteLine(reply.Content.ReadAsString())
+    | false, _, error -> Console.WriteLine(error)
+```
+
+The check follows both sides of the `if`, or every case of the `match`. It
+knows these parts of the package: a new `HttpRequestMessage`, its headers, a
+`StringContent` or `ByteArrayContent` as the body, and from the reply the
+status and the text or bytes. Make the request inside the scope. The
+check refuses one from outside, because it could keep something that is freed
+here.
+
 ## Wait for every child
 
 Suppose two cooks each prepare one portion. The order must stay open

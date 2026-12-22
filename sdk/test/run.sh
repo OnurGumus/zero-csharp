@@ -4424,11 +4424,14 @@ test_temporary_http() {
                ! grep -q "temporary HTTP passed" "$LOG" || grep -qi unobserved "$LOG"; then
                 fail "$name" "$project join failure with Optimize=$opt"; return
             fi
-            cases="ESCAPE ASYNC_ESCAPE DETACH"
-            if [ "$project" = cstemporaryhttp ]; then cases="$cases LATE STREAM SYNC_DETACH POLL"; fi
+            cases="ESCAPE ASYNC_ESCAPE DETACH TRY_ESCAPE TRY_LOOP"
+            if [ "$project" = cstemporaryhttp ]; then cases="$cases LATE STREAM SYNC_DETACH POLL TRY_OUT TRY_OUTER"; fi
             for case in $cases; do
                 case "$case" in
-                    ESCAPE) expect='ZERO035: .*saved' ;;
+                    ESCAPE|TRY_ESCAPE) expect='ZERO035: .*saved' ;;
+                    TRY_LOOP) expect='ZERO036: .*a loop' ;;
+                    TRY_OUT) expect='ZERO036: .*ldsflda' ;;
+                    TRY_OUTER) expect='ZERO036: .*TrySend on an object from outside the scope' ;;
                     ASYNC_ESCAPE)
                         expect='ZERO035: .*static store'
                         if [ "$project" = fstemporaryhttp ]; then expect='ZERO036: .*set_saved'; fi ;;
@@ -4568,9 +4571,9 @@ test_temporary() {
             if grep -q 'ZERO007' "$LOG"; then
                 fail "$name" "$project unexpectedly requires a safety annotation"; return
             fi
-            local cases="LEAK LATE OPAQUE SAVE_FIELD SAVE_ARRAY SAVE_HELPER LATE_TEXT COMPOSITE"
+            local cases="LEAK LATE OPAQUE SAVE_FIELD SAVE_ARRAY SAVE_HELPER LATE_TEXT COMPOSITE BRANCH_FIELD INNER_LOOP"
             if [ "$project" = cstemporary ]; then
-                cases="$cases CUSTOM_FORMAT LATE_VIEW OUTER CAPTURE UNPAIRED CARRY NATIVE_LEAK START_TASK START_FIBER"
+                cases="$cases CUSTOM_FORMAT LATE_VIEW OUTER CAPTURE UNPAIRED CARRY NATIVE_LEAK START_TASK START_FIBER BRANCH_LATE BRANCH_CARRY BRANCH_LIST FINALLY_FIELD"
             fi
             for case in $cases; do
                 local native=false
@@ -4581,11 +4584,14 @@ test_temporary() {
                     UNPAIRED) expect='ZERO036: .*unpaired Open' ;;
                     LEAK) expect='ZERO035: .*cells.*s_cache' ;;
                     SAVE_FIELD) expect='ZERO035: .*s_item' ;;
+                    BRANCH_FIELD|FINALLY_FIELD) expect='ZERO035: .*s_text' ;;
+                    BRANCH_LIST) expect='ZERO036: .*growth of an outer list' ;;
+                    INNER_LOOP) expect='ZERO036: .*a loop' ;;
                     SAVE_ARRAY) expect='ZERO035: .*s_parts' ;;
                     SAVE_HELPER) expect='ZERO035: .*s_saved' ;;
                     COMPOSITE) expect='ZERO036: .*Console.Write\.' ;;
                     CUSTOM_FORMAT) expect='ZERO036: .*InterpolatedHandler.AppendFormatted' ;;
-                    LATE|LATE_TEXT|LATE_VIEW|CARRY) expect='ZERO035: .*after disposal' ;;
+                    LATE|LATE_TEXT|LATE_VIEW|CARRY|BRANCH_LATE|BRANCH_CARRY) expect='ZERO035: .*after disposal' ;;
                     OUTER) expect='ZERO035: .*Saved' ;;
                     OPAQUE) expect='ZERO036: .*Console.WriteLine' ;;
                     CAPTURE) expect='ZERO03[56]: .*' ;;
