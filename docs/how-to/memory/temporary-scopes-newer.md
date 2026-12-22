@@ -308,7 +308,7 @@ When the scope closes, the arena is as full as it was before:
 The arena still belongs to you, and you free it when you don't need it any more. While the scope is open:
 
 - **Don't change collections that were in the arena before.**
-- **Don't wait.** Close the scope before an `await`, and before you let another fiber run.
+- **Don't use `await`.** Close the scope before an `await`, and before you let another fiber run.
 - **Use one arena for each worker.** If several threads or fibers do such work, each needs its own.
 
 If the code throws and a `Catch.Run` outside the scope catches it, you can still use the exception. It is copied before the memory is
@@ -329,7 +329,7 @@ freed.
 |---|---|
 | A loop over a `List`, a `ResizeArray` or a `Dictionary` | a loop over an array |
 | Reading one item of a list, `list[0]` | an array |
-| `a[i]++` and `a[i] += n` in C# | `a[i] = a[i] + 1` |
+| `a[i]++` and `a[i] += n` in C# | `a[i] = a[i] + 1` and `a[i] = a[i] + n` |
 | `new[] { 1, 2, 3 }` in C#, an array written out with three or more fixed numbers | make the array before the scope, or make it empty and set each element |
 | `-n`, and conversions such as `(byte)n` and `(double)n`, or `byte n` and `float n` in F# | `0 - n`; do the conversions before or after the scope |
 | Comparing strings with `==`, `!=` or `Equals`, or `=` in F#; reading one character, `text[0]` | do it before or after the scope |

@@ -189,7 +189,8 @@ Your program asks a web server for something in every round, and needs only the 
 answer. You need the package `ZeroCSharp.Http`, also in a version newer than 0.27.0.
 
 Make one `HttpClient` before the first round, use it in every round, and dispose it after the last one. It
-keeps its connections and cookies between the rounds, while each answer is freed with its round.
+keeps its connections between the rounds, while each answer is freed with its round. It ignores cookies unless you
+[turn them on](../network/configure-httpclient.html). Then it keeps those between the rounds as well.
 
 In a handler, the client must belong to the whole program: a `static readonly` field in C#, or a top-level value in
 F#. The address can be a fixed value too, or a string that you make in the function, such as
@@ -200,11 +201,8 @@ this:
 const string Url = "http://localhost:8080/menu.txt";
 static readonly HttpClient Client = new HttpClient();
 
-static async Task<int> CheckMenu(int id)
+static async Task<int> MenuLength(int id)
 {
-    var response = await Client.GetAsync(Url);
-    if (!response.IsSuccessStatusCode)
-        return 0;
     string menu = await Client.GetStringAsync(Url);
     return menu.Length;
 }
@@ -212,19 +210,39 @@ static async Task<int> CheckMenu(int id)
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="built and run by hand with a build newer than SDK 0.27.0"
+```fsharp no-sample no-check reason="needs a newer build than SDK 0.27.0; the fstemporaryhttp fixture makes the same calls"
 let url = "http://localhost:8080/menu.txt"
 let client = new HttpClient()
 
-let checkMenu (id: int) = task {
-    let! (response: HttpResponseMessage) = client.GetAsync(url)
-    if not response.IsSuccessStatusCode then
-        return 0
-    else
-        let! (menu: string) = client.GetStringAsync(url)
-        return menu.Length
+let menuLength (id: int) = task {
+    let! (menu: string) = client.GetStringAsync(url)
+    return menu.Length
 }
 ```
+
+If the server answers with an error such as 404, `GetStringAsync` throws an `HttpRequestException`. If you want to know
+only whether the page is there, ask for the response and read its status:
+
+```csharp no-sample
+static async Task<int> MenuExists(int id)
+{
+    var response = await Client.GetAsync(Url);
+    if (!response.IsSuccessStatusCode)
+        return 0;
+    return 1;
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="needs a newer build than SDK 0.27.0; the fstemporaryhttp fixture makes the same calls"
+let menuExists (id: int) = task {
+    let! (response: HttpResponseMessage) = client.GetAsync(url)
+    return if response.IsSuccessStatusCode then 1 else 0
+}
+```
+
+Each of these calls sends a request of its own, so use only one of them for each question.
 
 <div class="lang-text" data-lang="fsharp">
 

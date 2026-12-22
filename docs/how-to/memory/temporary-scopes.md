@@ -394,7 +394,7 @@ This is what SDK 0.27.0 accepts inside a temporary scope:
 
 - make a `List` or an array, add existing items, and read `Count` or `Length`;
 - read an element of an array of numbers, `n = a[i]`, and write one, `a[i] = n`. In C#, `a[i]++` and `a[i] += n` are
-  refused, so write `a[i] = a[i] + 1`;
+  refused, so write `a[i] = a[i] + 1` or `a[i] = a[i] + n`;
 - join strings with `+` and read their `Length`. One expression can have up to four parts. For more, join the
   first ones in a line of their own, and add the rest in the next line;
 - calculate with `+`, `-`, `*` and `/`, and compare two numbers for equality;
@@ -612,10 +612,13 @@ that code could store an object which is about to be freed.
 
 ## If the work waits or uses other threads
 
-A temporary scope belongs to the thread (or [fiber](../../concepts/glossary.html#fiber)) that opened it, and
-it must close before the code waits for something. So you can't have an `await` inside it. Starting other
-work there, with `Task.Run` or `Fiber.Spawn`, is refused with `ZERO036`, because closing the scope doesn't
-wait for that work to finish.
+A temporary scope belongs to the thread (or [fiber](../../concepts/glossary.html#fiber)) that opened it. You
+can't have an `await` inside it, because other code could run while the function waits. A call that waits
+without `await`, and returns only when it has finished, is fine if the build accepts it. In a newer build,
+[simple web requests](temporary-async-waits.html#web-requests-without-await) are such calls.
+
+Starting other work in a scope, with `Task.Run` or `Fiber.Spawn`, is refused with `ZERO036`, because closing the
+scope doesn't wait for that work to finish.
 
 - If you can wait first, do that, and then call the function with the scope.
 - If another task needs the count, close the scope and pass on the number.

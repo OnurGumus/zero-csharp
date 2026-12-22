@@ -49,7 +49,7 @@ scope](temporary-scopes.html#use-an-object-scope-instead) shows a complete examp
 |---|---|---|
 | `for`, `while`, `foreach` over an array | `br.s` | Open the scope inside the loop |
 | `foreach` over a `List`, also with the scope inside the loop | `nested exception handlers` | Open the scope in a function of its own, and call that from the loop. This loop contains a hidden `try` |
-| `a[i]++`, `a[i] += n` | `ldelema` | Write `a[i] = a[i] + 1` |
+| `a[i]++`, `a[i] += n` | `ldelema` | Write `a[i] = a[i] + 1` or `a[i] = a[i] + n` |
 | `new[] { 1, 2, 3 }`, an array written out with three or more fixed numbers | `ldtoken` | Make the array before the scope, or make it empty and set each element |
 | `-n`, `(byte)n`, `(double)n` | `neg`, `conv.u1`, `conv.r8` | Write `0 - n`. Do the conversions before or after the scope |
 | `text == "Tea"`, `text != "Tea"` | `String.op_Equality`, `String.op_Inequality` | Compare before or after the scope |
@@ -87,7 +87,8 @@ scope](temporary-scopes.html#use-an-object-scope-instead) shows a complete examp
 | `items[0]` on a `ResizeArray` | `` List`1.get_Item `` | Use an array of numbers |
 | `Dictionary<_, _>()`, or a class of your own | `` Dictionary`2..ctor ``, `Dish..ctor`. `.ctor` means the constructor | |
 | `sprintf`, `printfn`, `string n`, `$"{n} dishes"` | `` PrintfFormat`5..ctor ``, `box` | Print after the scope |
-| An array of strings written out with its items, or reading an item of one | `stelem.any`, `ldelem.any` | Use a `ResizeArray` |
+| An array of strings written out with its items | `stelem.any` | Make an empty `ResizeArray` and call `Add` |
+| Reading one item of an array of strings, `names[0]` | `ldelem.any` | Read it before the scope, and use the value inside. A newer build accepts it |
 | `try`, or a second scope inside the first | `nested exception handlers` | Close the first scope before you open the second |
 | `items.Add` on a list from outside the scope | `growth of an outer list` | Add to it after the scope |
 | `Console.WriteLine` | `Console.WriteLine` | Print after the scope, or use a [newer build](temporary-scopes.html#process-text-inside-a-scope) |
@@ -176,7 +177,8 @@ element. Keep it local or copy it to longer-lived storage.
 ```
 
 The build doesn't keep track of what is in a list. It therefore accepts only items that were made before the
-scope, such as `"Soup"` or a string that the caller passed in. The same holds for the elements of an array.
+scope, such as `"Soup"` or a string that the caller passed in. In SDK 0.27.0 the same holds for the elements of an
+array. A newer build accepts new strings in an array that you made in the scope, but still not in a list.
 If you need a list of new strings, use an [object scope](temporary-scopes.html#use-an-object-scope-instead).
 
 ## In the zero-csharp repository
