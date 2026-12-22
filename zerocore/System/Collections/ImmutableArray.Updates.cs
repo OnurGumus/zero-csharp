@@ -131,7 +131,7 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
     }
 
     public ImmutableArray<T> Slice(int start, int length) =>
-        start == 0 && length == Length ? this : ImmutableArray.Create(_items, start, length);
+        start == 0 && length == Length ? this : ImmutableArray.Create(Items, start, length);
     public ImmutableArray<T> Clear() => Empty;
     public ImmutableArray<T> Add(T item) => Insert(Length, item);
     public ImmutableArray<T> Insert(int index, T item)

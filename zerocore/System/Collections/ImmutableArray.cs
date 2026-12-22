@@ -16,8 +16,8 @@ public readonly partial struct ImmutableArray<T> : IReadOnlyList<T>, IList<T>, I
     public bool IsDefaultOrEmpty => _items == null || _items.Length == 0;
     public bool IsEmpty => Length == 0;
     public int Length => Items.Length;
-    public T this[int index] => _items[index];
-    public ref readonly T ItemRef(int index) => ref _items[index];
+    public T this[int index] => Items[index];
+    public ref readonly T ItemRef(int index) => ref Items[index];
     public ReadOnlySpan<T> AsSpan() => new(_items);
     public ReadOnlySpan<T> AsSpan(int start, int length) => new(_items, start, length);
     // AsSpan is empty for an array that was never initialized; copying it throws.

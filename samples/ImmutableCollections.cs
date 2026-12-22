@@ -269,6 +269,9 @@ public static class Program
         return none.AsSpan().IsEmpty && none.Clear().Length == 0 &&
             one.AddRange(none, 1).Length == 1 &&
             Catch.Run(() => _ = none.Length) is NullReferenceException &&
+            Catch.Run(() => _ = none[0]) is NullReferenceException &&
+            Catch.Run(() => _ = none.ItemRef(0)) is NullReferenceException &&
+            Catch.Run(() => none.Slice(1, 0)) is NullReferenceException &&
             Catch.Run(() => none.GetEnumerator()) is NullReferenceException &&
             Catch.Run(() => none.IndexOf(1)) is NullReferenceException &&
             Catch.Run(() => none.Add(1)) is NullReferenceException &&
