@@ -1625,6 +1625,28 @@ test_dotnet_publish() {
             fi
         done
     done
+    # An F# program starts with a startup hook: also in the ordinary build of
+    # a project that publishes with NativeAOT, and next to hooks of its own.
+    dir=$(fixture dotnetpublish dotnetpublish-hooks)/Fs
+    sed 's|</Project>|<PropertyGroup><PublishAot>true</PublishAot></PropertyGroup></Project>|' "$dir/Fs.fsproj" > "$dir/Aot.fsproj"
+    rm "$dir/Fs.fsproj"
+    if ! run_in "$dir" dotnetpublish-hooks build Aot.fsproj -p:ZeroTarget=dotnet -p:AssemblyName=Fs; then fail "$name" "F# with PublishAot didn't build"; return; fi
+    LOG=$WORK/dotnetpublish-hooks.txt
+    if ! (cd "$dir" && run_limited 60 "$LOG" dotnet bin/Debug/net11.0/Fs.dll); then fail "$name" "the build of F# with PublishAot failed"; return; fi
+    if ! same_output "$LOG" "$WORK/dotnetpublish-Fs.expected" "$WORK/dotnetpublish.diff"; then
+        fail "$name" "the build of F# with PublishAot: $(cat "$WORK/dotnetpublish.diff")"; return
+    fi
+    echo '{ "configProperties": { "STARTUP_HOOKS": "FromTemplate" } }' > "$dir/runtimeconfig.template.json"
+    if ! run_in "$dir" dotnetpublish-hooks build Aot.fsproj -p:ZeroTarget=dotnet -p:AssemblyName=Fs ||
+       ! grep -qE '"STARTUP_HOOKS": "ZeroLib[:;]FromTemplate"' "$dir/bin/Debug/net11.0/Fs.runtimeconfig.json"; then
+        fail "$name" "the project's own startup hook (template) isn't in runtimeconfig.json"; return
+    fi
+    sed 's|</Project>|<ItemGroup><RuntimeHostConfigurationOption Include="STARTUP_HOOKS" Value="FromItem" /></ItemGroup></Project>|' "$dir/Aot.fsproj" > "$dir/Aot.new"
+    mv "$dir/Aot.new" "$dir/Aot.fsproj"
+    if ! run_in "$dir" dotnetpublish-hooks build Aot.fsproj -p:ZeroTarget=dotnet -p:AssemblyName=Fs ||
+       ! grep -qE '"STARTUP_HOOKS": "ZeroLib[:;]FromItem"' "$dir/bin/Debug/net11.0/Fs.runtimeconfig.json"; then
+        fail "$name" "the project's own startup hook (item) isn't in runtimeconfig.json"; return
+    fi
     # NativeAOT links what a program imports, so a process and a socket take
     # their own check. (Windows arm64's job has no NativeAOT linker set up.)
     if [ "$rid" = "$HOST_RID" ] && [ "$rid" != win-arm64 ]; then

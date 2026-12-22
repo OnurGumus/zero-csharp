@@ -113,14 +113,40 @@
   <PropertyGroup Condition="'$(ZeroLanguage)' == 'FSharp' and '$(OutputType)' != 'Library'">
     <_ZeroDotnetAssembly>ZeroLib</_ZeroDotnetAssembly>
     <_ZeroDotnetAssembly Condition="'$(ZeroDotnetTypes)' == 'Net'">ZeroLib.Net</_ZeroDotnetAssembly>
-    <!-- .NET turns the hooks off in trimmed programs; the TrimmerRootDescriptor below keeps this one. -->
-    <StartupHookSupport Condition="'$(StartupHookSupport)' == '' and '$(PublishTrimmed)' == 'true' and '$(PublishAot)' != 'true'">true</StartupHookSupport>
+    <!-- .NET turns the hooks off in trimmed programs (the TrimmerRootDescriptor
+         below keeps this one), and with PublishAot in the project in its
+         ordinary builds too. Only a NativeAOT publish does without. -->
+    <StartupHookSupport Condition="'$(StartupHookSupport)' == '' and !('$(PublishAot)' == 'true' and '$(_IsPublishing)' == 'true')">true</StartupHookSupport>
   </PropertyGroup>
   <ItemGroup Condition="'$(_ZeroDotnetAssembly)' != ''">
-    <RuntimeHostConfigurationOption Include="STARTUP_HOOKS" Value="$(_ZeroDotnetAssembly)" />
     <RuntimeHostConfigurationOption Include="Zero.FSharpProgram" Value="true" />
     <TrimmerRootDescriptor Include="$(ZeroDotnetDir)compat-net/$(_ZeroDotnetAssembly).program.xml" />
   </ItemGroup>
+  <!-- The project's own hooks, an item or in its runtimeconfig.template.json,
+       run after it: runtimeconfig.json has one list for all. -->
+  <Target Name="ZeroDotnetStartupHook" Condition="'$(_ZeroDotnetAssembly)' != ''"
+          BeforeTargets="_GenerateRuntimeConfigurationFilesInputCache;GenerateBuildRuntimeConfigurationFiles;GeneratePublishRuntimeConfigurationFile">
+    <PropertyGroup>
+      <_ZeroHookTemplate>$(ProjectRuntimeConfigTemplateFilePath)</_ZeroHookTemplate>
+      <_ZeroHookTemplate Condition="'$(_ZeroHookTemplate)' == ''">$(MSBuildProjectDirectory)/runtimeconfig.template.json</_ZeroHookTemplate>
+      <_ZeroHookTemplateText Condition="Exists('$(_ZeroHookTemplate)')">$([System.IO.File]::ReadAllText('$(_ZeroHookTemplate)'))</_ZeroHookTemplateText>
+      <_ZeroHooks Condition="'$(_ZeroHookTemplateText)' != ''">$([System.Text.RegularExpressions.Regex]::Match($(_ZeroHookTemplateText), '"STARTUP_HOOKS"\s*:\s*"([^"]*)"').Groups[1].Value.Replace('\\', '\'))</_ZeroHooks>
+    </PropertyGroup>
+    <ItemGroup>
+      <_ZeroOwnHook Include="@(RuntimeHostConfigurationOption)" Condition="'%(Identity)' == 'STARTUP_HOOKS'" />
+      <RuntimeHostConfigurationOption Remove="STARTUP_HOOKS" />
+    </ItemGroup>
+    <PropertyGroup>
+      <!-- An item wins over the template, as in .NET's SDK. -->
+      <_ZeroHooks Condition="'@(_ZeroOwnHook)' != ''">%(_ZeroOwnHook.Value)</_ZeroHooks>
+      <_ZeroHookSeparator>:</_ZeroHookSeparator>
+      <_ZeroHookSeparator Condition="$(RuntimeIdentifier.StartsWith('win')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">%3B</_ZeroHookSeparator>
+      <_ZeroHooks Condition="'$(_ZeroHooks)' != ''">$(_ZeroHookSeparator)$(_ZeroHooks)</_ZeroHooks>
+    </PropertyGroup>
+    <ItemGroup>
+      <RuntimeHostConfigurationOption Include="STARTUP_HOOKS" Value="$(_ZeroDotnetAssembly)$(_ZeroHooks)" />
+    </ItemGroup>
+  </Target>
   <ItemGroup>
     <!-- lib/Gpu.cs and the tensor samples use it; zerocore has its own. -->
     <PackageReference Include="System.Numerics.Tensors" Version="11.0.0" IsImplicitlyDefined="true" />
