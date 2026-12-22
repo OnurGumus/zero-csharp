@@ -86,10 +86,11 @@ parallel](build-for-dotnet.html#two-modes-whose-task).
 ### Fields with `[ThreadStatic]`
 
 A `[ThreadStatic]` field has a separate value for each thread. In zero mode, the fibers of one thread share it. On .NET each fiber is a
-thread, so the build adds code that copies the value from one fiber to the next when they take turns.
+thread, so without help each fiber would see a value of its own.
 
-You notice this only when the build can't add that code. Then it gives the warning **ZERO024**, and each fiber keeps a value
-of its own. The usual fix is to make the class `partial`:
+**In a C# program** with the default types, the build adds code that copies the value from one fiber to the next when they take
+turns. You notice this only when the build can't add that code. Then it gives the warning **ZERO024**, and each fiber keeps a
+value of its own. The usual fix is to make the class `partial`:
 
 ```csharp no-sample
 static partial class Counter
@@ -106,7 +107,8 @@ These fields are never copied:
 - a field whose type is a struct, except numbers, pointers and enums;
 - a field of a generic class.
 
-With `ZeroDotnetTypes=Net`, only the fields of Zero's own library are copied, not the ones of your program.
+**In F#, and with `ZeroDotnetTypes=Net`,** only the fields of Zero's own library are copied. The fields of your program aren't, and
+there is no warning. Don't use such a field there to share a value between fibers.
 
 ## Text, dates and cultures
 

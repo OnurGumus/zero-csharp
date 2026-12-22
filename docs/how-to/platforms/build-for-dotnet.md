@@ -183,8 +183,15 @@ fiber with a `PlatformNotSupportedException`.
 - With an SDK newer than 0.27.0, a build without a runtime identifier also has a `runtimes` folder with the Windows files. The
   same output then runs on Windows, even if you built it on Linux or macOS.
 
-See also: [What is different on .NET](differences-on-dotnet.html), [Create a library](../libraries/create-a-library.html), and
-[Write F#](../fsharp/write-fsharp.html).
+<a id="whats-different-on.net"></a>
+<a id="threadstatic-fields"></a>
+<a id="objects-move"></a>
+
+## See also
+
+- [What is different on .NET](differences-on-dotnet.html): memory, errors, `[ThreadStatic]` fields and objects that move.
+- [Create a library](../libraries/create-a-library.html): make a library and share it as a package.
+- [Write F#](../fsharp/write-fsharp.html): what F# has in zero mode.
 
 ## In the zero-csharp repository
 

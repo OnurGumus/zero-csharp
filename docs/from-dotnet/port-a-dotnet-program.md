@@ -19,6 +19,8 @@ Two pages are worth your time before you start:
 If your application is large, don't convert everything at once. [Move a large application in parts](port-in-parts.html) keeps
 it working on .NET the whole time. You use the steps below for each part.
 
+<a id="step-1-make-the-project-build"></a>
+
 ## Step 1: change the project file
 
 You need the .NET SDK 10.0.400 or newer. This is a normal project file for .NET:
@@ -152,6 +154,8 @@ Two more things to look for:
 [Recover from errors](../how-to/errors/recover-from-errors.html) has more examples.
 
 <a id="step-4-stop-the-leaks-where-they-matter"></a>
+<a id="find-the-repeated-allocation"></a>
+<a id="put-the-copy-in-a-temporary-scope"></a>
 
 ## Step 4: free memory where it matters
 
@@ -246,6 +250,21 @@ The errors that start with CS93 come from C#'s new rules for `unsafe` code, whic
 rules](../concepts/safety-rules.html#errors-from-classic-unsafe-code) explains each one. For any other number that starts with ZERO, see
 [ZERO messages](../how-to/errors/zero-messages.html).
 
+<a id="the-program"></a>
+<a id="a-larger-application-one-component-at-a-time"></a>
+<a id="publish-with-nativeaot-first"></a>
+<a id="move-one-component-into-a-zero-library"></a>
+<a id="check-each-component-natively"></a>
+<a id="move-the-program-itself"></a>
+<a id="what-nativeaot-doesnt-check"></a>
+
+## See also
+
+- [Your first port](first-port.html): the same changes in a small word counter, with the reasons.
+- [Move a large application in parts](port-in-parts.html): keep the application on .NET while you port it.
+- [What to use instead](what-to-use-instead.html): the replacement for each .NET type.
+- [Build for .NET](../how-to/platforms/build-for-dotnet.html): build the ported program for .NET too, to debug it there.
+
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself, not for SDK projects.
@@ -253,6 +272,3 @@ This section is for people working on zero-csharp itself, not for SDK projects.
 - The word counter is `samples/FirstPort.cs` and `samples/FirstPort.fs`. Build it with
   `./build.sh FirstPort`. `./run.sh FirstPort try` runs the `try`/`catch` path.
 - `ZERO_ALLOCATION_REPORT=1 ./build.sh FirstPort` builds it with the allocation report.
-
-See also: [Move a large application in parts](port-in-parts.html), [What to use instead](what-to-use-instead.html), and
-[Build for .NET](../how-to/platforms/build-for-dotnet.html).

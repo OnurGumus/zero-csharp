@@ -285,5 +285,12 @@ NVIDIA GPU yet.
 debugger and profilers, to compare results, and to make libraries that any .NET project can call.
 [Build for .NET](../how-to/platforms/build-for-dotnet.html) has the details.
 
-See also: [Limits](limits.html), and [How each target is built](how-each-target-is-built.html), for the compilers and linkers behind
-each target.
+<a id="how-one-source-becomes-each-program"></a>
+<a id="the-shared-first-step"></a>
+<a id="how-each-target-is-built"></a>
+<a id="in-the-zero-csharp-repository"></a>
+
+## See also
+
+- [How each target is built](how-each-target-is-built.html): the compilers and linkers behind each target.
+- [Limits](limits.html): what doesn't work as in .NET on any target.

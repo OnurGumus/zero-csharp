@@ -92,6 +92,7 @@ public static class Prices
         if (!decimal.TryParse(text, NumberStyles.AllowDecimalPoint,
                 CultureInfo.InvariantCulture, out decimal price))
             return null;
+        if (price > int.MaxValue / 100m) return null;   // too large
         return (int)(price * 100);
     }
 }
@@ -109,7 +110,8 @@ open System.Globalization
 let toCents (text: string) =
     match Decimal.TryParse(text, NumberStyles.AllowDecimalPoint,
                            CultureInfo.InvariantCulture) with
-    | true, price -> Some (int (price * 100m))
+    | true, price when price <= decimal Int32.MaxValue / 100m ->
+        Some (int (price * 100m))
     | _ -> None
 ```
 
@@ -229,6 +231,7 @@ Check("4.50", 450);
 Check("12", 1200);
 Check("tea", null);
 Check("", null);
+Check("99999999999", null);
 Console.WriteLine(failed == 0 ? "all prices ok" : $"{failed} failed");
 return failed == 0 ? 0 : 1;
 
@@ -249,7 +252,8 @@ let checks =
     [ "4.50", Some 450
       "12", Some 1200
       "tea", None
-      "", None ]
+      "", None
+      "99999999999", None ]
 
 [<EntryPoint>]
 let main _ =
