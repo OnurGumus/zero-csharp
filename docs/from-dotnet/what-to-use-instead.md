@@ -5,163 +5,162 @@ index: 4
 
 # What to use instead
 
-The language is the one you know, and most of the library you reach for is here under its .NET name.
-This page is a map: for each thing you'd use in .NET, what to use here, and the page that explains
-it. "The same" means the .NET code compiles and gives .NET's results. It still allocates as it does
-on .NET, and ordinary heap objects stay until exit. For a loop, start with
-[checked temporary scopes](../how-to/memory/temporary-scopes.html).
-[Your first port](first-port.html) shows a more complex case.
+You used a type or a method on .NET, and you want to know what to write in
+[zero mode](../concepts/zero-mode.html). Find it in the first column. The second column says what to use here, and
+the third links to a page with examples. Your browser's search (Ctrl-F, or Cmd-F on a Mac) is the fastest way
+through the tables.
 
-After the map come the things that compile as in .NET but behave differently, and what no longer
-compiles.
+**"The same"** means that the .NET code compiles and gives .NET's results. One thing is still different: nothing
+collects garbage, so an object that such a call creates stays in memory until the program ends. In a loop that
+runs for a long time, put the work in a [temporary scope](../how-to/memory/temporary-scopes.html).
+
+| Looking for | Section |
+|---|---|
+| Printing, strings, numbers, JSON, XML | [Console and text](#console-and-text) |
+| The garbage collector, lists, LINQ | [Memory and collections](#memory-and-collections) |
+| `try`/`catch`, `finally`, assertions | [Errors](#errors) |
+| Tasks, threads, locks, timers | [Concurrency](#concurrency) |
+| Files, processes, dates, random numbers | [Files and the system](#files-and-the-system) |
+| Sockets, HTTP, ASP.NET Core, cryptography, user interfaces | [Network and the web](#network-and-the-web) |
+| Reflection, NuGet packages, C libraries | [Building and native code](#building-and-native-code) |
 
 ## Console and text
 
 | In .NET | Here | More |
 |---|---|---|
 | `Console.Write`, `Console.WriteLine` | The same | [Format text](../how-to/text/format-text.html) |
-| `Console.Out`, `Console.Error` | The same; no colors or cursor | [Write to stderr](../how-to/text/format-text.html#write-to-stderr-console.error) |
-| `Console.ReadLine` | The same; `In.ReadLine(buffer)` in a loop | [Read input](../how-to/text/read-input.html) |
-| `Console.ReadKey`, `KeyAvailable` | The same, on every target | [Read keys](../how-to/text/read-input.html#read-keys-one-at-a-time) |
-| `int.Parse`, `double.TryParse` | The same | [Parse numbers](../how-to/text/read-input.html#parse-numbers) |
-| `$"..."`, `string.Format` | The same. For console output, format directly with `Console.WriteLine` | [Format text](../how-to/text/format-text.html#nets-format-strings-tostring-string.format-and-tryformat) |
-| `StringBuilder` | The same. Reuse the builder when possible | [Append to a builder](../how-to/text/format-text.html#append-to-a-builder-strbuilder.append) |
-| `char.IsLetter`, `Encoding.UTF8` | The same | [Characters and encodings](../concepts/strings.html#characters-and-encodings) |
-| `CultureInfo`, `string.Compare` | The same, with built-in cultures | [Cultures](../concepts/strings.html#cultures) |
-| `decimal`, `Math.Round` | The same | [Round a value](../how-to/text/format-text.html#round-a-value-math.round-and-decimal.round) |
-| `Regex` | Use the Zero pattern API. No backreferences or lookaround | [Match patterns](../how-to/text/match-patterns.html) |
-| `Utf8JsonReader`, `Utf8JsonWriter`, `JsonDocument`, `JsonNode` | The same | [Read and write JSON](../how-to/text/read-and-write-json.html) |
-| `JsonSerializer` | The same, with a `[JsonSerializable]` context | [Serialize JSON](../how-to/text/serialize-json.html) |
-| `XmlReader`, `XmlWriter`, `XDocument`, `XmlDocument` | The same | [Read and write XML](../how-to/text/read-and-write-xml.html) |
-| `XmlSerializer` | The same, written at build time | [Serialize XML](../how-to/text/serialize-xml.html) |
+| `Console.Out`, `Console.Error` | The same. There are no colors and no cursor positions | [Write to stderr](../how-to/text/write-to-stderr.html) |
+| `Console.ReadLine` | The same. In a loop, `In.ReadLine(buffer)`, which creates no string | [Read input](../how-to/text/read-input.html) |
+| `Console.ReadKey`, `KeyAvailable` | The same, on every target | [Read keys](../how-to/text/read-keys.html) |
+| `int.Parse`, `double.TryParse` | The same | [Parse numbers](../how-to/text/parse-numbers.html) |
+| `$"..."`, `string.Format` | The same. In C#, `Console.WriteLine($"...")` prints without creating a string | [Format text](../how-to/text/format-text.html#nets-format-strings-tostring-string.format-and-tryformat) |
+| `StringBuilder` | The same. Use one builder again instead of making new ones | [Build a string](../how-to/text/build-strings.html) |
+| `char.IsLetter`, `Encoding.UTF8` | The same | [Characters and encodings](../concepts/characters-and-encodings.html) |
+| `CultureInfo`, `string.Compare` | The same, with about 80 cultures. The program starts with the invariant culture, not the system's | [Cultures](../concepts/compare-text.html#set-the-culture) |
+| `decimal`, `Math.Round` | The same | [Round a value](../how-to/text/round-numbers.html) |
+| `new Regex(...)` | `Regex.Create(arena, ...)`, with .NET's pattern syntax but no backreferences or lookaround | [Match patterns](../how-to/text/match-patterns.html) |
+| `Utf8JsonReader`, `Utf8JsonWriter`, `JsonDocument`, `JsonNode` | The same | [Read and write JSON piece by piece](../how-to/text/read-and-write-json.html) |
+| `JsonSerializer` | The same, if you list your types in a `[JsonSerializable]` context, which the build turns into code | [Serialize JSON](../how-to/text/serialize-json.html) |
+| `XmlReader`, `XmlWriter`, `XDocument`, `XmlDocument` | The same | [Read and write XML piece by piece](../how-to/text/read-and-write-xml.html) |
+| `XmlSerializer` | The same. Its code is generated during the build | [Serialize XML](../how-to/text/serialize-xml.html) |
 
 ## Memory and collections
 
 | In .NET | Here | More |
 |---|---|---|
-| The garbage collector | Ordinary `Main` for a single run, [temporary scopes](../how-to/memory/temporary-scopes.html) for repeated work | [Memory without a GC](../concepts/memory.html) |
-| `List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>`, `Stack<T>` | The same. Reuse a collection or keep short-lived lists in a checked scope | [Choose a collection](../how-to/memory/choose-a-collection.html) |
-| `PriorityQueue<TElement, TPriority>` | Use the Zero priority queue API | [Queues and priorities](../how-to/memory/choose-a-collection.html#queues-stacks-and-priorities) |
-| `LinkedList<T>` | Use the Zero linked list API | [A linked list](../how-to/memory/remove-items-one-by-one.html#a-linked-list-you-can-remove-from) |
-| LINQ (`System.Linq`) | The same (from SDK 0.22.0 on); it allocates, so in a hot loop `AsQuery()` (`lib/Seq.cs`) | [Query data](../how-to/memory/query-data.html) |
-| `GC.GetTotalAllocatedBytes` | Counts ordinary heap allocations in native builds | [Check a loop](../how-to/memory/query-data.html#check-that-a-loop-allocates-nothing) |
-| A memory profiler | `ZeroAllocationReport` | [Objects that pile up on the heap](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap) |
+| The garbage collector | Nothing, for a program that runs once and ends. A [temporary scope](../how-to/memory/temporary-scopes.html) for work that repeats | [Memory without a GC](../concepts/memory.html) |
+| `List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>`, `Stack<T>` | The same. In a loop, use one collection again, or make it inside a temporary scope | [Choose a collection](../how-to/memory/choose-a-collection.html) |
+| `PriorityQueue<TElement, TPriority>` | `ArenaPriorityQueue` | [Queues and priorities](../how-to/memory/use-arena-collections.html#take-items-from-a-queue-a-stack-or-a-priority-queue) |
+| `LinkedList<T>` | `ArenaLinkedList` | [A linked list](../how-to/memory/use-a-linked-list.html) |
+| LINQ (`System.Linq`) | The same, from SDK 0.22.0 on. It creates objects, so in a loop that runs often, start the query with `AsQuery()`, which creates none | [Query data](../how-to/memory/query-data.html) |
+| `GC.GetTotalAllocatedBytes` | The same call. It counts the bytes of ordinary objects, not those in a temporary scope | [Check a loop](../how-to/memory/query-data.html#check-that-a-loop-allocates-nothing) |
+| A memory profiler | A report at the end of the program, turned on with `-p:ZeroAllocationReport=true` | [Objects that pile up on the heap](../how-to/memory/find-heap-allocations.html) |
 | `NativeMemory`, `Marshal.AllocHGlobal` | `NativeMemory` | [Free memory yourself](../how-to/memory/free-memory-yourself.html) |
 | `Lazy<T>` | The same | [Recover from errors](../how-to/errors/recover-from-errors.html) |
-| A test that a method doesn't allocate | `[NoAlloc]`: the build warns (ZERO027) | [Check that a method never allocates or waits](../how-to/memory/check-a-method-never-allocates.html) |
+| A test that a method creates no objects | The attribute `[NoAlloc]` on the method. The build warns with `ZERO027` if it does | [Check that a method never allocates or waits](../how-to/memory/check-a-method-never-allocates.html) |
 
 ## Errors
 
 | In .NET | Here | More |
 |---|---|---|
 | `try`/`catch` | `Catch.Run`, which returns the exception | [Recover from errors](../how-to/errors/recover-from-errors.html) |
-| `finally`, `using` | The same, but a `throw` skips them | [Nothing runs on the way back](../how-to/errors/recover-from-errors.html#nothing-runs-on-the-way-back) |
-| An exception for an expected failure | A `Try` method or a union | [Limits](../concepts/limits.html) |
-| `Debug.Assert` | The same | [Limits](../concepts/limits.html) |
-| `Contract.Requires`, `Contract.Ensures` | The same, checked by DotNetProve through [`scripts/prove/check.sh`](../how-to/errors/prove-with-contracts.html#run-it) | [`Contracts.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/zerocore/System/Contracts.cs) |
+| `finally`, `using` | The same when nothing is thrown. A `throw` skips them | [Nothing runs on the way back](../how-to/errors/recover-from-errors.html#nothing-runs-on-the-way-back) |
+| An exception for a failure you expect | A `Try...` method that returns `false`, or a union (F# `Result`) | [Unions](../concepts/what-works.html#unions) |
+| `Debug.Assert` | The same | [Debug.Assert](../concepts/what-works.html#caller-information-and-debug.assert) |
+| `Contract.Requires`, `Contract.Ensures` | The same. A separate tool, DotNetProve, can check them without running the program | [State and prove contracts](../how-to/errors/prove-with-contracts.html) |
 
 ## Concurrency
 
 | In .NET | Here | More |
 |---|---|---|
-| `Task`, `async`/`await`, `Task.Run`, `Task.Delay` | The same, on fibers in one thread | [Use async and await](../how-to/concurrency/use-async-and-await.html) |
-| `new Thread(...)` | No `Thread`; `Task.RunOnThread` | [Another thread](../how-to/concurrency/run-in-parallel.html#run-a-blocking-call-on-another-thread) |
-| `Thread.Sleep` | `Fiber.Sleep`, or `await Task.Delay` | [Sleep](../how-to/concurrency/use-fibers.html#sleep) |
-| `Parallel.For`, `ForEach`, `Invoke` | The same, plus `Parallel.For(from, to, state, body)` | [Run in parallel](../how-to/concurrency/run-in-parallel.html) |
-| `lock`, `Interlocked`, `Monitor`, `SemaphoreSlim` | The same | [Lock shared data](../how-to/concurrency/run-in-parallel.html#lock-shared-data) |
-| `System.Threading.Channels` | Bounded and unbounded channels on one thread | [Channels](../how-to/concurrency/use-async-and-await.html#await-a-channel) |
-| `CancellationToken`, `TimeProvider` | The same | [Cancel](../how-to/concurrency/use-async-and-await.html#cancel) |
-| `System.Threading.Timer`, `PeriodicTimer` | The same | [Fire on a timer](../how-to/concurrency/use-async-and-await.html#fire-on-a-timer) |
+| `Task`, `async`/`await`, `Task.Run`, `Task.Delay` | The same. All tasks share one thread and take turns while they wait | [Use async and await](../how-to/concurrency/use-async-and-await.html) |
+| `new Thread(...)` | `Task.RunOnThread(...)`. There is no `Thread` class | [Another thread](../how-to/concurrency/run-a-blocking-call.html) |
+| `Thread.Sleep` | `await Task.Delay(...)`, or `Fiber.Sleep(...)` outside an async method | [Sleep](../how-to/concurrency/use-fibers.html#sleep) |
+| `Parallel.For`, `ForEach`, `Invoke` | The same. One more form, `Parallel.For(from, to, state, body)`, passes data to the body | [Run in parallel](../how-to/concurrency/run-in-parallel.html) |
+| `lock`, `Interlocked`, `Monitor`, `SemaphoreSlim` | The same | [Lock shared data](../how-to/concurrency/protect-shared-data.html#lock-shared-data) |
+| `System.Threading.Channels` | The same, with and without a size limit, but only between tasks of one thread | [Channels](../how-to/concurrency/use-channels.html#await-a-channel) |
+| `CancellationToken`, `TimeProvider` | The same | [Cancel](../how-to/concurrency/cancel-work-and-set-timeouts.html#cancel) |
+| `System.Threading.Timer`, `PeriodicTimer` | The same | [Fire on a timer](../how-to/concurrency/use-timers.html#fire-on-a-timer) |
 
 ## Files and the system
 
 | In .NET | Here | More |
 |---|---|---|
-| `File.ReadAllText`, `WriteAllText`, `ReadAllLines`, `Exists` | The same; also `Try` forms that return `false` | [A whole file](../how-to/system/read-and-write-files.html#a-whole-file-at-once) |
-| `File.OpenRead`, `File.Create` | Return a `FileStream` for string paths, a `File` handle for spans | [An open file](../how-to/system/read-and-write-files.html#an-open-file) |
-| `FileInfo`, `DirectoryInfo` | Basic metadata, `Refresh` and `Delete` | [Look at a file](../how-to/system/read-and-write-files.html#copy-move-and-look-at-a-file) |
-| `Directory.CreateDirectory`, `Delete`, `Move` | String overloads throw, span overloads return a `FileError` | [Create directories](../how-to/system/work-with-paths-and-directories.html#create-and-delete-directories) |
-| `EnumerateFiles`, `EnumerateDirectories`, `GetFiles`, `GetDirectories` | One directory at a time | [List a directory](../how-to/system/work-with-paths-and-directories.html#list-a-directory) |
-| `Path.GetFileName`, `GetExtension`, `GetDirectoryName`, `GetPathRoot` | Strings or spans, as in .NET | [Parts of a path](../how-to/system/work-with-paths-and-directories.html#the-parts-of-a-path) |
-| `Path.Combine`, `Join`, `GetFullPath`, `GetRelativePath`, `GetTempPath` | `Combine` and `Join` take two or three parts | [Join paths](../how-to/system/work-with-paths-and-directories.html#join-and-tidy-paths) |
+| `File.ReadAllText`, `WriteAllText`, `ReadAllLines`, `Exists` | The same. There are also `Try...` forms that return `false` instead of throwing | [A whole file](../how-to/system/read-and-write-files.html#a-whole-file-at-once) |
+| `File.OpenRead`, `File.Create` | The same with a `string` path. With a span as the path you get the library's own `File` type | [An open file](../how-to/system/read-and-write-files.html#an-open-file) |
+| `FileInfo`, `DirectoryInfo` | The basic information about a file, `Refresh` and `Delete` | [Look at a file](../how-to/system/read-and-write-files.html#copy-move-and-look-at-a-file) |
+| `Directory.CreateDirectory`, `Delete`, `Move` | The same with a `string` path. With a span as the path they return a `FileError` instead of throwing | [Create directories](../how-to/system/work-with-paths-and-directories.html#create-and-delete-directories) |
+| `EnumerateFiles`, `EnumerateDirectories`, `GetFiles`, `GetDirectories` | The same, but for one directory only, not its subdirectories | [List a directory](../how-to/system/work-with-paths-and-directories.html#list-a-directory) |
+| `Path.GetFileName`, `GetExtension`, `GetDirectoryName`, `GetPathRoot` | The same, for strings and spans | [Parts of a path](../how-to/system/work-with-paths-and-directories.html#the-parts-of-a-path) |
+| `Path.Combine`, `Join`, `GetFullPath`, `GetRelativePath`, `GetTempPath` | The same, but `Combine` and `Join` take at most three parts | [Join paths](../how-to/system/work-with-paths-and-directories.html#join-and-tidy-paths) |
 | `Stream`, `FileStream`, `MemoryStream`, `StreamReader` | The same | [Use streams](../how-to/system/use-streams.html) |
-| `Process.Start` | The same, .NET 11's API | [Start programs](../how-to/system/start-programs.html) |
+| `Process.Start` | The same as in .NET 11 | [Start programs](../how-to/system/start-programs.html) |
 | `Environment.GetEnvironmentVariable`, `Exit` | The same | [The environment](../how-to/system/use-the-environment.html) |
-| `DateTime`, `DateTimeOffset`, `TimeZoneInfo` | The same; no time zone database | [Dates and times](../how-to/system/work-with-dates-and-times.html) |
-| `Stopwatch` | The same | [Measure time](../how-to/system/work-with-dates-and-times.html#measure-how-long-something-takes) |
+| `DateTime`, `DateTimeOffset`, `TimeZoneInfo` | The same. The only named time zones are UTC and the computer's own | [Dates and times](../how-to/system/work-with-dates-and-times.html) |
+| `Stopwatch` | The same | [Measure time](../how-to/system/measure-time.html) |
 | `new Random()`, `Random.Shared` | The same | [Roll dice](../how-to/system/use-random-numbers.html#roll-dice) |
-| `Guid.NewGuid` | The same, where there is a random source | [Unique identifiers](../how-to/network/use-cryptography.html#unique-identifiers) |
+| `Guid.NewGuid` | The same, on targets that have a source of random numbers | [Unique identifiers](../how-to/network/use-cryptography.html#unique-identifiers) |
 
 ## Network and the web
 
 | In .NET | Here | More |
 |---|---|---|
-| `TcpClient`, `TcpListener`, `Socket`, `Dns` | The same, on fibers | [Use the network](../how-to/network/use-the-network.html) |
-| ASP.NET Core Minimal APIs | [ZeroCSharp.HttpServer](../how-to/network/serve-http.html) | Native HTTP listener with explicit routes and JSON metadata |
-| Cookie and bearer authentication | [ZeroCSharp.Authentication](../how-to/network/serve-http.html#protect-a-route) | In-memory sessions, application token validation and route policies |
-| `Results.ServerSentEvents` | [ZeroCSharp.HttpServer](../how-to/network/serve-http.html#stream-server-sent-events) | Stream strings or `SseItem<string>` values over HTTP |
-| `ClientWebSocket` | [ZeroCSharp.Http](../how-to/libraries/optional-libraries.html#connect-to-a-websocket) | Native WebSockets with a string URL for `ws://` or `wss://` |
-| `HttpClient` | [ZeroCSharp.Http](../how-to/libraries/optional-libraries.html#http-and-https) | HTTP/1.1 over sockets or Fetch on a web page |
-| `System.IO.Compression` | [ZeroCSharp.Compression](../how-to/libraries/optional-libraries.html#compression-and-zip-files) | DEFLATE, gzip, zlib and classic ZIP |
-| `Microsoft.Extensions.Configuration` | [ZeroCSharp.Configuration](../how-to/libraries/configuration.html) | Startup settings from memory, JSON, the environment and arguments |
-| `Microsoft.Extensions.Logging` | [ZeroCSharp.Logging](../how-to/libraries/structured-logging.html) | A separate API for JSON Lines with typed fields and level filtering |
-| `Microsoft.Extensions.Caching.Memory` | [ZeroCSharp.MemoryCache](../how-to/libraries/optional-libraries.html#cache-values) | Expiration, size limits and eviction |
+| `TcpClient`, `TcpListener`, `Socket`, `Dns` | The same. While a call waits, other tasks can run | [Use network sockets](../how-to/network/use-the-network.html) |
+| ASP.NET Core Minimal APIs | The package `ZeroCSharp.HttpServer`. You write the routes yourself and list the types you send as JSON | [Serve an HTTP API](../how-to/network/serve-http.html) |
+| Cookie and bearer authentication | The package `ZeroCSharp.Authentication`. Sessions kept in memory, a check of tokens that you write, and rules per route | [Protect routes](../how-to/network/protect-routes.html) |
+| `Results.ServerSentEvents` | The package `ZeroCSharp.HttpServer`. Sends strings or `SseItem<string>` values | [Server-sent events](../how-to/network/send-server-sent-events.html) |
+| `ClientWebSocket` | The package `ZeroCSharp.Http`. `ws://` and `wss://`, with the address as a string | [Connect to a WebSocket](../how-to/libraries/optional-libraries.html#connect-to-a-websocket) |
+| `HttpClient` | The package `ZeroCSharp.Http`. HTTP/1.1. On a web page it uses the browser's `fetch` | [HTTP and HTTPS](../how-to/libraries/optional-libraries.html#http-and-https) |
+| `System.IO.Compression` | The package `ZeroCSharp.Compression`. DEFLATE, gzip, zlib and classic ZIP | [Compression](../how-to/libraries/optional-libraries.html#compression-and-zip-files) |
+| `Microsoft.Extensions.Configuration` | The package `ZeroCSharp.Configuration`. Startup settings from memory, JSON, the environment and arguments | [Configuration](../how-to/libraries/configuration.html) |
+| `Microsoft.Extensions.Logging` | The package `ZeroCSharp.Logging`. Its own API: one line of JSON per message, with typed fields and log levels | [Structured logging](../how-to/libraries/structured-logging.html) |
+| `Microsoft.Extensions.Caching.Memory` | The package `ZeroCSharp.MemoryCache`. Expiration, size limits and eviction | [Cache values](../how-to/libraries/optional-libraries.html#cache-values) |
 | `SHA256.HashData`, `HMACSHA256.HashData`, `AesGcm`, `RandomNumberGenerator` | The same | [Use cryptography](../how-to/network/use-cryptography.html) |
-| Blazor WebAssembly | A module the page calls, tens of KB | [Make web components](../how-to/web/make-web-components.html) |
-| WinForms, WPF, MAUI | None; SDL 3 for a window | [Make a game window](../how-to/platforms/make-a-game-window.html) |
+| Blazor WebAssembly | A WebAssembly module that the page calls, some tens of kilobytes | [Make web components](../how-to/web/make-web-components.html) |
+| WinForms, WPF, MAUI | Nothing similar. The SDL 3 library can open a window to draw in | [Make a game window](../how-to/platforms/make-a-game-window.html) |
 
 ## Building and native code
 
 | In .NET | Here | More |
 |---|---|---|
-| `System.Reflection`, `Activator.CreateInstance` | `Zero.Reflection` for selected types, or source generators | [Use reflection](../how-to/libraries/use-reflection.html), [Generate code](../how-to/libraries/generate-code-at-build-time.html) |
-| NuGet packages | Zero libraries for `zero03` | [Create a library](../how-to/libraries/create-a-library.html) |
-| `[DllImport]`, `[LibraryImport]` | The same, without marshalling | [Call C libraries](../how-to/platforms/call-c-libraries.html) |
+| `System.Reflection`, `Activator.CreateInstance` | `Zero.Reflection` for types that you choose, or code generated during the build | [Use reflection](../how-to/libraries/use-reflection.html), [Generate code](../how-to/libraries/generate-code-at-build-time.html) |
+| NuGet packages | Packages made for zero mode. Their target framework is `zero03` | [Create a library](../how-to/libraries/create-a-library.html) |
+| `[DllImport]`, `[LibraryImport]` | The same, but nothing is converted for you. For text, you pass the address of its bytes | [Call C libraries](../how-to/platforms/call-c-libraries.html) |
 | `[UnmanagedCallersOnly]`, `NativeLib=Shared` | The same | [Build a native library](../how-to/libraries/build-a-native-library.html) |
-| `Avx2.IsSupported` at run time | Decided when building (`ZeroInstructionSet`) | [Use SIMD](../how-to/speed/use-simd.html) |
+| `Avx2.IsSupported` while the program runs | Fixed when you build, with the setting `ZeroInstructionSet` | [Use SIMD](../how-to/speed/use-simd.html) |
 
-## Things that compile but behave differently
+## What doesn't compile
 
-- **A `catch` block never runs.** A `throw` ends the program unless a `Catch.Run` is waiting, and
-  skips the `finally` blocks and `using` disposals on its way
-  ([Recover from errors](../how-to/errors/recover-from-errors.html)).
-- **Objects on the native heap stay until exit.** Put short-lived allocations in a
-  [temporary scope](first-port.html#step-2-free-each-round) inside the loop.
-- **A Debug build may print `leak:` and `growth:` lines** on standard error, for repeated resource leaks ([Find leaks](../how-to/memory/find-memory-leaks.html#read-the-exit-report)).
-- **Strings sort by character code until you pick a culture**: `"Banana"` before `"apple"`, as
-  .NET with `InvariantGlobalization` ([Cultures](../concepts/strings.html#cultures)).
-- **`HashCode` is the same on every run**: zero mode has nothing random at startup to seed it.
-- **A struct that overrides only `Equals(object)` allocates on every comparison.** Implement
-  `IEquatable<T>` ([Limits](../concepts/limits.html)).
-- **A `Type` has no name.** `typeof` and `GetType()` compare types; a class without its own
-  `ToString` prints `object`.
-- **Generic variance in casts** can stop the program. Pass a `List<string>` directly where
-  `IEnumerable<object>` is expected. On the C64, Commander X16 and Uno R4, first
-  [enable variant dispatch](../concepts/what-works.html#casts-and-variance) or use `names.Cast<object>()`.
-- **`Avx2.IsSupported` is a constant**, `true` only when the build names the instruction set.
-- **`[ModuleInitializer]` doesn't run** on the C64, the Commander X16, the microcontrollers or in a
-  native library.
-- **`Environment.NewLine` is `"\n"`** on every target, Windows included.
-- **A `throw` inside `Parallel.For`'s body ends the program**, even inside a `Catch.Run`, unless the
-  body has a `Catch.Run` of its own ([Run in parallel](../how-to/concurrency/run-in-parallel.html)).
+<a id="what-no-longer-compiles"></a>
 
-[Limits](../concepts/limits.html) has the full list and the known issues.
+Apart from types that aren't here, two kinds of .NET code don't compile.
 
-## What no longer compiles
+**.NET's reflection.** `typeof(Person).GetProperties()` is an error, because the program doesn't keep the
+information. For types that you choose when you build, use
+[`Zero.Reflection`](../how-to/libraries/use-reflection.html). Code that creates new code while it runs
+(`System.Reflection.Emit`), and C#'s `dynamic`, have no replacement of that kind. Write the calls yourself, or let a
+[source generator](../how-to/libraries/generate-code-at-build-time.html) write them during the build.
 
-- **Classic `unsafe` code.** Code here is built with C#'s updated memory safety rules: `unsafe`
-  marks the line that uses a pointer, and a member's callers opt in. Classic C# meets CS9389,
-  CS9377, CS9360 and CS9362; [the memory safety
-  rules](../concepts/safety-rules.html#errors-from-classic-unsafe-code) say what each means and what
-  to write instead.
-- **.NET reflection.** For properties, methods and constructors on known types, see
-  [Zero.Reflection](../how-to/libraries/use-reflection.html). Replace `Emit` and `dynamic` with
-  explicit calls or a [source generator](../how-to/libraries/generate-code-at-build-time.html).
+**C# code in an `unsafe` block or method, written with the older rules.** Zero mode uses C#'s new memory safety
+rules. With them, `unsafe` marks the one line that uses a pointer, and a method can require its callers to write
+`unsafe` too. Older code then gives the errors CS9389, CS9377, CS9360 or CS9362.
+[The memory safety rules](../concepts/safety-rules.html#errors-from-classic-unsafe-code) explains each of them and
+what to write instead.
+
+<a id="things-that-compile-but-behave-differently"></a>
+
+## What compiles but behaves differently
+
+Some code compiles and then does something else than on .NET. The three cases you are most likely to meet:
+
+- A `catch` block never runs. The program stops at the `throw`, unless a `Catch.Run` is waiting for it.
+- Objects on the heap, the memory for ordinary objects, stay there until the program ends.
+- Strings are sorted by character code, so `"Banana"` comes before `"apple"`, until you choose a culture.
+
+[What behaves differently](what-behaves-differently.html) explains these and all the others.
 
 ## Next
 
-- [Your first port](first-port.html): a small program moved in three steps.
-- [Port a .NET program](port-a-dotnet-program.html) you already have, one component at a time.
-- [Your first program](../get-started/install-with-dotnet.html), if you haven't: `dotnet new zero`
-  and `dotnet build`.
-- [Zero mode](../concepts/zero-mode.html) explains what replaced the runtime.
+- [Check compatibility](check-compatibility.html) finds these places in your own project.
+- [Port a .NET program](port-a-dotnet-program.html) shows a port from beginning to end.
+- [Limits](../concepts/limits.html) lists everything that zero mode can't do.

@@ -323,12 +323,14 @@ public static class Program
         // docs:end
         Console.WriteLine($"Count: {scores.Count}");
 
+        // docs:dict-lookup
         if (scores.TryGet(2, out int value))
             Console.WriteLine($"scores[2] = {value}");
         if (scores.TryGet(-42, out value))
             Console.WriteLine($"scores[-42] = {value}");
         if (!scores.TryGet(99, out value))
             Console.WriteLine("scores[99] not found");
+        // docs:end
 
         // Growth: 1000 inserts into a map created with capacity 8.
         var squares = Dict<int, long>.Create(arena, 8);

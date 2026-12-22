@@ -16,6 +16,7 @@ and a page quotes it by putting a marker on the line before a fence:
 
 The region `file` is the whole file without its region markers. Every `csharp` and `fsharp` fence
 needs a marker, except one opened as ```csharp no-sample (a signature or fragment no sample can hold).
+In F#, `no-sample` comes first: ```fsharp no-sample no-check reason="why it isn't type-checked".
 F# sources mark regions with the same `// docs:` comments.
 
 Usage:  scripts/check-doc-snippets.py [--update] [page.md ...]   (every page if none given)
@@ -119,6 +120,9 @@ def main():
                     errors.append(f'{name}:{line}: differs from {marker[1]} region {region} '
                                   '(run scripts/check-doc-snippets.py --update)')
         for number, text in enumerate(lines):
+            # @@OUTPUT@@: a place for a program's output that nobody filled in.
+            if re.search(r'@@[A-Z][A-Z0-9_]*@@', text):
+                errors.append(f'{name}:{number + 1}: unfilled placeholder {text.strip()[:60]}')
             if MARKER.fullmatch(text.lstrip(" ")) and number not in markers_used:
                 errors.append(f'{name}:{number + 1}: sample marker not followed by a C# or F# fence')
         if replacements:

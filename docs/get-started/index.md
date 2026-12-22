@@ -5,107 +5,96 @@ index: 0
 
 # Get started
 
-Build a C# or F# program that asks your name and greets you. Then run
-the executable directly. You need the .NET SDK to build it, but the
-computer that runs it needs no .NET installation.
+Zero C# turns a C# or F# program into one small file that runs without .NET. You write the code in the
+language you know and build it with `dotnet build`. The result is a **native program**: the computer
+runs it directly, and nobody has to install .NET first.
 
-## Run your first program
+These pages take you from nothing to a program of your own:
 
-Use the .NET SDK 10.0.400 or newer on Linux (x64 or arm64), Windows x64
-or an Apple Silicon Mac. [Check your setup](install-with-dotnet.html#what-you-need)
-or [try a sample in your browser](browser.html).
+1. **[Your first program](install-with-dotnet.html).** Check the .NET SDK, make a project, run it, change it,
+   and copy the finished program to another computer. Start here.
+2. **[The quiz tutorial](../tutorial/index.html).** Build a small game in five steps, and learn how a program
+   uses memory when there is no garbage collector.
 
-Pick C# or F# and run these commands in a terminal. Install the templates
-once, then create a project called `Hello`.
+If you want to look before you install anything, [run the samples in your browser](browser.html).
 
-```bash
-dotnet new install ZeroCSharp.Templates
-dotnet new zero -o Hello
-cd Hello
-dotnet run
-```
+If you already have a .NET program that you want to move, read
+[Your first program](install-with-dotnet.html) and then [From .NET](../from-dotnet/index.html).
 
-<div class="fs-alt" data-format="bash"></div>
+## What you need
 
-```bash
-dotnet new install ZeroCSharp.Templates
-dotnet new zero -lang F# -o Hello
-cd Hello
-dotnet run
-```
+To build programs you need the **.NET SDK 10.0.400 or newer** on one of these computers:
 
-Type `Ann` and press Enter.
+- Linux, x64 or arm64
+- Windows, x64
+- a Mac with Apple Silicon
 
-```text
-What's your name? Ann
-Hello, Ann!
-```
+You don't need a C compiler or any other tool. The first build downloads what it needs from NuGet, .NET's
+package site.
 
-Now run the file that `dotnet run` built. On Linux or macOS, run
-`./bin/Debug/zero03/Hello`. In Windows PowerShell, run
-`.\bin\Debug\zero03\Hello.exe`. This time press Enter without typing
-a name. You should see `Hello, world!`.
-
-Open `Program.cs` or `Program.fs`. Find the line that supplies `"world"`,
-replace it with `"friend"` and run `dotnet run` again. Press Enter at the
-prompt. The new executable greets you with `Hello, friend!`.
+To run a finished program you need none of this, not even .NET.
 
 <a id="the-biggest-difference"></a>
 
-## What if you greet a thousand people?
+## The biggest difference from .NET
 
-The greeting program reads a name into a buffer with room for 64
-characters. Once you've printed the greeting, the next name can go in
-the same space. That's how the [quiz tutorial](../tutorial/index.html)
-reads one answer after another.
+Most of your C# or F# works as before: classes, records, lists, dictionaries, LINQ, `async`. What is missing
+is the .NET runtime, the part that works in the background while a .NET program runs. We call this way of
+building **zero mode**. You will notice it most in how memory is used.
 
-Why reuse the buffer? On .NET, the garbage collector can reclaim a
-string once you stop using it. In a native Zero program, a new string on
-the default heap stays allocated until the program exits. For a program
-that greets one person and exits, that makes little difference.
+On .NET, the garbage collector looks for objects that your program doesn't use any more, and removes them.
+In zero mode there is no garbage collector. An object you make with `new`, or a string you make with `+`,
+normally stays in memory until the program ends.
 
-When each turn needs new objects, start with a
-[temporary scope](../how-to/memory/temporary-scopes.html). Open it
-inside the loop with `Temporary.Open()`. Zero can reuse the objects'
-storage at the end of that turn.
+For many programs this changes nothing. A program that asks a name, prints a greeting and ends uses very
+little memory, and the operating system takes all of it back at the end. It matters when a program does the
+same work again and again. This loop makes 1,000 strings, and in zero mode all of them are still in memory
+after the loop:
 
-## Where to go next
+```csharp no-sample
+for (int i = 0; i < 1000; i++)
+{
+    string line = "Hello, " + names[i % 2];
+    total += line.Length;
+}
+```
 
-- [Read the greeting program](install-with-dotnet.html#read-it-and-change-it)
-  and build a copy you can share.
-- [Build the quiz](../tutorial/index.html) to ask questions, check answers
-  and show the player which ones they missed.
-- [Bring a .NET program to Zero](../from-dotnet/index.html) if you already
-  have code you want to run.
-- [Explore zero mode](../concepts/zero-mode.html) to see how memory,
-  exceptions and reflection work.
+<div class="fs-alt"></div>
 
-## Building for another machine
+```fsharp no-sample no-check reason="a fragment, run by hand with SDK 0.27.0 inside a complete program"
+for i in 0 .. 999 do
+    let line = "Hello, " + names[i % 2]
+    total <- total + line.Length
+```
 
-Your first program builds for the computer you're on.
-[Build for another target](../how-to/platforms/build-for-another-target.html) shows how to
-build the same project for Windows, WebAssembly, the Commodore 64 and most other machines,
-and [Targets](../concepts/targets.html) compares them and says what each one needs.
+There are two simple ways to avoid this, and the quiz tutorial teaches both:
 
-<details class="lesson">
-<summary>Which machines can run a zero-mode program?</summary>
+- Use the same piece of memory again, instead of making a new object each time.
+- Mark the work inside the loop as temporary, with a [temporary scope](../how-to/memory/temporary-scopes.html).
+  Its memory is then used again in the next pass.
 
-- **Linux** (x64, arm64), **macOS** on Apple Silicon and **Windows** (x64, arm64).
-- **Android** (arm64) and the **iOS simulator**: command-line programs, not apps.
-- **WebAssembly**: command-line programs for a WASI runtime such as wasmtime, and modules for
-  web pages.
-- **UEFI** (x64, arm64): programs the machine's firmware starts with no operating system.
-- **Microcontrollers**: the Raspberry Pi Pico 2 and the Arduino Uno R4, in an emulator (QEMU) or on
-  a real Pico 2, and the Pico 2's **RISC-V** cores in QEMU.
-- **Retro machines**: DOS on a 386 with a 387, the **Commodore 64** (50 KB for program, heap and
-  stack; the tests run it in an emulator) and the **Commander X16** (community-maintained; the
-  tests build it but don't run it).
-- **GPUs**: a program's GPU functions (kernels) on an Apple Silicon Mac's GPU; for NVIDIA GPUs,
-  experimental and not yet run on real hardware.
-- **.NET** itself, as an ordinary .NET program, for .NET's debugger and profilers.
+Two other things work differently from .NET: a `catch` block doesn't run, and most of reflection is missing.
+[Zero mode](../concepts/zero-mode.html) explains all three, with what to use instead.
 
-DOS and RISC-V are built [from the repository](../how-to/platforms/build-from-the-repository.html);
-everything else with `dotnet build`. Some targets need more, such as Docker on a Mac:
-[Targets](../concepts/targets.html) lists what each one needs.
+## Where a program can run
 
-</details>
+Without any extra setting, `dotnet build` makes a program for the computer you are on. The same project can
+also be built for other machines. You choose the machine, called the **target**, with one option, as
+[Build for another target](../how-to/platforms/build-for-another-target.html) shows.
+
+| Target | What you can build |
+|---|---|
+| Linux (x64, arm64), Windows (x64, arm64), macOS on Apple Silicon | command-line programs |
+| Android (arm64), the iOS simulator | command-line programs, not apps |
+| WebAssembly | programs for a WebAssembly runtime such as wasmtime, and modules for web pages |
+| UEFI (x64, arm64) | programs that the computer starts directly, with no operating system |
+| Raspberry Pi Pico 2, Arduino Uno R4 | microcontroller programs, run in an emulator (QEMU) or on a real Pico 2 |
+| Commodore 64, Commander X16 | programs for old and new 8-bit computers. The Commodore 64 has 50 KB for the program and all its data. The X16 target is maintained by the community; the tests build it but don't run it |
+| DOS on a 386 with a 387 | command-line programs |
+| GPUs | functions that run on the graphics chip of an Apple Silicon Mac. NVIDIA support is experimental and hasn't been run on real hardware yet |
+| .NET itself | an ordinary .NET program, to use .NET's debugger and profilers |
+
+DOS and the Pico 2's RISC-V processor cores can only be built
+[from the repository](../how-to/platforms/build-from-the-repository.html), not with `dotnet build`. Some
+targets need more tools, such as Docker on a Mac. [Targets](../concepts/targets.html) compares them all and
+lists what each one needs.

@@ -6,11 +6,13 @@ open System
 open System.Runtime.InteropServices
 open Web
 
+// docs:counter
 // Slots live as long as the page. Updating a struct in the array needs no heap.
 [<Struct>]
 type Counter = { Host: int; Label: int; Value: int; Live: bool }
 
 let counters = Array.zeroCreate<Counter> 64
+// docs:end
 
 let style =
     ":host{display:inline-flex;gap:.5em;align-items:center;font:16px system-ui}" +
@@ -26,6 +28,7 @@ let start host =
         Int32.TryParse(Span.asReadOnly (buffer.Slice(0, length)), &value) |> ignore
     value
 
+// docs:show-button
 let show counter =
     let text = Span.stackalloc<char> 12
     let mutable length = 0
@@ -37,6 +40,7 @@ let button root (symbol: string) (label: string) callback =
     Dom.SetText(node, symbol.AsSpan())
     Dom.SetAttribute(node, "aria-label", label.AsSpan())
     Dom.Listen(node, "click", callback)
+// docs:end
 
 // docs:connected
 [<UnmanagedCallersOnly(EntryPoint = "zero_connected")>]
@@ -56,10 +60,12 @@ let connected (_kind: int) (host: int) (root: int) =
         slot
 // docs:end
 
+// docs:disconnected
 [<UnmanagedCallersOnly(EntryPoint = "zero_disconnected")>]
 let disconnected (slot: int) =
     if uint slot < uint counters.Length then
         counters[slot] <- { counters[slot] with Live = false }
+// docs:end
 
 // docs:event
 [<UnmanagedCallersOnly(EntryPoint = "zero_event")>]

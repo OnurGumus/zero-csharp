@@ -82,11 +82,11 @@ What the columns mean:
 
 - **Fibers** are many functions taking turns on one thread, each with its own stack: the
   library's `Task`, `async` and `await`, timers and channels run on them
-  ([fiber](glossary.html#fiber), [Run green threads](../how-to/concurrency/use-fibers.html)).
+  ([fiber](glossary.html#fiber), [Use fibers](../how-to/concurrency/use-fibers.html)).
 - **Threads** means `Parallel.For` and `Task.RunOnThread` use the system's threads. Where it says
   "one thread", `Parallel.For` runs the loop on that thread and gives the same answers; on UEFI,
   a thread runs to its end when it is created
-  ([Choose threads, fibers or tasks](../how-to/concurrency/run-in-parallel.html)).
+  ([Run a loop on every processor](../how-to/concurrency/run-in-parallel.html)).
 - **Faults caught** says whether a null dereference comes back to
   [`Catch.Run`](glossary.html#catch.run) as a `NullReferenceException`. "After the first
   `Catch.Run`" means a fault handler is set up then; before it, the fault ends the program.
@@ -137,7 +137,7 @@ library (glibc). These are the reference builds for the other targets.
 [Your first program](../get-started/install-with-dotnet.html) builds one.
 
 - **Static linking.** For Alpine or a system without a C library,
-  [build a static Linux program](../how-to/platforms/build-for-another-target.html#build-a-static-linux-program).
+  [build a static Linux program](../how-to/platforms/build-a-static-linux-program.html).
   The SDK links musl into the executable. On x64 this leaves crash traces without frames.
 - **Instruction sets come only from the build.** The program doesn't ask the processor what it
   supports, so `Avx2.IsSupported` is `false` unless the project names that instruction set in

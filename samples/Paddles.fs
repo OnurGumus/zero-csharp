@@ -102,6 +102,7 @@ type Outcome =
     | Scored of by: Side
 // docs:end
 
+// docs:joystick
 // W and S, or the joystick in port 2: -1 for up, 1 for down, 0 for neither.
 module Joystick =
     let direction () =
@@ -109,6 +110,7 @@ module Joystick =
         if C64.KeyHeld 'w' || (stick &&& C64.Up) <> 0 then -1
         elif C64.KeyHeld 's' || (stick &&& C64.Down) <> 0 then 1
         else 0
+// docs:end
 
 // One match: everything that changes as it is played.
 type Match =

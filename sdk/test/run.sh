@@ -1114,7 +1114,7 @@ test_fsharp_wasm() {
     check_counter_page "$name" "$page" "$out/ZeroCounter.wasm"
 }
 
-# The tutorial's project (docs/how-to/web/make-web-components.md): web/Kanban
+# The tutorial's project (docs/how-to/web/keep-page-state-in-csharp.md): web/Kanban
 # copied next to the page's .csproj builds, the prerender project writes the
 # page with the board in it, and the output folder is the site, which
 # tests/web-kanban.mjs tests as the repository's build.
@@ -5453,7 +5453,7 @@ ALL_TESTS=(temporary temporary_arena temporary_docs temporary_async temporary_fi
     ios_simulator_target ios_simulator_errors
     trim_macos_layout mac_host_builds_all_targets mac_target_common_libc mac_target_user_tbd mac_target_newer_dylib
     zero_skill port_check first_port
-    tutorial_steps fsharp_doc_samples simd_instruction_set static_constructor_threads comptime comptime_limits comptime_bitcode fsharp_tables fsharp_tables_c64 failure_keeps_output
+    tutorial_steps fsharp_doc_samples doc_programs simd_instruction_set static_constructor_threads comptime comptime_limits comptime_bitcode fsharp_tables fsharp_tables_c64 failure_keeps_output
     native_library_dotnet native_library_exports native_library_two native_library_unload native_library_errors
     native_library_not_packable native_library_publish native_library_incremental native_library_clean
     native_library_path_with_spaces native_library_with_zero_reference native_library_dotted_name
@@ -6329,6 +6329,25 @@ test_fsharp_doc_samples() {
             fail "$name" "$s printed something else than $(basename "$expected")"; return
         fi
     done
+    pass "$name"
+}
+
+# The complete programs that are written on the docs pages themselves, and not quoted from a sample: each
+# compiles against the packed SDK (scripts/doc-programs.py). Compiled, not run: some are servers, or for boards.
+test_doc_programs() {
+    local name="docs programs compile" dir
+    if [ "$HOST_OS" = Windows ] || ! command -v python3 > /dev/null; then
+        skip "$name" "needs python3 on Linux or macOS"; return
+    fi
+    dir=$(fixture hello doc-programs)
+    rm -rf "$dir"/*.csproj "$dir"/*.cs
+    LOG=$WORK/doc-programs-extract.log
+    if ! python3 scripts/doc-programs.py "$dir" "$VERSION" > "$LOG" 2>&1; then fail "$name" "the extraction failed"; return; fi
+    if ! run_in "$dir" doc-programs build all.proj -nologo -v:q; then
+        # The errors only: the rest of the output is warnings of a hundred programs.
+        grep -E 'error [A-Z]+[0-9]+' "$LOG" | sort -u > "$LOG.errors"; LOG=$LOG.errors
+        fail "$name" "a program on a docs page doesn't compile (its first line names the page)"; return
+    fi
     pass "$name"
 }
 

@@ -5,24 +5,77 @@ index: 1
 
 # Step 1: print the questions
 
-A quiz generates six sums and prints the answers so we can check them. If you run
-it twice, will the second set of questions be different? Try it before reading on.
+The quiz asks the player to add two numbers. In this first step the program doesn't ask anything yet.
+It makes six sums and prints them with their answers, so that we can see they are right:
+
+```text
+6 questions:
+Q1: 38 +  8 =  46
+Q2:  5 +  0 =   5
+Q3: 12 +  5 =  17
+Q4:  2 + 43 =  45
+Q5: 27 +  8 =  35
+Q6: 38 + 36 =  74
+```
+
+Press **Run quiz** to run it here. Then run it a second time and compare the questions.
 
 <div class="wasm-runner not-prose" data-wasm-runner="../wasm/" data-exercise="QuizStep1">Run the complete sample locally below if JavaScript is unavailable.</div>
 
 <details class="lesson">
-<summary>Check your prediction</summary>
+<summary>What you should see</summary>
 
-You'll get the same six questions, starting with `38 + 8`. Every run starts the
-number generator at the same value, its *seed*. That lets us reuse a file of answers
-as we change the program.
+Both runs print the same six questions, starting with `38 + 8`. The next section shows why.
 
 </details>
 
-## Format the lines
+## Make the same questions every time
 
-Each call to `Next(50)` gives a number from 0 through 49. Read the loop first.
-Look for the part that pads a single digit with a space.
+A quiz normally asks random questions. For this tutorial it is easier if every run asks the same ones.
+Then the answers are always `46`, `5`, `17`, `45`, `35` and `74`, and you can compare your output with
+the output on these pages.
+
+So the program makes its own numbers with a small formula. It keeps one number, called the **seed**.
+Each call to `Next` (`next` in F#) computes a new seed from the old one and turns it into a number
+from 0 up to, but not including, `limit`. The seed always starts at 2026, so the numbers that follow
+are always the same:
+
+<!-- sample: samples/QuizStep1.cs numbers -->
+```csharp
+const int Questions = 6;
+
+static uint s_seed = 2026;
+
+// The same questions every run, so a file of answers fits them.
+static int Next(int limit)
+{
+    s_seed = s_seed * 1103515245 + 12345;
+    return (int)((s_seed >> 16) % (uint)limit);
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/QuizStep1.fs numbers -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+[<Literal>]
+let Questions = 6
+
+let mutable seed = 2026u
+
+// The same questions every run, so a file of answers fits them.
+let next limit =
+    seed <- seed * 1103515245u + 12345u
+    int ((seed >>> 16) % uint limit)
+```
+
+You don't need to understand the formula. `1103515245` and `12345` are fixed numbers that make the
+results look random. The multiplication quickly gets too big for a `uint`. That is fine: the extra
+high digits are dropped and the program goes on, as in ordinary .NET code.
+
+## Print them in columns
+
+Now ask for two numbers per question and print them. `Next(50)` gives a number from 0 to 49:
 
 <!-- sample: samples/QuizStep1.cs main -->
 ```csharp
@@ -54,105 +107,97 @@ for i in 1 .. Questions do
 
 <div class="lang-text" data-lang="csharp">
 
-`Console.WriteLine($"...")` reads as it does in .NET, but no string is built. In .NET, `$"..."`
-makes a string on the heap, and the garbage collector frees it later. Zero mode has no garbage
-collector. A string on the ordinary heap stays until exit. So `Console.WriteLine` takes the interpolated
-string through a handler that formats each hole straight into its output buffer. The
-literal parts are copied in, `{a,2}` is formatted into the buffer padded to two characters, and the
-whole line goes to the C library's `write` when the line ends (or sooner, in pieces, if it doesn't fit
-the 256-byte buffer).
-
-Holes take numbers, `bool`, `char`, strings and spans, with an alignment (`{x,5}`, `{x,-5}`) and a
-format (`{x:D4}`, `{x:X}`, `{price:F2}`). [Format text](../how-to/text/format-text.html) lists them.
+Both pieces go inside the program's class. The code is the same as you would write on .NET. The `2` in
+`{a,2}` means "use at least two characters", so `8` is printed with a space before it and the plus
+signs line up. `{a + b,3}` uses at least three characters.
 
 </div>
 
 <div class="lang-text" data-lang="fsharp">
 
-`printfn` reads as it does in .NET. In .NET it builds each line as a string, and the garbage
-collector frees it later. Zero mode has no garbage collector, so `printfn` does its work in the
-temporary storage it releases on return. What stays on the heap is what the F# compiler makes where `printfn` is called: the
-format, and a closure per value from the fourth on, about 200 bytes for these lines. This step
-leaves 1.4 KB behind, where building each line as a string would leave 13 KB.
-
-That's nothing for a program that prints a few lines and ends, and it adds up in one that prints for
-hours. There, print the pieces with `Console.Write`, which takes numbers, `char`s, strings and spans
-and writes each straight into the output buffer, leaving nothing: `Console.Write "Q"`, then
-`Console.Write i`, and so on, ending with `Console.WriteLine`. `%2d` pads to two characters, as
-`{a,2}` does in C#, and the other `printf` formats work too.
+The code is the same as you would write on .NET. `%2d` means "a whole number that uses at least two
+characters", so `8` is printed with a space before it and the plus signs line up. `%3d` uses at least
+three characters.
 
 </div>
 
-## Make the same questions every time
+<a id="format-the-lines"></a>
 
-The quiz asks six additions. They should be the same every run, so that a file of answers fits them.
-A small generator with a fixed seed gives that:
+## What printing costs in memory
 
-<!-- sample: samples/QuizStep1.cs numbers -->
-```csharp
-const int Questions = 6;
+The code looks like .NET code, but it does less work underneath, and this is the first place where the
+missing garbage collector matters.
 
-static uint s_seed = 2026;
+<div class="lang-text" data-lang="csharp">
 
-// The same questions every run, so a file of answers fits them.
-static int Next(int limit)
-{
-    s_seed = s_seed * 1103515245 + 12345;
-    return (int)((s_seed >> 16) % (uint)limit);
-}
+On .NET, `$"Q{i}: ..."` can create a new string object for every line, and the garbage collector
+removes those strings later. In zero mode nothing removes them, so a program that prints for hours
+would fill the memory. For this reason `Console.WriteLine` here doesn't build a string at all. It
+writes each part of the line directly into a fixed output buffer, a piece of memory that it uses again
+for the next line. Printing with `Console.WriteLine($"...")` therefore leaves nothing behind, however
+many lines you print.
+
+This works for numbers, `bool`, `char` and strings, with a width such as `{x,5}` or `{x,-5}`, and with a
+format such as `{x:D4}` or `{price:F2}`. [Format text](../how-to/text/format-text.html) lists them all.
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+On .NET, `printfn` creates a new string for every line, and the garbage collector removes it later. In
+zero mode nothing removes such a string, so `printfn` builds the line in temporary memory and gives
+that memory back before it returns. A little still stays behind: the F# compiler creates some small
+objects at the place where you call `printfn`. For this step that is 33 objects, 1.2 KB in total (SDK
+0.27.0, a Release build on a Mac).
+
+For a program that prints a few lines and ends, 1.2 KB doesn't matter. For a program that prints for
+hours it adds up. There, print the parts one at a time with `Console.Write`, which writes directly into
+a fixed output buffer and leaves nothing behind:
+
+```fsharp no-sample no-check reason="a fragment: one line of the loop, written another way"
+Console.Write "Q"
+Console.Write i
+Console.WriteLine ": "
+```
+
+[Format text](../how-to/text/format-text.html) shows more ways to print from F#.
+
+</div>
+
+<a id="run-locally"></a>
+
+## Run it on your machine
+
+The complete program is one file, in [C#](https://github.com/OnurGumus/zero-csharp/blob/master/samples/QuizStep1.cs)
+or [F#](https://github.com/OnurGumus/zero-csharp/blob/master/samples/QuizStep1.fs). Copy it into
+`Program.cs` or `Program.fs` in your [Quiz project](index.html#before-you-start), then run it:
+
+```bash
+dotnet run
+```
+
+You should see the seven lines from the top of this page.
+
+Now make a change of your own. Ask for only two questions:
+
+```csharp no-sample
+const int Questions = 2;
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/QuizStep1.fs numbers -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
+```fsharp no-sample no-check reason="two lines of QuizStep1.fs, changed for the exercise"
 [<Literal>]
-let Questions = 6
-
-let mutable seed = 2026u
-
-// The same questions every run, so a file of answers fits them.
-let next limit =
-    seed <- seed * 1103515245u + 12345u
-    int ((seed >>> 16) % uint limit)
+let Questions = 2
 ```
 
-The seed is a static field in C#, and a module-level `let mutable` in F#: both work as usual. So
-does the arithmetic. In this program, `uint` overflow wraps back to zero and continues counting.
+Run it again. It prints the first two sums from before, `38 + 8` and `5 + 0`, because the seed still
+starts at 2026. Change `Questions` back to `6` before the next step.
 
-<details class="lesson" id="run-locally">
-<summary>Run locally with the complete C# or F# program</summary>
+## What you learned
 
-Use the [Quiz project](index.html#before-you-start) for this step.
+- Ordinary code that computes and prints works in zero mode as it does on .NET.
+- Nothing removes unused objects, so it matters whether a line of code creates one.
+- `Console.WriteLine($"...")` in C# prints without creating a string.
 
-Put [`samples/QuizStep1.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/QuizStep1.cs) in `Program.cs`, or [`samples/QuizStep1.fs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/QuizStep1.fs) in `Program.fs`, then:
-
-```bash
-dotnet build
-bin/Debug/zero03/Quiz
-```
-
-```text
-6 questions:
-Q1: 38 +  8 =  46
-Q2:  5 +  0 =   5
-Q3: 12 +  5 =  17
-Q4:  2 + 43 =  45
-Q5: 27 +  8 =  35
-Q6: 38 + 36 =  74
-```
-
-Both programs print the same. `Console` comes from `lib/`, which every zero project compiles against,
-C# or F# (the SDK carries it, and `build.sh` uses it in the repository). It's in the `System`
-namespace, as in .NET. `lib/`'s own types,
-such as `In` in the next step, are in the global namespace and need no `using`.
-
-</details>
-
-## Try a change on your machine
-
-In your local copy, change `Questions` to `2`. Before running it,
-write down the two sums you expect. You should see the first two sums from the
-six-question quiz. Change it back before the next step.
-
-Next: [read the answers](read-answers.html).
+Next, [read the answers](read-answers.html): the quiz asks each question and waits for the player.

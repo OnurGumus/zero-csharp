@@ -13,11 +13,13 @@ let next limit =
 
 let buffer: char[] = Array.zeroCreate 32
 
+// docs:outcome
 type Outcome =
     | Right
     | Wrong of answer: int64
     | Skipped
     | EndOfInput
+// docs:end
 
 // Asks until the answer is a number, empty, or the input ends.
 let rec ask i a b =
@@ -42,9 +44,11 @@ let rec ask i a b =
         elif value = int64 (a + b) then
             printfn "right"
             Right
+        // docs:wrong
         else
             printfn "no, it's %d" (a + b)
             Wrong value
+        // docs:end
 
 // docs:keep
 [<Struct>]
@@ -53,9 +57,11 @@ type Mistake = { A: int; B: int; Answer: int64 }
 let mistakes = Array.zeroCreate<Mistake> Questions
 // docs:end
 
+// docs:start
 let play () =
     seed <- 2026u
     let mutable wrong = 0
+    // docs:end
 
     // docs:record
     let remember a b answer =
@@ -63,6 +69,7 @@ let play () =
         wrong <- wrong + 1
     // docs:end
 
+    // docs:loop
     let rec quiz i right asked =
         if i > Questions then
             right, asked
@@ -76,6 +83,7 @@ let play () =
                 remember a b answer
                 quiz (i + 1) right (asked + 1)
             | Skipped -> quiz (i + 1) right (asked + 1)
+    // docs:end
 
     printfn "%d questions. An empty answer skips one." Questions
     let right, asked = quiz 1 0 0

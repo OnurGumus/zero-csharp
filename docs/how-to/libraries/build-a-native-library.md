@@ -1,26 +1,33 @@
 ---
 title: Build a native library
-index: 2
+index: 8
 ---
 
-# Build a native library
+# Build a native library for .NET or C programs
 
-A zero project can build a native shared library instead of a program: a `.so` on Linux, a `.dylib`
-on macOS, a `.dll` on Windows. Other programs call its functions the way they'd call a library
-written in C. That means a .NET application through `[DllImport]`, or a C program. The library has no
-.NET runtime inside it: it loads instantly, and it's small.
+A **native library** is a file of machine code that other programs load while they run: a `.dll` on
+Windows, a `.so` on Linux, a `.dylib` on macOS. Most of them are written in C. With a zero project you can
+write one in C# or F#. It has no .NET runtime in it, so a program in C, or in any language that can call
+C functions, can use it.
 
-This guide uses the .NET SDK packages ([Your first program](../../get-started/install-with-dotnet.html)).
-Its code comes from the SDK's tests, which build the library for every target and call it from .NET and
-from C.
+This page makes a library with two functions and calls it from an ordinary .NET program. After that it
+shows how to call the same library from C.
+
+If only other zero programs will use your code, you don't need this. Make
+[an ordinary library](create-a-library.html) instead.
+
+You need the .NET SDK and the project templates from
+[Your first program](../../get-started/install-with-dotnet.html).
 
 ## Make the library
 
-Start from a library project and add one property, `NativeLib`, with NativeAOT's name for it:
-
 ```bash
-dotnet new zerolib -o MathLib
+dotnet new zerolib -o MathLib               # C#
+dotnet new zerolib -lang F# -o MathLib      # or F#
 ```
+
+In the project file, add the `NativeLib` line. It is the difference between a native library and an
+ordinary one:
 
 ```xml
 <Project Sdk="ZeroCSharp.Sdk/0.27.0">
@@ -31,15 +38,171 @@ dotnet new zerolib -o MathLib
 </Project>
 ```
 
-Without `NativeLib`, a library is a [zero library](create-a-library.html): IL that other zero
-projects compile in, packed for NuGet. With it, the build makes native code, and the project isn't
-packable.
+<a id="export-functions"></a>
 
-## Export functions
+Delete the `Greeter` file of the template, and make a file `Exports.cs` or `Exports.fs` with this code.
+(In F#, keep the project's `<Compile Include="..." />` line, with the new name in it.)
 
-A library exports each `static` method marked `[UnmanagedCallersOnly]` with an `EntryPoint`, under
-that name (an F# library marks module functions the same way; see
-[Build a native library in F#](../fsharp/write-fsharp.html#build-a-native-library)):
+```csharp no-sample
+using System.Runtime.InteropServices;
+
+public static class Exports
+{
+    static int s_calls;
+
+    [UnmanagedCallersOnly(EntryPoint = "nl_add")]
+    public static int Add(int a, int b) => a + b;
+
+    [UnmanagedCallersOnly(EntryPoint = "nl_count_call")]
+    public static int CountCall() => ++s_calls;
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+module Exports
+
+open System.Runtime.InteropServices
+
+let mutable private calls = 0
+
+[<UnmanagedCallersOnly(EntryPoint = "nl_add")>]
+let add (a: int) (b: int) = a + b
+
+[<UnmanagedCallersOnly(EntryPoint = "nl_count_call")>]
+let countCall () =
+    calls <- calls + 1
+    calls
+```
+
+The attribute **exports** the function, which means that other programs can call it. `EntryPoint` is the
+name they use. All functions in a C program share one set of names, so begin yours with a prefix, such as
+`nl_` here. In C# an exported method must be `static`. In F# it must be a public function in a module.
+
+The second function shows that the library can remember something. It keeps its count between calls, for
+as long as the calling program runs.
+
+## Build it
+
+```bash
+cd MathLib
+dotnet build
+```
+
+The library is in `bin/Debug/zero03/native/`. Its name is `MathLib.so`, `MathLib.dylib` or `MathLib.dll`,
+depending on your system. (On Windows you will see a second `MathLib.dll`, one folder up. That one is only
+used by the build.)
+
+You can also build it for another system, from any machine:
+
+```bash
+dotnet build -p:ZeroTarget=win-x64      # .../zero03/win-x64/native/MathLib.dll
+dotnet build -p:ZeroTarget=osx-arm64    # .../zero03/osx-arm64/native/MathLib.dylib
+dotnet publish                          # copies the library to the publish folder
+```
+
+`dotnet run` doesn't work here, because a library can't be started by itself.
+
+<a id="call-it-from.net"></a>
+
+## Call it from .NET
+
+To call a native function, a .NET program needs a declaration of it. You don't have to write these. The
+build of the library writes them to `bin/MathLib.Interop.cs`, and to `bin/MathLib.Interop.fs` for F#. Such
+declarations are called **bindings**.
+
+Make an ordinary .NET program beside the library, for example with `dotnet new console -o App`, and
+change its project file:
+
+<div class="lang-text" data-lang="csharp">
+
+```xml
+<PropertyGroup>
+  <!-- The bindings need it. -->
+  <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+</PropertyGroup>
+<ItemGroup>
+  <ProjectReference Include="../MathLib/MathLib.csproj"
+                    ReferenceOutputAssembly="false"
+                    SkipGetTargetFrameworkProperties="true"
+                    Targets="ZeroNativeLibraryFiles"
+                    OutputItemType="Content" />
+  <Compile Include="../MathLib/bin/MathLib.Interop.cs" />
+</ItemGroup>
+```
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+```xml
+<ItemGroup>
+  <ProjectReference Include="../MathLib/MathLib.fsproj"
+                    ReferenceOutputAssembly="false"
+                    SkipGetTargetFrameworkProperties="true"
+                    Targets="ZeroNativeLibraryFiles"
+                    OutputItemType="Content" />
+</ItemGroup>
+<ItemGroup>
+  <!-- Before the files that use it. -->
+  <Compile Include="../MathLib/bin/MathLib.Interop.fs" />
+  <Compile Include="Program.fs" />
+</ItemGroup>
+```
+
+</div>
+
+The `ProjectReference` builds the library first and copies it beside the program, where .NET looks for
+it. The settings on it make that possible:
+
+| Setting | Why it is there |
+|---|---|
+| `ReferenceOutputAssembly="false"` | The program calls the native library, and must not be compiled against its C# or F# code. |
+| `SkipGetTargetFrameworkProperties="true"` | Allows a `net10.0` project to refer to a zero project. |
+| `Targets` and `OutputItemType` | Ask the library's build for the native file, and copy that file. |
+
+The bindings put all exported functions in one class, or in F# one module, with the name of the library:
+
+```csharp no-sample
+using System;
+
+Console.WriteLine(MathLib.Add(2, 3));
+Console.WriteLine(MathLib.CountCall());
+Console.WriteLine(MathLib.CountCall());
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="uses the generated bindings"
+printfn "%d" (MathLib.add (2, 3))
+printfn "%d" (MathLib.countCall ())
+printfn "%d" (MathLib.countCall ())
+```
+
+`dotnet run` prints:
+
+```text
+5
+1
+2
+```
+
+`dotnet publish` copies the library to the publish folder as well.
+
+## What you can pass in a call
+
+Only values that C also has can cross from one side to the other: numbers, pointers, and structs that
+contain only those. Strings, arrays, objects and `bool` can't. Pass them like this:
+
+| You want to pass | Use instead |
+|---|---|
+| a text or an array | a pointer to the first element, and the length as a second argument |
+| a `bool` | an `int` or `byte` that is 0 or 1 |
+| several values together | a struct |
+
+This part of a larger library has one example of each. `Sum` takes an array, and `Offset` takes and
+returns a struct:
 
 <!-- sample: sdk/test/fixtures/nativelib/Exports.cs exports -->
 ```csharp
@@ -71,14 +234,28 @@ public static class Exports
         => new Point { X = p.X + d, Y = p.Y + d };
 ```
 
-Nothing else is exported:
-- a method without an `EntryPoint`;
-- the zero libraries the project references, even if they have `[UnmanagedCallersOnly]` methods of
-  their own (put the exports in the project itself);
-- the runtime's own functions.
+<div class="fs-alt"></div>
 
-Only C-compatible types cross the boundary: numbers, pointers, and structs made of those. The
-`Point` above is one:
+<!-- sample: sdk/test/fixtures/fsnativelib/Exports.fs exports -->
+```fsharp no-check reason="part of a module: the SDK tests build the library and call it"
+[<UnmanagedCallersOnly(EntryPoint = "nl_add")>]
+let add (a: int) (b: int) = a + b
+
+[<UnmanagedCallersOnly(EntryPoint = "nl_mul_long")>]
+let mulLong (a: int64) (b: int64) = a * b
+
+[<UnmanagedCallersOnly(EntryPoint = "nl_scale")>]
+let scale (x: float) (f: float) = x * f
+
+[<UnmanagedCallersOnly(EntryPoint = "nl_sum")>]
+let sum (values: nativeptr<int>) (count: int) : int64 =
+    let mutable total = 0L
+    for i in 0 .. count - 1 do
+        total <- total + int64 (NativePtr.get values i)
+    total
+```
+
+The struct is an ordinary one with public fields:
 
 <!-- sample: sdk/test/fixtures/nativelib/Exports.cs point -->
 ```csharp
@@ -89,46 +266,17 @@ public struct Point
 }
 ```
 
-Strings, arrays, objects and `bool` don't cross. Pass text and arrays as a pointer and a length, and
-a flag as an `int`.
+<div class="fs-alt"></div>
 
-Static fields and the heap work as in a program. The library sets up its static fields when it's
-loaded, and objects made with `new` stay alive between calls:
-
-<!-- sample: sdk/test/fixtures/nativelib/Exports.cs remember -->
-```csharp
-[UnmanagedCallersOnly(EntryPoint = "nl_remember")]
-public static int Remember(int value)
-{
-    int[] old = History.Values ?? new int[0];
-    int[] next = new int[old.Length + 1];
-    for (int i = 0; i < old.Length; i++)
-        next[i] = old[i];
-    next[old.Length] = value;
-    History.Values = next;
-    return next.Length;
-}
+<!-- sample: sdk/test/fixtures/fsnativelib/Exports.fs point -->
+```fsharp
+[<Struct>]
+type Point =
+    val mutable X: int
+    val mutable Y: int
 ```
 
-## Build it
-
-```bash
-dotnet build                               # bin/Debug/zero03/native/MathLib.so (or .dylib, .dll)
-dotnet build -p:ZeroTarget=win-x64         # bin/Debug/zero03/win-x64/native/MathLib.dll
-dotnet build -p:ZeroTarget=osx-arm64       # bin/Debug/zero03/osx-arm64/native/MathLib.dylib
-dotnet publish                             # MathLib.so in the publish folder
-```
-
-The library goes in a `native/` folder, as NativeAOT puts it. On Windows that keeps it apart from
-the IL `MathLib.dll` the compiler makes beside it. Every build machine builds for every target, as for
-programs. `dotnet run` refuses a library.
-
-## Call it from .NET
-
-The library's build also writes its .NET bindings, `bin/MathLib.Interop.cs` (and the same in F#,
-below). That's C# with a `[LibraryImport]` for each export, under its method's name, and a copy of
-each struct and enum the exports use, with the same fields and layout. A .NET program compiles that
-file in and calls the library like any class:
+The bindings contain a copy of the struct, so a .NET program can use it straight away:
 
 <!-- sample: sdk/test/fixtures/nativelib-app/App/Program.cs call -->
 ```csharp
@@ -140,74 +288,7 @@ public static void Main()
 }
 ```
 
-The program's project file references the library and compiles the bindings:
-
-```xml
-<PropertyGroup>
-  <!-- [LibraryImport] needs it. -->
-  <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-</PropertyGroup>
-<ItemGroup>
-  <ProjectReference Include="../MathLib/MathLib.csproj"
-                    ReferenceOutputAssembly="false"
-                    SkipGetTargetFrameworkProperties="true"
-                    Targets="ZeroNativeLibraryFiles"
-                    OutputItemType="Content" />
-  <Compile Include="../MathLib/bin/MathLib.Interop.cs" />
-</ItemGroup>
-```
-
-The reference builds the library first and copies it next to the program, and `dotnet publish`
-copies it into the publish folder too. .NET then finds it by name. The metadata does this:
-
-- `ReferenceOutputAssembly="false"` keeps the library's IL out of the program.
-- `SkipGetTargetFrameworkProperties="true"` lets a `net10.0` project reference a `zero03` one.
-- `Targets="ZeroNativeLibraryFiles"` and `OutputItemType="Content"` bring back the native library as
-  a file to copy.
-
-Visual Studio builds the library itself and asks the reference only for its output file; the library
-answers with its native file there, so the copy works the same.
-
-`[LibraryImport]` has .NET's source generator write each call when the program compiles, which
-NativeAOT and trimming prefer. The bindings use it on .NET 7 and later, and `[DllImport]` before
-that. To have `[DllImport]` anyway, define `ZERO_INTEROP_DLLIMPORT` in the program
-(`<DefineConstants>$(DefineConstants);ZERO_INTEROP_DLLIMPORT</DefineConstants>`); the program can then
-leave out `AllowUnsafeBlocks` when none of the library's exports take pointers.
-
-A zero project can't reference a native library this way: a reference that would compile its IL in is
-an error.
-
-The class takes the library's name: `MathLib` here, or `My.Native` as class `Native` in namespace
-`My`. Set `ZeroInteropClass` in the library's project to name it yourself (`Shapes.Native`). Two
-exports with the same name and parameters, from two classes, take their entry points' names instead.
-The bindings are written only when they change, so an unchanged library doesn't rebuild the program,
-and `ZeroInterop=false` turns them off.
-
-The bindings copy structs with sequential or explicit layout, enums, fixed-size buffers and structs
-that point at themselves. They declare exports that take function pointers (`delegate* unmanaged`)
-too. An export that uses a struct from another assembly, such as one from `lib/`, is left out with
-warning `ZERO008`: the library still builds and exports it, and you declare that one yourself.
-
-### Call it from F#
-
-The build writes the same bindings in F#, `bin/MathLib.Interop.fs`: a module of `extern` functions,
-and the structs and enums as `[<Struct>]` types with `val mutable` fields. An F# program references
-the library the same way and compiles the file before its own:
-
-```xml
-<ItemGroup>
-  <ProjectReference Include="../MathLib/MathLib.csproj"
-                    ReferenceOutputAssembly="false"
-                    SkipGetTargetFrameworkProperties="true"
-                    Targets="ZeroNativeLibraryFiles"
-                    OutputItemType="Content" />
-</ItemGroup>
-<ItemGroup>
-  <!-- Before the files that use it. -->
-  <Compile Include="../MathLib/bin/MathLib.Interop.fs" />
-  <Compile Include="Program.fs" />
-</ItemGroup>
-```
+<div class="fs-alt"></div>
 
 <!-- sample: sdk/test/fixtures/nativelib-fsapp/App/Program.fs fsharp-call -->
 ```fsharp no-check reason="uses the generated bindings: the SDK tests build and run it"
@@ -219,115 +300,195 @@ printfn "add %d" (MathLib.Add(2, 3))
 printfn "offset %d,%d" moved.X moved.Y
 ```
 
-F# has no fixed-size buffers or function-pointer types, so the F# bindings differ in two places:
-
-- A fixed-size buffer is a struct of the buffer's size, `Name_BytesBuffer`, whose first element is
-  `Element0`. Take its address for a pointer to the elements.
-- A `delegate* unmanaged` parameter is a `nativeint`. Pass `Marshal.GetFunctionPointerForDelegate`'s
-  result, and keep the delegate alive while the library may call it.
-
-Pointers are `nativeptr<_>` in fields and `T*` in the `extern` declarations, as F# writes them.
-
-An F# library gets both files the same way, made from its IL.
-
-### Declare the exports yourself
-
-Without the reference (a library built elsewhere, or loaded from a path), declare the exports with
-`[DllImport]`, with the same signatures:
-
-<!-- sample: sdk/test/fixtures/nativelib-caller/Program.cs imports -->
-```csharp
-[StructLayout(LayoutKind.Sequential)]
-public struct Point
-{
-    public int X;
-    public int Y;
-}
-
-public static unsafe class Native
-{
-    private const string Lib = "nativelib";
-
-    [DllImport(Lib)] public static extern int nl_add(int a, int b);
-    [DllImport(Lib)] public static extern long nl_mul_long(long a, long b);
-    [DllImport(Lib)] public static extern double nl_scale(double x, double f);
-    [DllImport(Lib)] public static extern long nl_sum(int* values, int count);
-    [DllImport(Lib)] public static extern Point nl_offset(Point p, int d);
-    [DllImport(Lib)] public static extern void nl_negate(Point* p);
-    [DllImport(Lib)] public static extern int nl_remember(int value);
-    [DllImport(Lib)] public static extern int nl_cctor_value();
-    [DllImport(Lib)] public static extern int nl_slow_value();
-    [DllImport(Lib)] public static extern int nl_slow_runs();
-}
+```text
+add 5
+offset 11,22
 ```
 
-.NET looks for the library by name next to the application: `nativelib.so` or `libnativelib.so`
-(`.dylib` on macOS, `.dll` on Windows). To load it from elsewhere, give .NET its path with
-`NativeLibrary.SetDllImportResolver`.
+If you try to export a method with a `string` parameter, the C# compiler refuses it with `CS8894`. A
+`bool` is accepted in C#, but the function is left out of the bindings, with the warning `ZERO008`,
+because .NET and C don't agree on its size. In F# it stops the build with `ZERO005`.
 
 ## Call it from C
 
-Write the prototypes yourself; the types map like this:
+In C you write the declarations yourself. These are the matching types:
 
-| C# | C |
-|---|---|
-| `int`, `uint` | `int32_t`, `uint32_t` |
-| `long`, `ulong` | `int64_t`, `uint64_t` |
-| `short`, `byte` | `int16_t`, `uint8_t` |
-| `double`, `float` | `double`, `float` |
-| `nint` | `intptr_t` |
-| `T*` | `T*` |
-| a struct of these | a struct with the same fields in the same order |
-| `bool` | don't: use `int` |
+| C# | F# | C |
+|---|---|---|
+| `int`, `uint` | `int`, `uint32` | `int32_t`, `uint32_t` |
+| `long`, `ulong` | `int64`, `uint64` | `int64_t`, `uint64_t` |
+| `short`, `byte` | `int16`, `byte` | `int16_t`, `uint8_t` |
+| `double`, `float` | `float`, `float32` | `double`, `float` |
+| `nint` | `nativeint` | `intptr_t` |
+| `T*` | `nativeptr<T>` | `T*` |
+| a struct of these | a struct of these | a struct with the same fields in the same order |
 
-Load the library at run time:
+The easiest way is to name the library when you compile the C program:
 
 ```c
-#include <dlfcn.h>      /* Windows: LoadLibraryA and GetProcAddress */
 #include <stdint.h>
 #include <stdio.h>
 
+int32_t nl_add(int32_t a, int32_t b);
+
 int main(void)
 {
-    void *library = dlopen("./MathLib.so", RTLD_NOW);
-    int32_t (*add)(int32_t, int32_t) = (int32_t (*)(int32_t, int32_t))dlsym(library, "nl_add");
-    printf("%d\n", add(2, 3));
+    printf("%d\n", nl_add(2, 3));
     return 0;
 }
 ```
-
-Or link against it. The library names itself `MathLib.so` (on macOS, `@rpath/MathLib.dylib`), so
-give the program an rpath to its folder:
 
 ```bash
 cc main.c path/to/MathLib.so -Wl,-rpath,path/to         # Linux
 cc main.c path/to/MathLib.dylib -Wl,-rpath,path/to      # macOS
 ```
 
-## Threads
+`-Wl,-rpath,path/to` stores the folder of the library in the program, so that the system finds the
+library when the program starts.
 
-A host program may call the library from several threads at once. Static constructors are safe
-there: the first thread to reach a type runs its constructor, and the others wait until it has
-finished. Waiting threads give up the processor while they wait, but they still wait, so keep static
-constructors short. Your own static fields, arenas and collections are as thread-safe as the code that
-uses them, as in a program.
+A program can also load the library itself while it runs, and ask for a function by name. Then it can
+work without the library, or choose one of several:
 
-## Limits
+```c
+#include <dlfcn.h>      /* Windows: LoadLibraryA and GetProcAddress */
+#include <stdint.h>
+#include <stdio.h>
 
-These come from zero mode itself:
+typedef int32_t (*add_function)(int32_t, int32_t);
 
-- **A panic ends the host program.** A failed check calls `abort`, which ends the whole process, not
-  just the call. Return errors as values.
-- **Default heap allocations outlive the call.** For a calculation that
-  returns a number, try a [temporary scope](../memory/temporary-scopes.html)
-  inside the exported function. If the host keeps a result buffer, agree
-  on who owns it and when to free it. A pointer into a closed scope is invalid.
-- **Each library has its own runtime.** Two zero libraries in one process, or a zero library and a
-  zero program, keep apart: their objects can't be passed between them.
-- **No unloading.** `dlclose` or `FreeLibrary` doesn't give back the memory the library allocated.
-- **No `[ModuleInitializer]`.** It runs in a zero program, before `Main`, but not in a library.
+int main(void)
+{
+    void *library = dlopen("./MathLib.so", RTLD_NOW);
+    if (library == NULL) {
+        printf("%s\n", dlerror());
+        return 1;
+    }
+    add_function add = (add_function)dlsym(library, "nl_add");
+    printf("%d\n", add(2, 3));
+    return 0;
+}
+```
 
-`NativeLib` works for `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64` and `osx-arm64`. The other targets
-have no shared libraries of this kind: the build stops with an error for the iOS simulator, Android,
-UEFI, the C64 and the microcontrollers, and WebAssembly and DOS (built by the repository's
-`build.sh`, not the SDK) have none either.
+Both programs print `5`.
+
+## Mistakes and limits to know about
+
+**An error in the library ends the whole program that called it.** An unhandled exception, or an index
+outside an array, stops the process, and the caller can't catch it. Check the arguments, and return an
+error code instead of throwing.
+
+**Objects that the library makes with `new` are not freed.** There is no garbage collector in the library.
+Memory that each call leaves behind adds up in a program that runs for a long time. For work that needs
+objects but returns only a number, open a [temporary scope](../memory/temporary-scopes.html) in the
+exported function, which frees them when the function returns. Never return a pointer to something in
+such a scope. If the caller must get a block of memory, agree on who frees it, and how.
+
+**Several threads may call the library at the same time.** Your static fields, collections and arenas
+are not protected against that, so use a lock where two calls can meet. Static constructors are safe. The
+first thread runs the constructor and the others wait for it, so keep constructors short.
+
+**A native library doesn't share objects with zero programs or other zero libraries.** Each has its own
+copy of the library code and its own memory, also when they run in the same process.
+
+**Unloading doesn't give the memory back.** After `dlclose` or `FreeLibrary`, the memory that the library
+allocated stays in use.
+
+**Methods with `[ModuleInitializer]` don't run.** In a zero program they run before `Main`, but a library
+has no `Main`.
+
+**A zero program can't refer to a native library with a `ProjectReference`.** The build stops and tells
+you to call its exports instead:
+
+```text
+error : This project references a native library (NativeLib=Shared): MathLib.
+Call a native library through its exports ([DllImport]) from the program that
+loads it; remove the ProjectReference.
+```
+
+**Only some targets can have one:** `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64` and `osx-arm64`.
+For the iOS simulator, Android, UEFI, the C64 and the microcontrollers the build stops with an error.
+WebAssembly and DOS have no native libraries of this kind either.
+
+**`dotnet pack` doesn't pack it.** To share a native library, send the file from the `native` folder.
+
+## What is exported, and what isn't
+
+Only methods in the project itself that have the attribute and an `EntryPoint` are exported. These are
+not:
+
+- a method with `[UnmanagedCallersOnly]` but no `EntryPoint`;
+- a method in another zero library that your project uses, even if it has the attribute and a name. Put the
+  exports in the project itself, and let them call the library;
+- the functions of zero mode's own library.
+
+## Change the bindings
+
+**Choose the class name.** The class has the name of the library. A library called `My.Native` gives a
+class `Native` in the namespace `My`. To choose another name, set `ZeroInteropClass` in the library's
+project, for example to `Shapes.Native`. If two exports from different classes have the same name and
+parameters, the bindings use their `EntryPoint` names.
+
+**Use `[DllImport]` instead of `[LibraryImport]`.** On .NET 7 and later the C# bindings use
+`[LibraryImport]`. .NET then writes the code of each call during the build, which suits
+NativeAOT and trimming. It is also why the project needs `AllowUnsafeBlocks`. If you don't want that, define
+`ZERO_INTEROP_DLLIMPORT` in the program that uses them. Then you need `AllowUnsafeBlocks` only when an
+export takes a pointer:
+
+```xml
+<DefineConstants>$(DefineConstants);ZERO_INTEROP_DLLIMPORT</DefineConstants>
+```
+
+**Turn them off** with `<ZeroInterop>false</ZeroInterop>` in the library's project.
+
+The bindings support structs with sequential or explicit layout, enums, fixed-size buffers, structs with
+a pointer to themselves, and parameters that are function pointers (`delegate* unmanaged`). An export that
+uses a struct from another library is left out, with the warning `ZERO008`. It is still exported, so you
+can declare it yourself.
+
+F# has no fixed-size buffers and no function-pointer types, so the F# bindings differ in two places:
+
+- A fixed-size buffer becomes a struct of the same size, called for example `Name_BytesBuffer`. Its first
+  element is `Element0`. Take the address of that to get a pointer to the elements.
+- A function pointer becomes a `nativeint`. Pass the result of `Marshal.GetFunctionPointerForDelegate`, and
+  keep the delegate in a variable for as long as the library may call it.
+
+The bindings are written again only when they change, so building the library without changes doesn't
+rebuild the program.
+
+<a id="declare-the-exports-yourself"></a>
+
+### Write the declarations yourself
+
+If you have only the library file, and not its project, write the declarations in the .NET program. Use
+the same types as in the library:
+
+```csharp no-sample
+using System;
+using System.Runtime.InteropServices;
+
+Console.WriteLine(Native.nl_add(2, 3));
+
+public static class Native
+{
+    [DllImport("MathLib")]
+    public static extern int nl_add(int a, int b);
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="an ordinary .NET program beside the library"
+open System.Runtime.InteropServices
+
+[<DllImport("MathLib")>]
+extern int nl_add(int a, int b)
+
+printfn "%d" (nl_add (2, 3))
+```
+
+A struct needs a declaration too, with the same fields in the same order and
+`[StructLayout(LayoutKind.Sequential)]` on it.
+
+.NET looks beside the program for a file with this name: `MathLib.so` or `libMathLib.so`, and
+`.dylib` or `.dll` on the other systems. If the library is somewhere else, give .NET the path with
+`NativeLibrary.SetDllImportResolver`.

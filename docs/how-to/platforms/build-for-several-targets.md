@@ -1,122 +1,192 @@
 ---
 title: Build for several targets
-index: 1
+index: 2
 ---
 
 # Build for several targets
 
-One project can build for Linux, Windows, the Commodore 64 and .NET, but `-p:ZeroTarget` picks one
-target per `dotnet build`. Building them all means one command per target, and a library meant for
-both zero programs and .NET programs needs two packages, or a package put together by hand.
+`-p:ZeroTarget=win-x64` builds a program for one kind of machine, which is called a
+[target](../../concepts/glossary.html#target). If you give your program to people on Linux,
+Windows and macOS, you would have to run the build three times. This page shows how to list the
+targets in the project file, so that one `dotnet build` makes all the programs.
 
-`ZeroTargets` lists the targets in the project, and one `dotnet build` makes them all:
+The same list can include .NET itself, which makes an ordinary .NET program from the same code.
+The second half of the page shows how to write code for both, and how to make one library package
+for both.
+
+## List the targets
+
+Put the names in `ZeroTargets`, separated by semicolons:
 
 ```xml
 <Project Sdk="ZeroCSharp.Sdk/0.27.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <ZeroTargets>linux-x64;win-x64;c64;dotnet</ZeroTargets>
+    <ZeroTargets>linux-x64;win-x64;osx-arm64;dotnet</ZeroTargets>
   </PropertyGroup>
 </Project>
 ```
 
+In an F# project, keep the `ItemGroup` that lists your source files as well. Now build:
+
 ```bash
 dotnet build
-bin/Debug/zero03/linux-x64/MyApp
-bin/Debug/zero03/win-x64/MyApp.exe
-bin/Debug/zero03/c64/MyApp.prg
-dotnet bin/Debug/net11.0/MyApp.dll
 ```
 
-Any [target](../../concepts/targets.html) the host builds can be in the list, and `dotnet` is
-[the .NET target](build-for-dotnet.html).
+For a project named `MyApp`, this makes four programs:
 
-## One compile for the native targets
+```text
+bin/Debug/zero03/linux-x64/MyApp
+bin/Debug/zero03/win-x64/MyApp.exe
+bin/Debug/zero03/osx-arm64/MyApp
+bin/Debug/net11.0/MyApp.dll          the .NET program
+```
 
-The native targets differ only in the last step, where IL becomes a program for one machine. The
-code before it is the same IL for all of them, so the build compiles it once and runs only the
-native step for each target. `dotnet` is different: it compiles against .NET's libraries, as a
-framework of its own (`net11.0`), next to zero's (`zero03`):
+Start the last one with `dotnet bin/Debug/net11.0/MyApp.dll`. The others start by themselves on
+their own kind of machine.
+
+Every [target](build-for-another-target.html#all-the-targets) that your machine can build is
+allowed in the list. `dotnet` needs the .NET SDK 11 ([Build for .NET](build-for-dotnet.html)).
+
+## One target at a time
+
+To build only one of the targets, name it on the command line:
+
+```bash
+dotnet build -p:ZeroTarget=win-x64
+```
+
+`dotnet run` and `dotnet publish` work with one program, so with them you always have to name it:
+
+```bash
+dotnet run -p:ZeroTarget=osx-arm64
+dotnet publish -p:ZeroTarget=win-x64 -o publish/win-x64
+```
+
+The `-o` gives each target a publish folder of its own. Without it they all go to the same
+folder, `bin/Release/zero03/publish/`, and the newest one replaces the one before.
+
+If you forget the target, the message depends on the list. Without `dotnet` in it, you get the
+SDK's error:
+
+```text
+error ZERO018: This project builds several targets (linux-x64;win-x64;osx-arm64);
+dotnet run and dotnet publish take one: add -p:ZeroTarget=<target>, one of those.
+```
+
+With `dotnet` in the list, .NET's own tools stop first. `dotnet run` says
+`Your project targets multiple frameworks`, and `dotnet publish` gives error `NETSDK1129`. They
+suggest `--framework`, but the answer is the same: add `-p:ZeroTarget=`.
+
+`dotnet clean` removes the programs of every target.
+
+## Write code for only some targets
+
+### Different code for .NET
+
+The symbol `ZERO_DOTNET` is defined when the code is compiled for .NET, and not when it is
+compiled for a native target. So `#if` can choose between the two:
+
+```csharp no-sample
+#if ZERO_DOTNET
+Console.WriteLine("Built for .NET");
+#else
+Console.WriteLine("Built without .NET");
+#endif
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a fragment: ZERO_DOTNET is defined by the SDK"
+#if ZERO_DOTNET
+printfn "Built for .NET"
+#else
+printfn "Built without .NET"
+#endif
+```
+
+### Different code for one native target
+
+`#if` can't tell Linux from Windows, because the native targets share one compile. The code is
+compiled once into IL, an intermediate form that isn't tied to a machine. Then the build turns
+that IL into a program for each target:
 
 ```text
                          dotnet build
                         /            \
           zero03 (compiled once)     net11.0 (ZERO_DOTNET)
            /        |        \              |
-   linux-x64     win-x64     c64        .NET program
+   linux-x64     win-x64    osx-arm64   .NET program
    native step   native step native step
 ```
 
-So a native target has no `#if` of its own: every native target gets the same code. Code only one
-of them should run goes behind a check the native step decides for its target, such as the SIMD
-classes' [`IsSupported`](../speed/use-simd.html) or `Mos6502.IsSupported` on the C64, and the code a target
-doesn't use isn't in its program. `#if ZERO_DOTNET` works, because the .NET build is a compile of
-its own. A project that needs `#if` per native target builds them one at a time, each with its own
-`DefineConstants`.
+Use an ordinary `if` with a property that is known for each target, such as
+`OperatingSystem.IsWindows()`, or `Mos6502.IsSupported` for the Commodore 64. For properties
+named `IsSupported`, the native step also leaves the code that can't run out of the program.
 
-## Sharing code with a plain .NET project
+If the code for one target doesn't compile for another, build the targets one at a time, and give
+each build its own symbol with `DefineConstants`.
 
-A file can also be compiled by a project that doesn't use this SDK, such as a .NET library on
-`Microsoft.NET.Sdk`. Code written for zero mode may not compile there: arenas and `Catch.Run` are
-lib's, not .NET's. Every build with this SDK defines `ZERO`, and the .NET target adds
-`ZERO_DOTNET`, so each build can be told apart:
+## Share a source file with a project that doesn't use this SDK
 
-```text
-  build                              defines            test
-  ---------------------------------  -----------------  ------------------------
-  Microsoft.NET.Sdk, no zero SDK     (nothing)          #if !ZERO
-  ZeroCSharp.Sdk, a native target    ZERO               #if ZERO && !ZERO_DOTNET
-  ZeroCSharp.Sdk, ZeroTarget=dotnet  ZERO, ZERO_DOTNET  #if ZERO_DOTNET
-```
+A plain .NET project, with `Sdk="Microsoft.NET.Sdk"`, can compile the same source file. It may
+not have this library's types, such as `Catch`, so the file has to know which project it is in.
+Every project that uses the zero SDK defines `ZERO`, in C# and in F#:
 
-`ZERO` says the file is built with this SDK, which always brings lib. A plain .NET project can
-get lib too, through a package that depends on `ZeroCSharp.Dotnet` (a zero library's `net11.0`
-build does), but it doesn't get `ZERO`: it defines it itself if its code needs lib. C# and F#
-both get the symbols.
+| The project | Symbols it defines | To select it, write |
+|---|---|---|
+| `Microsoft.NET.Sdk` | none | `#if !ZERO` |
+| `ZeroCSharp.Sdk`, for a native target | `ZERO` | `#if ZERO && !ZERO_DOTNET` |
+| `ZeroCSharp.Sdk`, for .NET | `ZERO` and `ZERO_DOTNET` | `#if ZERO_DOTNET` |
 
-## One target at a time
+A plain .NET project can also use this library's types, through a package that brings
+`ZeroCSharp.Dotnet`. It still doesn't get the symbol `ZERO`. Define it in that project if the
+shared file needs it.
 
-A `ZeroTarget` given on the command line, or in a `Directory.Build.props`, builds that one target
-from the list. `dotnet run` and `dotnet publish` take one target, so they need it (error ZERO018
-otherwise):
+<a id="a-library-for-zero-and.net"></a>
 
-```bash
-dotnet build -p:ZeroTarget=c64
-dotnet run -p:ZeroTarget=linux-x64
-dotnet run -p:ZeroTarget=dotnet
-dotnet publish -p:ZeroTarget=win-x64
-```
+## Make a library for zero programs and .NET programs
 
-`dotnet clean` removes every target's program.
-
-## A library for zero and .NET
-
-A library has no native step: its package holds IL, which each program compiles into itself. What
-matters for a library is whether it's for zero programs, .NET programs, or both. Both is
-`TargetFrameworks`, as in any .NET project, with zero's framework and .NET's:
+A library doesn't have one file per target. Its package holds IL, and each program that uses the
+library turns that into its own code. So one build of the library serves all native targets, and
+only .NET needs a second one. You ask for both with `TargetFrameworks`, as in any .NET library:
 
 ```xml
 <Project Sdk="ZeroCSharp.Sdk/0.27.0">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFrameworks>$(ZeroFramework);net11.0</TargetFrameworks>
+    <ZeroDotnetTypes>Net</ZeroDotnetTypes>
   </PropertyGroup>
 </Project>
 ```
 
-(A project sets `ZeroTargets` or `TargetFrameworks`, not both.) `dotnet pack` then makes one
-package with `lib/zero03/` for zero programs, on every target, and `lib/net11.0/` for .NET
-programs, which lists the package of `lib/` for .NET it needs (`ZeroCSharp.Dotnet`, or
-`ZeroCSharp.Dotnet.Net` with `ZeroDotnetTypes=Net`). NuGet gives each project
-the folder for its framework: a zero program, a program built with `ZeroTargets` (each half its
-own), and a plain .NET project that doesn't use the zero SDK can all install it.
+`$(ZeroFramework)` stands for the framework of zero programs, `zero03`. `ZeroDotnetTypes` set to
+`Net` makes the .NET build use .NET's own `Task`, streams and sockets. A C# library needs that
+line, and stops with error `ZERO016` without it. An F# library works with or without it ([Build
+for .NET](build-for-dotnet.html#libraries) explains the difference).
 
-The .NET half follows [the .NET target's rules for libraries](build-for-dotnet.html#libraries):
-an F# library works in both modes, and a C# library needs `ZeroDotnetTypes=Net`.
+`dotnet pack` then makes one package, which holds both builds:
 
-## Frameworks the SDK takes
+```text
+lib/zero03/Greetings.dll      for zero programs, on every native target
+lib/net11.0/Greetings.dll     for .NET programs
+```
 
-`TargetFrameworks` in a zero project may name `zero03` and .NET 11 or newer. Anything else, such
-as `net8.0` (`lib/` for .NET needs .NET 11) or `netstandard2.0`, stops the build with ZERO001. A
-`TargetFramework` or `TargetFrameworks` in a repository's `Directory.Build.props`, meant for its
-other .NET projects, doesn't change a zero project: it stays a zero project, as before.
+NuGet gives each project the folder that fits it. So the package works in a zero program, in a
+project with `ZeroTargets`, and in a plain .NET project without this SDK. For the .NET half, the
+package also names the package with this library's types that it needs: `ZeroCSharp.Dotnet.Net`
+here, or `ZeroCSharp.Dotnet` when `ZeroDotnetTypes` isn't `Net`.
+
+## Rules for the project file
+
+Use `ZeroTargets` for a program and `TargetFrameworks` for a library. Error `ZERO001` stops the
+build in these cases:
+
+- The project sets both `TargetFrameworks` and a `ZeroTargets` with `dotnet` in it.
+- `TargetFrameworks` names something other than `zero03` and .NET 11 or newer. `net8.0` and
+  `netstandard2.0`, for example, aren't possible, because this library's version for .NET needs
+  .NET 11.
+
+A `Directory.Build.props` file above your project may set `TargetFramework` for other .NET
+projects in the same repository. A zero project ignores that and stays a zero project.

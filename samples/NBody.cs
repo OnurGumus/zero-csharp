@@ -108,6 +108,7 @@ public static class Program
     }
     // docs:end
 
+    // docs:scalar
     static void AdvanceScalar(Body[] bodies, int steps)
     {
         for (int step = 0; step < steps; step++)
@@ -140,6 +141,7 @@ public static class Program
             }
         }
     }
+    // docs:end
 
     // docs:scale
     // Pair is Vector128<double>. Each lane holds a different interaction.

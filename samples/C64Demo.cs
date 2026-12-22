@@ -146,6 +146,7 @@ public static class Program
 
     public static int Main()
     {
+        // docs:main
         Draw();
         C64.Sprite(0, 0, Ball, C64.White);
 
@@ -155,6 +156,7 @@ public static class Program
         // program was loading waits in the keyboard's buffer).
         while (frames < 50 || C64.ReadKey() == 0)
             Frame(frames++, ref x, ref y, ref dx, ref dy);
+        // docs:end
 
         // What is on the screen and in the video chip now, read back.
         Check("title, first letter", C64.Peek(0x0400 + 2 * 40 + 9) == 'C');
@@ -191,10 +193,12 @@ public static class Program
             C64.WaitFrame();
         Check("the clock stands still while the KERNAL's interrupt is off", stood && C64.Ticks > stopped);
 
+        // docs:leave
         // Leave the machine as BASIC expects it.
         C64.HideSprite(0);
         C64.Border(C64.LightBlue);
         C64.Clear(C64.Blue);
+        // docs:end
         if (s_failures == 0)
             Console.WriteLine($"All {s_checks} checks passed.");
         else

@@ -56,7 +56,7 @@ See `docs/how-to/platforms/build-for-dotnet.md`.
 
 ## Fitting a program on the C64
 
-Read `docs/how-to/retro/build-for-c64.md` before selecting data structures.
+Read `docs/how-to/retro/fit-in-50-kb.md` before selecting data structures.
 The program, heap and stack share about 50 KB. Measure a Release build.
 Inspect the `.prg.elf` with llvm-mos `llvm-nm` for `__heap_start` and
 the routines the test should exercise. For a link overflow inspect

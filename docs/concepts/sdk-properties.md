@@ -1,66 +1,153 @@
 ---
 title: SDK properties
-index: 10
+index: 11
 ---
 
 # SDK properties
 
-The MSBuild properties a `ZeroCSharp.Sdk` project can set. Set them on the command line with `-p:`,
-or in the project file. `dotnet build -v:n` shows bflat's arguments on a `bflat arguments:` line.
-[How a project builds](how-a-project-builds.html) explains Debug and Release and what the build does.
+This page lists the settings that a project made with `ZeroCSharp.Sdk` can have, with their
+defaults. Look up the one you need. You don't have to set any of them to build a program.
 
-## Target
+You can set a property in two places. In the project file, it holds for every build:
 
-| Property | Values | Default |
-|---|---|---|
-| `ZeroTarget` | `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`, `osx-arm64`, `iossimulator-arm64`, `android-arm64`, `uefi-x64`, `uefi-arm64`, `wasm` (from SDK 0.22.0 on), `c64`, `cx16`, `pico2`, `r4`, `dotnet` ([Targets](targets.html)) | the build machine's |
-| `ZeroTargets` | several of those, built by one `dotnet build` ([Build for several targets](../how-to/platforms/build-for-several-targets.html)) | none |
-| `ZeroWasmModule` | `page`: a `wasm` module that stays loaded in a web page ([Make web components](../how-to/web/make-web-components.html)); from SDK 0.22.0 on | a WASI program |
-| `ZeroWasmDebug` | `true` keeps DWARF source locations in the module for [browser debugging](../how-to/web/build-for-webassembly.html#debug-a-page-in-vs-code) (SDK 0.26.0 or later) | `false` |
-| `ZeroGpu` | `Metal` (with `osx-arm64`) or `Cuda` (with `linux-x64` or `linux-arm64`, experimental): the program's `[RuntimeExport]` kernels are compiled for the GPU too ([Run code on the GPU](../how-to/speed/run-code-on-the-gpu.html)) | none |
-| `ZeroIosMinimum` | the oldest iOS an `iossimulator-arm64` program starts on | `17.0` |
-| `ZeroIosSimulator` | the simulator `dotnet run` runs an `iossimulator-arm64` program in, by name (`iPhone 16`) or UDID | the booted one, else the first iPhone |
-| `ZeroAdb` | the adb `dotnet run` runs an `android-arm64` program through | `ANDROID_HOME`'s, else Android Studio's, else `adb` on `PATH` |
-| `ZeroRun` | `board`: `dotnet run` runs a `pico2` program on a real Pico 2 ([Build for microcontrollers](../how-to/platforms/build-for-microcontrollers.html#with-dotnet-build)) | `qemu` |
-| `NativeLib` | `Shared`, with `OutputType` `Library`: a native library in `native/` instead of a zero library ([Build a native library](../how-to/libraries/build-a-native-library.html)) | none |
+```xml
+<PropertyGroup>
+  <ZeroTarget>win-x64</ZeroTarget>
+</PropertyGroup>
+```
 
-The C64's and the X16's own properties (`ZeroC64ShadowStack`, `ZeroC64StackReserve`,
-`ZeroC64FastMultiply`, `ZeroCx16Heap`) are in [Fit in 50 KB](../how-to/retro/fit-in-50-kb.html) and
-[Build for the Commander X16](../how-to/retro/build-for-cx16.html).
+On the command line, after `-p:`, it holds for that build only, and it wins over the project
+file:
 
-## Code and size
+```bash
+dotnet build -p:ZeroTarget=win-x64
+```
 
-| Property | Values | Default |
-|---|---|---|
-| `ZeroOptimizeFor` | `None` (bflat's `-O0`), `Speed`, or `Size` (bflat's `-Os`) | `None` in Debug, `Speed` otherwise; `wasm`, `c64`, `cx16`, `pico2` and `r4` are optimized either way |
-| `ZeroReflection` | `None`, `Automatic` or `Full` for C# and F# executables. [Use reflection in zero mode](../how-to/libraries/use-reflection.html) explains type selection and size costs. Experimental since SDK 0.27.0. | `None` |
-| `ZeroInstructionSet` | passed to bflat as `-m`, e.g. `x86-64-v3` or `dotprod` ([Use SIMD](../how-to/speed/use-simd.html)) | none |
-| `ZeroStripSymbols` | `true`: no debug information and no symbol table, about half of a Linux or macOS program; a Linux program also leaves out its section headers (about 2.5 KB), which tools that change a program after it's built (patchelf, objcopy, strip) need, and its unwind tables (see `ZeroUnwindTables`); `false` keeps them all, for a debugger or those tools | `false` in Debug, `true` otherwise |
-| `ZeroUnwindTables` | Linux programs with `ZeroStripSymbols`: `false` leaves out the unwind tables (15 to 20% of a program), which only the crash trace reads; `true` keeps them. Unset, they're left out unless `StackTraceSupport` is `true` or the program links a C library (`ZeroLinkLibrary`), whose C++ code may need its own to throw | unset |
-| `ZeroIdeographOrders` | `false`: leave out Chinese's, Japanese's and Korean's own orders of ideographs (pinyin, strokes, Japan's, hanja by their reading), about 300 KB of a program that compares with those cultures; they then sort ideographs by radical and strokes, as other cultures do ([Strings](strings.html)) | `true` |
+Some defaults depend on whether the build is **Debug**, which `dotnet build` and `dotnet run`
+make, or **Release**, which `dotnet publish` and `-c Release` make. [How a project
+builds](how-a-project-builds.html#debug-and-release) explains the two.
+
+To see what a property changed, run `dotnet build -v:n`. The line that starts with
+`bflat arguments:` shows what the SDK told [bflat](glossary.html#bflat), the compiler.
+
+## Choose what to build
+
+| Property | What it does | Values | Default |
+|---|---|---|---|
+| `ZeroTarget` | Chooses the kind of machine the program is for ([Build for another target](../how-to/platforms/build-for-another-target.html)) | `linux-x64`, `linux-arm64`, `linux-musl-x64`, `linux-musl-arm64`, `win-x64`, `win-arm64`, `osx-arm64`, `iossimulator-arm64`, `android-arm64`, `uefi-x64`, `uefi-arm64`, `wasm` (SDK 0.22.0 or later), `c64`, `cx16`, `pico2`, `r4`, `dotnet` | the machine you build on |
+| `ZeroTargets` | Builds for several of these with one command ([Build for several targets](../how-to/platforms/build-for-several-targets.html)) | target names, separated by `;` | none |
+| `NativeLib` | With `OutputType` set to `Library`, makes a native library that C and other languages can call, in the folder `native/` ([Build a native library](../how-to/libraries/build-a-native-library.html)) | `Shared` | none: a library for other zero projects |
+| `ZeroDotnetTypes` | With `ZeroTarget=dotnet`, chooses whose `Task`, streams and sockets the program uses ([Build for .NET](../how-to/platforms/build-for-dotnet.html)) | `Zero` (this library's) or `Net` (.NET's own) | `Zero` |
+| `ZeroGpu` | Also compiles the methods marked `[RuntimeExport]` for the graphics processor ([Run code on the GPU](../how-to/speed/run-code-on-the-gpu.html)) | `Metal` with `osx-arm64`, or `Cuda` with `linux-x64` or `linux-arm64` (experimental) | none |
+
+## Settings for one target
+
+| Property | What it does | Values | Default |
+|---|---|---|---|
+| `ZeroMuslDir` | For `linux-musl-x64` and `linux-musl-arm64`: links with your own build of the C library musl ([Build a static Linux program](../how-to/platforms/build-a-static-linux-program.html#use-your-own-build-of-musl)) | a folder | the musl in the SDK |
+| `ZeroIosMinimum` | For `iossimulator-arm64`: the oldest iOS the program starts on | a version | `17.0` |
+| `ZeroIosSimulator` | For `iossimulator-arm64`: the simulator that `dotnet run` uses | a name such as `iPhone 16`, or a UDID | the one that is running, or else the first iPhone |
+| `ZeroAdb` | For `android-arm64`: the `adb` tool that `dotnet run` uses to reach the phone | a path | the one in `ANDROID_HOME`, or else Android Studio's, or else `adb` on `PATH` |
+| `ZeroWasmModule` | For `wasm`: makes a module that a web page loads and keeps, instead of a program that runs once ([Make web components](../how-to/web/make-web-components.html)). SDK 0.22.0 or later | `page` | a program for a WebAssembly runtime such as wasmtime |
+| `ZeroWasmDebug` | For `wasm`: keeps the source locations in the module, so that a [browser's debugger](../how-to/web/build-for-webassembly.html#debug-a-page-in-vs-code) can show your code. SDK 0.26.0 or later | `true`, `false` | `false` |
+| `ZeroRun` | For `pico2`: whether `dotnet run` uses a real board or an emulator ([Run on a real Pico 2](../how-to/platforms/run-on-a-real-pico-2.html)) | `board`, `qemu` | `qemu` |
+
+The Commodore 64 and the Commander X16 have properties of their own: `ZeroC64ShadowStack`
+and `ZeroC64StackReserve` are in [Fit in 50 KB](../how-to/retro/fit-in-50-kb.html),
+`ZeroC64FastMultiply` is in [Make a C64 program
+faster](../how-to/retro/speed-up-a-c64-program.html#faster-multiplication), and `ZeroCx16Heap` is in
+[Fit a large program on the X16](../how-to/retro/fit-code-on-the-x16.html#more-heap).
+
+<a id="code-and-size"></a>
+
+## Make the program faster or smaller
+
+| Property | What it does | Values | Default |
+|---|---|---|---|
+| `ZeroOptimizeFor` | Chooses between fast code, small code, and code that a debugger can follow line by line. No effect on `wasm`, `c64`, `cx16`, `pico2` and `r4`, which are always optimized | `Speed`, `Size`, `None` | `None` in Debug, `Speed` otherwise |
+| `ZeroInstructionSet` | Lets the program use newer processor instructions. It then doesn't run on a processor without them ([Use SIMD](../how-to/speed/use-simd.html)) | for example `x86-64-v3` or `dotprod` | none |
+| `ZeroStripSymbols` | Leaves out the information that a debugger needs, which is about half of a Linux or macOS program. See [below](#what-zerostripsymbols-leaves-out) | `true`, `false` | `false` in Debug, `true` otherwise |
+| `ZeroUnwindTables` | For Linux programs that `ZeroStripSymbols` makes smaller: whether to keep the unwind tables. See [below](#when-the-unwind-tables-are-kept) | `true`, `false` | decided by the build |
+| `ZeroReflection` | Lets the program look up properties and methods by name, for types chosen when you build ([Use reflection](../how-to/libraries/use-reflection.html)). For programs only, not libraries. Experimental, SDK 0.27.0 or later | `None`, `Automatic`, `Full` | `None` |
+| `ZeroVariantDispatch` | Lets a `List<string>` be used as an `IEnumerable<object>` ([Casts and variance](what-works.html#casts-and-variance)) | `true`, `false` | `false` for `c64`, `cx16` and `r4`, `true` otherwise |
+| `ZeroIdeographOrders` | Set it to `false` to leave out the special sort orders for Chinese, Japanese and Korean, about 300 KB in a program that sorts text for those cultures. It then sorts their characters by radical and strokes, as other cultures do ([Sort text](../how-to/text/sort-text.html#leave-out-the-chinese-japanese-and-korean-orders)) | `true`, `false` | `true` |
+
+### What ZeroStripSymbols leaves out
+
+With `true`, the program has no debug information and no symbol table, which is the list of its
+functions' names. A Linux program also loses its section headers, about 2.5 KB. Tools that change
+a finished program, such as `patchelf`, `objcopy` and `strip`, need those. Set the property to
+`false` to use a debugger or one of these tools on a Release build.
+
+### When the unwind tables are kept
+
+Unwind tables describe how to go from a function back to the one that called it. They are 15 to
+20% of a Linux program. The library itself reads them only to say where a program crashed. C++
+code needs its own to throw an exception.
+
+So the build leaves them out, except in two cases: when `StackTraceSupport` or
+`ZeroAllocationReport` is `true` on x64, and when the program links a C library with
+`ZeroLinkLibrary`, which may contain C++. On arm64 the crash report works without them. Set
+`ZeroUnwindTables` to `true` or `false` to decide yourself.
 
 ## C libraries
 
-| Property | Values | Default |
+| Property | What it does | Values | Default |
+|---|---|---|---|
+| `ZeroLibraryPath` | Says where to look first for the C libraries that `ZeroLinkLibrary` names | folders, separated by `;` | none |
+| `ZeroDllImports` | Lets `[DllImport]` name more libraries besides `libc` and `libm.so.6`, which always work. It doesn't add the library to the program, so use it only when something else already does | library names, separated by `;` | none |
+| `ZeroClang` | Chooses the C compiler for your own C and assembly files ([Add C or assembly to a project](../how-to/libraries/write-c-and-assembly.html)) | a path | the `clang` that the build finds |
+| `ZeroNativeIncludePath` | Says where else those files' `#include` lines look | folders, separated by `;` | none |
+
+`ZeroLinkLibrary`, `ZeroNativeInput` and `ZeroNativeSource` aren't properties. They are items, so
+they go in an `ItemGroup`:
+
+```xml
+<ItemGroup>
+  <ZeroLinkLibrary Include="sqlite3" />
+</ItemGroup>
+```
+
+[Call C libraries](../how-to/platforms/call-c-libraries.html) explains the first two, and [Add C or assembly to a project](../how-to/libraries/write-c-and-assembly.html) the third.
+
+<a id="checks-and-reports"></a>
+
+## Checks and reports while the program runs
+
+These find mistakes with memory. An [arena](glossary.html#arena) is a block of memory that you
+free all at once. All of these properties are `true` or `false`.
+
+| Property | What `true` does | Default |
 |---|---|---|
-| `ZeroDllImports` | more libraries whose `[DllImport]`s are bound when linking, besides `libc` and `libm.so.6`, which always are | none |
-| `ZeroLibraryPath` | folders, separated by `;`, searched first for the C libraries `ZeroLinkLibrary` names | none |
+| `ZeroDebugChecks` | Stops the program when it uses an arena or a collection in a wrong way, such as after it was freed ([Choose which arena checks run](../how-to/memory/arena-check-settings.html)). It sets `Arena.DebugChecks` before the first arena is made | `true` in Debug for Linux, macOS, Windows, the iOS simulator, Android and .NET |
+| `ZeroGuardPages` | Stops the program when it reads arena memory that was freed. It sets `Arena.PageProtection` to `UseAfterFree` before the first arena is made | `true` in Debug for Linux, macOS, Windows and the iOS simulator, but not in a native library |
+| `ZeroLeakReport` | When `Main` returns, lists the arenas, object scopes and `NativeMemory` blocks that weren't freed, if the same place made more than one ([Find leaks](../how-to/memory/find-memory-leaks.html#read-the-exit-report)) | `true` in Debug for arm64 Linux, macOS, the iOS simulator and Android |
+| `ZeroAllocationReport` | When the program ends, lists the places whose objects were never freed, the largest first ([Objects that pile up](../how-to/memory/find-heap-allocations.html)) | `false` |
+| `StackTraceSupport` | When the program stops on a mistake, prints where it was, as a line of addresses. The build keeps a map next to the program that turns them into method names ([Find where a program stopped](../how-to/errors/find-where-a-program-stopped.html)). It adds about 1.4 KB on Linux and 600 bytes on macOS | `true` in Debug |
+| `ZeroTraceNames` | `dotnet run` turns those addresses into method names. With `false`, it starts the program directly | `true` |
 
-`ZeroLinkLibrary`, `ZeroNativeInput` and `ZeroNativeSource` are items, not properties:
-[Call C libraries](../how-to/platforms/call-c-libraries.html) and
-[Write C and assembly](../how-to/libraries/write-c-and-assembly.html).
+Where the table names only Debug or some targets, the default is `false` everywhere else. The
+reports go to standard error.
 
-## Checks and reports
+## Warnings while you build
 
-A Debug build (what `dotnet build` and `dotnet run` make) turns on more checks than a Release one, on
-the targets where they're cheap enough.
+The build also looks for some mistakes in the code. Set the property to `false` to skip a check.
+[Let the build check your code](../how-to/errors/check-at-build-time.html) shows each warning and
+how to fix it.
 
-| Property | Values | Default |
-|---|---|---|
-| `ZeroDebugChecks` | `true`: `Arena.DebugChecks` on from the program's first arena ([Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)) | `true` in Debug for Linux, macOS, Windows, the iOS simulator, Android and .NET, `false` otherwise |
-| `ZeroGuardPages` | `true`: `Arena.PageProtection` set to `UseAfterFree` from the program's first arena | `true` in Debug for Linux, macOS, Windows and the iOS simulator, except native libraries; `false` otherwise |
-| `ZeroLeakReport` | `true`: when `Main` returns, standard error lists arenas never destroyed, object scopes never disposed and `NativeMemory` blocks never freed, made more than once from the same place ([Find leaks](../how-to/memory/find-memory-leaks.html#read-the-exit-report)) | `true` in Debug for arm64 Linux, macOS, the iOS simulator and Android; `false` otherwise |
-| `ZeroAllocationReport` | `true`: when the program ends, standard error ranks the places whose `new` was never freed ([Find where scopes belong](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap)) | `false` |
-| `StackTraceSupport` | `true`: a program that stops on a mistake prints, under why, a line of addresses saying where it was, and the build writes the linker's map next to it, which `dotnet run` and the `ZeroNameTrace` target name them from ([Debug a program](../how-to/errors/debug-a-program.html)); about 1.4 KB on Linux, 600 bytes on macOS | `true` in Debug, `false` otherwise |
-| `ZeroTraceNames` | `false`: `dotnet run` starts the program directly, without naming the methods of its trace | `true` |
-| `ZeroHandlersCheck` | `false`: no warning ZERO027 for an interrupt handler, or a `[NoAlloc]` or `[NoLock]` method, that allocates or waits ([Check that a method never allocates or waits](../how-to/memory/check-a-method-never-allocates.html)); from SDK 0.22.0 on | `true` |
+| Property | Warning | What it looks for | Default |
+|---|---|---|---|
+| `ZeroStaticsCheck` | `ZERO025` | A static field that is filled the first time it is used, which can end up pointing at freed memory | `true` |
+| `ZeroHandlersCheck` | `ZERO027` | An interrupt handler, or a method marked `[NoAlloc]` or `[NoLock]`, that allocates memory or waits ([Check that a method never allocates](../how-to/memory/check-a-method-never-allocates.html)). SDK 0.22.0 or later | `true` |
+| `ZeroThreadCaptureCheck` | `ZERO028` | An arena or a collection that two threads use at once | `true` |
+
+## Properties explained with their feature
+
+These are needed only with one feature, and its page explains them:
+
+| Property | Feature |
+|---|---|
+| `ZeroBoardSerial`, `ZeroBoardTimeout` | [Run on a real Pico 2](../how-to/platforms/run-on-a-real-pico-2.html) |
+| `ZeroCudaClang`, `ZeroCudaArch` | [Run on NVIDIA GPUs](../how-to/speed/run-on-nvidia-gpus.html) |
+| `ZeroInterop`, `ZeroInteropClass` | [Build a native library](../how-to/libraries/build-a-native-library.html) that .NET programs call |
+| `ZeroCheckReferencedTables` | [Build tables at compile time](../how-to/libraries/build-tables-at-compile-time.html) |

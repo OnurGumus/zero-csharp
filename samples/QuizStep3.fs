@@ -55,6 +55,7 @@ let rec ask i a b =
             Wrong
 // docs:end
 
+// docs:quiz
 let rec quiz i right asked =
     if i > Questions then
         right, asked
@@ -65,6 +66,7 @@ let rec quiz i right asked =
         | EndOfInput -> right, asked
         | Right -> quiz (i + 1) (right + 1) (asked + 1)
         | Wrong | Skipped -> quiz (i + 1) right (asked + 1)
+// docs:end
 
 printfn "%d questions. An empty answer skips one." Questions
 let right, asked = quiz 1 0 0

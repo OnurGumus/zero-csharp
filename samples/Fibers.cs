@@ -15,19 +15,23 @@ using System.Threading.Tasks;
 
 namespace FibersSample;
 
+// docs:log
 public sealed class Log
 {
     public int[] Entries = new int[64];
     public int Count;
     public void Add(int value) => Entries[Count++] = value;
 }
+// docs:end
 
+// docs:stages
 public sealed class Stages
 {
     public FiberChannel<int> Numbers = new FiberChannel<int>(4);
     public FiberChannel<int> Squares = new FiberChannel<int>();
     public long Total;
 }
+// docs:end
 
 public sealed class Transfer
 {
@@ -274,12 +278,14 @@ public static class Program
     }
 #endif
 
+    // docs:busy
     // Busy for `milliseconds`, without yielding: as a blocking call would be.
     static void Busy(int milliseconds)
     {
         long until = Clock.Monotonic + milliseconds * 1_000_000L;
         while (Clock.Monotonic < until) { }
     }
+    // docs:end
 
     static int s_regexDepth;
     static Arena s_regexArena;

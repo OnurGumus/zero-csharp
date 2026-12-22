@@ -1,132 +1,284 @@
 ---
 title: Choose a collection
-index: 2
+index: 12
 ---
 
 # Choose a collection
 
-A café needs to keep the dishes on a ticket, send tickets to the kitchen in
-order, and count how many soups it sold. Which collection should you reach for?
+`List<T>`, `Dictionary` and the other collections you know from .NET work in Zero, and they are the
+right ones to start with. There is one more thing to decide here: when the memory of a collection is
+freed, because no garbage collector does it for you.
 
-| What you need to ask | What to keep | Why |
+This page helps you pick a collection by what you want to ask it. Then it explains when you would
+use one of Zero's own **arena collections** instead.
+
+## Start with .NET's collections
+
+Say you write the program for a café. Each question below fits a different collection:
+
+| What you want to know | Collection | Why |
 |---|---|---|
-| What was the third dish? | `List<string>` | Read the entry at index 2. |
-| Which ticket came first? | `Queue` of tickets | Each removal gives you the oldest waiting ticket. |
-| How many soups? | `Dictionary<string, int>` | Look up a count by dish name. |
-| What's the price of a dish on today's fixed menu? | `FrozenDictionary<string, int>` | Look up a price in cents without changing the menu. |
-| What did a dish cost when the customer ordered it? | `ImmutableDictionary<string, int>` | Keep the earlier menu when a price changes. |
-| Have we seen this ticket number before? | `HashSet<int>` | One entry per distinct number is enough. |
+| What is the third dish on this ticket? | `List<string>` | It keeps items in order, and you read one by its position. |
+| Which ticket came first? | `Queue<int>` | It gives the items back in the order you put them in. |
+| How many soups did we sell? | `Dictionary<string, int>` | It finds a value, the count, by a key, the name of the dish. |
+| Did we see this ticket number before? | `HashSet<int>` | It holds each number once and tells you if a number is there. |
+| Which plate did I put down last? | `Stack<int>` | It gives back the last item first. |
+| What does a dish cost on a menu that never changes? | `FrozenDictionary<string, int>` | You build it once, and then you can only read it. |
+| What did a dish cost before the price went up? | `ImmutableDictionary<string, int>` | A change makes a new menu, and you still have the old one. |
 
-These ordinary .NET collections work in zero mode. Now decide **when you can
-discard the contents**. For a list you only count, try a
-[temporary scope](temporary-scopes.html). If tickets wait in a queue until
-lunch ends, their storage must last through the last order. You can give
-the whole lunch an [explicit object scope](run-dotnet-code-in-an-arena.html). If the counts go into an evening report, keep them
-longer. [Check ownership and borrowing](check-ownership.html) shows why a
-queue can still lose the dishes on a ticket.
+Here are the first four together. This is the code you would write for .NET:
 
-If the menu stays the same for the whole shift, build it once with
-`prices.ToFrozenDictionary()`. For a list of allowed dishes, use
-`dishes.ToFrozenSet()`. Both are in `System.Collections.Frozen`. Pass
-`StringComparer.OrdinalIgnoreCase` if “Soup” and “soup” should match.
-You can change the original collections without changing these snapshots.
+```csharp no-sample
+var ticket = new List<string> { "Soup", "Bread", "Tea" };
+Console.WriteLine($"Third dish: {ticket[2]}");
 
-Freezing copies entries. A dish object inside an entry is still the same
-object. Keep the snapshot and everything it refers to alive until the
-last reader finishes. For example, create the menu before opening a
-short-lived arena scope for each ticket.
+var kitchen = new Queue<int>();
+kitchen.Enqueue(41);
+kitchen.Enqueue(42);
+Console.WriteLine($"Cook first: ticket {kitchen.Dequeue()}");
 
-If the price changes during lunch, keep the menu that applied to each
-ticket. With an `ImmutableDictionary<string, int>`, the call
-`menu.SetItem("Soup", 650)` returns a new menu. Assign it to a new
-variable for later orders. Earlier tickets can still use `menu` and see
-the original price.
+var sold = new Dictionary<string, int>();
+foreach (string dish in ticket)
+    sold[dish] = sold.GetValueOrDefault(dish) + 1;
+Console.WriteLine($"Soups sold: {sold["Soup"]}");
 
-The same idea works for a set of available dishes with
-`ImmutableHashSet<string>` and an ordered list with
-`ImmutableArray<string>`. All three live in `System.Collections.Immutable`.
-To group several edits, call `ToBuilder()`, edit the builder and call
-`ToImmutable()` to take a snapshot. Later edits leave the snapshot alone.
-
-For a ticket that changes often, an `ImmutableList<string>` lets you
-insert a dish at any position and keep the old ticket for comparison.
-The old and new lists share the branches of the tree that didn't change.
-
-Two more types in the same namespace help when the order matters.
-Suppose tickets 1, 2 and 3 arrive in that order.
-
-| What you want | Operation | What you get |
-|---|---|---|
-| Serve the oldest ticket | `waiting.Dequeue(out int first)` on an `ImmutableQueue<int>` | `first` is 1. The returned queue starts with 2. |
-| Undo the most recent entry | `history.Pop(out int last)` on an `ImmutableStack<int>` | `last` is 3. The returned stack starts with 2. |
-
-Save the returned collection to continue from that point. Calling
-`waiting.Peek()` on the original queue still gives 1. Check `IsEmpty`
-before removing an item. Both operations throw on an empty collection.
-
-If the café prints each menu in alphabetical order, use
-`ImmutableSortedDictionary<string, int>`. Pass
-`StringComparer.OrdinalIgnoreCase` to treat “Tea” and “tea” as one key.
-The key comparer controls both the order and which keys count as equal.
-A separate value comparer tells the dictionary whether a price changed.
-
-For a list of distinct ticket numbers in order, use `ImmutableSortedSet<int>`.
-Suppose tickets 1, 3 and 7 are waiting. Then `tickets.Min` is 1,
-`tickets.Max` is 7 and `tickets[1]` is 3. A call to `tickets.IndexOf(4)`
-returns −3. The negative result means 4 is missing. Its bitwise complement,
-2, is the position where 4 would go. Both sorted collections return a new
-version when you add an entry.
-
-An array edit copies the entries. Dictionaries and sets share unchanged
-branches with earlier versions. In zero mode, dropping a variable doesn't
-free its storage. If all menus expire at closing time, make them in one
-[arena scope](run-dotnet-code-in-an-arena.html) for the shift. A new menu
-can still refer to branches of the first menu, so keep that scope open
-until the last ticket is settled.
-
-If several workers update the same variable, use
-[`ImmutableInterlocked`](../concurrency/run-in-parallel.html#update-a-shared-snapshot)
-to keep one worker's change from overwriting another's.
-
-Use the **arena collections** when you need to choose the arena explicitly.
-They store their data in the arena you pass. Here are three reasons
-to choose them.
-
-- Your program has several overlapping lifetimes and one scope around a
-  loop would free some data too early.
-- You're working on a small machine and need to choose where each byte goes.
-- You want to look up text without making a string (`StrDict`) or remove items
-  while protecting against old references ([`Pool<T>`](remove-items-one-by-one.html)).
-
-```text
-               items       memory from              given back
-List<T>        any type    where it was made        outgrown arrays at once (on
-(.NET's)                   (heap, or an arena)      the heap); the list itself
-                                                    never, or with its arena
-ArenaList<T>   unmanaged   the arena you pass       with that arena
+var seen = new HashSet<int> { 41 };
+Console.WriteLine($"Ticket 41 is new: {seen.Add(41)}");
 ```
 
-## .NET's collections
+<div class="fs-alt"></div>
 
-The choice among them is .NET's: `List<T>` by position, `Dictionary<TKey, TValue>` by key,
-`HashSet<T>` for whether it's there, `Queue<T>` and `Stack<T>` for first or last in, and
-`BitArray` for bits ([Limits](../../concepts/limits.html) shows one). A few things are worth
-knowing:
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let ticket = ResizeArray<string>()
+ticket.Add("Soup")
+ticket.Add("Bread")
+ticket.Add("Tea")
+printfn "Third dish: %s" ticket[2]
 
-- **A collection's arrays come from where it was made.** Made on the heap, it takes its arrays from
-  the heap even when it grows inside an object scope, and gives back each array it outgrows. Made in
-  an arena, it grows in that arena. See
-  [.NET collections grow where they were made](run-dotnet-code-in-an-arena.html#net-collections-grow-where-they-were-made).
-- **To keep one past its arena,** copy it with `Arena.CopyOut`, which copies the collection and the
-  objects it holds ([Keep a result](run-dotnet-code-in-an-arena.html#keep-a-result-with-copyout)).
-- **`CollectionsMarshal`** works as in .NET: `AsSpan(list)` for a list's items in place,
-  `GetValueRefOrAddDefault` and `GetValueRefOrNullRef` to change a dictionary's value without a
-  second lookup. If the key is a slice of text, pass
-  `wordCounts.GetAlternateLookup<ReadOnlySpan<char>>()` instead of `wordCounts`
-  and use the slice directly. The dictionary creates a string only for a new key.
-  Finish using the ref before adding or removing entries, resizing the dictionary
-  or closing its [temporary scope](temporary-scopes.html). You can keep the lookup
-  across a resize and ask it for a fresh ref.
+let kitchen = Queue<int>()
+kitchen.Enqueue(41)
+kitchen.Enqueue(42)
+printfn "Cook first: ticket %d" (kitchen.Dequeue())
+
+let sold = Dictionary<string, int>()
+for dish in ticket do
+    sold[dish] <- sold.GetValueOrDefault(dish) + 1
+printfn "Soups sold: %d" sold["Soup"]
+
+let seen = HashSet<int>()
+seen.Add(41) |> ignore
+printfn "Ticket 41 is new: %b" (seen.Add(41))
+```
+
+The C# program prints this (F# writes `false` in lowercase):
+
+```text
+Third dish: Tea
+Cook first: ticket 41
+Soups sold: 1
+Ticket 41 is new: False
+```
+
+`Add` on a `HashSet` returns false when the item is already there, which answers the last question.
+
+`BitArray` is there too, for a long row of true and false values. .NET's `PriorityQueue` and
+`LinkedList` are not. The [table of arena collections](#pick-an-arena-collection-by-what-you-store)
+below has one for each.
+
+### Keep a collection that nobody can change
+
+The last two rows of the table are for data that must not change while something still reads it.
+
+A **frozen** collection is a copy that you can only read. `prices.ToFrozenDictionary()` makes one from a
+dictionary, and `dishes.ToFrozenSet()` from a list or a set. A later change to `prices` doesn't show in the
+copy. If "Soup" and "soup" are the same dish, pass `StringComparer.OrdinalIgnoreCase`. Both methods are in
+`System.Collections.Frozen`.
+
+An **immutable** collection can't change either, but it can give you a new version of itself. Say the price
+of the soup goes up during lunch. Tickets from before still need the old price:
+
+```csharp no-sample
+var menu = ImmutableDictionary<string, int>.Empty
+    .Add("Soup", 600).Add("Tea", 250);
+var newMenu = menu.SetItem("Soup", 650);
+Console.WriteLine($"Before: {menu["Soup"]}, now: {newMenu["Soup"]}");
+```
+
+```text
+Before: 600, now: 650
+```
+
+The prices are in cents. `SetItem` doesn't change `menu`: it returns the new version. The other immutable
+collections, all in `System.Collections.Immutable`, work the same way:
+
+| You need | Use |
+|---|---|
+| a list | `ImmutableArray<T>` to read quickly, `ImmutableList<T>` to change often |
+| each item once | `ImmutableHashSet<T>` |
+| the keys or the items in order | `ImmutableSortedDictionary<TKey, TValue>`, `ImmutableSortedSet<T>` |
+| the first item, or the last one | `ImmutableQueue<T>`, `ImmutableStack<T>` |
+
+For many changes at once, call `ToBuilder()`, change the builder, and call `ToImmutable()` at the end. That
+makes one new version and not one for each change.
+
+Old versions aren't freed when you stop using them. A new version also shares parts with the old one, except
+in an `ImmutableArray`, which is always copied. So keep all versions in one place, such as an
+[arena](run-dotnet-code-in-an-arena.html) for the whole lunch, and free them together. If several threads
+make new versions of the same collection, read
+[Replace a collection that several threads read](../concurrency/protect-shared-data.html#update-a-shared-snapshot).
+
+## Decide when its memory is freed
+
+A collection you make with `new` is on the **heap**, the memory where .NET keeps all objects too. In
+a native Zero program nothing frees an object on the heap, so the collection stays in memory until
+the program ends. Is that a problem? It depends on how often you make one:
+
+- **You make it once**, such as the menu, or the counts for the evening report. Leave it on the heap.
+  It should live as long as the program anyway.
+- **You make one in every round of a loop**, such as a list that you only count. Put the round in a
+  [temporary scope](temporary-scopes.html). The scope frees the list at the end of the round, and the
+  SDK checks that nothing still uses it.
+- **You need it for a while and then not any more**, such as the tickets of one lunch. Put it in an
+  [arena](run-dotnet-code-in-an-arena.html), a block of memory that you free in one step when the
+  lunch is over. The collection is still an ordinary `List<T>` or `Queue<T>`.
+
+Freeing the memory isn't the only thing that can go wrong with a shared list. If one part of the
+program clears a list that is still in a queue, the ticket in the queue is empty too.
+[Check ownership and borrowing](check-ownership.html) shows that mistake and how to find it.
+
+## When to use an arena collection instead
+
+An **arena** is a block of memory that hands out pieces from front to back and frees all of them at
+once. Zero has its own set of collections that take an arena when you create them, and keep all their
+items in it. These are the arena collections: `ArenaList<T>`, `Dict<TKey, TValue>` and others.
+
+Here a list of numbers is created in an arena called `frame`:
+
+<!-- sample: samples/Arena.cs second-arena -->
+```csharp
+// Arenas are independent: one per lifetime. Here a second arena holds a
+// list for a while and is dropped without touching the first.
+Arena frame = Arena.Create(256);
+ArenaList<int> numbers = ArenaList<int>.Create(frame);
+for (int i = 0; i < 100; i++)
+    numbers.Add(i);
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Memory.fs second-arena -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// Arenas are independent: one per lifetime. Here a second arena holds a
+// list for a while and is dropped without touching the first.
+let frame = Arena.Create(256un)
+let numbers = ArenaList<int>.Create(frame)
+for i in 0 .. 99 do
+    numbers.Add(i) |> ignore
+```
+
+`Arena.Create(256)` makes an arena that starts with 256 bytes and grows when it needs more.
+`Create(frame)` makes an empty list whose items will be in that arena. When you no longer need the
+list, destroy the arena. That gives its memory back, and the list goes with it. There is no way to
+free only the list.
+
+```csharp no-sample
+unsafe { frame.Destroy(); }  // SAFETY: numbers isn't used after this
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "numbers isn't used after this">]
+let close () = frame.Destroy()
+close ()
+```
+
+The call is marked **unsafe** because the compiler can't check that nothing uses the list afterwards.
+You check it, and write down why it is right: in a `SAFETY` comment in C#, or in a `[<Safety>]`
+attribute in F# ([more about that](../../concepts/glossary.html#unsafe-and-safety-comments)).
+
+Most programs don't need these collections. Use one when:
+
+- **You must know where every byte goes**, for example on a Commodore 64 or a microcontroller. An
+  arena collection takes memory only from the arena you gave it, and you can limit how big that arena
+  may get.
+- **You have data with different lifetimes in the same code.** You pass the arena to each collection,
+  so one line can add to a list that lives for a second and the next line to one that lives for an
+  hour.
+- **You want something .NET's collections don't do.** `StrDict` looks up a piece of text without
+  making a string for it, and [`Pool<T>`](remove-items-one-by-one.html) reuses the places of removed
+  items and notices when you use an old reference to one.
+
+The two kinds side by side:
+
+```text
+               what you can store      where its memory is     when it is freed
+List<T>        anything                the heap, or the arena  at the end of the
+(.NET's)                               of the open scope       program, or with
+                                                               that arena
+
+ArenaList<T>   numbers and structs     the arena you pass      with that arena
+               without references
+```
+
+## Pick an arena collection by what you store
+
+Look at the first column. Most arena collections hold only **unmanaged** types: numbers, `bool`,
+`char`, enums, and structs made only of those. A type that contains a reference, such as a string, an
+array or an object of a class, isn't unmanaged. There are separate collections for references.
+
+| You store | You find it by | Use | What it can do |
+|---|---|---|---|
+| numbers, structs | position | `ArenaList<T>` | `Add`, `AddRange`, `Get`, `Set`, `RemoveAt`, `Sort`, `AsSpan` |
+| strings, objects, arrays | position | `RefList<T>` | `Add`, `Get`, `Set`, `RemoveAt`, `Sort`, `foreach` |
+| numbers, structs | a number or a struct as the key | `Dict<TKey, TValue>` | compares keys as .NET's `Dictionary` does |
+| strings, objects, arrays | a number or a struct as the key | `RefDict<TKey, TValue>` | the same, with references as values |
+| any value | a text as the key | `StrDict<TValue>` | copies each new key into its arena |
+| numbers, structs | whether it is there | `ArenaHashSet<T>` | `Add`, `Contains`, `UnionWith`, `IntersectWith`, `ExceptWith` |
+| numbers, structs | first in, first out | `ArenaQueue<T>` | `Enqueue`, `TryDequeue`, `TryPeek` |
+| numbers, structs | last in, first out | `ArenaStack<T>` | `Push`, `TryPop`, `TryPeek` |
+| numbers, structs | smallest priority first | `ArenaPriorityQueue<TElement, TPriority>` | `Enqueue`, `TryDequeue` |
+| structs that point to each other | following a pointer | `Ptr<T>` from `arena.New` | [linked lists and trees](link-items-to-each-other.html) |
+| structs that you remove one by one | a handle you got when you added it | `Pool<T>` with `Handle<T>` | [reuses the places of removed items](remove-items-one-by-one.html) |
+| numbers, structs in an order you change | a handle | `ArenaLinkedList<T>` | [`AddFirst`, `AddLast`, `AddAfter`, `AddBefore`, `Remove`, `Find`](use-a-linked-list.html) |
+
+<a id="queues-stacks-and-priorities"></a>
+<a id="sort-and-iterate"></a>
+
+[Use the arena collections](use-arena-collections.html) continues from here: how to add, look up,
+sort and copy, and which mistakes to avoid.
+
+## What is different from .NET's collections
+
+The arena collections use .NET's names where they can, but you can't just replace one with the other:
+
+| | .NET's `List<T>` and the others | Arena collections |
+|---|---|---|
+| Items | any type | unmanaged types, except `RefList` and `RefDict` (references) and `StrDict` (any value, with text as the key) |
+| Read or change one item | `list[i]` | `Get(i)` and `Set(i, value)` on lists |
+| Position out of range | throws `ArgumentOutOfRangeException` | the same |
+| `foreach` over a list | yes | `RefList` yes. `ArenaList` no: loop from 0 to `Count` and call `Get`, or use `AsSpan()`, which needs an `unsafe` block |
+| Take from a queue or stack | `Dequeue`, `Pop` and `Peek` throw when it is empty | only `TryDequeue`, `TryPop` and `TryPeek`, which return false when it is empty |
+| No memory left | throws `OutOfMemoryException` | `Add` returns false, or throws if you made the arena with `throwOnOutOfMemory: true` |
+| Sort items that are equal | in the same order as on .NET | in another order, because it sorts with another method (heapsort) |
+
+## More about .NET's collections in Zero
+
+**A collection grows where it was made.** A `List<T>` keeps its items in an array, and makes a bigger
+array when that one is full. A list made on the heap takes the new array from the heap, even if an
+arena's scope is open at that moment, and frees the old array. A list made in an arena takes it from
+that arena. [.NET collections grow where they were made](run-dotnet-code-in-an-arena.html#net-collections-grow-where-they-were-made)
+explains what this means for a list that lives longer than a scope.
+
+**You can move one out of its arena.** `Arena.CopyOut` copies a collection and the objects in it, so
+you can keep the copy after the arena is freed. See
+[Keep a result](run-dotnet-code-in-an-arena.html#keep-a-result-with-copyout).
+
+**You can change a dictionary's value without looking it up twice.** The usual way to count,
+`sold[dish] = sold.GetValueOrDefault(dish) + 1`, searches for the key two times: once to read and once
+to write. `CollectionsMarshal`, from `System.Runtime.InteropServices`, works as in .NET. Its
+`GetValueRefOrAddDefault` gives you a reference to the value inside the dictionary, so `++` changes it
+in place:
 
 <!-- sample: samples/NetCollections.cs collections-marshal -->
 ```csharp
@@ -136,480 +288,20 @@ foreach (string word in new[] { "a", "b", "a", "c", "a" })
     CollectionsMarshal.GetValueRefOrAddDefault(wordCounts, word, out _)++;
 ```
 
-- **`List<T>.Sort` orders equal items as .NET does,** with .NET's introsort. Spans and the arena
-  collections sort differently (see [Sort and iterate](#sort-and-iterate)).
-
-## How the arena collections differ
-
-They take .NET's names where they can, but they are not drop-in replacements:
-
-| | .NET's `List<T>` and the rest | Arena collections |
-|---|---|---|
-| Items | any type | unmanaged types (numbers, enums, structs of them), except `RefList` and `RefDict` (references) and `StrDict` (any value, string keys) |
-| Index out of range | `ArgumentOutOfRangeException` | `ArgumentOutOfRangeException` |
-| Out of memory | `OutOfMemoryException` | `Add` returns false (or throws, with `throwOnOutOfMemory: true`) |
-| `foreach` over a list | yes | `RefList` yes; `ArenaList` no: use `AsSpan()` or `Get` |
-| Indexer | `list[i]` | `Get(i)` and `Set(i, v)` on lists, `AsSpan()[i]` |
-| Taking from a queue or stack | `Dequeue`, `Pop`, `Peek` throw when empty | only `TryDequeue`, `TryPop`, `TryPeek` |
-| Sorting equal items | introsort, .NET's order | heapsort: another order |
-| Freed | never, or with its object scope's arena | with the arena you passed |
-
-## Pick an arena collection by what you store
-
-| You store | You find it by | Use | Notes |
-|---|---|---|---|
-| numbers, structs (unmanaged) | position | `ArenaList<T>` | `Add`, `AddRange`, `Get`, `Set`, `RemoveAt`, `Sort`, `AsSpan` |
-| strings, objects, arrays | position | `RefList<T>` | `Add`, `Get`, `Set`, `RemoveAt`, `Sort`, plus `foreach` |
-| unmanaged values | an unmanaged key | `Dict<TKey, TValue>` | keys compared as .NET's `Dictionary` does |
-| unmanaged values | whether it's there | `ArenaHashSet<T>` | `Add`, `Contains`, `UnionWith`, `IntersectWith`, `ExceptWith` |
-| unmanaged values | first in, first out | `ArenaQueue<T>` | `Enqueue`, `TryDequeue`, `TryPeek` |
-| unmanaged values | last in, first out | `ArenaStack<T>` | `Push`, `TryPop`, `TryPeek` |
-| unmanaged values | smallest priority | `ArenaPriorityQueue<TElement, TPriority>` | a binary heap, as .NET's |
-| any value | a string's text | `StrDict<TValue>` | keys copied into the map's arena |
-| strings, objects, arrays | an unmanaged key | `RefDict<TKey, TValue>` | values stored as references |
-| structs that point at each other | following a link | `Ptr<T>` from `arena.New` | linked lists, trees, graphs; see below |
-| structs removed one by one | a handle | `Pool<T>` and `Handle<T>` | reuses removed slots; refuses out-of-date handles |
-| unmanaged values in order | a node's handle | `ArenaLinkedList<T>` | `AddFirst`, `AddLast`, `AddAfter`, `AddBefore`, `Remove`, `Find` |
-
-`ArenaList<T>` and `Dict` take only unmanaged types because they keep items in arena memory through a `T*`.
-A reference in zero mode is just an address (no garbage collector moves or tracks objects), so
-`RefList` and `RefDict` store each one as an `nint` in an `ArenaList` or `Dict` underneath.
-
-## Create it in an arena
-
-Every collection is created in the arena you pass, and grows there:
-
-<!-- sample: samples/Collections.cs dict -->
-```csharp
-var scores = Dict<int, int>.Create(arena);
-scores.Set(1, 100);
-scores.Set(2, 250);
-scores.Set(3, 175);
-scores.Set(-42, 999);
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Collections.fs dict -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let scores = Dict<int, int>.Create(arena)
-scores.Set(1, 100) |> ignore
-scores.Set(2, 250) |> ignore
-scores.Set(3, 175) |> ignore
-scores.Set(-42, 999) |> ignore
-```
-
-The same rules hold for every arena collection:
-
-- **A handle.** A collection is one pointer to a header in its arena. `var b = a` shares the contents,
-  and so does passing it to a method: the callee's `Add`s are visible to the caller.
-- **`default` is "not created".** Reads see an empty collection, lookups miss, and `Add` or `Set`
-  return false. `IsCreated` tells you which you have.
-- **Out of memory returns false.** `Add`, and `Set` on a map, return false when the arena is full, unless the
-  arena was created with `throwOnOutOfMemory: true`.
-- **An invalid index throws.** On an `ArenaList` or `RefList`, `Get` and `Set` throw
-  `ArgumentOutOfRangeException`. `RemoveAt` returns false instead.
-- **Freed with the arena.** `Reset`, `Restore` or `Destroy` on the arena frees the collection.
-
-Items removed one at a time, `Pool<T>`, handles and `ArenaLinkedList<T>` have a page of their own:
-[Remove items one by one](remove-items-one-by-one.html).
-
-## Link items to each other
-
-A struct can't contain itself, so a linked list, a tree or a graph needs pointers between its items.
-`arena.New(value)` copies a struct into the arena and returns a `Ptr<T>` to it, and a `Ptr` can be a
-field of the struct it points at:
-
-<!-- sample: samples/Links.cs node -->
-```csharp
-// One item of a doubly linked list: a struct can't contain itself, but it
-// can hold pointers to others of its kind.
-public struct Node
-{
-    public int Number;
-    public Ptr<Node> Prev;
-    public Ptr<Node> Next;
-}
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Collections.fs node -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// One item of a doubly linked list: a struct can't contain itself, but it
-// can hold pointers to others of its kind.
-[<Struct>]
-type Node =
-    val mutable Number: int
-    val mutable Prev: Ptr<Node>
-    val mutable Next: Ptr<Node>
-    new(number, prev) = { Number = number; Prev = prev; Next = Ptr<Node>() }
-```
-
-`ptr.Value` is a `ref` to the item, to read or change in place, and no `unsafe` is needed. A
-doubly linked list is then the usual code, cycles included:
-
-<!-- sample: samples/Links.cs chain -->
-```csharp
-// The list itself: its two ends, and the arena its items live in.
-public struct Chain
-{
-    public Arena Arena;
-    public Ptr<Node> First;
-    public Ptr<Node> Last;
-
-    public void AddLast(int number)
-    {
-        Ptr<Node> node = Arena.New(new Node { Number = number, Prev = Last });
-        if (Last.IsNull)
-            First = node;
-        else
-            Last.Value.Next = node;
-        Last = node;
-    }
-
-    // Takes the node out by joining its neighbours to each other.
-    public void Remove(Ptr<Node> node)
-    {
-        ref Node n = ref node.Value;
-        if (n.Prev.IsNull)
-            First = n.Next;
-        else
-            n.Prev.Value.Next = n.Next;
-        if (n.Next.IsNull)
-            Last = n.Prev;
-        else
-            n.Next.Value.Prev = n.Prev;
-        n.Prev = default;
-        n.Next = default;
-    }
-}
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Collections.fs chain -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// The list itself: its two ends, and the arena its items live in.
-[<Struct>]
-type Chain =
-    val mutable Arena: Arena
-    val mutable First: Ptr<Node>
-    val mutable Last: Ptr<Node>
-    new(arena) = { Arena = arena; First = Ptr<Node>(); Last = Ptr<Node>() }
-
-    member this.AddLast(number: int) =
-        let node = this.Arena.New(Node(number, this.Last))
-        if this.Last.IsNull then this.First <- node
-        else this.Last.Value.Next <- node
-        this.Last <- node
-
-    // Takes the node out by joining its neighbours to each other.
-    member this.Remove(node: Ptr<Node>) =
-        let n = &node.Value
-        if n.Prev.IsNull then this.First <- n.Next
-        else n.Prev.Value.Next <- n.Next
-        if n.Next.IsNull then this.Last <- n.Prev
-        else n.Next.Value.Prev <- n.Prev
-```
-
-- **`default` is null.** `IsNull` tells you; `Value` on a null `Ptr` stops the program with
-  `Ptr: Value of a null Ptr` instead of crashing it.
-- **`==` compares the pointers,** so a walk round a ring can tell when it is back where it started.
-- **Items live as long as the arena.** There is no freeing one item: removing a node from a list
-  unlinks it, and its memory goes with the arena's.
-- **The arena's rules apply.** Like a collection, a `Ptr` is valid until its arena is reset,
-  destroyed or restored to before the item was made. Under `Arena.DebugChecks`, a `Ptr` used after
-  that stops the program. A `ref` from `Value` kept in a local isn't checked, so take `Value` again
-  after anything that frees memory.
-
-## Key by an id, not by an object
-
-`Dict` and `RefDict` keys must be unmanaged, so an object can't be a key there (.NET's
-`Dictionary<TKey, TValue>` takes one, compared by reference unless its class overrides `Equals`).
-Give the class an `int Id` and key by that: `RefDict<int, T>` to find the object from its id,
-`Dict<int, TValue>` for data you keep about it.
-
-<!-- sample: samples/Collections.cs refdict -->
-```csharp
-var byId = RefDict<int, string?>.Create(arena);
-byId.Set(7, "seven");
-byId.Set(3, Str.Format(arena, $"three is {3}"));
-byId.Set(9, null);
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Collections.fs refdict -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let byId = RefDict<int, string>.Create(arena)
-byId.Set(7, "seven") |> ignore
-byId.Set(3, arena.Sprintf "three is %d" 3) |> ignore
-byId.Set(9, null) |> ignore
-```
-
-Hand out each id once and never reuse it. A map entry left behind for an object that is gone would
-otherwise answer for the new object with the same id.
-
-## Compare keys your way
-
-`Dict` and `ArenaHashSet` compare keys as .NET's `Dictionary` and `HashSet` do, with
-`EqualityComparer<T>.Default`: a type's own `Equals(T)` if it implements `IEquatable<T>` (every
-primitive does, so `0.0` and `-0.0` are one key), an enum's value, and otherwise a struct field by
-field, as .NET's `ValueType.Equals` does (a string field by its `Equals`, `0.0` equal to `-0.0`), or
-by the struct's own `Equals(object)` and `GetHashCode` if it has them. None of it boxes, except one
-case: a struct of yours that overrides `Equals(object)` without implementing `IEquatable<T>` gets a
-real box of the other key on each comparison, which nothing frees outside an object scope.
-Implement `IEquatable<T>` to avoid it.
-
-For other rules, name a comparer: `Dict<TKey, TValue, TComparer>` and `ArenaHashSet<T, TComparer>` take an
-unmanaged struct that implements `IEqualityComparer<T>`. It is kept with the collection, so it can
-carry state, and its methods are called directly. `ByteEqualityComparer<T>` compares raw bytes:
-
-<!-- sample: samples/Collections.cs modulo -->
-```csharp
-// A comparer with state: keys that leave the same remainder are one key.
-public struct Modulo : IEqualityComparer<int>
-{
-    public int By;
-    public bool Equals(int a, int b) => a % By == b % By;
-    public int GetHashCode(int value) => value % By;
-}
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Collections.fs modulo -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// A comparer with state: keys that leave the same remainder are one key.
-[<Struct>]
-type Modulo =
-    val By: int
-    new(by) = { By = by }
-    interface IEqualityComparer<int> with
-        member m.Equals(a, b) = a % m.By = b % m.By
-        member m.GetHashCode(value) = value % m.By
-```
-
-<!-- sample: samples/Collections.cs dict-comparer -->
-```csharp
-// As in .NET, 0.0 and -0.0 are one key; by raw bytes, they're two.
-var byValue = Dict<double, int>.Create(more);
-var byBytes =
-    Dict<double, int, ByteEqualityComparer<double>>.Create(more);
-byBytes.Set(0.0, 1);
-byBytes.Set(-0.0, 2);
-byValue.Set(0.0, 1);
-byValue.Set(-0.0, 2);
-Console.WriteLine($"By bytes: {byBytes.Count} keys; by value: {byValue.Count}");
-
-var lastDigit =
-    Dict<int, int, Modulo>.Create(more, comparer: new Modulo { By = 10 });
-lastDigit.Set(13, 1);
-lastDigit.Set(23, 2);  // the same key as 13
-lastDigit.TryGet(3, out int atThree);
-Console.WriteLine($"Modulo 10: {lastDigit.Count} key, [3] = {atThree}");
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Collections.fs dict-comparer -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// As in .NET, 0.0 and -0.0 are one key; by raw bytes, they're two.
-let byValue = Dict<float, int>.Create(more)
-let byBytes = Dict<float, int, ByteEqualityComparer<float>>.Create(more)
-byBytes.Set(0.0, 1) |> ignore
-byBytes.Set(-0.0, 2) |> ignore
-byValue.Set(0.0, 1) |> ignore
-byValue.Set(-0.0, 2) |> ignore
-printfn "By bytes: %d keys; by value: %d" byBytes.Count byValue.Count
-
-let lastDigit = Dict<int, int, Modulo>.Create(more, comparer = Modulo(10))
-lastDigit.Set(13, 1) |> ignore
-lastDigit.Set(23, 2) |> ignore  // the same key as 13
-let _, atThree = lastDigit.TryGet(3)
-printfn "Modulo 10: %d key, [3] = %d" lastDigit.Count atThree
-```
-
-An `ArenaHashSet` is a `Dict` without values: `Add` returns false for an item that is already
-there, and `UnionWith`, `IntersectWith` and `ExceptWith` work as on .NET's `HashSet`.
-
-## Queues, stacks and priorities
-
-`ArenaQueue<T>`, `ArenaStack<T>` and `ArenaPriorityQueue<TElement, TPriority>` have .NET's names,
-but only the `Try` forms of the methods that take an item out: `TryDequeue`, `TryPop`, `TryPeek`.
-An empty collection is an answer you check, not an exception. A queue reuses the memory of items
-already dequeued, so one that is fed as fast as it is drained doesn't keep growing:
-
-<!-- sample: samples/Collections.cs queue -->
-```csharp
-var queue = ArenaQueue<int>.Create(more);
-for (int i = 1; i <= 40; i++)
-    queue.Enqueue(i);
-int expected = 1;
-bool inOrder = true;
-for (int i = 0; i < 30; i++)   // past half: the rest move to the front
-{
-    queue.TryDequeue(out int item);
-    inOrder &= item == expected++;
-}
-for (int i = 41; i <= 50; i++)
-    queue.Enqueue(i);
-queue.TryPeek(out int front);
-while (queue.TryDequeue(out int item))
-    inOrder &= item == expected++;
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Collections.fs queue -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let queue = ArenaQueue<int>.Create(more)
-for i in 1 .. 40 do
-    queue.Enqueue(i) |> ignore
-let mutable expected = 1
-let mutable inOrder = true
-for _ in 1 .. 30 do   // past half: the rest move to the front
-    let _, item = queue.TryDequeue()
-    inOrder <- inOrder && item = expected
-    expected <- expected + 1
-for i in 41 .. 50 do
-    queue.Enqueue(i) |> ignore
-let _, front = queue.TryPeek()
-let mutable item = 0
-while queue.TryDequeue(&item) do
-    inOrder <- inOrder && item = expected
-    expected <- expected + 1
-```
-
-An `ArenaPriorityQueue` gives the smallest priority first, by its `IComparable<T>`, or by a comparer
-struct named as a third type argument (`ArenaPriorityQueue<TElement, TPriority, TComparer>`).
-Elements with equal priorities come out in no particular order.
-
-## Sort and iterate
-
-- `Sort()` on an `ArenaList`, a `RefList` or a span orders the items by their `IComparable<T>`, as
-  `Comparer<T>.Default` does: numbers by value, strings by character code (capitals first).
-- `Sort(comparer)` takes anything that implements `IComparer<T>`. Make it a struct and the sort is
-  compiled for it, with a direct call to its `Compare`. A lambda (on a span) or the address of a
-  static method (`list.Sort(&Compare)`) works too, at the cost of an indirect call per comparison.
-- All of them are a heapsort: no extra memory, and not stable. On a sorted span, `BinarySearch`
-  finds an item, or the bitwise complement of where it would go.
-- `foreach` works on every arena collection but `ArenaList` and `ArenaPriorityQueue`. Maps and
-  sets yield their items in the order .NET's `Dictionary` and `HashSet` do: the order they were
-  added, except that an add after a `Remove` takes the removed item's place. Removing during the
-  loop is safe; adding isn't (the entries may move to a bigger table). For an
-  `ArenaList`, loop over `Count` with `Get`, or over `AsSpan()`.
-
-<!-- sample: samples/Collections.cs descending -->
-```csharp
-// A comparer as a struct: Sort is compiled for it; Compare is a direct call.
-public struct Descending : IComparer<int>
-{
-    public int Compare(int a, int b) => b.CompareTo(a);
-}
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Collections.fs descending -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// A comparer as a struct: Sort is compiled for it; Compare is a direct call.
-[<Struct>]
-type Descending =
-    interface IComparer<int> with
-        member _.Compare(a, b) = b.CompareTo(a)
-```
-
-<!-- sample: samples/Collections.cs sort-comparers -->
-```csharp
-unsorted.Sort();                  // by int's IComparable<int>
-Console.Write("Sort():     ");
-PrintList(unsorted);
-unsorted.Sort(new Descending());  // by a struct: an IComparer<int>
-Console.Write("Descending: ");
-PrintList(unsorted);
-
-Span<int> span = values;          // spans sort in place too
-span.Sort();
-Console.WriteLine($"BinarySearch(19): {span.BinarySearch(19)}, "
-    + $"(20) would go at {~span.BinarySearch(20)}");
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Collections.fs sort-comparers -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-unsorted.Sort()                   // by int's IComparable<int>
-printf "Sort():     "
-printList unsorted
-unsorted.Sort(Descending())       // by a struct: an IComparer<int>
-printf "Descending: "
-printList unsorted
-
-// Spans sort in place too.
-let search (values: int[]) =
-    let span = Span<int>(values)
-    span.Sort()
-    printfn "BinarySearch(19): %d, (20) would go at %d"
-        (span.BinarySearch(19)) (~~~(span.BinarySearch(20)))
-search values
-```
-
-## Copy into another arena
-
-`var b = a` doesn't copy. `Clone(target)` makes an independent copy, in the same arena or another one.
-Use it to keep a result past the life of a scratch arena:
-
-<!-- sample: samples/Collections.cs clone -->
-```csharp
-Arena keep = Arena.Create(4096);
-StrDict<int> countsCopy = counts.Clone(keep); // keys are copied into keep too
-ArenaList<int> snapshot = numbers.Clone(keep);
-Dict<int, int> scoresCopy = scores.Clone(keep);
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Collections.fs clone -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let keep = Arena.Create(4096un)
-let countsCopy = counts.Clone(keep)   // keys are copied into keep too
-let snapshot = numbers.Clone(keep)
-let scoresCopy = scores.Clone(keep)
-```
-
-After this, the sample changes the originals, destroys their arena, and keeps using the clones. A
-cloned `ArenaList` has just enough capacity for its items.
-
-What a clone copies:
-
-| Collection | Copied into the target arena | Shared with the original |
-|---|---|---|
-| `ArenaList`, `Dict` | the items, byte for byte | whatever a pointer inside an item points at |
-| `StrDict` | the entries and the key strings | reference values |
-| `RefList`, `RefDict` | the references | the objects themselves |
-
-So a `RefList<string>` clone still points at the original strings. Copy them too, with
-`Str.ToArenaString(target, s)`, if their arena goes away.
-
-## Watch out for
-
-- **Pointers into a list move.** `GetPtr` and `AsSpan` are invalidated when the list grows, by
-  `RemoveAt`, and by resetting the arena.
-- **Growth leaves old buffers behind.** A collection that grows extends its buffer in place while it is
-  the arena's newest allocation; otherwise the old buffer stays until the arena is reset. A capacity
-  passed to `Create` avoids that.
-- **Don't grow an older collection inside a `Save`/`Restore` or a scope.** Its new buffer is freed by
-  the `Restore` while the collection still points at it. `Arena.DebugChecks` catches that; see
-  [Catch arena mistakes](catch-arena-mistakes.html).
-- **To check a loop with `[NoAlloc]`, pass in a span.** Even `Get` and `AsSpan` on an
-  existing `ArenaList<T>` can trigger ZERO027 through the list's debug checks. Get the span
-  in the caller, then [pass it to the marked loop](check-a-method-never-allocates.html#arenas-scopes-and-collections).
-  Keep the list intact until the loop returns.
-
-See also: [Memory without a GC](../../concepts/memory.html), and the reference pages for
-[`ArenaList`](../../reference/list.html), [`Dict`](../../reference/dict.html),
-[`ArenaHashSet`](../../reference/hashset.html), [`ArenaQueue`, `ArenaStack` and `ArenaPriorityQueue`](../../reference/queue.html),
-[`RefList`](../../reference/reflist.html), [`StrDict`](../../reference/strdict.html),
-[`RefDict`](../../reference/refdict.html) and [`Pool`](../../reference/pool.html).
+`GetValueRefOrNullRef` does the same without adding a missing key, and `CollectionsMarshal.AsSpan(list)`
+gives you the items of a `List<T>` in place. As in .NET, use such a reference or span only until the
+collection next changes, because a change can move the items to a new array.
+
+**You can look up a piece of a text without making a string.** If the word is a part of a longer line, call
+`wordCounts.GetAlternateLookup<ReadOnlySpan<char>>()` once. The result takes a span as the key, and you can
+also pass it to `GetValueRefOrAddDefault` in place of the dictionary. A string is made only when the word is
+new.
+
+## See also
+
+- [Memory without a GC](../../concepts/memory.html) explains the heap, scopes and arenas.
+- The reference pages: [`ArenaList`](../../reference/list.html), [`Dict`](../../reference/dict.html),
+  [`ArenaHashSet`](../../reference/hashset.html),
+  [`ArenaQueue`, `ArenaStack` and `ArenaPriorityQueue`](../../reference/queue.html),
+  [`RefList`](../../reference/reflist.html), [`StrDict`](../../reference/strdict.html),
+  [`RefDict`](../../reference/refdict.html) and [`Pool`](../../reference/pool.html).

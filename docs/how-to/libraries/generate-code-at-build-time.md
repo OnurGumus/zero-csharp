@@ -1,38 +1,41 @@
 ---
-title: Generate code at build time
-index: 4
+title: Generate code from a file
+index: 12
 ---
 
-# Generate code at build time
+# Generate code from a file at build time
 
-A program that needs data from a file, such as a puzzle's input, a level map or a table of
-measurements, normally carries the file and a parser, and parses the file every time it starts. On
-a desktop that costs little. On a Commodore 64 the text, the parser and the parsed copy all come
-out of 50 KB, and there may be no file to open at all.
+Suppose your program needs a list of numbers from a text file. Normally it opens the file and parses it
+each time it starts, and you have to ship the file with the program. If the file never changes after
+you build, all that work can be done once, on your own computer, during the build. The program then
+contains the finished numbers.
 
-[Constant tables](build-tables-at-compile-time.html) move arithmetic to the build, but only what the native
-compiler can run itself: it can't open a file or call a parser.
+This matters most on small machines. A Commodore 64 has 50 KB for everything, and the text, the parsing
+code and the parsed numbers would all have to fit in there. On some targets there are no files at all.
 
-A C# source generator can. It is a .NET library that the compiler runs while it builds the program.
-It runs on the build machine with all of .NET, reads what it likes, and writes C# that is compiled
-with the program:
+A **source generator** does the work. It is a small .NET library that the C# compiler runs while it
+builds your project. It can read files, and it writes C# code that is compiled together with yours:
 
 ```text
-build machine                                  the program
--------------                                  -----------
-day1.txt --> InputGen (any .NET code) --> Day1Input.g.cs --> constants
-  3                                         Sum = 12           in its data
-  4                                         Numbers = 3, 4, 5
-  5
+ your computer, during the build                    in the program
+
+ day1.txt ---> InputGen ---> Day1Input.g.cs ----->  Sum = 12
+   3           (the source   (C# code)              Numbers = 3, 4, 5
+   4           generator)
+   5
 ```
 
-The program gets the numbers as constants. The text file, the parser and the generator stay on the
-build machine. This works on every target, from ZeroCSharp.Sdk 0.19.0 on.
+The text file and the generator stay on your computer. This page makes the generator in the picture. It
+works for every target, with SDK 0.19.0 or later, and for F# projects with SDK 0.22.0 or later.
 
-## The generator
+You need two projects next to each other: `InputGen` for the generator and `App` for the program.
 
-A generator is its own project, an ordinary .NET library for `netstandard2.0`, which is what the
-compiler loads:
+<a id="the-generator"></a>
+
+## Write the generator
+
+The generator runs inside the compiler, so it is an ordinary .NET library and not a zero project. The
+compiler can load only libraries built for `netstandard2.0`. Put this in `InputGen/InputGen.csproj`:
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
@@ -48,7 +51,24 @@ compiler loads:
 </Project>
 ```
 
-This one turns each `.txt` file the project lists into a class:
+`EnforceExtendedAnalyzerRules` makes the build warn about things that a generator shouldn't do.
+`PrivateAssets="all"` keeps the compiler package out of the projects that use the generator.
+
+The generator is one C# file, `InputGen/InputGenerator.cs`, also when your program is in F#. It starts
+with these imports:
+
+```csharp no-sample
+using System;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+
+namespace InputGen;
+```
+
+Then comes the class. It turns each text file into a C# class, so `day1.txt` becomes `Day1Input`:
 
 <!-- sample: sdk/test/fixtures/sourcegen/InputGen/InputGenerator.cs generator -->
 ```csharp
@@ -101,13 +121,33 @@ public sealed class InputGenerator : IIncrementalGenerator
 }
 ```
 
-The generator itself is not zero-mode code: LINQ, `string.Split` and `int.Parse` here are .NET's.
-Only what it writes has to be. A file whose name can't be a class name, such as `day-2.txt`, gets
-an error from the generator, `INPUT001`, rather than broken code.
+It is easier to read in four steps:
 
-## The program
+1. The compiler calls `Initialize` once. The method doesn't do the work yet. It describes the work, so
+   that the compiler can repeat only the part that is needed when a file changes.
+2. `AdditionalTextsProvider` gives the files that the program's project lists. The code keeps those
+   that end in `.txt`, and takes the name and the text of each.
+3. `RegisterSourceOutput` says what to do with each file. The code makes the class name from the file
+   name, and turns the lines into numbers.
+4. `AddSource` hands the finished C# code to the compiler. The text between the `"""` marks is that
+   code. The parts in `{{ }}` are filled in with the name and the numbers.
 
-The program references the generator's project as an analyzer and lists the files it should read:
+A file such as `day-2.txt` would give the class name `Day-2Input`, which is not a name in C#. So the
+generator checks the name and reports an error of its own, `INPUT001`, instead of writing broken code:
+
+```text
+CSC : error INPUT001: 'day-2.txt' would make the class 'Day-2Input', which
+isn't a C# name
+```
+
+The generator may use everything in .NET, such as LINQ and `int.Parse`, because it runs on your computer.
+Only the code it writes becomes part of the zero program.
+
+<a id="the-program"></a>
+
+## Use it in the program
+
+In the program's project file, refer to the generator and list the files it should read:
 
 ```xml
 <Project Sdk="ZeroCSharp.Sdk/0.27.0">
@@ -122,7 +162,12 @@ The program references the generator's project as an analyzer and lists the file
 </Project>
 ```
 
-`OutputItemType="Analyzer"` is all the reference needs. With `day1.txt` holding 3, 4 and 5:
+`OutputItemType="Analyzer"` says that this project is a tool for the compiler, and not a library that
+the program calls. (The compiler treats generators and analyzers in the same way.) An F# project has the
+same two lines, plus its usual `<Compile Include="Program.fs" />`.
+
+Put a file `day1.txt` in the program's folder, with the numbers 3, 4 and 5 on three lines. The class
+`Day1Input` now exists, and you can use it like a class you wrote yourself:
 
 <!-- sample: sdk/test/fixtures/sourcegen/App/Program.cs use -->
 ```csharp
@@ -144,50 +189,67 @@ for n in Day1Input.Numbers do
 Console.WriteLine(squares)
 ```
 
+`dotnet run` prints the sum, and then 9 + 16 + 25:
+
 ```text
 12
 50
 ```
 
-The same project builds for the other targets, .NET included:
+Add a file `day2.txt`, and the class `Day2Input` appears in the next build. Change a file, and its
+numbers change. Delete it, and its class is gone.
+
+The numbers are part of the program file. `Numbers` is a `ReadOnlySpan<int>`, a read-only view of them,
+so reading them takes no extra memory, in a Debug build too.
+
+The same project builds for other targets, and as a .NET program:
 
 ```bash
-dotnet build
 dotnet build -p:ZeroTarget=c64
 dotnet build -p:ZeroTarget=dotnet
 ```
 
-## What the build does
+## See the generated code
 
-A zero program is compiled twice: by the C# compiler, which checks it the way the editor does, and
-by bflat, which makes the native program. Only the C# compiler runs generators, so it saves what
-they write, and bflat compiles those files with yours:
+The build saves the code that a generator wrote under `obj/`. For the example it is
+`obj/Debug/zero03/generated/InputGen/InputGen.InputGenerator/Day1Input.g.cs`:
 
-```text
-Program.cs --+--> C# compiler --> IL (checked, not run)
-day1.txt ----+        |
-                      | runs InputGen, saves its file in
-                      v
-        obj/Debug/zero03/generated/InputGen/
-          InputGen.InputGenerator/Day1Input.g.cs
-                      |
-Program.cs -----------+--> bflat --> the native program
+```csharp no-sample
+// <auto-generated/>
+static class Day1Input
+{
+    public const long Sum = 12;
+    public static System.ReadOnlySpan<int> Numbers =>
+        [3, 4, 5];
+}
 ```
 
-Open the file under `obj/` to see what a generator wrote. Three things follow from this:
+Look there first when a generated class isn't what you expected.
 
-- Changing `day1.txt` or the generator builds the program again. Adding `day2.txt` adds
-  `Day2Input`.
-- Removing `day2.txt` removes `Day2Input`: after each compile the SDK deletes the generated files
-  that the compile didn't write again.
-- A generator the project no longer references stops reaching the program the same way: its
-  files are deleted, though its empty folder stays in `obj/`.
+## When something goes wrong
 
-## A generator from a NuGet package
+**The class doesn't exist (`CS0103`), and there is a warning `CS8785` above the error.** The generator
+threw an exception. The warning has its message. In this example it happens when a line of the text
+file isn't a number:
 
-A generator can come in a package instead of a project. The package holds the generator where the
-compiler looks for one, `analyzers/dotnet/cs/`, and nothing else. Add this to the generator's
-project and run `dotnet pack`:
+```text
+CSC : warning CS8785: Generator 'InputGenerator' failed to generate source. It
+will not contribute to the output and compilation errors may occur as a result.
+Exception was of type 'FormatException' with message 'The input string 'x' was
+not in a correct format.'.
+```
+
+**You changed the generator, but the output stays the same.** The compiler keeps a generator in memory
+between builds. Run `dotnet build-server shutdown`, or restart your editor.
+
+**The build fails inside the generated file, because a type doesn't exist.** Generated code is compiled
+like the rest of your program, without .NET's own library. Many generators made for .NET write code that
+uses types which zero mode doesn't have. The errors name them.
+
+## Share the generator as a package
+
+To use the generator in several repositories, put it in a NuGet package. The compiler looks for
+generators in one folder of a package, `analyzers/dotnet/cs`. Add this to the generator's project file:
 
 ```xml
 <PropertyGroup>
@@ -201,58 +263,68 @@ project and run `dotnet pack`:
 </ItemGroup>
 ```
 
-The program then has a `PackageReference` where the `ProjectReference` was:
+`IncludeBuildOutput` is `false` because the library must not go in the folder for ordinary libraries as
+well. Run `dotnet pack`. In the program, replace the `ProjectReference` with a reference to the package.
+A C# project needs this:
 
 ```xml
 <PackageReference Include="Acme.InputGen" Version="1.0.0" PrivateAssets="all" />
 ```
 
-## In an F# project
-
-This needs SDK 0.22.0 or later; 0.21.0 doesn't have it. The F# compiler runs no generators. An `.fsproj` takes the same `ProjectReference` and
-`AdditionalFiles` as above, and the SDK runs its generators in a C# library it writes for the
-project, `obj/zero-generators/<Project>.Generated.csproj`. That library has no code of its own;
-the F# project references it like any other C# library:
-
-```text
-day1.txt --> FsApp.Generated (C#, written by the SDK)
-               runs InputGen: Day1Input
-                      |
-                      v  referenced
-Program.fs ------> F# compiler --> FsApp
-```
-
-The generated classes may be `internal`, as `Day1Input` is: the library lets the F# project see
-them. A `ReadOnlySpan<T>` property such as `Numbers` reads in a `for ... in` loop.
-
-A program that uses an F# library with generators gets the library's generated library with it,
-and `dotnet pack` puts its dll in the package beside the library's.
-
-A generator from a NuGet package needs one more word in F#. A C# project finds generators in its
-packages by itself; an F# project can't tell a package with a generator from one with only C#
-analyzers, so its `PackageReference` says so, the way a project reference does:
+An F# project needs `OutputItemType="Analyzer"` too, because it can't see by itself whether a package has
+a generator or only an analyzer for C# code. Without it, the build gives the warning `ZERO026`:
 
 ```xml
 <PackageReference Include="Acme.InputGen" Version="1.0.0" PrivateAssets="all"
                   OutputItemType="Analyzer" />
 ```
 
-Without it the build warns, `ZERO026`, for each package of the project's own that has C#
-analyzers or generators. The library is written by the first restore or build: an editor that
-restores a fresh clone on its own may show the generated names as missing until then.
+## In an F# project
 
-The library is built before the F# code, so a generator there sees only its input files, never
-the F# types. Generators that start from C# code have nothing to work on in an F# project: the
-JSON serializer's generator reads `[JsonSerializable]` contexts, the XML serializer's
-`new XmlSerializer(typeof(T))` calls. F# programs use
-[Thoth.Json](../fsharp/write-fsharp.html#read-and-write-json-with-thoth.json) for JSON.
+The F# compiler can't run source generators. The SDK solves this by making a small C# library for your
+project, in which the generators run. Your F# project then uses that library:
 
-## What to watch out for
+```text
+ day1.txt --> FsApp.Generated     a C# library, made by the SDK;
+                    |             it runs InputGen and gets Day1Input
+                    v
+ Program.fs --> F# compiler --> FsApp
+```
 
-- **The code a generator writes is zero-mode code.** It is compiled with zerocore and `lib/`, not
-  with .NET's library. A generator made for .NET programs usually writes code that needs types zero
-  mode doesn't have; the build then fails at the first compile and names them.
-- **The compiler keeps a generator loaded.** After changing a generator's code, an editor or a
-  build server may still run the old one: `dotnet build-server shutdown`, or restart the editor.
-- **Keep the output small on small targets.** A `ReadOnlySpan<int>` of constants, as above, is data
-  in the program and costs no heap, in a Debug build too.
+You don't have to do anything for this. It helps to know a few consequences:
+
+- **Generators that need C# code don't work.** The library is built before your F# code, so a generator
+  sees the files you list, but not your F# types. The generators for JSON and XML serialization start
+  from C# code, for example. In F#, use [Thoth.Json](../fsharp/fsharp-json.html)
+  for JSON.
+- **An editor may show errors at first.** The library is written by the first restore or build. Until
+  then, the editor of a freshly cloned project may not know the generated names.
+- **Generated classes can be `internal`**, as `Day1Input` is. Your F# project can still see them.
+- **It works for F# libraries too.** A program that uses your F# library gets the generated library with
+  it, and `dotnet pack` puts both in the package.
+
+You can find the library's project in `obj/zero-generators/`, as `<Project>.Generated.csproj`.
+
+## How the build uses the generated files
+
+A zero program is compiled twice. First the C# compiler checks it, as your editor does. Then
+[bflat](../../concepts/glossary.html#bflat), the compiler that the SDK brings, turns it into a native
+program. Only the first one can run generators, so it saves their output for the second one:
+
+```text
+ Program.cs --+--> C# compiler       checks the code, and runs the generators
+ day1.txt ----+        |
+                       v
+           Day1Input.g.cs in obj/
+                       |
+ Program.cs -----------+--> bflat --> the native program
+```
+
+After each build, the SDK deletes the saved files that the generators didn't write again. That is why a
+class disappears with its text file. If you remove a generator from the project, its files are deleted
+too, and only an empty folder stays in `obj/`.
+
+## See also
+
+If the values come from a calculation and not from a file, you don't need a generator:
+[Build tables at compile time](build-tables-at-compile-time.html).

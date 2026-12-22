@@ -56,7 +56,9 @@ public static class Program
             // docs:end
         }
 
+        // docs:score
         Console.WriteLine($"{right} of {asked} right");
+        // docs:end
         return 0;
     }
 }

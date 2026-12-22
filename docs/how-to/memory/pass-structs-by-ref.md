@@ -1,96 +1,89 @@
 ---
 title: Pass structs by reference
-index: 7
+index: 22
 ---
 
 # Pass structs by reference
 
-A point starts at `(1, 2)`. You ask a method to move it ten steps right.
-Inside the method the point is at `(11, 2)`. Back in the caller it's still
-at `(1, 2)`. Where did the change go?
+When you pass a struct to a method, the method gets a copy. If it changes the copy, your struct stays as it was. A copy
+also takes time if the struct is large. With `ref` you pass the struct itself. This page shows how to use `ref` to
+change a struct, to read it without a copy, and to work directly on items in an array or in an
+[arena](../../concepts/glossary.html#arena). At the end it shows two mistakes that the compiler doesn't find.
 
-A point here is a **struct**, a value containing two numbers. Passing it
-by value gives the method a copy. Use `ref` to let it change the original.
+Zero programs use structs more than ordinary .NET programs do, because a struct needs no object on the heap. So you will
+see `ref` often.
+
+## Change a struct in a method
+
+Both methods here add 10 to `X`. Only the second one has `ref`:
+
+```csharp no-sample
+using System;
+
+struct Point { public int X, Y; }
+
+static class Program
+{
+    static void MoveCopy(Point p, int dx) { p.X += dx; }
+    static void Move(ref Point p, int dx) { p.X += dx; }
+
+    static void Main()
+    {
+        Point point = new Point { X = 1, Y = 2 };
+        MoveCopy(point, 10);
+        Console.WriteLine($"({point.X}, {point.Y})");
+        Move(ref point, 10);
+        Console.WriteLine($"({point.X}, {point.Y})");
+    }
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+[<Struct>]
+type Point = { mutable X: int; mutable Y: int }
+
+let moveCopy (p: Point) dx =
+    let mutable copy = p        // F# makes the copy visible
+    copy.X <- copy.X + dx
+
+let move (p: byref<Point>) dx = p.X <- p.X + dx
+
+let test () =
+    let mutable point = { X = 1; Y = 2 }
+    moveCopy point 10
+    printfn "(%d, %d)" point.X point.Y
+    move &point 10
+    printfn "(%d, %d)" point.X point.Y
+```
 
 ```text
-Pass by value    caller (1, 2)      method's copy (1, 2) -> (11, 2)
-Pass by ref      caller and method share one point (1, 2) -> (11, 2)
+(1, 2)
+(11, 2)
 ```
 
-We'll move a point with `ref`, measure it with a read-only reference
-(`in`), then pick the farther of two points and edit it in place.
-If the point lives in an arena, any reference to it must stop being used
-before the arena reclaims its space.
+The first call changed nothing, because `MoveCopy` worked on its own copy. The second call gave `Move` the address of
+`point`, so both use the same struct:
 
-The code comes from [`samples/Refs.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/Refs.cs). Put it in a zero project's `Program.cs`
-and `dotnet build`, or in the repository, `./build.sh Refs` and `./run.sh Refs`.
-
-## Why `ref` when nothing moves
-
-In .NET, a `ref` lets a method work on the caller's struct, or on an element of an array, without
-copying it, and stays valid when the garbage collector moves the array; a pointer would need
-`fixed` to pin it first. Zero mode has no garbage collector, so nothing moves, and a pointer would
-work just as well. A ref still has advantages:
-
-- It works for any `T`. A pointer `T*` needs `T : unmanaged`, so it can't point at a struct that holds
-  a string or at a generic `T`. (Arena memory takes only unmanaged structs, as `AllocSpan<T>` does;
-  a struct that holds a string lives in an array or a `List<T>`, and a ref to its element works the
-  same way.)
-- It can't be null, and there's no arithmetic on it.
-- Reading and writing through it needs no `*` and no `unsafe` block.
-- The compiler tracks where it points. A ref to a local can't be returned or stored past the local's
-  method.
-
-After compiling, a ref is an address, the same machine code as a pointer.
-
-## Allocate the struct and return a ref to it
-
-Here is the struct:
-
-<!-- sample: samples/Refs.cs point -->
-```csharp
-public struct Point
-{
-    public int X;
-    public int Y;
-}
+```text
+ without ref    caller: (1, 2)       method: a copy, (1, 2) -> (11, 2)
+ with ref       caller and method share one point:   (1, 2) -> (11, 2)
 ```
 
-`Arena.AllocSpan<T>(1)` returns a span of one element, and `ref span[0]` is a ref to that element.
-A method can return that ref, because the memory isn't in its stack frame:
+You write `ref` in two places: in the method, and also at the call. So a reader of the call can see that `point` may
+change.
 
-<!-- sample: samples/Refs.cs new-point -->
-```csharp
-// Allocates a point in the arena and returns a ref to it, not a copy.
-// `unsafe` because the ref dangles once the arena frees the memory,
-// which the compiler can't see: callers opt in, as for AllocSpan.
-static unsafe ref Point NewPoint(Arena arena, int x, int y)
-{
-    Span<Point> one;
-    unsafe { one = arena.AllocSpan<Point>(1); }
-    // An empty span if the arena is out of memory: [0] then throws
-    // IndexOutOfRangeException, which ends the program unless a
-    // Catch.Run is waiting.
-    ref Point p = ref one[0];
-    p.X = x;
-    p.Y = y;
-    return ref p;
-}
-```
+<div class="lang-text" data-lang="fsharp">
 
-`NewPoint` is marked `unsafe` for the same reason `AllocSpan` is. The compiler checks that a ref doesn't
-outlive the stack frame it points into, but it treats arena memory as if it lived forever. It can't
-tell when `Reset`, `Restore` or the end of a scope frees it. Marking the method `unsafe` makes each
-caller opt in and state why the arena outlives the ref. See
-[the memory safety rules](../../concepts/safety-rules.html).
+In F# the parameter has the type `byref<Point>`, and the call has `&point`. The other examples on this page are in C#.
 
-`Arena.Alloc<T>()` returns a `Point*` instead. `return ref *arena.Alloc<Point>();` does the same thing,
-but only for an unmanaged `T`, with the dereference in an `unsafe` block.
+</div>
 
-## Pass it with `ref` or `in`, and return a ref you were given
+## Read a struct without a copy
 
-`ref` lets a method change the caller's struct. `in` passes the address too, but the method can only
-read through it. A method can also return one of the refs it was given:
+Use `in` for a method that only reads. It passes the address too, but the method can't change the struct. The next
+example has a `Move` for both coordinates, a method with `in`, and a third one, which returns a reference:
 
 <!-- sample: samples/Refs.cs by-ref -->
 ```csharp
@@ -113,58 +106,18 @@ static ref Point Farther(ref Point a, ref Point b)
 }
 ```
 
-None of these three methods is `unsafe`: they work on refs their caller already holds, and the
-compiler checks that `Farther` only returns a ref that lives as long as its arguments.
+`Farther` gives back one of the two points it received: not a copy, but the caller's own point. The compiler makes sure
+that this is safe. For example, it refuses a method that returns a reference to one of its own local variables, because
+that variable is gone when the method ends.
 
-The caller writes `ref` or `in` at the call too, and keeps the result in a `ref` local. Assigning
-to `far` writes to `a`'s memory in the arena:
+If you call a *method* on a struct that you received with `in`, the compiler may make a copy after all. It can't be sure
+that the method leaves the struct unchanged, so it calls it on a hidden copy. Declare the type as `readonly struct` to
+avoid that. Reading fields, as `LengthSquared` does, never makes a copy.
 
-<!-- sample: samples/Refs.cs use -->
-```csharp
-// SAFETY: the arena isn't reset or destroyed inside this block.
-unsafe
-{
-    ref Point a = ref NewPoint(arena, 1, 2);
-    ref Point b = ref NewPoint(arena, 5, 5);
-    Move(ref a, 10, 0);                // a is (11, 2) now
-    ref Point far = ref Farther(ref a, ref b);
-    far.Y = 99;                        // writes to a, in the arena
-    Console.WriteLine($"a = ({a.X}, {a.Y}), b = ({b.X}, {b.Y})");
-    CheckRefs(ref a, ref b);
-}
-```
+## Change the items of an array or a span
 
-After the move, `a` has a squared distance of `11 × 11 + 2 × 2 = 125` from
-the origin. For `b` the result is `5 × 5 + 5 × 5 = 50`. So `far` refers
-to `a`. Writing `far.Y` changes the very same coordinate as writing `a.Y`.
-
-It prints `a = (11, 99), b = (5, 5)`. Without `ref` on the local, `Point far = Farther(...)` would
-copy the point, and the write would change only the copy. The sample also checks that a thousand
-calls to `Move` and `Farther` allocate nothing.
-
-If you pass a struct with `in` and call a method on it, mark the struct `readonly struct` when you can.
-Otherwise the compiler can't be sure the method leaves the struct unchanged, and it calls the method on
-a hidden copy, which costs the copy that `in` was meant to avoid. Reading fields, as `LengthSquared`
-does, never makes a copy.
-
-A struct's own method or property can't return a ref to one of its fields, because the struct might
-be a local about to go away. Mark it `[UnscopedRef]` (`System.Diagnostics.CodeAnalysis`) and the
-compiler allows it, checking instead that the caller's struct outlives the ref:
-
-<!-- sample: samples/Core.cs unscoped-ref -->
-```csharp
-// [UnscopedRef] lets a struct hand out a ref to its own field.
-public struct Counter
-{
-    int _value;
-    [UnscopedRef] public ref int Value => ref _value;
-}
-```
-
-## Work on elements in place
-
-The same works for a span of structs. `ref points[i]` is a ref to the element, and `foreach (ref ...)`
-gives each element by reference:
+An item of an array or a [span](../../concepts/glossary.html#span) can be passed with `ref` as well. `ref points[i]` is the
+item itself, and `foreach (ref ...)` gives you each item in turn:
 
 <!-- sample: samples/Refs.cs elements -->
 ```csharp
@@ -182,15 +135,74 @@ foreach (ref Point p in points)
     Move(ref p, 100, 0);
 ```
 
-## Don't keep a ref past the memory it points at
+Here the span comes from an arena, but it works the same way with an array. Without `ref` in the `foreach`, `p` would be
+a copy of each point, and `points` wouldn't change.
 
-The compiler stops a ref from outliving a stack frame. It doesn't stop the two mistakes below,
-because both are about memory the library frees or moves. Both blocks are wrong on purpose, and the
-sample checks that the mistake happens as described.
+<a id="allocate-the-struct-and-return-a-ref-to-it"></a>
 
-**A list moves its items when it grows.** `ArenaList<T>.AsSpan()` is a view of the list's buffer. When the
-list is full and its buffer isn't the arena's last allocation, `Add` copies the items to a new buffer.
-A ref taken before then still points at the old buffer:
+## Keep a struct in an arena
+
+A method can also create a struct in an arena and return a reference to it. The struct lives in the arena, so it is still
+there when the method has ended. `AllocSpan<Point>(1)` returns a span with room for one point, and `ref one[0]` is that
+point:
+
+<!-- sample: samples/Refs.cs new-point -->
+```csharp
+// Allocates a point in the arena and returns a ref to it, not a copy.
+// `unsafe` because the ref dangles once the arena frees the memory,
+// which the compiler can't see: callers opt in, as for AllocSpan.
+static unsafe ref Point NewPoint(Arena arena, int x, int y)
+{
+    Span<Point> one;
+    unsafe { one = arena.AllocSpan<Point>(1); }
+    // An empty span if the arena is out of memory: [0] then throws
+    // IndexOutOfRangeException, which ends the program unless a
+    // Catch.Run is waiting.
+    ref Point p = ref one[0];
+    p.X = x;
+    p.Y = y;
+    return ref p;
+}
+```
+
+Now make two points and use the methods from above:
+
+<!-- sample: samples/Refs.cs use -->
+```csharp
+// SAFETY: the arena isn't reset or destroyed inside this block.
+unsafe
+{
+    ref Point a = ref NewPoint(arena, 1, 2);
+    ref Point b = ref NewPoint(arena, 5, 5);
+    Move(ref a, 10, 0);                // a is (11, 2) now
+    ref Point far = ref Farther(ref a, ref b);
+    far.Y = 99;                        // writes to a, in the arena
+    Console.WriteLine($"a = ({a.X}, {a.Y}), b = ({b.X}, {b.Y})");
+    CheckRefs(ref a, ref b);
+}
+```
+
+```text
+a = (11, 99), b = (5, 5)
+```
+
+`Move` makes `a` (11, 2). Its squared distance from (0, 0) is then 11 × 11 + 2 × 2 = 125, and that of `b` is 50. So
+`Farther` returns `a`, and `far` is another name for `a`. This is why `far.Y = 99` changes `a.Y`. If you write
+`Point far = Farther(...)`, without `ref`, `far` is a copy, and the change doesn't reach `a`.
+
+Why is `NewPoint` marked `unsafe`? The compiler doesn't know when the arena frees its memory. After a `Reset` the reference
+would refer to memory that is no longer in use. So the caller has to promise that this doesn't happen. The `unsafe` block is
+that promise, and the `// SAFETY:` comment gives the reason. `Move`, `LengthSquared` and `Farther` aren't `unsafe`, because
+they use only references that their caller already has.
+
+(You may also see `Arena.Alloc<Point>()`. It returns a pointer, `Point*`, to the same kind of memory.)
+
+<a id="dont-keep-a-ref-past-the-memory-it-points-at"></a>
+
+## Mistake: a reference to an item of a list that grew
+
+A list has room for a certain number of items. When it is full and you add one more, it may move all its items to a bigger
+place. A reference that you took before still refers to the old place:
 
 <!-- sample: samples/Refs.cs stale-list -->
 ```csharp
@@ -208,13 +220,19 @@ unsafe
 }
 ```
 
-It prints `first.X = 42, list[0].X = 0`: the write went to memory the list no longer uses. So
-"nothing moves" holds for the garbage collector, not for your own data structures. Take a ref to a
-list element after the last `Add`, `RemoveAt` or `Clear`, and don't keep it across one.
+```text
+first.X = 42, list[0].X = 0
+```
 
-**A scope frees what was allocated inside it.** When a `using` block over `arena.OpenScope()` ends, the
-arena hands the memory out again. A ref local declared outside the block can still be assigned a ref
-from inside it:
+The 42 went into the old memory. The list doesn't see it.
+
+**Fix:** add first, and take the reference afterwards. Don't use a reference to a list item across an `Add`, a `RemoveAt`
+or a `Clear`. Take a new one.
+
+## Mistake: a reference to something from a scope that ended
+
+A [scope](../../concepts/glossary.html#scope) frees everything that was allocated in the arena since it began. Here `leaked`
+is declared outside the scope, so the compiler lets you use it after the scope. But the point it refers to is gone:
 
 <!-- sample: samples/Refs.cs stale-scope -->
 ```csharp
@@ -233,11 +251,59 @@ unsafe
 }
 ```
 
-It prints `leaked = (1, 1)`: `leaked` now reads the next point. In a Release build nothing stops the
-program, because the memory is still the arena's. A Debug build for Linux, macOS, Windows or the iOS
-simulator has page protection on: the scope's memory is never handed out again, and reading through
-`leaked` stops the program there; see [Catch arena mistakes](catch-arena-mistakes.html).
-`samples/Refs.cs` turns guard pages off first thing, to show what the stale ref reads.
+In a Release build it prints this:
 
-The rule for both: a ref into an arena or a collection is good only while that memory is. Keep it
-inside the block whose `SAFETY` comment says so, and don't store it where it can outlive that block.
+```text
+leaked = (1, 1)
+```
+
+The point (7, 7) was freed, the next point was put in the same place, and `leaked` now shows that one. A Debug build for
+Linux, macOS, Windows or the iOS simulator finds this mistake: the program stops at the line that reads `leaked`.
+[Catch arena mistakes](catch-arena-mistakes.html) shows the message. (The sample program switches this check off in its
+first line, so that it can show the wrong result.)
+
+**Fix:** copy the struct before the scope ends: `Point kept = NewPoint(arena, 7, 7);`, without `ref`. Or allocate it
+before the scope begins.
+
+The rule for both mistakes: a reference is good only as long as the memory it refers to. Use it in the block where you got
+it, and don't store it for later.
+
+## Return a reference to a field
+
+The compiler doesn't let a method of a struct return a reference to one of the struct's own fields, because the struct
+could be a local variable that is about to go away. If you need it, put `[UnscopedRef]` (from
+`System.Diagnostics.CodeAnalysis`) on the member. The compiler then checks at each call that the struct lives longer than
+the reference:
+
+<!-- sample: samples/Core.cs unscoped-ref -->
+```csharp
+// [UnscopedRef] lets a struct hand out a ref to its own field.
+public struct Counter
+{
+    int _value;
+    [UnscopedRef] public ref int Value => ref _value;
+}
+```
+
+<a id="why-ref-when-nothing-moves"></a>
+
+## Why not use a pointer?
+
+In .NET the garbage collector may move an object, and a `ref` follows it, while a pointer needs `fixed`. A zero program
+has no garbage collector, so nothing moves by itself, and in the finished program a `ref` is just an address, like a
+pointer. It is still the better choice in your code:
+
+- It works for every type. A pointer `T*` needs an unmanaged `T`, so it can't refer to a struct with a string in it.
+  (Such a struct can't be in arena memory either, but it can be in an array or a `List<T>`.)
+- It is never null, and you can't calculate with it by mistake.
+- You read and write through it without `*` and without an `unsafe` block.
+- The compiler checks that it doesn't outlive a local variable.
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects.
+
+Most examples on this page come from
+[`samples/Refs.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/Refs.cs). Run it with `./build.sh Refs`
+and `./run.sh Refs`. It also checks that a thousand calls of `Move` and `Farther` allocate nothing. It is a single file, so
+you can also put it into the `Program.cs` of an SDK project.

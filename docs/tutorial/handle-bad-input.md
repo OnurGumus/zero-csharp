@@ -5,28 +5,54 @@ index: 3
 
 # Step 3: handle bad input
 
-Give the quiz exactly the same lines as in [step 2](read-answers.html). This time
-it asks again after a typo. How many questions will count? Run it, then delete
-just the word `seven`, leaving an empty line between the numbers. What changes?
+In [step 2](read-answers.html), typing `seven` counted as a wrong answer. That isn't fair to the player:
+it was a typing mistake, not a wrong sum. In this step the quiz asks the same question again when the
+answer isn't a number. An empty line now skips the question.
+
+The box below holds the same three answers as in step 2: `46`, `seven` and `5`. Press **Run quiz** and
+compare the score. Then delete the word `seven`, so that the line is empty, and run it again.
 
 <div class="wasm-runner not-prose" data-wasm-runner="../wasm/" data-exercise="QuizStep3" data-stdin="46&#10;seven&#10;5&#10;">Run the complete sample locally below if JavaScript is unavailable.</div>
 
 <details class="lesson">
-<summary>Check your prediction</summary>
+<summary>What you should see</summary>
 
-With `seven`, the quiz retries question 2. The last `5` answers it correctly for
-**2 of 2**. An empty line skips question 2 and counts it as asked. The last `5`
-now answers question 3, so you get **1 of 3**. An empty line and the end of input
-mean different things.
+In the first run, `seven` isn't a number, so the quiz asks question 2 again. The next line, `5`, answers
+it correctly. The score is **2 of 2**.
+
+In the second run, the empty line skips question 2. A skipped question still counts as asked. The `5` is
+then the answer to question 3, where it is wrong. The score is **1 of 3**.
 
 </details>
 
-## Decide when to advance
+<a id="decide-when-to-advance"></a>
 
-Step 2 treats anything that isn't the right number as a wrong answer, including a typo. This step asks
-again instead, and lets an empty answer skip the question. In C#, the question's body becomes a loop
-that ends when the answer has been dealt with. In F#, `ask` calls itself until the answer is one the
-quiz can count, and says what it was:
+## Decide what each answer means
+
+After reading a line, the quiz has to choose between asking again and going on to the next question:
+
+| The player gives | The quiz |
+|---|---|
+| no more input (Ctrl-D, or the file ended) | stops |
+| a line longer than 32 characters | asks the same question again |
+| something that isn't a number | asks the same question again |
+| an empty line | prints `skipped` and goes on |
+| a number | prints `right` or `no, it's ...` and goes on |
+
+<div class="lang-text" data-lang="csharp">
+
+In step 2, each question was asked exactly once. Now it can be asked several times, so its code goes into
+a loop of its own, inside the `for` loop:
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+In step 2, `ask` read one line and `check` compared it. Now `ask` does both. It returns only when it has
+a result that the quiz can count, and the new type `Outcome` lists the four possible results. The
+function `check` is gone:
+
+</div>
 
 <!-- sample: samples/QuizStep3.cs loop -->
 ```csharp
@@ -116,70 +142,148 @@ let rec ask i a b =
             Wrong
 ```
 
-Three cases are new:
-
-- **Too long.** `In.ReadLine` returns the line's full length even when the buffer can't hold it, and
-  skips the rest of the line, so the next read starts on the next line. `length > buffer.Length` is how
-  the program knows. Returning the length instead of failing lets the caller decide: here, ask again.
-- **Empty.** After `Trim()`, an empty span means the answer was blank: skip the question.
-- **Not a number.** `Str.TryParse` returns false, and the message quotes the answer.
-
 <div class="lang-text" data-lang="csharp">
 
-The message quotes the answer with `{answer}`: a span can be a hole in `$"..."`, so the text goes from
-the input buffer to the output buffer without a string in between.
+Three words decide what happens next:
 
-`goto Done` leaves both loops at the end of input. C#'s `goto` is as unfashionable as ever, but it is
-the plainest way out of two loops.
+- `continue` starts the `while` loop again, so the same question is printed once more.
+- `break` leaves the `while` loop, and the `for` loop goes on to the next question.
+- `goto Done` leaves both loops at once, when there is no more input. The label `Done:` stands before the
+  line that prints the score. C# has no other short way to leave two loops together.
+
+`asked` is now increased before the `while` loop, so that a question counts once even if it is printed
+three times. That is why the end-of-input case takes one away again: the player never answered that
+question.
 
 </div>
 
 <div class="lang-text" data-lang="fsharp">
 
-A span can't be a `printf` argument, so the message quotes `answer.ToString()`: a new string with the
-span's characters, as in .NET. It stays on the heap, which is fine for the odd bad answer; `Console.Write`
-takes the span itself, when a program must leave nothing behind.
+To ask again, `ask` calls itself with the same question. In every other case it returns an `Outcome`, and
+the loop in `quiz` decides what to count:
 
-F# has no `continue` or `goto`: `ask` calls itself to ask again, and `quiz` stops at `EndOfInput`,
-which leaves both loops at once.
+<!-- sample: samples/QuizStep3.fs quiz -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+let rec quiz i right asked =
+    if i > Questions then
+        right, asked
+    else
+        let a = next 50
+        let b = next 50
+        match ask i a b with
+        | EndOfInput -> right, asked
+        | Right -> quiz (i + 1) (right + 1) (asked + 1)
+        | Wrong | Skipped -> quiz (i + 1) right (asked + 1)
+```
 
 </div>
 
-## Try a line that won't fit
+The next three sections look at the new cases.
 
-Replace all the answers above with these two lines. The buffer holds 32 characters.
-Will any digits from the first line reach the next question?
+### The line is too long
+
+The buffer holds 32 characters. If the player types 40, `In.ReadLine` puts the first 32 in the buffer and
+returns 40, the full length of the line. It throws the other 8 characters away, so they don't appear as
+the answer to the next question.
+
+That is why the program compares `length` with `buffer.Length`. If `length` is larger, the buffer holds
+only the start of what the player typed. Using that part would be a mistake: the start of a long number
+is a different number, and it could even be right by accident.
+
+### The line is empty
+
+`Trim()` leaves out spaces at both ends. If nothing remains, the player pressed Enter without an answer,
+and the quiz goes on.
+
+An empty line is not the same as the end of the input. For an empty line, `In.ReadLine` returns `0`. At
+the end of the input it returns `-1`.
+
+### The answer isn't a number
+
+`Str.TryParse` returns `false`, and the message shows the player what they typed.
+
+<div class="lang-text" data-lang="csharp">
+
+The message contains `{answer}`, which is a span. `Console.WriteLine` copies the characters from the input
+buffer directly to the output buffer, so this creates no string either.
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+`printfn` can't print a span, so the message uses `answer.ToString()`. That creates a new string, and in
+zero mode it stays in memory until the program ends. For a few typing mistakes this doesn't matter. In a
+program that must leave nothing behind, print the span itself with `Console.Write`.
+
+</div>
+
+<a id="try-a-line-that-wont-fit"></a>
+
+## Try a line that is too long
+
+Replace the answers in the box at the top of the page with these two lines, and run it:
 
 ```text
 1234567890123456789012345678901234567890
 46
 ```
 
-<details class="lesson">
-<summary>Check the length and the next read</summary>
+The first line has 40 characters. The quiz prints this:
 
-The first read returns 40, stores 32 characters and consumes the whole line.
-The next read gets `46` for question 1, so the score is **1 of 1**. If you only
-checked the stored prefix, you could accept a number the user never entered.
+```text
+6 questions. An empty answer skips one.
+Q1: 38 + 8 = that's 40 characters; answers are at most 32
+Q1: 38 + 8 = right
+Q2: 5 + 0 = 
+(end of input)
+1 of 1 right
+```
 
-</details>
+The end of the long line didn't become an answer. The second read starts with the second line, `46`.
 
-<details class="lesson" id="run-locally">
-<summary>Run locally with the complete C# or F# program</summary>
+<a id="run-locally"></a>
 
-Use the [Quiz project](index.html#before-you-start) for this step.
+## Run it on your machine
 
-Put [`samples/QuizStep3.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/QuizStep3.cs) in `Program.cs`, or [`samples/QuizStep3.fs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/QuizStep3.fs) in `Program.fs`, build, and give it the awkward
-answers: spaces around a number, an emoji, bytes that aren't UTF-8, a 40-character line, a Windows
-line ending and an empty line:
+The complete program is one file, in [C#](https://github.com/OnurGumus/zero-csharp/blob/master/samples/QuizStep3.cs)
+or [F#](https://github.com/OnurGumus/zero-csharp/blob/master/samples/QuizStep3.fs). Copy it into
+`Program.cs` or `Program.fs` in your [Quiz project](index.html#before-you-start), then run it:
 
 ```bash
-dotnet build
+dotnet run
+```
+
+Answer `46`, `seven` and `5`, press Enter once more without typing anything, and then end the input
+(Ctrl-D, or Ctrl-Z and Enter on Windows):
+
+```text
+6 questions. An empty answer skips one.
+Q1: 38 + 8 = 46
+right
+Q2: 5 + 0 = seven
+"seven" isn't a number
+Q2: 5 + 0 = 5
+right
+Q3: 12 + 5 = 
+skipped
+Q4: 2 + 43 = 
+(end of input)
+2 of 3 right
+```
+
+## Try unusual input
+
+A player can also paste text that you didn't expect: an emoji, or bytes that aren't text at all. The quiz
+should survive that. This command sends nine lines of such input to the program that `dotnet run` built.
+It works in Bash, and on Windows in Git Bash, which comes with Git for Windows:
+
+```bash
 printf 'abc\n  46 \n\xc3\xa9\xf0\x9f\x98\x80\n\xff\xc3(\n7\n1234567890123456789012345678901234567890\n17\r\n\n35' \
   | bin/Debug/zero03/Quiz
 ```
 
-In PowerShell, use the answers file instead ([Before you start](index.html#before-you-start)).
+PowerShell has no `printf`. There, download the same input as
+[an answers file](index.html#before-you-start).
 
 ```text
 6 questions. An empty answer skips one.
@@ -197,10 +301,15 @@ Q6: 38 + 36 =
 3 of 5 right
 ```
 
-The invalid bytes came out as `�`, the Unicode replacement character: `In` decodes UTF-8 and replaces
-what it can't decode, so a program never sees a broken character. `"é😀"` went in as UTF-8, became
-UTF-16 `char`s in the span, and came back out as UTF-8 through `Console`.
+Look at the second line for question 2. `In.ReadLine` expects UTF-8, the usual way to store text as bytes.
+Bytes that aren't valid UTF-8 become `�`, the character that .NET also uses for this. The program never
+sees a broken character, and it treats the line like any other text that isn't a number.
 
-</details>
+## What you learned
 
-Next: [keep the mistakes](keep-the-mistakes.html).
+- `In.ReadLine` tells you about a line that didn't fit: the length it returns is larger than the buffer.
+- `-1` means that there is no more input, and `0` means an empty line.
+- `Str.TryParse` returns `false` for text that isn't a number, so no exception is needed.
+
+Next, [keep the mistakes](keep-the-mistakes.html): the quiz remembers every wrong answer and lists them
+all at the end.

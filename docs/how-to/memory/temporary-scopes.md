@@ -1,6 +1,6 @@
 ---
 title: Reclaim temporary objects in a loop
-index: 0
+index: 1
 ---
 
 # Reclaim temporary objects in a loop
@@ -108,7 +108,7 @@ dotnet run -c Release -p:ZeroAllocationReport=true
 ```
 
 Both runs print `2000`. Now compare the `never freed` lines in the
-[allocation report](find-memory-leaks.html#objects-that-pile-up-on-the-heap).
+[allocation report](find-heap-allocations.html).
 Here are the ordinary heap bytes still allocated at exit in one run on
 macOS arm64 with a local 0.27.0 SDK build.
 

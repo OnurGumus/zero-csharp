@@ -1,69 +1,45 @@
 ---
 title: Make a game window
-index: 3
+index: 16
 ---
 
 # Make a game window
 
-On .NET, a C# game gets its window from MonoGame, Raylib-cs or Silk.NET: bindings to a C library,
-with .NET's runtime under them. The `ZeroCSharp.SDL3` package does the same for a zero program: it
-opens a window, draws on it, and reads the keyboard and mouse with [SDL 3](https://libsdl.org), the C
-library many games are built on (and one those bindings can use too). The program is still a small
-native one with no .NET runtime: SDL does the windowing, your C# does the rest.
+A game needs a window to draw in, and it needs to know which keys are pressed. The package
+`ZeroCSharp.SDL3` gives a C# program both. It uses [SDL 3](https://libsdl.org), a C library that
+many games are built on, which works on Windows, macOS and Linux.
 
-This guide uses the .NET SDK packages ([Your first program](../../get-started/install-with-dotnet.html)).
-The [last section](#bindings-for-another-c-library) shows how the package is made, for wrapping a C
-library of your own.
+On this page you make a program that opens a window with a square in it, which you move with the
+arrow keys. Then you see how its code works, and how to give the program to other people. The
+program is a small native one that needs no .NET. If you haven't built one before, start with
+[Your first program](../../get-started/install-with-dotnet.html).
 
-## Get SDL
+## Install SDL
 
-On **Windows x64** there's nothing to install: the package carries SDL's own `SDL3.dll`, and the
-build copies it next to your program. It has no SDL for **Windows on arm64**: a `win-arm64` program
-would need SDL's arm64 `SDL3.lib` in `ZeroLibraryPath` and its `SDL3.dll` beside the program, which
-hasn't been tried.
-
-On **macOS** and **Linux**, the program links with the system's SDL 3, which the package doesn't
-carry. On a Mac:
-
-```bash
-brew install sdl3
-```
-
-On Linux, newer distributions package SDL 3: Debian 13, Ubuntu 25.04 and Fedora 41, and later
-versions of each.
-
-```bash
-sudo apt install libsdl3-dev       # Debian 13, Ubuntu 25.04
-sudo dnf install SDL3-devel        # Fedora 41
-```
-
-**Ubuntu 24.04 and Debian 12 don't have it.** There, build SDL from source: install the build
-dependencies that [SDL's Linux guide](https://wiki.libsdl.org/SDL3/README-linux#build-dependencies)
-lists for your distribution (SDL's configure step names any that are missing), then:
-
-```bash
-git clone --depth 1 -b release-3.4.20 https://github.com/libsdl-org/SDL
-cmake -S SDL -B SDL/build -DCMAKE_BUILD_TYPE=Release
-cmake --build SDL/build
-sudo cmake --install SDL/build && sudo ldconfig
-```
-
-That installs it in `/usr/local/lib`. Without SDL 3, the build stops with error ZERO010 and the
-folders it looked in. On any Linux, a program [for Windows](#ship-it) builds without SDL installed.
-
-The build finds SDL in Homebrew's folder, or in the usual library folders on Linux. If it's
-elsewhere, add the folder to `ZeroLibraryPath` (see [below](#where-a-library-is-found)).
+| Your system | What to do |
+|---|---|
+| Windows x64 | Nothing. SDL's `SDL3.dll` is in the package, and the build copies it next to your program |
+| macOS | `brew install sdl3` |
+| Debian 13, Ubuntu 25.04, or newer | `sudo apt install libsdl3-dev` |
+| Fedora 41 or newer | `sudo dnf install SDL3-devel` |
+| Ubuntu 24.04, Debian 12 | They have no package of SDL 3, so [build it from its source](#build-sdl-from-its-source) |
 
 ## Make the program
 
+The project template `zerosdl` has the whole program. Install the templates once, make a project
+and run it:
+
 ```bash
+dotnet new install ZeroCSharp.Templates
 dotnet new zerosdl -o Game
 cd Game
 dotnet run
 ```
 
-A window opens with a square that the arrow keys move; Escape, or closing the window, quits. The
-project is a program that references the package:
+A window opens with an orange square. Move it with the arrow keys. Press Escape or close the
+window to end the program.
+
+The project file has one line more than an ordinary project, which adds the package:
 
 ```xml
 <Project Sdk="ZeroCSharp.Sdk/0.27.0">
@@ -76,10 +52,12 @@ project is a program that references the package:
 </Project>
 ```
 
-## The code
+## How the program works
 
-The program starts SDL, opens a window, and makes a renderer, SDL's 2D drawing for that window.
-Each step can fail (no display, say), and `SDL.GetError()` says why:
+The program has three parts. It opens the window, then it repeats the same steps for every
+picture until the player ends it, and then it closes the window.
+
+### Open the window
 
 <!-- sample: sdk/ZeroCSharp.Templates/content/zerosdl/Program.cs open -->
 ```csharp
@@ -94,12 +72,21 @@ if (renderer.IsNull)
 SDL.SetRenderVSync(renderer, 1);
 ```
 
-Text for SDL is UTF-8: a `u8` literal, or any `ReadOnlySpan<byte>`. With vsync on, presenting a frame
-waits for the display, so the loop runs once per screen refresh.
+`SDL.Init` starts SDL. `CreateWindow` opens a window of 640 by 480 pixels. The **renderer** is
+SDL's object for drawing in that window.
 
-Each frame, the loop takes the waiting events (the window closing, a key going down), then reads
-which keys are held now. Events are for things that happen once; `IsKeyDown` is for movement that
-lasts while a key is held:
+Each of these can fail, for example when the machine has no display. They don't throw. `Init`
+returns `false`, and the window or renderer says `IsNull`. `Fail` is a small method of the
+program that prints its text, then the reason from `SDL.GetError()`, and ends the program.
+
+`"..."u8` is text stored as UTF-8 bytes, which is the form that SDL takes. The last line turns on
+**vsync**: showing a picture then waits until the display is ready for it. Without it the program
+would draw as fast as it could, and the square would move much too fast.
+
+### Read the keyboard
+
+A game draws a new picture many times a second. Each picture is called a frame, and the loop runs
+once for each. It starts by asking what the player did:
 
 <!-- sample: sdk/ZeroCSharp.Templates/content/zerosdl/Program.cs loop -->
 ```csharp
@@ -122,7 +109,18 @@ while (running && frame != frames)
     if (SDL.IsKeyDown(Scancode.Down)) y += 4;
 ```
 
-Then it draws the frame: clear to a color, draw, and present what was drawn:
+There are two ways to ask, for two purposes:
+
+- **Events** are for things that happen once. SDL keeps a list of them, and `PollEvent` takes the
+  next one until the list is empty. Here two events end the program: `Quit`, when the window is
+  closed, and Escape going down.
+- **`IsKeyDown`** says whether a key is held down now. It is for movement, which goes on as long
+  as the player holds the key. Here the square moves 4 pixels in each frame.
+
+`frames` is -1 in normal use, so `frame != frames` stays true. It is for
+[tests](#test-it-without-a-display).
+
+### Draw the frame
 
 <!-- sample: sdk/ZeroCSharp.Templates/content/zerosdl/Program.cs draw -->
 ```csharp
@@ -135,8 +133,13 @@ Then it draws the frame: clear to a color, draw, and present what was drawn:
 }
 ```
 
-`Event` and `FRect` are structs, and the window and renderer are handles, so the loop works on
-values. At the end, the program gives SDL's resources back:
+The first two lines fill the window with dark blue, which also removes the square of the last
+frame. The next two draw the square, 40 by 40 pixels, at its new place. All of this happens in
+memory. The player sees it when `RenderPresent` shows the finished picture.
+
+### Close the window
+
+After the loop, the program gives back what it took from SDL:
 
 <!-- sample: sdk/ZeroCSharp.Templates/content/zerosdl/Program.cs close -->
 ```csharp
@@ -145,167 +148,112 @@ SDL.DestroyWindow(window);
 SDL.Quit();
 ```
 
+The loop creates no objects. `Event` and `FRect` are structs, and so are the window and the
+renderer. That matters because nothing collects garbage in this kind of program, so a loop that
+makes objects needs more and more memory ([Memory without a GC](../../concepts/memory.html)).
+
 ## What the package has
 
-The bindings are thin: each method is SDL's function of the same name without the `SDL_` prefix.
+Each method is SDL's function of the same name, without the `SDL_` in front. So SDL's own
+documentation explains them all.
 
 | Area | Methods and types |
 |---|---|
 | Start and stop | `Init`, `Quit`, `GetError` |
 | Windows | `CreateWindow`, `DestroyWindow`, `SetWindowTitle`; `Window`, `WindowFlags` |
 | Drawing | `CreateRenderer`, `DestroyRenderer`, `SetRenderVSync`, `SetRenderDrawColor`, `RenderClear`, `RenderFillRect`, `RenderRect`, `RenderLine`, `RenderPresent`; `Renderer`, `FRect` |
-| Input | `PollEvent`, `IsKeyDown`; `Event` (`Type`, `Scancode`, `Down`, `Repeat`, `X`, `Y`, `Button`), `EventType`, `Scancode` |
+| Keyboard and mouse | `PollEvent`, `IsKeyDown`; `Event` (`Type`, `Scancode`, `Down`, `Repeat`, `X`, `Y`, `Button`), `EventType`, `Scancode` |
 | Time | `GetTicks`, `Delay` |
 
-SDL has much more (textures, audio, game controllers). The [last section](#bindings-for-another-c-library)
-shows how a binding is written, to add what you need in your own project.
+<a id="bindings-for-another-c-library"></a>
+<a id="the-imports"></a>
+<a id="linking-zerolinklibrary"></a>
 
-## Run it without a display
+SDL can do much more, such as pictures, sound and game controllers. The package doesn't have
+those functions yet, but you can declare the ones you need in your own project. [Write bindings
+for a C library](write-bindings.html) shows how, with this package as its example.
 
-SDL picks its video driver from `SDL_VIDEO_DRIVER`. For tests and CI, where there's no display, the
-template's `--frames` option stops after that many frames:
+<a id="ship-it"></a>
+
+## Give the program to other people
 
 ```bash
-SDL_VIDEO_DRIVER=dummy SDL_RENDER_DRIVER=software dotnet run -- --frames 30   # Windows
-SDL_VIDEO_DRIVER=offscreen dotnet run -- --frames 30                          # Linux
+dotnet publish
 ```
 
-On macOS, SDL's offscreen driver needs OpenGL, which a Mac doesn't give it: run with a real window
-there.
+This makes a Release build in the folder `bin/Release/zero03/publish/`. On Windows, `SDL3.dll` is
+in that folder too, so give people the whole folder. On Linux and macOS, everyone who runs the
+program needs SDL 3 installed, as you did.
 
-## Ship it
-
-`dotnet publish` puts the program in the publish folder, and on Windows `SDL3.dll` next to it: copy
-the folder. A Linux or macOS program needs SDL 3 installed on the machine that runs it, as on the one
-that built it.
-
-Building for another system works too. A Windows program builds anywhere, since SDL for Windows is
-in the package:
+**You can build the Windows program on any system,** and you don't need SDL installed for it,
+because the package has the Windows files:
 
 ```bash
 dotnet publish -p:ZeroTarget=win-x64
 ```
 
-For Linux or macOS from another system, the build needs that system's SDL library file in
-`ZeroLibraryPath`.
+**For Linux or macOS from another system,** the build needs SDL's library file from that system.
+Copy it into a folder, and name the folder in the property `ZeroLibraryPath` ([Build for another
+machine](call-c-libraries.html#build-for-another-machine)).
 
-## Bindings for another C library
+**For Windows on arm64,** the package has no SDL. You would need SDL's own `SDL3.lib` for arm64
+in `ZeroLibraryPath`, and its `SDL3.dll` next to the program. Nobody has tried this yet.
 
-`ZeroCSharp.SDL3` is an ordinary [zero library](../libraries/create-a-library.html). Two things make it bindings:
-its imports, and the C library it tells programs to link with.
+<a id="run-it-without-a-display"></a>
 
-### The imports
+## Test it without a display
 
-Zero mode binds every `[DllImport]` (and `[LibraryImport]`, which the SDK turns into one) when the
-program is linked: there's no loading at run time, and no marshalling
-([Call C libraries](call-c-libraries.html)). So every signature is blittable, with pointers, numbers and structs only. A C `bool`
-is one byte, so the import returns `byte`:
+A test server has no display, so the window can't open there. SDL can pretend to have one. You
+choose that with an environment variable, and the template's option `--frames 30` ends the
+program after 30 frames:
 
-<!-- sample: sdk/ZeroCSharp.SDL3/SDL.cs imports -->
-```csharp
-[DllImport(Lib)] static safe extern byte SDL_Init(InitFlags flags);
+```bash
+SDL_VIDEO_DRIVER=offscreen dotnet run -- --frames 30                          # Linux
+SDL_VIDEO_DRIVER=dummy SDL_RENDER_DRIVER=software dotnet run -- --frames 30   # Windows, macOS
 ```
 
-and the public method turns it into a C# `bool`:
-
-<!-- sample: sdk/ZeroCSharp.SDL3/SDL.cs wrappers -->
-```csharp
-public static bool Init(InitFlags flags) => SDL_Init(flags) != 0;
+```text
+30 frames, square at 330,220
 ```
 
-A function that takes a pointer is `unsafe`, and its wrapper passes a local's address, which can't
-outlive the call:
+Nobody presses a key in a test, so with `--frames` the program moves the square to the right by 1
+pixel per frame. It started at 300, and 330 shows that the loop ran.
 
-<!-- sample: sdk/ZeroCSharp.SDL3/SDL.cs imports-pointer -->
-```csharp
-[DllImport(Lib)]
-static unsafe extern byte SDL_RenderFillRect(Renderer renderer, FRect* rect);
+These lines are for a shell such as bash. In PowerShell, set the variables first, with
+`$env:SDL_VIDEO_DRIVER = "dummy"` and `$env:SDL_RENDER_DRIVER = "software"`. On macOS `offscreen`
+doesn't work, because it needs OpenGL, which it can't get there.
+
+<a id="what-to-watch-out-for"></a>
+<a id="where-a-library-is-found"></a>
+
+## When the build doesn't find SDL
+
+```text
+error ZERO010: The C library 'SDL3' (ZeroLinkLibrary) wasn't found for osx-arm64:
+looked for libSDL3.tbd or libSDL3.dylib in /opt/homebrew/lib, /usr/local/lib.
 ```
 
-<!-- sample: sdk/ZeroCSharp.SDL3/SDL.cs wrapper-pointer -->
-```csharp
-public static bool RenderFillRect(Renderer renderer, FRect rect)
-{
-    unsafe
-    {
-        // SAFETY: rect is a local; SDL reads it during the call.
-        return SDL_RenderFillRect(renderer, &rect) != 0;
-    }
-}
+Install SDL as shown above. If it is in another folder, name that folder:
+
+```bash
+dotnet build -p:ZeroLibraryPath=/path/to/the/folder
 ```
 
-Handles like `SDL_Window*` are a struct with one `nint` field, which passes as the pointer does and
-can't be mixed up with another kind of handle. A C union like `SDL_Event` is a struct with
-`[StructLayout(LayoutKind.Explicit, Size = ...)]` and its fields at their offsets, each marked
-`safe`.
+[Where the build looks for a library](call-c-libraries.html#where-the-build-looks-for-a-library)
+lists the folders for every target.
 
-For a C struct or union you can also use .NET 11's
-`[ExtendedLayout(ExtendedLayoutKind.CStruct)]` or `CUnion`. Put the fields in
-one non-generic, unmanaged C# struct declaration. Use blittable fields throughout,
-including in nested structs. For a one-byte flag or a two-byte character use
-`byte` or `ushort` because lowering `bool` or `char` can change the layout at a
-native call boundary. The SDK and `build.sh` give the
-native compiler a sequential struct or an explicit struct with every field at
-offset zero. `ZeroTarget=dotnet` uses .NET's own layout. If a type outside this
-subset reaches a compiler that cannot lay it out, the build reports `ZERO022`
-with the type name. An unused declaration can stay in shared source.
+### Build SDL from its source
 
-To check a binding, use `Marshal.SizeOf<T>()` and
-`Marshal.OffsetOf<T>(nameof(T.Field))` with a concrete type, as in
-[`SmallLayouts`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/SmallLayouts.cs).
-Zero mode resolves direct C# calls at build time. Use a constant field name
-and a non-generic struct declared in the project with blittable fields such
-as integers, floating-point numbers or pointers. Packing, explicit offsets
-and nested structs count. A pointer takes the target's width.
-`CLong` and `CULong` take four bytes on Windows and UEFI, even on 64-bit targets.
+Ubuntu 24.04 and Debian 12 have no package of SDL 3. Install the packages that [SDL's guide for
+Linux](https://wiki.libsdl.org/SDL3/README-linux#build-dependencies) lists for your distribution.
+Then get SDL, build it and install it:
 
-`Marshal.SizeOf<bool>()` is 4 and `Marshal.SizeOf<char>()` is 1. These are
-native sizes. For the bytes stored in the program use `Unsafe.SizeOf<T>()`.
-Ordinary structs with `bool` or `char` fields need marshalling, as do fields
-with `[MarshalAs]`. Zero mode reports `ZERO033` for unsupported queries.
-
-### Linking: ZeroLinkLibrary
-
-The project names the C library with a `ZeroLinkLibrary` item:
-
-```xml
-<ItemGroup>
-  <ZeroLinkLibrary Include="SDL3" />
-</ItemGroup>
+```bash
+git clone --depth 1 -b release-3.4.20 https://github.com/libsdl-org/SDL
+cmake -S SDL -B SDL/build -DCMAKE_BUILD_TYPE=Release
+cmake --build SDL/build
+sudo cmake --install SDL/build && sudo ldconfig
 ```
 
-A name does two things: the program links with `libSDL3.so`, `libSDL3.tbd` or `libSDL3.dylib`, or
-`SDL3.lib`, whichever the target uses, and the `[DllImport("SDL3")]` functions are bound to it.
-The item goes to every program that uses the library, through a `ProjectReference`, and through a
-`PackageReference`: `dotnet pack` writes it into the package.
-
-The item can also be a file, with `DllImport` naming the imports it binds. `ZeroTarget` makes an item
-count for one target only, and there it takes the name's place. `RuntimeFile` is a file the program
-needs at run time, copied next to it and published with it. This is how the package brings SDL for
-Windows:
-
-```xml
-<ZeroLinkLibrary Include="native/win-x64/SDL3.lib" DllImport="SDL3"
-                 ZeroTarget="win-x64" RuntimeFile="native/win-x64/SDL3.dll" />
-```
-
-`dotnet pack` packs files inside the project with it (in `native/win-x64/` here), and programs using
-the package link with the packed copy. A file outside the project isn't packed: warning ZERO011.
-
-### Where a library is found
-
-A name is looked for in the folders of `ZeroLibraryPath` (separated by `;`), then, when the program is
-for the machine that builds it, where that system keeps libraries: `/usr/local/lib`,
-`/usr/lib/<architecture>-linux-gnu`, `/usr/lib64` and `/usr/lib` on Linux; `/opt/homebrew/lib` and
-`/usr/local/lib` on macOS. A Windows program, or one for another system, has only `ZeroLibraryPath`.
-A library that isn't found is error ZERO010, which lists the folders it looked in.
-
-## What to watch out for
-
-- **Every import has to be linked.** An import of a library that isn't in `ZeroLinkLibrary` or
-  `ZeroDllImports` fails the link with `undefined symbol`.
-- **No marshalling.** Zero mode converts nothing between C# and C, so keep signatures to numbers,
-  pointers and structs of them: `byte*` for text instead of `string`, `byte` for a C `bool`, a
-  pointer and a length for an array, and `delegate* unmanaged` for a callback.
-- **The bindings' assembly name.** On Windows, file names ignore case: a library named `Sdl3` would
-  have its `Sdl3.dll` collide with `SDL3.dll` next to the program. The package's is `ZeroCSharp.SDL3`.
+If the second line stops, it says which package is missing. The result goes to `/usr/local/lib`,
+where the build looks for it.

@@ -12,6 +12,7 @@ let main (_: string[]) =
     use app = WebApplication.Create()
     let sessions = CookieSessions("https://app.example",
         Func<string, ClaimsPrincipal>(fun _ -> null))
+    // docs:validate
     let validate = Func<string, ClaimsPrincipal>(fun token ->
         if token <> "fixture" then null
         else
@@ -19,6 +20,7 @@ let main (_: string[]) =
                             Claim(ClaimTypes.Role, "Admin")
                             Claim("tenant", "one") |]
             ClaimsPrincipal(ClaimsIdentity(claims, "Bearer")))
+    // docs:end
     // docs:protect
     app.UseAuthentication(sessions, validate) |> ignore
     app.UseAuthorization() |> ignore

@@ -5,129 +5,119 @@ index: 4
 
 # The memory safety rules
 
-You read an order from an [arena](glossary.html#arena), reset the arena,
-then print the order. The printout might be perfect on your machine.
-The next customer might see someone else's order.
+When you empty an [arena](glossary.html#arena) (a piece of memory that you fill and free
+yourself), its memory can be used again. But a variable may still point at the old data. If you
+read through that variable, you may see the old value, or something completely different that was
+stored there later. The program can look right in your tests and go wrong for a user.
 
-Resetting the arena makes its memory available for reuse. It doesn't
-erase every variable that refers to that memory. Until another allocation
-overwrites the bytes, the program can appear to work.
-[Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html) shows
-how to make the error visible.
+The compiler can't always find this mistake. What it can do is make sure that you never write such
+a line without noticing. C# 15 has
+[new rules for this](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/unsafe-code#the-updated-memory-safety-model-preview),
+still in preview: the lines where memory can go wrong must be inside `unsafe { }`. The SDK turns
+the rules on for every C# project, so you don't have to set anything.
 
-The compiler can't see when the last customer finished reading. It can
-ask you to mark the decision to reset the arena with `unsafe`. When you
-review that line, ask **which variables might still point into this
-arena, and where were they last used?** The safety comment should answer
-that question.
+This page shows which lines need `unsafe`, how to write the comment that goes with them, and how
+to fix the errors you may get. If you would rather not write `unsafe` at all, start with a
+[temporary scope](memory.html#a-temporary-scope) or
+[scratch memory](memory.html#scratch-memory). There the compiler and the SDK check your code
+themselves.
 
-If all the work fits one synchronous scope, try a
-[checked temporary scope](../how-to/memory/temporary-scopes.html) first.
-The native SDK checks this form without `unsafe` or `[<Safety>]`.
-The manual reset and pointer operations below still need review.
+F# has no `unsafe` block. It marks functions instead, which is explained under
+[SAFETY comments](#safety-comments). The rest of the page is about C#.
 
-C# 15 has an [updated memory safety model](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/unsafe-code#the-updated-memory-safety-model-preview),
-in preview. A C# project built with the SDK has it on, and so does the library. Under it,
-`unsafe` marks the lines that use a pointer and the calls that can free memory something else
-still uses. This page says what each rule protects against, how the library uses the rules, and
-how to read and write the `// SAFETY:` comments that go with them.
+## Which lines need unsafe
+
+A **pointer** is the address of something in memory. Its type is written with a star: an `int*`
+points at an `int`. This code takes room for ten numbers from an arena, fills it, and then
+empties the arena:
+
+```csharp no-sample
+Arena arena = Arena.Create(4096);
+int* squares = arena.AllocArray<int>(10);   // safe: nothing is read yet
+unsafe
+{
+    // SAFETY: squares has room for 10 numbers, and the arena still has them.
+    for (int i = 0; i < 10; i++)
+        squares[i] = i * i;
+}
+unsafe { arena.Reset(); } // SAFETY: squares isn't used after this.
+```
+
+Two kinds of lines need `unsafe`:
+
+1. **Lines that read or write through a pointer**, such as `squares[i] = ...`. The compiler
+   doesn't know whether the pointer still points at something, or how much room there is.
+2. **Calls that can free memory while something still points at it**, such as `arena.Reset()`.
+
+Everything else is ordinary code. In particular, getting a pointer is safe, because an address
+does no harm until somebody uses it:
 
 ```text
  needs no unsafe                     needs unsafe { }
  ---------------                     ----------------
- int* p = arena.Alloc<int>();        *p = 7;                    (uses a pointer)
- &x, stackalloc, fixed               arena.Reset();             (frees memory)
- malloc(n)  (a safe extern)          free(p)  (an unsafe extern)
+ int* p = arena.Alloc<int>();        *p = 7;            (writes through it)
+ &x, stackalloc, fixed               arena.Reset();     (frees memory)
 ```
 
-## Turning the rules on
-
-A C# project that uses the SDK needs nothing: the SDK sets `LangVersion` to `preview` and adds the
-`updated-memory-safety-rules` compiler feature, for zero-mode targets and for `ZeroTarget=dotnet`.
-So `dotnet build` and the editor report the errors under
-[Errors from classic unsafe code](#errors-from-classic-unsafe-code).
-
-F# has no `unsafe` block. It has its own mark, described under [SAFETY comments](#safety-comments).
+So when a program reads wrong data, you can search for `unsafe`, and you find every line that can
+be the cause.
 
 ## The three rules
 
-### Pointers are safe to create, unsafe to use
+### Pointers are safe to have and unsafe to use
 
-Pointer types, `&`, `stackalloc` and `fixed` work in safe code. Dereferencing (`*p`, `p->x`,
-`p[i]`) and calling function pointers need an `unsafe { }` block. So the `unsafe` block sits on
-the line that uses a pointer, not on everything that touches one.
+You can declare pointer types, take an address with `&x`, and use `stackalloc` and `fixed` in
+ordinary code. To use what a pointer points at (`*p`, `p->X`, `p[i]`), or to call a function
+through a pointer, you need an `unsafe { }` block. Put the block around those lines only.
 
-It protects against a pointer used without anyone looking at it. Taking an `Entity*` from an arena
-is harmless; writing through it is where a stale pointer does damage:
+### A method marked unsafe asks its caller for care
 
-<!-- sample: samples/Arena.cs alloc-and-use -->
-```csharp
-Entity* e = arena.Alloc<Entity>();
-int* squares = arena.AllocArray<int>(10);
-unsafe
-{
-    e->Id = 1;
-    e->Position.X = 100;
-    for (int i = 0; i < 10; i++)
-        squares[i] = i * i;
-    Console.WriteLine($"squares[5] = {squares[5]}");
-}
-```
+When a method is declared `unsafe`, you can call it only from an `unsafe` block. The word is a
+message to the caller: "read my documentation, there is something you must make sure of". For
+`arena.Reset()` it is that nothing uses the arena's old data afterwards.
 
-```text
-squares[5] = 25
-```
+The mark on the method doesn't cover the code inside it. If that code uses a pointer, it needs
+its own `unsafe { }` block.
 
-### `unsafe` on a member is a contract
+### An extern method says safe or unsafe
 
-A member marked `unsafe` can only be called from an unsafe context, so every caller has to opt
-in. Marking a member doesn't make its body unsafe: the body still needs inner `unsafe { }` blocks
-where it dereferences.
-
-It protects against a dangerous call made without thinking. `arena.Reset()` is marked `unsafe`,
-so a plain `arena.Reset();` doesn't compile (error CS9362); `unsafe { arena.Reset(); }` does.
-
-### Every `extern` says `safe` or `unsafe`
-
-A P/Invoke declaration states whether calling it can break memory safety. The library's arena
-declares the C allocator this way:
+`extern` declares a function that is written in another language, usually C. The compiler can't
+look inside it, so you must say whether a call can damage memory. The library declares C's own
+functions for memory like this:
 
 ```csharp no-sample
 static safe extern void* malloc(nuint size);
 static unsafe extern void free(void* ptr);
 ```
 
-It protects against a C function that frees or writes memory being called like any other.
-`malloc` only returns a pointer, which is harmless until it is used. `free` can leave every
-pointer into that memory dangling, so its callers must opt in.
+`malloc` only returns a new piece of memory, so it is `safe`. `free` gives a piece back while
+pointers to it may still exist, so it is `unsafe`.
 
-## Allocating is safe, freeing is not
+## What is unsafe in the library
 
-The library's `Arena` follows the same reasoning as `malloc` and `free`. Allocating from an arena
-is safe: you get a pointer, and using that pointer needs `unsafe` anyway. The `unsafe` members
-are the ones that can make other pointers, spans and collections dangling:
+The library follows the same idea. Taking memory from an arena is safe, and freeing it isn't:
 
-| `unsafe` member | Why |
+| `unsafe` member | What you must make sure of |
 |---|---|
-| `Reset()`, `Destroy()`, `Restore()`, `OpenScope()` | They free memory. Calling one is what turns other pointers, spans and collections into dangling ones. |
-| `OpenObjectScope()`, `AllocateObjectsHere()` | They send ordinary objects into an arena, where the end of the scope or a later `Reset` frees them under any reference still held. |
-| `Arena.AllocSpan`, `File.TryReadAllBytes` into an arena, `ArenaList.AsSpan`, `TryGetSpan` on a query over a list | They hand out a span. A span, unlike a pointer, can be used without an `unsafe` block, so the promise has to be made when it is taken. `AsSpan` and `TryGetSpan` are views of the list's buffer, which moves when the list grows. |
-| `Arena.FromBuffer` | It puts an arena in memory you own. That memory must stay valid, and be used for nothing else, for as long as the arena and anything allocated from it is in use. |
-| the `Arena.Scratch` overloads that take a buffer | They keep their bookkeeping in your buffer, so nothing may touch it while they run. |
+| `Reset()`, `Destroy()`, `Restore()`, `OpenScope()` | They free memory. Nothing may use the freed data afterwards. |
+| `OpenObjectScope()`, `AllocateObjectsHere()` | They put ordinary objects in an arena. Those objects are freed at the end of the scope, or by a later `Reset`, even if you still have a reference to one. |
+| `Arena.AllocSpan`, `File.TryReadAllBytes` into an arena | They return a [span](glossary.html#span), a view of memory. You can use a span without `unsafe`, so you make the promise here: don't use it after the arena is emptied. |
+| `ArenaList.AsSpan`, `TryGetSpan` on a query over a list | They return a view of the list's own memory. When the list grows, it may move, and the view then shows the old place. |
+| `Arena.FromBuffer` | The arena uses memory that you give it. That memory must exist as long as the arena is used, and nothing else may use it. |
+| the `Arena.Scratch` calls that take a buffer | They use your buffer while they run, so nothing else may touch it then. |
 
-Nothing else can check those promises. An arena doesn't know who still holds a pointer into it,
-and by default a stale pointer still reads memory that looks valid
-(see [Memory without a GC](memory.html)).
-
-So the `unsafe` keyword points at two kinds of line: those that dereference a pointer, and those
-that free memory something else may still point at. A search for `unsafe` finds every place that
-needs a second look.
+Each of these has a `<safety>` section in its documentation that says the same in detail. The
+[Arena reference](../reference/arena.html) shows them.
 
 ## SAFETY comments
 
-An `unsafe` block says that something here can go wrong. It doesn't say why it doesn't. The
-convention in these pages and the library is to write that down: an `unsafe` block that relies on
-a promise carries a `// SAFETY:` comment with the reason it is correct.
+`unsafe` says that something could go wrong here. It doesn't say why it won't. So these pages,
+and the library itself, write the reason down in a comment that starts with `// SAFETY:`.
+
+In F#, you put the reason in an attribute on the function, `[<Safety "...">]`. If it is missing,
+the build gives warning ZERO007. This example makes a temporary string in an arena and then frees
+only that string. `Save()` remembers how full the arena is, and `Restore(mark)` goes back to that
+point:
 
 <!-- sample: samples/Strings.cs restore -->
 ```csharp
@@ -156,55 +146,63 @@ let endsRight (arena: Arena) =
     ok
 ```
 
-The comment states what the caller promises, here that nothing made inside the block outlives
-the restore. The compiler checks part of that promise: `temporary` is declared in a plain block
-that ends before `Restore`, so naming it afterwards is a compile error. What it can't check is a
-copy kept elsewhere, such as `temporary` stored in a field from inside the block, and the comment
-covers that. A reviewer checks the comment against the code below it instead of reasoning about
-the whole function. Where one argument covers many blocks, a single comment says so once.
+A good comment answers one question: **who could still use this memory, and why does nobody do
+so?** Here the answer is that only a `bool` leaves the block.
 
-The same idea applies to members. Each `unsafe` member of the library documents its contract in
-a `<safety>` section of its doc comment. `Arena.Restore` says that every pointer, span and
-collection allocated since the mark becomes dangling, including the buffer of an older collection
-that grew after the mark. The [Arena reference](../reference/arena.html) shows those sections.
+<div class="lang-text" data-lang="csharp">
 
-In F#, a function that calls an `unsafe` member is marked with `[<Safety "...">]` and the reason
-instead, as above, and the build warns (ZERO007) where the mark is missing.
-[Say why an unsafe call is safe](../how-to/fsharp/write-fsharp.html#say-why-an-unsafe-call-is-safe)
-shows the warning and `[<RequiresUnsafe>]`, which passes the duty on to the callers.
+The braces around `temporary` help too. The variable doesn't exist after them, so using it after
+`Restore` is a compile error. What the compiler can't see is a copy stored somewhere else, for
+example in a field. The comment says that there is none.
+
+</div>
+
+Whoever reviews the code can then check the comment against the few lines above it, and doesn't
+have to think through the whole program.
+
+If one reason covers several `unsafe` blocks, one comment is enough. In F#, a function that can't
+give a reason itself can pass the question on to its callers with `[<RequiresUnsafe>]`
+([Say why an unsafe call is safe](../how-to/fsharp/fsharp-safety.html#say-why-an-unsafe-call-is-safe)).
 
 ## Errors from classic unsafe code
 
-`unsafe` code written for classic C# meets four errors under these rules:
+If you bring `unsafe` code from an ordinary .NET project, you may see these errors:
 
-| Error | Why | Instead |
+| Error | What it is about | What to do |
 |---|---|---|
-| CS9389: 'extern' member must be marked 'unsafe' or 'safe' | A `[DllImport]` or other `extern` that doesn't say which it is | `safe extern` when calling it can't break memory safety (`getpid`, `malloc`), `unsafe extern` when it can (`free`, or a function that writes through a pointer it is given) |
-| CS9377: The 'unsafe' modifier does not have any effect here under the current memory safety rules | `unsafe` on a type: a class, struct, interface or delegate | Remove it, and put `unsafe { }` around the lines that use pointers |
-| CS9360: This operation may only be used in an unsafe context | `*p`, `p->x`, `p[i]`, a function pointer call or an element of a `fixed` buffer, outside an `unsafe { }` block, even in an `unsafe` method | Wrap that line in `unsafe { }`, with a `// SAFETY:` comment saying why it's fine |
-| CS9362: '...' must be used in an unsafe context because it is marked as 'unsafe' | A call to a member marked `unsafe`, such as an arena's `AllocSpan` or `Restore` | Call it inside `unsafe { }`. Marking the caller `unsafe` as well passes the promise on to its callers, but its body still needs the block |
+| CS9360: This operation may only be used in an unsafe context | A line uses a pointer (`*p`, `p->x`, `p[i]`, a call through a function pointer, or an element of a `fixed` buffer) outside an `unsafe { }` block. You get it even if the whole method is marked `unsafe`. | Put `unsafe { }` around that line, with a `// SAFETY:` comment. |
+| CS9362: '...' must be used in an unsafe context because it is marked as 'unsafe' | A call to a method that is marked `unsafe`, such as `Restore` | Put the call inside `unsafe { }`. You may also mark your own method `unsafe`, so that its callers have to take care, but the block is still needed. |
+| CS9389: 'extern' member must be marked 'unsafe' or 'safe' | A `[DllImport]` or another `extern` method that doesn't say which it is | Write `safe extern` if a call can't damage memory (`getpid`, `malloc`), and `unsafe extern` if it can (`free`, or a function that writes through a pointer you give it). |
+| CS9377: The 'unsafe' modifier does not have any effect here under the current memory safety rules | `unsafe` on a class, struct, interface or delegate | Remove it, and put `unsafe { }` around the lines that use pointers. |
 
-Taking an address (`&x`), `stackalloc`, `fixed` and pointer types are safe and need none of this.
+## What the rules don't check
 
-## What the rules don't do
+The rules only show where a mistake is possible. They don't find it. If a `SAFETY` comment is
+wrong, the program still compiles. These tools find some of the wrong ones:
 
-The rules mark where memory can go wrong; they don't check it. A `SAFETY` comment is a claim, and
-a wrong claim compiles. Other tools catch some wrong claims:
-
-| Tool | What it catches | When |
+| Tool | What it finds | When |
 |---|---|---|
-| The arena itself | `Restore` with a mark from another arena or from before a `Reset()`, and most marks restored out of order (`OpenScope()` rules out the ordering mistake altogether) | Every run |
-| `Arena.DebugChecks` | Freed memory reads as `0xDD` bytes; collections used after their memory was freed stop the program | Runs with debug checks on |
-| `PageProtection.UseAfterFree` | The next use of any stale pointer, span or object stops the program; `ArenaDiagnostics.Overruns` does the same for a write past the end of an allocation | Test runs on a system that protects pages (Linux, macOS, Windows, Android, iOS); they are slower |
-| The SDK build | A static cache filled where an object scope could free it (ZERO025), a handler or `[NoAlloc]` method that allocates or waits (ZERO027), an arena or list two threads change at once (ZERO028) | Every build but one for .NET ([Let the build check your code](../how-to/errors/check-at-build-time.html)) |
-| [`NoEscape`](../how-to/errors/prove-with-contracts.html#check-row-lifetimes-with-noescape) with [DotNetProve](glossary.html#dotnetprove) | A reference that escapes an object scope | When you run DotNetProve, without running the program |
+| The arena itself | A `Restore` with a mark from another arena or from before a `Reset()`, and most marks restored in the wrong order. With `OpenScope()` the order is always right. | In every run |
+| `Arena.DebugChecks` | A collection that is used after its memory was freed. It also fills freed memory with the byte `0xDD`, so that old data doesn't look valid. | In runs where it is on, such as Debug builds on a desktop |
+| `Arena.PageProtection`, set to `PageProtection.UseAfterFree` | Any use of freed memory, through a pointer, a span or an object. The setting `ArenaDiagnostics.Overruns` also finds writing past the end. | In test runs on Linux, macOS, Windows, Android and iOS. It is slow. |
+| The SDK build | A static field that keeps an object from a scope (ZERO025), an interrupt handler or a method marked `[NoAlloc]` that allocates or waits (ZERO027), an arena or a list that two threads change at once (ZERO028) | In every build, except one for .NET ([Let the build check your code](../how-to/errors/check-at-build-time.html)) |
+| [`NoEscape`](../how-to/errors/prove-nothing-outlives-a-scope.html#check-row-lifetimes-with-noescape) with [DotNetProve](glossary.html#dotnetprove) | A reference that leaves an object scope | When you run DotNetProve. It doesn't run your program. |
 
-[Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html) shows the checks that run with
-the program. They only catch the mistakes a run reaches, so the comment remains the main defense.
+The checks that work while the program runs find a mistake only if the run gets to it. So the
+comment, and a second person who reads it, are still the most important check.
+[Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html) shows how to use the first
+three.
 
-For a property that must hold for every input, such as an index that stays in range, the
-prover asks Z3 for a counterexample:
-[State and prove contracts](../how-to/errors/prove-with-contracts.html).
+To show that something is true for every possible input, for example that an index is always in
+range, see [State and prove contracts](../how-to/errors/prove-with-contracts.html).
+
+<a id="turning-the-rules-on"></a>
+
+## Which settings turn the rules on
+
+You need this only if you want to use the rules in another project. The SDK sets `LangVersion` to
+`preview` and adds the compiler feature `updated-memory-safety-rules`. It does so for every
+target, including `ZeroTarget=dotnet`, and your editor shows the same errors as the build.
 
 ## In the zero-csharp repository
 
@@ -222,5 +220,5 @@ zerocore is built with `--langversion preview` only. The editor projects turn th
 every project (`Directory.Build.props`), so VS Code flags the same memory-safety errors in `lib/`
 and the samples that bflat does.
 
-The `malloc` and `free` declarations above are in `lib/Arena.cs`. `lib/` writes `SAFETY` comments
+The `malloc` and `free` declarations shown above are in `lib/Arena.cs`. `lib/` writes `SAFETY` comments
 inside its own implementation too ("a live header", "CheckIndex validated header and index").

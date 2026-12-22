@@ -1,37 +1,48 @@
 ---
 title: Build for WebAssembly
-index: 2
+index: 1
 ---
 
 # Build for WebAssembly
 
-You have a word counter. You want to feed it a file in the terminal today
-and run the same counting logic on a web page later. A WebAssembly module
-is a compiled file that a host can load. The host provides ways to get
-input and display the result.
+WebAssembly is a format for compiled programs that every current web browser can run. The same
+compiled file also runs outside a browser, in a small program called a **runtime**. The file is
+called a **module** and ends in `.wasm`.
 
-We'll start with wasmtime, a host that runs the module from your terminal.
-Then we'll see [what changes in a browser](#in-a-browser). The zero-mode
-module runs without loading the .NET runtime.
+This page compiles a C# or F# program to a module and runs it in your terminal. The module
+contains your whole program and needs no .NET runtime, so it is small and starts at once. At
+the end, the page says which of the two ways into a browser fits your program.
 
-In any project, such as the `Hello` from [Your first program](../../get-started/install-with-dotnet.html),
-two commands build the module and run it with [wasmtime](https://wasmtime.dev):
+If you came here to put a button or a list on a web page, you can go straight to [Make web
+components](make-web-components.html).
+
+## Compile and run a project
+
+You can compile any SDK project, such as the `Hello` from [Your first
+program](../../get-started/install-with-dotnet.html). Name the target on the command line:
 
 ```bash
-dotnet build -p:ZeroTarget=wasm     # bin/Debug/zero03/wasm/Hello.wasm
+dotnet build -p:ZeroTarget=wasm     # makes bin/Debug/zero03/wasm/Hello.wasm
 dotnet run -p:ZeroTarget=wasm
 ```
 
-This page goes further: a program that reads its input, the project file, files and
-arguments, the ways to run a module in a browser, and everything that differs from a native
-build.
+`dotnet run` starts the module with [wasmtime](https://wasmtime.dev), a WebAssembly runtime for
+the terminal. You don't have to install it.
 
-## A program that reads its input
+This works from SDK 0.22.0 on. The first build takes longer, because it downloads two
+compilers: NativeAOT-LLVM and the WASI SDK. The first run downloads wasmtime. On a Mac, Docker
+has to be running, because one of the compilers has no version for Apple Silicon and runs in a
+Linux container ([Targets that download
+tools](../platforms/build-for-another-target.html#targets-that-download-tools)).
 
-`WordCount` counts the lines, words and characters of its standard input, as `wc` does. It
-is written as for .NET, reading a character at a time with `Console.Read`, which allocates
-nothing, so any size of input fits ([Read input](../text/read-input.html) shows the other
-ways to read):
+<a id="a-program-that-reads-its-input"></a>
+
+## Example: count the words in a file
+
+This program counts the lines, words and characters that it is given. It is ordinary .NET code,
+and nothing in it is special to WebAssembly. Put it in a file `WordCount.cs`, inside
+`public static class Program { ... }` and with `using System;` at the top, or in
+`WordCount.fs`:
 
 <!-- sample: samples/WordCount.cs count -->
 ```csharp
@@ -84,21 +95,19 @@ let main _ =
     if chars = 0 then 1 else 0
 ```
 
-<details class="lesson">
-<summary>How many lines, words and characters are in <code>hi  all</code> with two spaces and no final newline?</summary>
+`Console.Read` returns one character at a time, and -1 at the end of the input. The program
+never holds more than one character, so a file of any size works. The variable `inWord`
+remembers whether the last character belonged to a word, so that each word is counted once, at
+its first letter.
 
-The result is `0 lines, 2 words, 7 chars`. The counter increases `lines`
-only when it reads a newline. It increases `words` when it enters a word,
-so the second space adds a character but no extra word. Add a final
-newline and you get `1 lines, 2 words, 8 chars`.
+You can also download the whole file:
+[`WordCount.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/WordCount.cs) or
+[`WordCount.fs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/WordCount.fs).
 
-</details>
+Next to it, make the project file, `WordCount.csproj` or `WordCount.fsproj`. With `ZeroTarget`
+in the project, you don't have to repeat it on the command line:
 
-From SDK 0.22.0 on, a project builds for WebAssembly with `ZeroTarget=wasm`.
-Use [`samples/WordCount.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/WordCount.cs)
-with `WordCount.csproj`, or [`samples/WordCount.fs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/WordCount.fs)
-with `WordCount.fsproj`. Copy the source next to the project file. For F#, keep the
-`Compile` item so the compiler sees the file.
+<div class="lang-text" data-lang="csharp">
 
 ```xml
 <Project Sdk="ZeroCSharp.Sdk/0.27.0">
@@ -106,13 +115,31 @@ with `WordCount.fsproj`. Copy the source next to the project file. For F#, keep 
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>
   </PropertyGroup>
-  <ItemGroup Condition="'$(MSBuildProjectExtension)' == '.fsproj'">
+</Project>
+```
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+```xml
+<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ZeroTarget>wasm</ZeroTarget>
+  </PropertyGroup>
+  <ItemGroup>
     <Compile Include="WordCount.fs" />
   </ItemGroup>
 </Project>
 ```
 
-With this `notes.txt` next to the project:
+F# projects list their files, because the order matters in F#. You can use top-level code
+instead of the `[<EntryPoint>]` function if you like.
+
+</div>
+
+Last, make a file `notes.txt` with this text in the same folder:
 
 ```text
 the quick brown fox
@@ -121,157 +148,181 @@ the quick brown fox
 the lazy dog
 ```
 
-build and run it:
+Build the module, and run it with the file as its input:
 
 ```bash
 dotnet build                          # bin/Debug/zero03/wasm/WordCount.wasm
-dotnet run < notes.txt                # runs it with wasmtime
+dotnet run < notes.txt
 ```
 
 ```text
 4 lines, 9 words, 47 chars
 ```
 
-`dotnet run` runs the module with wasmtime and passes its exit code on. In
-[F#](../fsharp/write-fsharp.html), both top-level code and an `[<EntryPoint>]` function work.
+The program's exit code becomes the exit code of `dotnet run`. Here it is 0, or 1 if there was
+no input at all.
 
-The first build downloads NativeAOT-LLVM and the WASI SDK, and the first `dotnet run` wasmtime;
-on a Mac it needs Docker
-([Targets that download tools](../platforms/build-for-another-target.html#targets-that-download-tools)).
+<details class="lesson">
+<summary>Question: what does it print for <code>hi  all</code>, with two spaces and no newline at the end?</summary>
 
-## Arguments, files and other runtimes
+It prints `0 lines, 2 words, 7 chars`. A line is counted when its newline is read, and there is
+none. The second space is one more character, but no new word starts there. With a newline at
+the end, it prints `1 lines, 2 words, 8 chars`.
 
-**Arguments.** A program run with `dotnet run -p:ZeroTarget=wasm -- one two` receives `one`
-and `two` as its arguments.
+</details>
 
-**Files.** A [WASI](../../concepts/glossary.html#wasi) module sees only the folders its
-runtime grants it. `dotnet run` runs it in the project's folder and grants that folder, so
-the program may read and write files there. Run by hand, `File.ReadAllText("notes.txt")`
-works under `wasmtime run --dir=. ...`, and fails with the file not found without it.
+<a id="arguments-files-and-other-runtimes"></a>
 
-**Other runtimes.** The module is a WASI 0.1 program, so another WASI 0.1 runtime can run it
-too, though wasmtime is the one the tests use:
+## Pass arguments and use files
+
+**Arguments** go after two dashes. This program receives `one` and `two`:
 
 ```bash
-wasmtime run bin/Debug/zero03/wasm/WordCount.wasm < notes.txt
+dotnet run -- one two
 ```
+
+**Files** need permission. A module can't open any file on your computer unless the runtime
+allows it. It is allowed folder by folder. `dotnet run` allows the project's folder and runs
+the program there, so `File.ReadAllText("notes.txt")` works.
+
+You can also run the module without `dotnet run`, if you install wasmtime yourself. Then you
+allow the folder with `--dir`. Without it, opening a file fails as if the file didn't exist:
+
+```bash
+wasmtime run --dir=. bin/Debug/zero03/wasm/WordCount.wasm < notes.txt
+```
+
+The rules for files, arguments and output come from [WASI](../../concepts/glossary.html#wasi),
+a standard set of functions for WebAssembly programs outside a browser. The module uses version
+0.1 of it. Other runtimes that support this version should run it too, but only wasmtime is
+tested.
 
 ## In a browser
 
-A browser has no WASI of its own, so there are two ways to run a module there:
+A browser runs the same kind of module, but it has no WASI: no arguments, no input and no
+terminal to print to. JavaScript in the page has to supply what the program needs. There are
+two ways to do that:
 
-| | The WASI program as it is | A page module |
+| | Your program, unchanged | A page module |
 |---|---|---|
-| Build | `ZeroTarget=wasm` | `ZeroTarget=wasm` and `ZeroWasmModule=page` |
-| What runs it | JavaScript that supplies WASI's functions | `zero-dom.js`, which loads the module |
-| Lifetime | runs from `Main` to its end | stays loaded while the page is open |
-| The page calls its functions | no | yes |
-| Example | this site's [sample runner](../../get-started/browser.html) | [Make web components](make-web-components.html) |
+| Good for | showing a console program on a page | buttons, lists and other parts of a page |
+| Setting | `ZeroTarget=wasm` | also `ZeroWasmModule=page` |
+| What the page needs | JavaScript that plays the part of WASI | `zero-dom.js`, which the SDK puts next to the module |
+| How long it runs | from `Main` to its end | as long as the page is open |
+| Can the page call its functions? | no | yes |
+| Example | [Try the samples in your browser](../../get-started/browser.html) | [Make web components](make-web-components.html) |
 
-A [page module](../../concepts/glossary.html#page-module) is the way to write a page's own
-code in C# or F#. [Make web components](make-web-components.html) builds one with Lit, and
-in C# or F# alone. [Build a full-stack todo list](todomvc.html) adds a native server and a
-database.
+For a page of your own you almost always want the second one, a [page
+module](../../concepts/glossary.html#page-module). [Make web
+components](make-web-components.html) builds one from nothing. [Build a full-stack todo
+list](todomvc.html) adds a server and a database.
 
-`dotnet run` of a page module stops with an error that says to serve its folder
-(`bin/Debug/zero03/wasm/` in a Debug build) from a web server and open the page in a browser.
+A page module can't run in the terminal. `dotnet run` stops with an error that tells you to
+serve the folder `bin/Debug/zero03/wasm/` from a web server and to open the page.
 
-## What's different
+<a id="whats-different"></a>
 
-Most code runs as it does natively. The differences:
+## What works differently
+
+Most code behaves as it does in a native program. This table lists the differences, and the
+sections below it explain the ones that can surprise you:
 
 | | On WebAssembly |
 |---|---|
-| Pointers | 32 bits |
-| Threads | one; no fibers |
-| SIMD | `Vector128<T>` works at scalar speed; `TensorPrimitives` and the kernels use simd128 |
-| Catching a `throw` | SDK 0.26.0 or later, see [Exceptions](#exceptions) |
-| Files | only the folders the runtime grants |
-| Network | HTTP with Fetch on pages; no sockets |
-| Starting programs | no |
-| Exit codes | passed through |
-| Stack | 1 MB, plus a 1 MB shadow stack |
+| Threads | one |
+| Waiting in async code | only for tasks that are already finished; no fibers, timers or channels |
+| Catching an exception | with `Catch.Run`, from SDK 0.26.0 on |
+| Files | only in the folders that the runtime allows; none in a page |
+| Network | `HttpClient` on pages; no sockets |
+| Starting other programs | no |
+| Pointers | 32 bits, so structs with pointers are smaller |
+| Vector instructions (SIMD) | through the library's ready-made functions |
+| Stack | 1 MB, plus 1 MB for the [shadow stack](../../concepts/glossary.html#shadow-stack) |
 
-**32-bit pointers.** Structs that hold pointers are smaller, so code that prints sizes prints
-smaller numbers. The arena byte counts printed by the Arena and Collections samples differ
-from a native build, for example.
+### Async code and threads
 
-**One thread.** The library's WebAssembly build is its single-threaded 32-bit build.
-
-**No fibers.** An async method can await completed tasks. Waiting on an incomplete task,
-running a [fiber](../../concepts/glossary.html#fiber), and using the timers and channels that
-depend on fibers are unsupported.
-
-**SIMD.** `Vector128<T>` code works: each operation runs its C# body, element by element, so
-the results are right and the speed is scalar's. NativeAOT-LLVM can't compile vector
-instructions for WebAssembly, so C# gets no simd128 instructions, and the processor-specific
-sets (`Sse2`, `AdvSimd`) report `IsSupported == false`. `TensorPrimitives` and the library's
-[kernels](../speed/use-simd.html#use-the-ready-made-kernels) call simd128 kernels written in
-C instead, behind `PackedSimd.IsSupported`, which is true in this build. Every current engine
-runs simd128 (Chrome 91, Firefox 89, Safari 16.4, Node 16.4, wasmtime).
-
-**Fixed counts unroll.** LLVM optimizes the code here, and it unrolls a loop whose count it
-knows when the program is built. It knows the length of an `[InlineArray(5)]` struct, but not
-of an array, even one made with `new Body[5]`. In an n-body simulation over five bodies, the
-`InlineArray` version runs about 20% faster in wasmtime (1.9 s against 2.4 s; Rust's takes
-1.75 s). The build gives LLVM a larger unroll budget than `-O2`'s for this, which grows the
-modules by about 2% in all.
+The module has one thread. An async method can `await` a task that has already finished.
+Waiting for one that has not finished doesn't work, because that needs
+[fibers](../../concepts/glossary.html#fiber), functions that take turns, and WebAssembly has no
+way to switch between them. Timers and channels need fibers as well.
 
 <a id="exceptions"></a>
 
-**Exceptions.** From SDK 0.26.0,
-[`Catch.Run`](../errors/recover-from-errors.html) uses standard WebAssembly exception handling
-(`try_table`). On older Node versions you may need `--experimental-wasm-exnref`. The linker
-drops the helper and its private tag when unused. A managed `throw` returns to the nearest
-`Catch.Run`, skipping intermediate `finally` blocks and `using` disposals. Host exceptions
-and WebAssembly traps still escape. In SDK 0.25.0 a `throw` ends the program.
+### Exceptions
 
-**Callbacks.** The page can call a C# or F# module's `UnmanagedCallersOnly` exports after
-the entry point returns. A callback into a running module would overwrite the caller's frames
-on the one [shadow stack](../../concepts/glossary.html#shadow-stack). The page loader queues
-custom element lifecycle callbacks and handlers registered with `Dom.Listen`. With the
-default loader, [defer direct calls from event
-listeners](make-web-components.html#what-to-watch-out-for) yourself.
+A `catch` block never runs in a zero-mode program, on any target. You recover from an exception
+with [`Catch.Run`](../errors/recover-from-errors.html), which runs a function and gives you
+what it threw. On WebAssembly this works from SDK 0.26.0 on. In SDK 0.25.0, a `throw` ends the
+program.
 
-**Files.** A module sees only the directories its runtime grants it.
-[`File`](../system/read-and-write-files.html) works in the folders granted with `--dir`, and
-under `dotnet run` in the project's folder. The browser sample runner grants none, so
-opening a file fails there.
+A `throw` goes straight back to the nearest `Catch.Run`. The `finally` blocks and `using`
+statements in between don't run. `Catch.Run` can't catch an error that comes from the
+JavaScript side, or a WebAssembly **trap**, which is an error such as an illegal memory access
+that stops the module.
 
-**Network.** Pages can use [HttpClient with Fetch](../libraries/optional-libraries.html#webassembly-pages).
-WASI commands have no Fetch host. Sockets and [starting programs](../system/start-programs.html)
-are unsupported.
+It uses WebAssembly's own exception handling (`try_table`). Current browsers have that, but an
+older version of Node may need the option `--experimental-wasm-exnref`. A program that never
+uses `Catch.Run` doesn't contain any of it.
 
-**Exit codes.** Modules are linked for WASI 0.1 (`wasm32-wasip1`), which passes exit codes
-through. WASI 0.2 only reports success or failure, and the samples report failed checks in
-their exit code.
+### Network and other programs
 
-**Stacks.** The link sets a 1 MB stack, and the runtime reserves a 1 MB shadow stack, where
-managed code keeps the locals WebAssembly's own stack can't address.
+In a web page, [HttpClient](../libraries/optional-libraries.html#webassembly-pages) works,
+because it uses the browser's `fetch`. A module in the terminal has no `fetch`, so it can't
+make requests. Sockets and [starting other programs](../system/start-programs.html) work in
+neither.
+
+### Calls from the page
+
+A page can call the functions that a module marks with `UnmanagedCallersOnly`, also after
+`Main` has returned. But it must not call into the module while the module is already running,
+because the second call would overwrite the local variables of the first. [Make web
+components](make-web-components.html#what-to-watch-out-for) shows how that can happen and how
+to avoid it.
+
+### Speed of vector code
+
+`Vector128<T>` gives the right results, but not more speed: each operation works on one element
+after another. The compiler can't make vector instructions for WebAssembly from C#, and
+`Sse2.IsSupported` and `AdvSimd.IsSupported` are false.
+
+`TensorPrimitives` and the library's [ready-made
+kernels](../speed/use-math-kernels.html) do use the vector instructions
+(simd128), because they call code written in C. In this build, `PackedSimd.IsSupported` is
+true. Every current engine has these instructions: Chrome 91, Firefox 89, Safari 16.4, Node
+16.4, and wasmtime.
+
+A loop also gets faster when the compiler knows how often it runs, because it can then write
+the steps one after another. It knows the length of an `[InlineArray(5)]` struct, but not that
+of an array, even one made with `new Body[5]`. In a simulation of five moving bodies, the
+`InlineArray` version takes 1.9 seconds in wasmtime, and the array version 2.4. The same
+program in Rust takes 1.75.
 
 ## Debug a page in VS Code
 
-1. Build a C# page with `dotnet build -p:ZeroWasmDebug=true`.
-2. Serve the resulting folder locally.
-3. Install Microsoft's WebAssembly DWARF Debugging extension in VS Code.
-4. Launch the page with the Chrome debugger (`"type": "chrome"`, `"enableDWARF": true`).
-5. Set a breakpoint inside a C# method called from JavaScript. The breakpoint binds when the
-   browser loads the module.
+You can set breakpoints in the C# code of a page module:
 
-`ZeroWasmDebug` turns off optimization of the C# code and embeds DWARF debug information,
-including local source paths. Leave it off for deployment. The default build strips symbols,
-even in the Debug configuration.
+1. Build with debug information: `dotnet build -p:ZeroWasmDebug=true`.
+2. Serve the resulting folder with a local web server.
+3. Install Microsoft's extension **WebAssembly DWARF Debugging** in VS Code.
+4. Start the page with VS Code's Chrome debugger. In `launch.json`, that is `"type": "chrome"`
+   with `"enableDWARF": true`.
+5. Set a breakpoint in a C# method that JavaScript calls. It becomes active when the browser
+   loads the module.
+
+Don't publish a module that was built this way. `ZeroWasmDebug` turns off optimization of the
+C# code, and the module then contains the paths of the source files on your computer. A normal
+build has no debug information, even in the Debug configuration.
 
 ## How it works
 
-Each module goes through three compilers:
+Three compilers work one after the other:
 
 ```text
  your C# or F#
       |  the C# or F# compiler
       v
  IL (.NET bytecode)
-      |  NativeAOT-LLVM, against the library's WebAssembly build
+      |  NativeAOT-LLVM, with the library's WebAssembly build
       v
  LLVM bitcode
       |  the WASI SDK's clang: compiles, links the small C runtime
@@ -279,18 +330,24 @@ Each module goes through three compilers:
  module.wasm
 ```
 
-`[DllImport("libc")]` and `[DllImport("libm.so.6")]` are bound at link time to WASI's C
-library, so `Console`, `In` and C functions such as `puts` work. The small C runtime has the
-entry point, the shadow stack and the transitions NativeAOT-LLVM's code calls. Allocation,
-casts and interface calls are the library's C#, the same code as on Linux.
+Bitcode is a form of the program that isn't tied to one processor. [Build for
+DOS](../retro/build-for-dos.html) starts from the same bitcode.
 
-The library calls `clock_gettime` with Linux's clock numbers, 0 for the wall clock and 1 for
-the monotonic one. In WASI's C library a clock ID is a pointer, so the runtime has its own
-`clock_gettime`, linked before the library's, that takes the numbers.
+The small C runtime contains the entry point, the shadow stack and a few functions that the
+compiled code calls. Everything else, such as allocating objects and calling interface methods,
+is the library's C#, the same as on Linux. A `[DllImport("libc")]` or
+`[DllImport("libm.so.6")]` function is connected to WASI's C library when the module is built,
+so C functions such as `puts` work.
+
+Compared with the compiler's usual settings, the build lets loops with a known length grow
+more. That is what makes the `InlineArray` loop above faster, and it makes modules about 2%
+larger.
+
+The module is built for WASI 0.1 (`wasm32-wasip1`) and not for 0.2, because 0.2 reports only
+success or failure and not the exit code.
 
 [How the targets work](../../concepts/targets.html#webassembly) has more, and
-[Build for DOS](../retro/build-for-dos.html) starts from the same bitcode. See also
-[Limits](../../concepts/limits.html).
+[Limits](../../concepts/limits.html) lists what no target can do.
 
 ## In the zero-csharp repository
 
@@ -298,9 +355,9 @@ This section is for people working on zero-csharp itself, with a clone of the re
 
 ### Get the toolchain
 
-`build.sh --wasm` compiles zerocore, `lib/` and the sample to IL with the bflat fork first, so the
-fork has to be installed as for the native build. The last steps use other tools. Download them
-once:
+`build.sh --wasm` compiles zerocore, `lib/` and the sample to IL with the bflat fork first, so
+the fork has to be installed as for the native build. The last steps use other tools. Download
+them once:
 
 ```bash
 ./setup.sh --wasm
@@ -314,9 +371,9 @@ This puts three tools into `tools/wasm`, pinned in `env.sh`:
 | WASI SDK | 34.0 | its clang compiles the bitcode and links the module |
 | wasmtime | 50.0.1 | runs the module |
 
-They take about 900 MB unpacked, mostly the WASI SDK. They are Linux builds; on macOS they run in the
-build container, like bflat. To keep them elsewhere, set `WASM_TOOLS`; on macOS it has to be a
-directory inside the repository, or the container can't see it.
+They take about 900 MB unpacked, mostly the WASI SDK. They are Linux builds; on macOS they run
+in the build container, like bflat. To keep them elsewhere, set `WASM_TOOLS`; on macOS it has
+to be a directory inside the repository, or the container can't see it.
 
 ### Build
 
@@ -325,20 +382,24 @@ directory inside the repository, or the container can't see it.
 ./build.sh --wasm Arena    # just one
 ```
 
-1. **bflat** compiles the sample to IL against `bin/BflatLib.dll`, exactly as for the native build.
-2. **NativeAOT-LLVM** compiles the IL to LLVM bitcode against zerocore's WebAssembly build (zerocore
-   compiled with `-d WASM`).
-3. **The WASI SDK's clang** compiles the bitcode and links it with `wasm/runtime.c` and WASI's C
-   library. `runtime.c` is zerocore's native half on WebAssembly, including its own
-   `clock_gettime`. The simd128 kernels are in `wasm/simd.c`.
+1. **bflat** compiles the sample to IL against `bin/BflatLib.dll`, exactly as for the native
+   build.
+2. **NativeAOT-LLVM** compiles the IL to LLVM bitcode against zerocore's WebAssembly build
+   (zerocore compiled with `-d WASM`).
+3. **The WASI SDK's clang** compiles the bitcode and links it with `wasm/runtime.c` and WASI's
+   C library. `runtime.c` is zerocore's native half on WebAssembly. It has its own
+   `clock_gettime`, linked before the C library's, because the library calls it with Linux's
+   clock numbers (0 for the wall clock, 1 for the monotonic one) and in WASI's C library a
+   clock ID is a pointer. The simd128 kernels are in `wasm/simd.c`.
 
-The modules are stripped. They range from about 17 KB (Tiny) to about 180 KB (Collections) and 300 KB
-(Strings), and about 1 MB for the samples with culture and collation data; `build.sh` prints each
-module's size when it finishes. The optimized C# module built by `./build.sh --wasm WordCount`
-is 22 KB.
+The modules are stripped. They range from about 17 KB (Tiny) to about 180 KB (Collections) and
+300 KB (Strings), and about 1 MB for the samples with culture and collation data; `build.sh`
+prints each module's size when it finishes. The optimized C# module built by
+`./build.sh --wasm WordCount` is 22 KB.
 
-`build.sh` builds the programs listed in its `ALL_SAMPLES`, except those in `NOT_WASM`; `test.sh`
-leaves out the same list. `build.sh` gives LLVM the larger unroll budget, as the SDK does.
+`build.sh` builds the programs listed in its `ALL_SAMPLES`, except those in `NOT_WASM`;
+`test.sh` leaves out the same list. `build.sh` gives LLVM the larger unroll budget, as the SDK
+does.
 
 ### Run
 
@@ -347,9 +408,9 @@ leaves out the same list. `build.sh` gives LLVM the larger unroll budget, as the
 ./run.sh --wasm Quiz < answers.txt
 ```
 
-`run.sh --wasm` runs `bin/wasm/<Sample>.wasm` with the wasmtime from `tools/wasm`, with `--dir=.`,
-passing any further arguments to the program. Standard input reaches the program, so `In.ReadLine`
-works as it does natively. The exit code is the program's.
+`run.sh --wasm` runs `bin/wasm/<Sample>.wasm` with the wasmtime from `tools/wasm`, with
+`--dir=.`, passing any further arguments to the program. Standard input reaches the program, so
+`In.ReadLine` works as it does natively. The exit code is the program's.
 
 To check every sample against the native output:
 
@@ -359,14 +420,15 @@ To check every sample against the native output:
 
 The arena byte counts in Arena and Collections differ on WebAssembly, so `test.sh` checks only
 their exit codes there. With Node installed, it then runs the samples again through the docs
-site's browser page (`docs/content/run-wasm.js`, via `scripts/run-in-page.mjs`), so a module the
-page can't load fails the test instead of the site.
+site's browser page (`docs/content/run-wasm.js`, via `scripts/run-in-page.mjs`), so a module
+the page can't load fails the test instead of the site.
 
 ### Run without run.sh
 
-A module is linked for WASI 0.1 against WASI's C library, so it needs a runtime with WASI 0.1. The
-repository runs modules only with wasmtime 50.0.1 (in `run.sh` and `test.sh`), so that is the one
-that is tested. On Linux you can call it without `run.sh`; `<arch>` is `x86_64` or `aarch64`:
+A module is linked for WASI 0.1 against WASI's C library, so it needs a runtime with WASI 0.1.
+The repository runs modules only with wasmtime 50.0.1 (in `run.sh` and `test.sh`), so that is
+the one that is tested. On Linux you can call it without `run.sh`; `<arch>` is `x86_64` or
+`aarch64`:
 
 ```bash
 tools/wasm/wasmtime-v50.0.1-<arch>-linux/wasmtime run bin/wasm/Arena.wasm
@@ -377,6 +439,6 @@ tools/wasm/wasmtime-v50.0.1-<arch>-linux/wasmtime run bin/wasm/Arena.wasm
 `wasm/runtime.c` and zerocore implement NativeAOT-LLVM's internal runtime functions
 (`RhpNewArray`, `RhpResolveInterfaceDispatch` and others), whose names and signatures were read
 from the compiler's output, not from documentation. A changed signature fails the link, because
-`build.sh` turns `wasm-ld`'s signature warnings into errors. A changed meaning only shows when a
-program runs. After changing any version in `env.sh`, rerun the samples and compare their output
-with the native build.
+`build.sh` turns `wasm-ld`'s signature warnings into errors. A changed meaning only shows when
+a program runs. After changing any version in `env.sh`, rerun the samples and compare their
+output with the native build.
