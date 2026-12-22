@@ -1609,6 +1609,12 @@ test_dotnet_publish() {
            ! run_in "$dir/$project" "$log-rid" publish -c Release -r "$rid" --self-contained false -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=$types -o ../rid; then
             fail "$name" "$project with ZeroDotnetTypes=$types didn't build or publish"; return
         fi
+        # Built for no one system, it runs on Windows too, from any host.
+        for out in any/runtimes/win-x64 any/runtimes/win-arm64; do
+            if [ ! -f "$dir/$out/native/zerocompat.dll" ]; then
+                fail "$name" "$project ($types): no $out/native/zerocompat.dll"; return
+            fi
+        done
         for out in "$project/bin/Debug/net11.0" any rid; do
             LOG=$WORK/$log.txt
             if ! (cd "$dir/elsewhere" && run_limited 60 "$LOG" dotnet "../$out/$project.dll"); then

@@ -56,6 +56,16 @@ static class Program
     static async Task<int> Serve(TcpListener listener)
     {
         using TcpClient peer = await listener.AcceptTcpClientAsync();
-        return await peer.GetStream().ReadAsync(new byte[16]);
+        var buffer = new byte[4];
+        int count = 0;
+        // A read returns what has arrived, which may be less than was sent.
+        while (count < buffer.Length)
+        {
+            int read = await peer.GetStream().ReadAsync(buffer.AsMemory(count));
+            if (read == 0)
+                break;
+            count += read;
+        }
+        return count;
     }
 }

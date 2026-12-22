@@ -122,8 +122,8 @@
   </ItemGroup>
   <!-- Windows: the same as zerocompat.dll, one for each architecture. A build
        for one (a RuntimeIdentifier, which NativeAOT sets) gets its own next
-       to the program; one without runs on either, and gets both where NuGet
-       puts a package's (NativeResolver looks there). Projects that take lib/
+       to the program; one without runs on either, wherever it was built, and
+       gets both where NuGet puts a package's (NativeResolver looks there). Projects that take lib/
        from ZeroCSharp.Dotnet(.Net) get them from that package. -->
   <ItemGroup Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroDotnetTypes)' != 'Net' and '$(ZeroFSharpGenerators)' != 'true'">
     <None Include="$(ZeroDotnetDir)native/win-x64/zerocompat.dll" Link="zerocompat.dll" Visible="false"
@@ -131,7 +131,7 @@
     <None Include="$(ZeroDotnetDir)native/win-arm64/zerocompat.dll" Link="zerocompat.dll" Visible="false"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(RuntimeIdentifier)' == 'win-arm64'" />
   </ItemGroup>
-  <ItemGroup Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroDotnetTypes)' != 'Net' and '$(ZeroFSharpGenerators)' != 'true' and '$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">
+  <ItemGroup Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroDotnetTypes)' != 'Net' and '$(ZeroFSharpGenerators)' != 'true' and '$(RuntimeIdentifier)' == ''">
     <None Include="$(ZeroDotnetDir)native/win-x64/zerocompat.dll" Link="runtimes/win-x64/native/zerocompat.dll" Visible="false"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(ZeroDotnetDir)native/win-arm64/zerocompat.dll" Link="runtimes/win-arm64/native/zerocompat.dll" Visible="false"
