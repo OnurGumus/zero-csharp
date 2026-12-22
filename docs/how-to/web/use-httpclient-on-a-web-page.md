@@ -178,7 +178,8 @@ showMessage ()
 ```
 
 It prints the same text, and a call now leaves nothing behind. The client and the arena are outside the function, because every call
-uses them again.
+uses them again. Two calls must never use one arena at the same time. On a page they can't, because the module sends its requests
+one after another. In a native program, calls can overlap, so give each thread or task an arena of its own there.
 
 The build can't check that nothing uses the reply after the scope has closed. <span class="lang-text" data-lang="csharp">You promise it
 with `unsafe` and the `SAFETY` comment.</span><span class="lang-text" data-lang="fsharp">You promise it with `[<Safety "...">]`.</span>
