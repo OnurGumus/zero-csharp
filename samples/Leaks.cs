@@ -188,8 +188,8 @@ public static class Program
         var set = numbers.ToHashSet();
         var immutable = numbers.ToImmutableHashSet();
         var frozen = numbers.ToFrozenSet();
-        // One bool per item, or one int; the frozen dictionary has three arrays.
-        const int bools = 250, ints = 60, tables = 20;
+        // Enough runs for one lost array of a bool, or of an int, per item.
+        const int bools = 250, ints = 60;
         return Frees("ImmutableArray.RemoveAll", bools, () => numbers.RemoveAll(static n => n == Items - 1 && Fail() == 0))
             & Frees("ImmutableArray.RemoveRange", ints, () => numbers.RemoveRange(Broken(Items / 5)))
             & Frees("ImmutableArray.Sort", ints, () => numbers.Sort(DisorderThenFail))
@@ -197,7 +197,7 @@ public static class Program
             & Frees("ImmutableList.Sort", ints, () => list.Sort(DisorderThenFail))
             & Frees("ImmutableHashSet.SetEquals", bools, () => immutable.SetEquals(Broken(1000)))
             & Frees("FrozenSet.SetEquals", bools, () => frozen.SetEquals(Broken(1000)))
-            & Frees("ToFrozenDictionary", tables, () => numbers.ToFrozenDictionary(static n => n < Items - 1 ? n : 0))
+            & Frees("ToFrozenDictionary", ints, () => numbers.ToFrozenDictionary(static n => n < Items - 1 ? n : 0))
             & Frees("HashSet.IntersectWith", bools, () => set.IntersectWith(Broken(1000)))
             & Frees("HashSet.SymmetricExceptWith", bools, () => set.SymmetricExceptWith(Broken(1000)))
             & Frees("HashSet.IsSubsetOf", bools, () => set.IsSubsetOf(Broken(1000)));
