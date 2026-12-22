@@ -70,7 +70,7 @@ let serveGuarded (client: TcpClient) =
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** After a bad request, the exception stays in memory, and in F# also the buffer and the function of every connection. In a server that runs for a long time, open an [object scope](#free-the-memory-of-each-call) around the call. A connection waits for data, so it needs an arena of its own: create it for the connection, and destroy it after the scope.
+⚠️ **This leaks if it runs again and again.** After a bad request, the exception stays in memory, and in F# also the buffer and the function of every connection. In a server that runs for a long time, open an [object scope](#free-the-memory-of-each-call) around the call. A connection waits for data, so it needs an arena of its own: create it for the connection, and destroy it after the scope. In C#, also keep the `static` lambda in a `static readonly` field. Otherwise it is made in the first connection's scope, and the program [crashes](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope) when a later connection uses it.
 
 </div>
 

@@ -429,8 +429,20 @@ let printReport (work: Arena) (path: string) =
 ```
 
 Without it, each report leaves a little more than 4 KB. With it, 100
-reports left nothing. [Free a whole report](first-port.html#free-a-whole-report)
-shows how to call it, and what to watch out for.
+reports left nothing.
+
+<div class="lang-text" data-lang="csharp">
+
+**Make the first report without the scope**, with a plain
+`Console.Write(Report(path, 3))`. `Report` has lambdas such as
+`p => p.Value`. C# makes each one at its first use and keeps it for the
+whole program. If that happens in the scope, the lambda is freed with
+it, and a later report crashes.
+
+</div>
+
+[Free a whole report](first-port.html#free-a-whole-report) shows how to
+call the function, and what else to watch out for.
 
 On the .NET target the GC still owns the strings and the counter
 includes their allocations. Compare memory on the native target.
