@@ -272,7 +272,8 @@ the method that has the lambda. In `CountAboveLinq` that would be before the sco
 the heap.
 
 A lambda that uses nothing from outside is kept in a static field after its first run. If that first run is inside
-a scope, the program stops in a Debug build. Run such a query once before you open the first scope
+a scope, a Debug build stops and names the mistake, and a Release build crashes. Run such a query once before you open
+the first scope
 ([why](fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope)).
 
 <a id="where-a-query-can-start"></a>
