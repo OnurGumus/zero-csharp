@@ -6,9 +6,8 @@
 //   var endpoint = new IPEndPoint(IPAddress.Loopback, 8080);   // 127.0.0.1:8080
 //   IPAddress[] found = Dns.GetHostAddresses("example.com");
 //
-// What differs from .NET: Parse takes the usual forms only (four decimal
-// numbers for IPv4; hexadecimal groups, "::" and a trailing IPv4 part for
-// IPv6, with an optional numeric %scope), and a throw ends the program
+// What differs from .NET: the %scope of an IPv6 address
+// is a number, not an interface's name, and a throw ends the program
 // unless a Catch.Run is waiting for it, so TryParse and Dns.TryGetHostAddresses are the ones to use on input that may
 // be wrong. Dns asks the system (getaddrinfo), on a thread of its own when
 // called from a fiber or async, so the other fibers and tasks run meanwhile.
@@ -118,7 +117,7 @@ public class IPAddress
     /// <summary>Whether this is an IPv6 link-local address (fe80::/10).</summary>
     public bool IsIPv6LinkLocal => _v6 != null && (_v6[0] & 0xFFC0) == 0xFE80;
 
-    /// <summary>Whether the address is a loopback one: 127.x.x.x, ::1, or ::ffff:127.x.x.x.</summary>
+    /// <summary>Whether the address is a loopback one: 127.x.x.x, ::1, or ::ffff:127.0.0.1.</summary>
     public static bool IsLoopback(IPAddress address)
     {
         if (address == null)
@@ -126,7 +125,7 @@ public class IPAddress
         if (address._v6 == null)
             return address._v4 >> 24 == 127;
         if (address.IsIPv4MappedToIPv6)
-            return address._v6[6] >> 8 == 127;
+            return address._v6[6] == 0x7F00 && address._v6[7] == 1;
         ushort[] g = address._v6;
         return g[0] == 0 && g[1] == 0 && g[2] == 0 && g[3] == 0 && g[4] == 0 && g[5] == 0 && g[6] == 0 && g[7] == 1;
     }
@@ -214,7 +213,7 @@ public class IPAddress
         address = null;
         if (ipSpan.IndexOf(':') < 0)
         {
-            if (!TryParseV4(ipSpan, out uint v4))
+            if (!IpLiteral.TryParseAnyV4(ipSpan, out uint v4))
                 return false;
             address = new IPAddress(v4);
             return true;
@@ -223,12 +222,13 @@ public class IPAddress
         int percent = ipSpan.IndexOf('%');
         if (percent >= 0)
         {
-            if (!TryParseDecimal(ipSpan.Slice(percent + 1), uint.MaxValue, out scope))
+            if (percent + 1 < ipSpan.Length &&
+                !TryParseDecimal(ipSpan.Slice(percent + 1), uint.MaxValue, out scope))
                 return false;
             ipSpan = ipSpan.Slice(0, percent);
         }
         ushort[] groups = new ushort[8];
-        if (!TryParseV6(ipSpan, groups))
+        if (!IpLiteral.TryParseV6(ipSpan, groups))
             return false;
         address = new IPAddress(groups, scope);
         return true;
@@ -249,52 +249,16 @@ public class IPAddress
         int at = 0;
         if (_v6 == null)
         {
-            at = WriteV4(chars, 0, _v4);
-        }
-        else if (IsIPv4MappedToIPv6)
-        {
-            "::ffff:".AsSpan().CopyTo(chars);
-            at = WriteV4(chars, 7, (uint)_v6[6] << 16 | _v6[7]);
+            at = IpLiteral.WriteV4(chars, 0, _v4);
         }
         else
         {
-            // The longest run of two or more zero groups, the first if tied,
-            // becomes "::".
-            int bestStart = -1, bestLength = 1;
-            for (int i = 0; i < 8;)
-            {
-                if (_v6[i] != 0)
-                {
-                    i++;
-                    continue;
-                }
-                int start = i;
-                while (i < 8 && _v6[i] == 0)
-                    i++;
-                if (i - start > bestLength)
-                {
-                    bestStart = start;
-                    bestLength = i - start;
-                }
-            }
-            for (int i = 0; i < 8; i++)
-            {
-                if (i == bestStart)
-                {
-                    chars[at++] = ':';
-                    chars[at++] = ':';
-                    i += bestLength - 1;
-                    continue;
-                }
-                if (at > 0 && chars[at - 1] != ':')
-                    chars[at++] = ':';
-                at = WriteHex(chars, at, _v6[i]);
-            }
+            at = IpLiteral.WriteV6(chars, _v6);
         }
         if (_v6 != null && _scopeId != 0)
         {
             chars[at++] = '%';
-            at = WriteDecimal(chars, at, _scopeId);
+            at = IpLiteral.WriteDecimal(chars, at, _scopeId);
         }
         charsWritten = 0;
         if (at > destination.Length)
@@ -347,102 +311,6 @@ public class IPAddress
 
     // ---- parsing and formatting -----------------------------------------------
 
-    // Four decimal numbers 0-255, separated by dots.
-    static bool TryParseV4(ReadOnlySpan<char> text, out uint address)
-    {
-        address = 0;
-        int parts = 0;
-        int i = 0;
-        while (true)
-        {
-            int start = i;
-            uint value = 0;
-            while (i < text.Length && text[i] >= '0' && text[i] <= '9' && i - start < 3)
-                value = value * 10 + (uint)(text[i++] - '0');
-            if (i == start || value > 255)
-                return false;
-            address = address << 8 | value;
-            parts++;
-            if (parts == 4)
-                return i == text.Length;
-            if (i >= text.Length || text[i] != '.')
-                return false;
-            i++;
-        }
-    }
-
-    // Up to eight hexadecimal groups of 1-4 digits, separated by ':', with at
-    // most one "::" standing for the zero groups left out, and optionally an
-    // IPv4 address as the last two groups.
-    static bool TryParseV6(ReadOnlySpan<char> text, ushort[] groups)
-    {
-        if (text.Length < 2)
-            return false;
-        int count = 0;     // groups written
-        int gap = -1;      // where "::" was, in groups
-        int i = 0;
-        if (text[0] == ':')
-        {
-            if (text[1] != ':')
-                return false;
-            gap = 0;
-            i = 2;
-            if (i == text.Length)
-                return true; // "::"
-        }
-        while (i < text.Length)
-        {
-            if (count == 8)
-                return false;
-            int start = i;
-            int value = 0;
-            while (i < text.Length && i - start < 4 && HexValue(text[i]) >= 0)
-                value = value << 4 | HexValue(text[i++]);
-            if (i < text.Length && text[i] == '.')
-            {
-                // The last 32 bits written as IPv4.
-                if (count > 6 || !TryParseV4(text.Slice(start), out uint v4))
-                    return false;
-                groups[count++] = (ushort)(v4 >> 16);
-                groups[count++] = (ushort)v4;
-                i = text.Length;
-                break;
-            }
-            if (i == start)
-                return false;
-            groups[count++] = (ushort)value;
-            if (i == text.Length)
-                break;
-            if (text[i] != ':')
-                return false;
-            i++;
-            if (i < text.Length && text[i] == ':')
-            {
-                if (gap >= 0)
-                    return false;
-                gap = count;
-                i++;
-                if (i == text.Length)
-                    break;
-            }
-            else if (i == text.Length)
-            {
-                return false; // a lone trailing ':'
-            }
-        }
-        if (gap < 0)
-            return count == 8;
-        if (count == 8)
-            return false; // "::" has to stand for at least one group
-        // Move the groups after the gap to the end.
-        int after = count - gap;
-        for (int k = 0; k < after; k++)
-            groups[7 - k] = groups[count - 1 - k];
-        for (int k = gap; k < 8 - after; k++)
-            groups[k] = 0;
-        return true;
-    }
-
     static bool TryParseDecimal(ReadOnlySpan<char> text, long max, out long value)
     {
         value = 0;
@@ -455,48 +323,6 @@ public class IPAddress
             value = value * 10 + (c - '0');
         }
         return value <= max;
-    }
-
-    static int HexValue(char c)
-        => c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-
-    static int WriteV4(Span<char> chars, int at, uint v4)
-    {
-        for (int shift = 24; shift >= 0; shift -= 8)
-        {
-            at = WriteDecimal(chars, at, v4 >> shift & 0xFF);
-            if (shift > 0)
-                chars[at++] = '.';
-        }
-        return at;
-    }
-
-    static int WriteDecimal(Span<char> chars, int at, long value)
-    {
-        Span<char> digits = stackalloc char[20];
-        int n = 0;
-        do
-        {
-            digits[n++] = (char)('0' + value % 10);
-            value /= 10;
-        } while (value > 0);
-        while (n > 0)
-            chars[at++] = digits[--n];
-        return at;
-    }
-
-    static int WriteHex(Span<char> chars, int at, ushort value)
-    {
-        bool started = false;
-        for (int shift = 12; shift >= 0; shift -= 4)
-        {
-            int digit = value >> shift & 0xF;
-            if (digit == 0 && !started && shift > 0)
-                continue;
-            started = true;
-            chars[at++] = (char)(digit < 10 ? '0' + digit : 'a' + digit - 10);
-        }
-        return at;
     }
 }
 

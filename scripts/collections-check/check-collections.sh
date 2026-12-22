@@ -19,14 +19,38 @@ trap 'rm -rf "$work"' EXIT
 cp "$here/Program.cs" "$root/scripts/zerocore-shims.cs" "$work/"
 # Interfaces.cs is left out: the collections implement .NET's own interfaces here,
 # so arrays and .NET's collections are ICollection<T> to them, as in zero mode.
-for f in EmptyEnumerators List Dictionary HashSet Queue ArraySortHelper HashHelpers; do
+for f in HeldBuffer EmptyEnumerators List Dictionary HashSet Queue ArraySortHelper HashHelpers; do
     perl -0pe 's/namespace System\n\{.*?\n\}\n\n//s;   # Predicate and Converter: .NET has them
                s/^namespace System\.Collections\.Generic$/namespace ZeroCollections/m;
                print "using System;\nusing System.Collections;\nusing System.Collections.Generic;\n"' \
         "$root/zerocore/System/Collections/Generic/$f.cs" > "$work/$f.cs"
 done
+# Compile frozen and immutable collections alongside .NET's, using its collection
+# interfaces and the allocator shim below. Compare contents, not iteration order.
+cp "$root/zerocore/System/CollectionBounds.cs" "$work/"
+for f in FrozenIndex FrozenDictionary FrozenSet ImmutableArray ImmutableArray.Updates ImmutableTree ImmutableDictionary ImmutableHashSet ImmutableQueue ImmutableStack ImmutableList \
+        ImmutableSortedDictionary ImmutableSortedSet ImmutableInterlocked; do
+    sed -E '1i\
+using System; using System.Collections;
+        /^using System.Collections.Immutable;/d
+        s/\(\(Array\)_items\).CopyItemsTo\(/\(\(Array\)_items\).CopyTo\(/
+        s/^namespace System.Collections.(Frozen|Immutable);/namespace ZeroCollections;/' \
+        "$root/zerocore/System/Collections/$f.cs" > "$work/$f.cs"
+done
+# Exercise the actual ref-returning API against the host's CollectionsMarshal.
+sed -e 's/^namespace System.Runtime.InteropServices$/using System; namespace ZeroCollections/' \
+    -e '/using System.Collections.Generic;/d' -e '/\[System.Runtime.CompilerServices.StorageView\]/d' \
+    "$root/zerocore/System/Runtime/InteropServices/CollectionsMarshal.cs" > "$work/CollectionsMarshal.cs"
 # CollectionMemory without zerocore's allocator: arrays come from .NET's heap.
 cat > "$work/CollectionMemory.cs" <<'EOT'
+namespace System.Runtime
+{
+    internal static class TypeCast
+    {
+        internal static T AsInterface<T>(object value) where T : class => value as T;
+    }
+}
+
 namespace ZeroCollections
 {
     internal readonly struct CollectionHome

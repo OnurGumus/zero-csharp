@@ -277,3 +277,145 @@ growing.Add 3
 growing.Add 1
 growing.Sort()
 printfn "ResizeArray: %d %d %d" growing.Count growing.[0] (Seq.sum growing)
+
+open System.Collections.Concurrent
+
+let stack = ConcurrentStack<int>()
+stack.PushRange [| 1; 2; 3 |]
+let batch = Array.zeroCreate<int> 2
+let taken = stack.TryPopRange batch
+let bag = ConcurrentBag<int>() :> IProducerConsumerCollection<int>
+let added = bag.TryAdd batch.[0]
+let found, item = bag.TryTake()
+let counts = ConcurrentDictionary<int, int>()
+let addOrUpdate n =
+    counts.AddOrUpdate<int>(item, (fun _ value -> value), (fun _ old value -> old + value), n)
+let first = addOrUpdate 1
+let second = addOrUpdate 2
+printfn "Concurrent %d %d %d %b %b %d %d %d" taken batch.[0] batch.[1] added found item first second
+
+// Look up a slice without making a substring for each probe.
+open System.Runtime.InteropServices
+open System.Runtime.CompilerServices
+
+let checkAlternateKeys () =
+    let map = System.Collections.Generic.Dictionary<string, int>()
+    let set = System.Collections.Generic.HashSet<string>()
+    let shared = ConcurrentDictionary<string, int>()
+    let keys = map.GetAlternateLookup<System.ReadOnlySpan<char>>()
+    let names = set.GetAlternateLookup<System.ReadOnlySpan<char>>()
+    let counts = shared.GetAlternateLookup<System.ReadOnlySpan<char>>()
+    let chars = [| '#'; 'i'; 'd' |]
+    let key = System.ReadOnlySpan<char>(chars, 1, 2)
+    let mutable exists = false
+    let initial = &CollectionsMarshal.GetValueRefOrAddDefault(keys, key, &exists)
+    let inserted = not exists && initial = 0
+    initial <- 7
+    set.Add("id") |> ignore
+    shared.TryAdd("id", 3) |> ignore
+    let mutable total = 0
+    let before = System.GC.GetTotalAllocatedBytes(true)
+    for i = 1 to 1000 do
+        let slot = &CollectionsMarshal.GetValueRefOrAddDefault(keys, key, &exists)
+        slot <- slot + 1
+        let saved = &CollectionsMarshal.GetValueRefOrNullRef(keys, key)
+        if exists && not (Unsafe.IsNullRef(&saved)) && names.Contains(key) then
+            total <- total + saved - i + counts.[key]
+    inserted && total = 10000 && keys.[key] = 1007 &&
+        System.GC.GetTotalAllocatedBytes(true) = before
+
+printfn "Alternate lookups %b" (checkAlternateKeys ())
+
+// Freeze a snapshot, then look up a slice without allocating a string.
+open System.Collections.Frozen
+
+let checkFrozen () =
+    let comparer = System.StringComparer.OrdinalIgnoreCase
+    let routes = System.Collections.Generic.Dictionary<string, int>()
+    routes.Add("Help", 7)
+    let pages = FrozenDictionary.ToFrozenDictionary<string, int>(routes, comparer)
+    let names = FrozenSet.ToFrozenSet<string>(routes.Keys, comparer)
+    routes.Clear()
+    let ids = pages.GetAlternateLookup<System.ReadOnlySpan<char>>()
+    let known = names.GetAlternateLookup<System.ReadOnlySpan<char>>()
+    let path = System.ReadOnlySpan<char>([| '/'; 'h'; 'e'; 'l'; 'p' |], 1, 4)
+    let mutable result = 0
+    let mutable name = ""
+    let before = System.GC.GetTotalAllocatedBytes(true)
+    for _ = 1 to 1000 do
+        if known.TryGetValue(path, &name) then result <- result + ids.[path]
+    let after = System.GC.GetTotalAllocatedBytes(true)
+    before = after && result = 7000 && name = "Help" &&
+        pages.Keys.[0] = name && pages.Values.[0] = 7 && names.Items.[0] = name
+
+printfn "Frozen collections %b" (checkFrozen ())
+
+open System.Collections.Immutable
+
+let checkImmutable () =
+    let original = ImmutableArray.CreateRange<int>([| 1; 2 |])
+    let builder = original.ToBuilder()
+    builder.[0] <- 3
+    let next = builder.MoveToImmutable()
+    let counts = ImmutableDictionary<string, int>.Empty.Add("Soup", 1)
+    let more = counts.SetItem("Soup", 2)
+    let dishes = ImmutableHashSet<string>.Empty.Add("Soup")
+    let both = dishes.Add("Tea")
+    original.[0] = 1 && next.[0] = 3 &&
+        counts.["Soup"] = 1 && more.["Soup"] = 2 &&
+        dishes.Count = 1 && both.Contains("Tea")
+
+printfn "Immutable collections %b" (checkImmutable ())
+
+let checkSequences () =
+    let inputs = [| 1; 2; 3 |]
+    let original = ImmutableList.CreateRange<int>(inputs)
+    let edited = original.Insert(1, 4).RemoveAt(2)
+    let queue = ImmutableQueue.CreateRange<int>(inputs).Enqueue(4)
+    let stack = ImmutableStack.CreateRange<int>(inputs).Push(4)
+    let mutable first = 0
+    let mutable last = 0
+    let waiting = queue.Dequeue(&first)
+    let previous = stack.Pop(&last)
+    original.[1] = 2 && edited.[1] = 4 &&
+        first = 1 && waiting.Peek() = 2 && queue.Peek() = 1 &&
+        last = 4 && previous.Peek() = 3 && stack.Peek() = 4
+
+printfn "Immutable sequences %b" (checkSequences ())
+
+let checkSorted () =
+    let tickets = ImmutableSortedSet.CreateRange<int>([| 7; 1; 3; 3 |])
+    let edits = tickets.ToBuilder()
+    edits.Add(4) |> ignore
+    let next = edits.ToImmutable()
+    let comparer = System.StringComparer.OrdinalIgnoreCase
+    let menu =
+        ImmutableSortedDictionary.Create<string, int>(comparer)
+            .Add("Tea", 2).Add("Coffee", 3)
+    let changed = menu.SetItem("TEA", 4)
+    let mutable order = 0
+    for entry in changed do
+        order <- order * 10 + entry.Value
+    tickets.Min = 1 && tickets.Max = 7 && tickets.IndexOf(4) = -3 &&
+        next.[2] = 4 && menu.["tea"] = 2 && order = 34
+
+printfn "Immutable sorted collections %b" (checkSorted ())
+
+let checkImmutableUpdates () =
+    let mutable counts = ImmutableDictionary<string, int>.Empty
+    let mutable items = ImmutableArray<int>.Empty
+    let mutable queue = ImmutableQueue<int>.Empty
+    let mutable first = 0
+    let added = ImmutableInterlocked.TryAdd(&counts, "tea", 1)
+    let before = counts
+    let increment = System.Func<string, int, int>(fun _ n -> n + 1)
+    let total = ImmutableInterlocked.AddOrUpdate(&counts, "tea", 1, increment)
+    let append =
+        System.Func<ImmutableArray<int>, ImmutableArray<int>>(fun a -> a.Add(total))
+    let changed = ImmutableInterlocked.Update<int>(&items, append)
+    ImmutableInterlocked.Enqueue(&queue, 7)
+    added && changed && before.["tea"] = 1 && counts.["tea"] = 2 &&
+        items.[0] = 2 && ImmutableInterlocked.TryDequeue(&queue, &first) &&
+        first = 7 && queue.IsEmpty
+
+printfn "Immutable updates %b" (checkImmutableUpdates ())

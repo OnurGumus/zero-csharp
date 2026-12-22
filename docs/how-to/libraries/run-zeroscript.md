@@ -116,8 +116,8 @@ example, use the full price when the rule fails.
 | `MemoryLimitExceeded` | It made more arrays and strings than its memory allows. |
 | `PermissionDenied` | It uses a function or a value that you didn't allow in `Start`. |
 
-In a zero program, `status.ToString()` gives the number of the status and not its name, because zero programs don't
-contain the names of enum values. Compare with `ScriptStatus.FuelExhausted` and so on instead.
+`status.ToString()` gives the name of the status. On microcontrollers, in a native library and with SDK 0.27.0 it
+gives the number. To test for a status, compare with `ScriptStatus.FuelExhausted` and so on.
 
 ## Return a text
 

@@ -130,7 +130,7 @@ sealed partial class Reflection
         }
     }
 
-    MethodReference Bind(MethodDefinition method, TypeReference owner)
+    internal static MethodReference Bind(ModuleDefinition module, MethodDefinition method, TypeReference owner)
     {
         var original = module.ImportReference(method);
         if (owner is not GenericInstanceType) return original;
@@ -196,7 +196,7 @@ sealed partial class Reflection
             ConvertArgument(il, member.Parameters[i]);
         }
         il.Emit(method.IsConstructor ? OpCodes.Newobj : method.IsStatic ? OpCodes.Call : OpCodes.Callvirt,
-                Bind(method, member.Owner));
+                Bind(module, method, member.Owner));
         if (!setter && !method.IsConstructor)
         {
             if (member.Result.MetadataType == MetadataType.Void) il.Emit(OpCodes.Ldnull);

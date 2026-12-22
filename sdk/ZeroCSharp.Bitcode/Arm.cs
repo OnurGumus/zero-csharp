@@ -46,7 +46,7 @@ static class ArmTarget
     public static void Bitcode(string[] args)
     {
         VolatileFields.Check(args.Where((a, i) => i != 1 && a.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && File.Exists(a)));
-        C64.Bitcode(args, "arm-bitcode", "-O");
+        C64.Bitcode(args, "arm-bitcode", "-O", initializers: false);
     }
 
     public static void Link(string[] args)

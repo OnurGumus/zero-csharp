@@ -1,0 +1,36 @@
+namespace ZeroBitcode;
+
+// An alias may point into the round, but it could also be an older
+// object supplied to a constructor. Only a known allocation can own
+// another temporary reference.
+internal enum TemporaryOrigin { Outside, Allocation, Alias }
+
+// Track the exact allocation even when the IL calls Object.ToString.
+internal enum TemporaryReceiver { Unknown, Dictionary, StringBuilder, UriBuilder, AlternateLookup, DictionarySlot }
+
+internal static class TemporaryFlow
+{
+    // A reference is safe to publish only if every path is outside the
+    // round. It can own temporaries only if every path allocated it here.
+    internal static TemporaryOrigin Join(TemporaryOrigin a, TemporaryOrigin b) =>
+        a == b ? a : TemporaryOrigin.Alias;
+
+    internal static TemporaryReceiver JoinReceiver(TemporaryReceiver a, TemporaryReceiver b) =>
+        a == b ? a : TemporaryReceiver.Unknown;
+
+    internal static bool CanUse(TemporaryOrigin origin, TemporaryReceiver actual, TemporaryReceiver required) =>
+        origin == TemporaryOrigin.Allocation && actual == required &&
+        required is TemporaryReceiver.Dictionary or TemporaryReceiver.StringBuilder or TemporaryReceiver.UriBuilder or
+            TemporaryReceiver.AlternateLookup;
+
+    // An address belongs to the current entries array, not to a future
+    // replacement. A call that could edit the dictionary ends this loan.
+    internal static TemporaryReceiver AfterCall(TemporaryReceiver receiver) =>
+        receiver == TemporaryReceiver.DictionarySlot ? TemporaryReceiver.Unknown : receiver;
+
+    internal static TemporaryOrigin Read(TemporaryOrigin owner, bool scalar) =>
+        scalar || owner == TemporaryOrigin.Outside ? TemporaryOrigin.Outside : TemporaryOrigin.Alias;
+
+    internal static bool CanStore(TemporaryOrigin receiver, TemporaryOrigin value) =>
+        value == TemporaryOrigin.Outside || receiver == TemporaryOrigin.Allocation;
+}

@@ -13,7 +13,7 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
     public static void Build(string[] args)
     {
         if (args.Length < 3)
-            throw Error("expected INPUT OUTPUT API [--entry] [--full] [@REFERENCES]");
+            throw Error("expected INPUT OUTPUT API [--entry] [--full] [--fsharp] [@REFERENCES]");
         string input = args[0], output = args[1];
         if (Path.GetFullPath(input) == Path.GetFullPath(output))
             throw Error("the output must be separate from the compiler's assembly");
@@ -25,7 +25,7 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
         resolver.AddSearchDirectory(Path.Combine(refs, "fsharp"));
         foreach (string option in args.Skip(3))
         {
-            if (option is "--entry" or "--full") continue;
+            if (option is "--entry" or "--full" or "--fsharp") continue;
             if (!File.Exists(option)) throw Error($"missing assembly {option}");
             resolver.AddSearchDirectory(Path.GetDirectoryName(Path.GetFullPath(option))!);
         }
@@ -43,6 +43,8 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
         try
         {
             new Reflection(program, contract, system).Rewrite(args.Contains("--full"));
+            if (args.Contains("--fsharp"))
+                FSharpInvocations.Add(program, Path.Combine(refs, "System.Private.CoreLib.dll"));
             program.Write(output);
         }
         catch (AssemblyResolutionException e)
@@ -57,7 +59,7 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
 
     // Cecil uses a module for a definition and an assembly reference
     // for the same type at a call site in another assembly.
-    static string Key(TypeReference t)
+    internal static string Key(TypeReference t)
     {
         if (t is GenericParameter parameter) return "!" + parameter.Position;
         if (t is GenericInstanceType g)
@@ -145,7 +147,7 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
 
     // A reference to Box<int>.Get still has !0 in its IL signature.
     // Substitute actual arguments only for conversion and type metadata.
-    static TypeReference Close(TypeReference type, TypeReference owner)
+    internal static TypeReference Close(TypeReference type, TypeReference owner)
     {
         if (owner is not GenericInstanceType closed) return type;
         if (type is GenericParameter p) return closed.GenericArguments[p.Position];
