@@ -191,9 +191,10 @@ answer. You need the package `ZeroCSharp.Http`, also in a version newer than 0.2
 Make one `HttpClient` before the first round, use it in every round, and dispose it after the last one. It
 keeps its connections and cookies between the rounds, while each answer is freed with its round.
 
-In a handler, the client and the address must be fixed values that belong to the whole program:
-`static readonly` fields in C# (the address can also be a `const`), or top-level values in F#. The function
-then looks like this:
+In a handler, the client must belong to the whole program: a `static readonly` field in C#, or a top-level value in
+F#. The address can be a fixed value too, or a string that you make in the function, such as
+`"http://localhost:8080/" + name`. It can't come from a static field that can change. The function then looks like
+this:
 
 ```csharp no-sample
 const string Url = "http://localhost:8080/menu.txt";

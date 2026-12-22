@@ -49,6 +49,9 @@ scope](temporary-scopes.html#use-an-object-scope-instead) shows a complete examp
 |---|---|---|
 | `for`, `while`, `foreach` over an array | `br.s` | Open the scope inside the loop |
 | `foreach` over a `List`, also with the scope inside the loop | `nested exception handlers` | Open the scope in a function of its own, and call that from the loop. This loop contains a hidden `try` |
+| `a[i]++`, `a[i] += n` | `ldelema` | Write `a[i] = a[i] + 1` |
+| `new[] { 1, 2, 3 }`, an array written out with three or more fixed numbers | `ldtoken` | Make the array before the scope, or make it empty and set each element |
+| `-n`, `(byte)n`, `(double)n` | `neg`, `conv.u1`, `conv.r8` | Write `0 - n`. Do the conversions before or after the scope |
 | `text == "Tea"`, `text != "Tea"` | `String.op_Equality`, `String.op_Inequality` | Compare before or after the scope |
 | Five or more strings joined with `+` in one expression | `String.Concat` | Join up to four, and add the rest in the next line |
 | `if`, `? :`, `??`, and conditions joined with "and" (`&&`) or "or" | `brfalse.s`, `ble.s`, `bgt.s`, `brtrue.s` and similar | Decide before or after the scope |
@@ -72,6 +75,7 @@ scope](temporary-scopes.html#use-an-object-scope-instead) shows a complete examp
 |---|---|---|
 | `for` over a range, `while` | `blt.s`, `br.s` | Open the scope inside the loop |
 | `for` over a `ResizeArray`, also with the scope inside the loop | `nested exception handlers` | Open the scope in a function of its own, and call that from the loop. This loop contains a hidden `try` |
+| `-n`, `byte n`, `float n` | `neg`, `conv.u1`, `conv.r8` | Write `0 - n`. Do the conversions before or after the scope |
 | `text = "Tea"` | `String.Equals` | Compare before or after the scope |
 | Five or more strings joined with `+` in one expression | `String.Concat` | Join up to four, and add the rest in the next line |
 | `if`, `match`, and conditions joined with "and" (`&&`) or "or" | `brfalse.s`, `ble.s`, `brtrue.s` and similar | Decide before or after the scope |

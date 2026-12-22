@@ -393,7 +393,8 @@ beginning.
 This is what SDK 0.27.0 accepts inside a temporary scope:
 
 - make a `List` or an array, add existing items, and read `Count` or `Length`;
-- read and write the elements of an array of numbers;
+- read an element of an array of numbers, `n = a[i]`, and write one, `a[i] = n`. In C#, `a[i]++` and `a[i] += n` are
+  refused, so write `a[i] = a[i] + 1`;
 - join strings with `+` and read their `Length`. One expression can have up to four parts. For more, join the
   first ones in a line of their own, and add the rest in the next line;
 - calculate with `+`, `-`, `*` and `/`, and compare two numbers for equality;

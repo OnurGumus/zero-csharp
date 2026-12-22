@@ -329,6 +329,9 @@ freed.
 |---|---|
 | A loop over a `List`, a `ResizeArray` or a `Dictionary` | a loop over an array |
 | Reading one item of a list, `list[0]` | an array |
+| `a[i]++` and `a[i] += n` in C# | `a[i] = a[i] + 1` |
+| `new[] { 1, 2, 3 }` in C#, an array written out with three or more fixed numbers | make the array before the scope, or make it empty and set each element |
+| `-n`, and conversions such as `(byte)n` and `(double)n`, or `byte n` and `float n` in F# | `0 - n`; do the conversions before or after the scope |
 | Comparing strings with `==`, `!=` or `Equals`, or `=` in F#; reading one character, `text[0]` | do it before or after the scope |
 | A lookup in a dictionary from outside the scope | read the value before the scope opens |
 | A method or a property of your own object | a field, or a static function that takes the object |
