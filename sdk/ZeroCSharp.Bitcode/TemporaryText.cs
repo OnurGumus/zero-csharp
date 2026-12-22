@@ -17,6 +17,10 @@ static partial class TemporaryCheck
               GenericArguments: [{ MetadataType: MetadataType.Char }],
               Parameters: [{ ParameterType.FullName: "System.RuntimeFieldHandle" }] } };
 
+    static bool IsTextOutputOrCharData(MethodReference call, Mono.Cecil.Cil.Instruction? previous) =>
+        IsConsoleWrite(call) || IsOutputAppend(call) ||
+        (previous?.OpCode.Code == Code.Ldtoken && IsCharData(previous));
+
     static bool IsStringView(MethodReference call) =>
         call is { HasThis: false, DeclaringType.Scope.Name: "BflatLib",
             DeclaringType.FullName: "System.MemoryExtensions", Name: "AsSpan",

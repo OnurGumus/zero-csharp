@@ -5,9 +5,10 @@
   <ItemGroup>
     <Compile Include="Program.fs" />
   </ItemGroup>
-  <Target Name="FailJoin" BeforeTargets="ZeroNativeCommand" Condition="$(DefineConstants.Contains('HELPER_OOM'))">
+  <Target Name="FailJoin" BeforeTargets="ZeroNativeCommand" Condition="$(DefineConstants.Contains('HELPER_OOM')) or $(DefineConstants.Contains('FILE_OOM'))">
     <PropertyGroup>
       <_ZeroBflatNativeFeatures>--feature Zero.Test.FailTemporaryJoin=true</_ZeroBflatNativeFeatures>
+      <_ZeroBflatNativeFeatures Condition="$(DefineConstants.Contains('RAW_JOB'))">--feature Zero.Test.FailFileJoin=true</_ZeroBflatNativeFeatures>
     </PropertyGroup>
   </Target>
 </Project>

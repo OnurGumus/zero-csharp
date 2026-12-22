@@ -75,7 +75,8 @@ let handle (id: int) = task {
         Fiber.Spawn(1, Action<int>(fun _ -> ())) |> ignore
 #endif
 #if OPAQUE
-        Console.WriteLine(items.Count)
+        // The object overload can invoke arbitrary ToString implementations.
+        Console.WriteLine(items)
 #endif
 #if REGISTER
         Temporary.Delay(1).GetAwaiter().OnCompleted(null)

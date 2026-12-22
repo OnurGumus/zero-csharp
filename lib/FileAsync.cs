@@ -75,6 +75,7 @@ sealed partial class FileThread : Fiber.IoWaiter
         public Job* Next;
         public Job* OutNext, OutPrev; // the waiting side's list of jobs out (Arena's checks): its alone
         public int Kind;
+        public Catch.Ticket Ticket; // release even if allocating the await continuation fails
         public nint Stream;
         public nint Buffer;
         public nint Length;
@@ -118,9 +119,16 @@ sealed partial class FileThread : Fiber.IoWaiter
     // Runs the operation on the I/O thread; the task completes, in
     // Fiber.Run, once it's done. Buffer must stay where it is until then:
     // zero mode's arrays don't move.
-    internal static ValueTask<int> RunAsync(int kind, nint stream, nint buffer, int length)
+    internal static ValueTask<int> RunAsync(int kind, File file, nint buffer, int length)
     {
         FileThread? thread = t_thread ?? Start();
+        // Complete all request allocations before borrowing the handle.
+        // The raw job outlives its caller if the first await fails to suspend.
+        var task = thread == null ? null : new Task<int>();
+#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+        var work = thread == null ? null : Arena.ReserveRequestWork();
+#endif
+        nint stream = file.BeginIo("FileStream");
         unsafe
         {
             // SAFETY: the job is freed once its result is read (Ready), or here.
@@ -134,14 +142,18 @@ sealed partial class FileThread : Fiber.IoWaiter
             if (thread == null)
             {
                 RunJob(job); // no I/O thread here: block
+                file.EndIo();
                 int result = (int)job->Result;
                 free(job);
                 return new ValueTask<int>(result);
             }
-            var task = new Task<int>();
-            job->Task = task;
+            job->Ticket = file.Ticket;
+            job->Task = task!;
+#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+            work?.Publish(task, fileJob: true);
+#endif
             thread.Queue(job);
-            return new ValueTask<int>(task);
+            return new ValueTask<int>(task!);
         }
     }
 
@@ -245,6 +257,9 @@ sealed partial class FileThread : Fiber.IoWaiter
                     _outFirst = job->OutNext;
                 if (job->OutNext != null)
                     job->OutNext->OutPrev = job->OutPrev;
+                // Release the borrow before completing the job. Its awaiter
+                // may never have registered, so it cannot own this cleanup.
+                Catch.DoneUsing(job->Ticket);
                 job->Task = null!;
                 free(job);
                 _out--;
@@ -407,31 +422,25 @@ namespace System.IO
             if (_writeLen > 0)
             {
                 await FlushWritesAsync();
-                nint stream1 = _file.BeginIo("FileStream");
-                await FileThread.RunAsync(FileThread.Flush, stream1, 0, 0); // C's rule: a write, a flush, then a read
-                _file.EndIo();
+                await FileThread.RunAsync(FileThread.Flush, _file, 0, 0); // C's rule: a write, a flush, then a read
             }
             _read = true;
             int n;
             if (_buffer == null || buffer.Length >= _buffer.Length)
             {
                 // A big read goes straight to the file.
-                nint stream2 = _file.BeginIo("FileStream");
 #if ZERO_DOTNET
                 using System.Buffers.MemoryHandle pinned2 = buffer.Pin(); // real .NET: the GC moves arrays; not this one, while the I/O thread writes to it
 #endif
-                n = await FileThread.RunAsync(FileThread.Read, stream2, FileThread.Address(buffer), buffer.Length);
-                _file.EndIo();
+                n = await FileThread.RunAsync(FileThread.Read, _file, FileThread.Address(buffer), buffer.Length);
             }
             else
             {
                 _readPos = 0;
-                nint stream3 = _file.BeginIo("FileStream");
 #if ZERO_DOTNET
                 using System.Buffers.MemoryHandle pinned3 = new Memory<byte>(_buffer).Pin(); // as above
 #endif
-                _readLen = await FileThread.RunAsync(FileThread.Read, stream3, FileThread.Address(_buffer), _buffer.Length);
-                _file.EndIo();
+                _readLen = await FileThread.RunAsync(FileThread.Read, _file, FileThread.Address(_buffer), _buffer.Length);
                 n = TakeReadAhead(buffer.Span);
             }
             _busy = false;
@@ -491,9 +500,7 @@ namespace System.IO
         {
             _busy = true;
             await FlushWritesAsync();
-            nint stream4 = _file.BeginIo("FileStream");
-            await FileThread.RunAsync(FileThread.Flush, stream4, 0, 0);
-            _file.EndIo();
+            await FileThread.RunAsync(FileThread.Flush, _file, 0, 0);
             _busy = false;
         }
 
@@ -520,12 +527,10 @@ namespace System.IO
 
         async ValueTask WriteOutAsync(ReadOnlyMemory<byte> bytes)
         {
-            nint stream5 = _file.BeginIo("FileStream");
 #if ZERO_DOTNET
             using System.Buffers.MemoryHandle pinned5 = bytes.Pin(); // real .NET: the GC moves arrays; not this one, while the I/O thread reads it
 #endif
-            int written = await FileThread.RunAsync(FileThread.Write, stream5, FileThread.Address(bytes), bytes.Length);
-            _file.EndIo();
+            int written = await FileThread.RunAsync(FileThread.Write, _file, FileThread.Address(bytes), bytes.Length);
             if (written != bytes.Length)
             {
                 // The operation ends here: a Catch.Run may get the exception

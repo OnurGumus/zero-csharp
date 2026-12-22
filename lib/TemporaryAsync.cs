@@ -219,8 +219,8 @@ public static partial class Temporary
                     return;
                 }
 #if ZERO_CHECKED_TEMPORARY
-                // A helper can still be suspended if the caller ran out of
-                // memory creating its awaiter box or F# continuation. Drain
+                // A helper or file job can still be running if the caller
+                // could not allocate its awaiter box or F# continuation. Drain
                 // without allocating, including work started during the drain.
                 if (_memory.PendingRequestTask() is { } pending)
                 {
@@ -364,6 +364,9 @@ public partial struct Arena
     [System.Diagnostics.CodeAnalysis.FeatureSwitchDefinition("Zero.Test.FailTemporaryJoin")]
     static bool TestJoinFailure => false;
 
+    [System.Diagnostics.CodeAnalysis.FeatureSwitchDefinition("Zero.Test.FailFileJoin")]
+    static bool TestFileJoinFailure => false;
+
     // Allocate the registration BEFORE invoking user code. Publishing a
     // returned task and waiting for it during cleanup must never allocate.
     // The allocator restored on each resumption identifies its own request,
@@ -373,10 +376,11 @@ public partial struct Arena
         internal RequestWork? Next;
         internal Task? Task;
 
-        internal void Publish(Task? task)
+        internal void Publish(Task? task, bool fileJob = false)
         {
             Task = task;
-            if (TestJoinFailure && Next != null && task is { IsCompleted: false })
+            if ((fileJob ? TestFileJoinFailure : TestJoinFailure) &&
+                Next != null && task is { IsCompleted: false })
             {
                 // SAFETY: ReserveRequestWork only runs under this request's allocator.
                 unsafe { ((State*)CurrentAllocator().Context)->FailNextJoinAllocation = true; }

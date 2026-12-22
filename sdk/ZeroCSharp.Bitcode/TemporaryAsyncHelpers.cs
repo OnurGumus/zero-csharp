@@ -36,14 +36,15 @@ static partial class TemporaryCheck
         }
     }
 
-    // Both buffered HTTP requests and helpers borrow the current arena.
+    // Buffered HTTP, whole-file operations and helpers borrow the current arena.
     // A later await on another task cannot join this one.
     static bool DirectAwait(MethodDefinition step, Op call, FieldDefinition? builder) =>
         builder == null ? FSharpBind(step, call) : CSharpAwait(step, call, builder);
 
     static bool StoreLocal(Op op) => op.OpCode.Code is Code.Stloc_S or >= Code.Stloc_0 and <= Code.Stloc_3;
 
-    const string TaskAwaiter = "System.Runtime.CompilerServices.TaskAwaiter`1";
+    const string TaskType = "System.Threading.Tasks.Task";
+    const string TaskAwaiter = "System.Runtime.CompilerServices.TaskAwaiter";
 
     // Follow the compiler's entry dispatch for this saved state. Roslyn
     // uses comparisons for one or two waits and a switch for more. Debug
@@ -100,17 +101,19 @@ static partial class TemporaryCheck
     // with the current state machine before leaving MoveNext.
     static bool CSharpAwait(MethodDefinition step, Op call, FieldDefinition builder)
     {
-        // Helpers return int. Buffered GETs return a response, string or
-        // byte array. Check the same result type at every awaiter use.
-        if (call.Operand is not MethodReference { ReturnType: GenericInstanceType task } ||
-            task.GenericArguments is not [var result]) return false;
+        // Writes return Task, reads and helpers return Task<T>. Follow
+        // the same awaiter type from GetAwaiter through resumption.
+        var task = ((MethodReference)call.Operand).ReturnType;
         bool Matches(TypeReference t, string name) =>
-            t is GenericInstanceType g && g.Scope.Name == "BflatLib" && g.ElementType.FullName == name &&
-            g.GenericArguments is [var arg] && arg.Scope.Name == result.Scope.Name && arg.FullName == result.FullName;
+            t.Scope.Name == "BflatLib" && (task.FullName == TaskType
+                ? t.FullName == name
+                : task is GenericInstanceType { GenericArguments: [var result] } &&
+                  t is GenericInstanceType g && g.ElementType.FullName == name + "`1" &&
+                  g.GenericArguments is [var arg] && arg.Scope.Name == result.Scope.Name && arg.FullName == result.FullName);
 
         if (step.Name != "MoveNext" ||
             call.Next is not { OpCode.Code: Code.Callvirt, Operand: MethodReference { Name: "GetAwaiter" } get } ||
-            !Matches(get.DeclaringType, "System.Threading.Tasks.Task`1") ||
+            !Matches(get.DeclaringType, TaskType) ||
             call.Next.Next is not { } store || !StoreLocal(store)) return false;
         int slot = Local(store);
         bool Address(Op? op) => op?.OpCode.Code == Code.Ldloca_S && Local(op) == slot;
@@ -185,10 +188,11 @@ static partial class TemporaryCheck
             op?.Operand == state && Take(Code.Stfld) && op == ready;
     }
 
-    static bool BindCall(Op? op) =>
+    static bool BindCall(Op? op, TypeReference expected) =>
         op is { OpCode.Code: Code.Callvirt, Operand: GenericInstanceMethod { Name: "Bind" } bind } &&
         bind.DeclaringType.Scope.Name == "FSharp.Control" && bind.DeclaringType.FullName == TaskBuilder &&
-        bind.Parameters is [var task, _] && task.ParameterType.GetElementType().FullName == "System.Threading.Tasks.Task`1";
+        bind.Parameters is [var task, _] && task.ParameterType.Scope.Name == "BflatLib" &&
+        task.ParameterType.GetElementType().FullName == expected.GetElementType().FullName;
 
     // fsc pushes the task, constructs a continuation and returns Bind's
     // TaskCode to the runner. Dropping either the task or that code would
@@ -221,6 +225,6 @@ static partial class TemporaryCheck
                     baseCtor.DeclaringType.FullName == ctor.DeclaringType.BaseType.FullName)))
             return false;
         var bind = op.Next?.OpCode.Code == Code.Tail ? op.Next.Next : op.Next;
-        return BindCall(bind) && bind!.Next?.OpCode.Code == Code.Ret;
+        return BindCall(bind, ((MethodReference)call.Operand).ReturnType) && bind!.Next?.OpCode.Code == Code.Ret;
     }
 }
