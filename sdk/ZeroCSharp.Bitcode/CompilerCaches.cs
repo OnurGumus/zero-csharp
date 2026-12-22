@@ -78,8 +78,11 @@ static class CompilerCaches
         foreach (TypeDefinition type in module.GetTypes())
             foreach (MethodDefinition method in type.Methods)
             {
-                // Static constructors make their objects on the heap already.
-                if (!method.HasBody || (method.IsConstructor && method.IsStatic))
+                // Static constructors make their objects on the heap already, and
+                // ILC can run them at build time only without the call. But not
+                // one that opens a scope of its own (using keeps it in a local).
+                if (!method.HasBody || (method.IsConstructor && method.IsStatic
+                    && !method.Body.Variables.Any(v => v.VariableType.Name.EndsWith("Scope", StringComparison.Ordinal))))
                     continue;
                 List<IL> places = Places(method.Body.Instructions);
                 if (places.Count == 0)

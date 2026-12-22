@@ -690,7 +690,12 @@ public static class Program
                     return Same("four").Length + SameByMethod("four").Length + SameByLocal("four").Length;
                 case 8: // a delegate that nothing uses is kept all the same
                     _ = (Func<int, int>)Halve;
-                    return kind;
+                    for (int left = kind; ;) // the compiler's check goes back to the start of the loop
+                    {
+                        if (--left == 0)
+                            return kind;
+                        _ = (Func<int, int>)Third;
+                    }
                 default:
                     try
                     {
@@ -705,6 +710,30 @@ public static class Program
     }
 
     static int Halve(int value) => value / 2;
+    static int Third(int value) => value / 3;
+
+    // A static constructor's own objects are never in an arena, but it can
+    // open a scope itself.
+    static class MadeInScope
+    {
+        public static readonly int Sum;
+
+        static MadeInScope()
+        {
+            Arena frame = Arena.Create(1024, "constructor");
+            for (int i = 0; i < 3; i++)
+            {
+                Arena.ObjectScope objects;
+                unsafe { objects = frame.OpenObjectScope(); } // SAFETY: only numbers leave the scope.
+                using (objects)
+                    Sum += Apply(static x => x * 2, i) + Apply(Fifth, 10);
+            }
+            unsafe { frame.Destroy(); } // SAFETY: nothing from it is used after this.
+        }
+
+        public static int Fifth(int value) => value / 5;
+        public static int Again() => Apply(Fifth, 20);
+    }
 
 #nullable enable
     static T ApplyAny<T>(Func<T, T> change, T value) => change(value);
@@ -734,9 +763,10 @@ public static class Program
                     first[kind] = result;
                 works &= result == first[kind];
             }
-            works &= s_change!(5) == 15 && Apply(Halve, 8) == 4;
+            works &= s_change!(5) == 15 && Apply(Halve, 8) == 4 && Apply(Third, 9) == 3;
         }
         works &= first[0] == 6 && first[1] == -4 && first[3] == 11 && first[4] == 11 && first[5] == -98 && first[6] == 12 && first[7] == 16;
+        works &= MadeInScope.Sum == 12 && MadeInScope.Again() == 4;
         unsafe { frame.Destroy(); } // SAFETY: nothing from it is used after this.
         Console.WriteLine($"What else the compiler keeps, first made in a scope: {works}");
     }
