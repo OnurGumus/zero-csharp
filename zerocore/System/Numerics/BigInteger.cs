@@ -229,45 +229,8 @@ public readonly partial struct BigInteger : INumber<BigInteger>, IComparable
     public static bool TryParse(string? value, IFormatProvider? provider, out BigInteger result) =>
         TryParse(Number.AsSpan(value), provider, out result);
     public static bool TryParse(ReadOnlySpan<char> value, out BigInteger result) => TryParse(value, null, out result);
-    public static bool TryParse(ReadOnlySpan<char> value, IFormatProvider? provider, out BigInteger result)
-    {
-        result = default;
-        int start = 0, end = value.Length;
-        // NumberStyles.Integer accepts ASCII whitespace, then trailing NULs.
-        while (end > 0 && value[end - 1] == '\0') end--;
-        while (start < end && IsSpace(value[start])) start++;
-        while (end > start && IsSpace(value[end - 1])) end--;
-        var format = NumberFormatInfo.GetInstance(provider);
-        int sign = 1;
-        if (Match(value.Slice(start, end - start), format.NegativeSign))
-        {
-            sign = -1;
-            start += format.NegativeSign.Length;
-        }
-        else if (Match(value.Slice(start, end - start), format.PositiveSign)) start += format.PositiveSign.Length;
-        if (start == end) return false;
-        for (int i = start; i < end; i++) if (!char.IsAsciiDigit(value[i])) return false;
-        uint[] digits = new uint[1 + (end - start - 1) / 9];
-        for (int i = 0; i < digits.Length; i++)
-        {
-            int first = Math.Max(start, end - 9);
-            uint digit = 0;
-            for (int j = first; j < end; j++) digit = digit * 10 + (uint)(value[j] - '0');
-            digits[i] = digit;
-            end = first;
-        }
-        result = new(sign, digits);
-        return true;
-    }
-
-    private static bool IsSpace(char c) => c == ' ' || (uint)(c - '\t') <= '\r' - '\t';
-
-    private static bool Match(ReadOnlySpan<char> value, string sign)
-    {
-        if (sign.Length == 0 || value.Length < sign.Length) return false;
-        for (int i = 0; i < sign.Length; i++) if (value[i] != sign[i]) return false;
-        return true;
-    }
+    public static bool TryParse(ReadOnlySpan<char> value, IFormatProvider? provider, out BigInteger result) =>
+        TryReadNumber(value, NumberStyles.Integer, provider, false, out result);
 
     public override string ToString() => ToString((IFormatProvider?)null);
     public string ToString(IFormatProvider? provider)

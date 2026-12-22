@@ -302,8 +302,10 @@ namespace System
 
             // ---- parsing ----
 
-            // Where `value` ends if s has it at p, else -1. A no-break space
-            // (U+00A0 or U+202F) in value also matches a space, as in .NET,
+            private static bool IsSpaceLike(char c) => c is ' ' or '\u00A0' or '\u202F';
+
+            // Where `value` ends if s has it at p, else -1. A space and the
+            // no-break ones (U+00A0, U+202F) match each other, as in .NET,
             // except in text that was UTF-8 (.NET's UTF-8 parsing compares bytes).
             private static int Match(ReadOnlySpan<char> s, int p, string value, bool utf8 = false)
             {
@@ -313,7 +315,7 @@ namespace System
                 {
                     char c = At(s, p);
                     char v = value[i];
-                    if (c != v && (utf8 || !((v == '\u00A0' || v == '\u202F') && c == ' ')))
+                    if (c != v && (utf8 || !IsSpaceLike(v) || !IsSpaceLike(c)))
                         return -1;
                 }
                 return p;
@@ -347,7 +349,7 @@ namespace System
                 // Whitespace after a sign is allowed when the negative pattern
                 // is "- n", except for integers with only the Integer styles,
                 // which .NET reads by a faster path that never allows it.
-                bool fast = n.Integer && (style & ~NumberStyles.Integer) == 0;
+                bool fast = n.Integer && !n.Big && (style & ~NumberStyles.Integer) == 0;
                 bool spaceAfterSign = info._numberNegativePattern == 2 && !fast;
                 int state = 0;
                 int p = 0;

@@ -597,6 +597,7 @@ namespace System
             public bool Decimal;     // keeps trailing zeros and a zero's scale
             public int Consumed;     // how many characters ScanPrefix read
             public bool Utf8;        // from UTF-8: a space isn't a no-break space
+            public bool Big;         // for a BigInteger
         }
 
         private const int StateSign = 1;

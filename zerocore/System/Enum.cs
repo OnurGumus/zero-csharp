@@ -20,8 +20,16 @@ public abstract unsafe partial class Enum : ISpanFormattable
         internal readonly Info? Next = next;
         internal string? Name(ulong bits)
         {
-            for (int i = 0; i < Values.Length; i++)
+            // Among the names of one value, .NET takes the first in a short table
+            // and the one a binary search meets in a long one.
+            int low = 0, high = Values.Length - 1;
+            while (low <= high)
+            {
+                int i = Values.Length <= 32 ? low : (low + high) >> 1;
                 if (Values[i] == bits) return Names[i];
+                if (Values[i] < bits) low = i + 1;
+                else high = i - 1;
+            }
             return null;
         }
     }
@@ -71,9 +79,9 @@ public abstract unsafe partial class Enum : ISpanFormattable
         Info? info = Find(GetType());
         if (info == null) return DecimalText();
         ulong bits = Bits();
-        string? exact = info.Name(bits);
-        if (exact != null) return exact;
-        if ((!forceFlags && !info.Flags) || bits == 0) return DecimalText();
+        if (!forceFlags && !info.Flags) return info.Name(bits) ?? DecimalText();
+        // Flags take the last name of a value, but the first one for zero.
+        if (bits == 0) return info.Values.Length > 0 && info.Values[0] == 0 ? info.Names[0] : DecimalText();
         string? text = null;
         for (int i = info.Values.Length - 1; i >= 0 && bits != 0; i--)
         {
@@ -158,11 +166,17 @@ public abstract unsafe partial class Enum : ISpanFormattable
     {
         if (TryParse(value, ignoreCase, out TEnum result)) return result;
         while (!value.IsEmpty && char.IsWhiteSpace(value[0])) value = value.Slice(1);
+        ReadOnlySpan<char> text = value;
+        int number = text.Length;
+        while (number > 0 && text[number - 1] == '\0') number--;
+        while (number > 0 && text[number - 1] is (' ' or (>= '\t' and <= '\r'))) number--;
         while (!value.IsEmpty && char.IsWhiteSpace(value[value.Length - 1])) value = value.Slice(0, value.Length - 1);
         if (value.IsEmpty)
             throw new ArgumentException("Must specify valid information for parsing in the string.", nameof(value));
-        // Only an out-of-range number gets here with digits alone.
-        ReadOnlySpan<char> digits = value[0] is '-' or '+' ? value.Slice(1) : value;
+        // Only an out-of-range number gets here with digits alone, but for the
+        // ASCII white space and then the NULs that may follow them.
+        int sign = text[0] is '-' or '+' ? 1 : 0;
+        ReadOnlySpan<char> digits = number > sign ? text.Slice(sign, number - sign) : default;
         int i = 0;
         while (i < digits.Length && char.IsAsciiDigit(digits[i])) i++;
         if (i == 0 || i < digits.Length)
@@ -187,6 +201,7 @@ public abstract unsafe partial class Enum : ISpanFormattable
         where TEnum : struct, Enum
     {
         result = default;
+        while (!value.IsEmpty && char.IsWhiteSpace(value[0])) value = value.Slice(1);
         if (value.IsEmpty) return false;
         ulong bits = 0;
         if (EnumValue.IsSigned<TEnum>() && long.TryParse(value, Globalization.NumberFormatInfo.InvariantInfo, out long n))

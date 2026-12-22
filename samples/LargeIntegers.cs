@@ -112,6 +112,10 @@ public static class Program
             float.CreateSaturating(middle) != 18014400656965632f ||
             float.CreateTruncating(middle) != 18014400656965632f ||
             (float)(middle - 1) != 18014398509481984f) return 21;
+        // The minus sign of Swedish, and a hyphen for it.
+        var format = new System.Globalization.NumberFormatInfo { NegativeSign = "\u2212" };
+        if (BigInteger.Parse("\u221235", format) != -35 || BigInteger.Parse("-35", format) != -35 ||
+            BigInteger.TryParse("- 35", format, out _)) return 22;
         Console.WriteLine("PASS large integers");
         return 0;
     }

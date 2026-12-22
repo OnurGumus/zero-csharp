@@ -15,6 +15,8 @@ public static class Program
     static T ClampSum<T>(T a, T b, T max) where T : INumber<T> =>
         T.Clamp(T.Abs(a) + b, T.Zero, max);
 
+    static T Clamp<T>(T x, T min, T max) where T : INumber<T> => T.Clamp(x, min, max);
+
     static TTo ClampTo<TTo, TFrom>(TFrom value)
         where TTo : INumberBase<TTo> where TFrom : INumberBase<TFrom>
         => TTo.CreateSaturating(value);
@@ -150,6 +152,17 @@ public static class Program
         Half small = (Half)0.0001f;
         if (Half.LogP1(small) == Half.Zero || Half.ExpM1(small) == Half.Zero) return 16;
         if (!Limits(nuint.MinValue, nuint.MaxValue)) return 17;
+        // Unlike Math.Clamp, T.Clamp looks at NaN bounds and the sign of zero.
+        if (!double.IsNaN(Clamp(5d, 0, double.NaN)) || !float.IsNaN(Clamp(5f, float.NaN, 6)) ||
+            !Half.IsNaN(Clamp(Half.One, Half.Zero, Half.NaN)) ||
+            !double.IsPositive(Clamp(-0d, 0d, 1)) || !float.IsNegative(Clamp(0f, -1, -0f)))
+            return 18;
+        // Just above the middle of two halves, and too close to it for a double.
+        if (Half.CreateChecked(2049.0000000000001m) != (Half)2050f ||
+            Half.CreateChecked(2049m) != (Half)2048f ||
+            Half.CreateChecked(-2050.9999999999999m) != (Half)(-2050f)) return 19;
+        // Zero with the scale that converting a double gives it.
+        if (decimal.CreateSaturating(double.NaN).ToString(CultureInfo.InvariantCulture) != "0.0") return 20;
         Console.WriteLine("PASS generic numbers");
         return 0;
     }

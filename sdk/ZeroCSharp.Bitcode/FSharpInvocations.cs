@@ -142,8 +142,8 @@ sealed class FSharpInvocations(ModuleDefinition module, ModuleDefinition core)
     void EnumTable(ILProcessor il, TypeReference t)
     {
         var definition = t.Resolve();
-        var fields = definition.Fields.Where(f => f.IsLiteral)
-            .Select(f => (f.Name, Bits: EnumConstant.Bits(f.Constant))).OrderBy(f => f.Bits).ToArray();
+        var fields = EnumConstant.InOrder(definition.Fields.Where(f => f.IsLiteral)
+            .Select(f => (f.Name, Bits: EnumConstant.Bits(f.Constant))).ToArray());
         il.Emit(OpCodes.Ldc_I4, fields.Length);
         il.Emit(OpCodes.Newarr, module.TypeSystem.String);
         for (int i = 0; i < fields.Length; i++)

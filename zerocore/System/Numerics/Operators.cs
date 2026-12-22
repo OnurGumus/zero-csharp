@@ -743,7 +743,9 @@ namespace System
         public static float MinNative(float x, float y) => x < y ? x : y;
         public static float ClampNative(float value, float min, float max) =>
             NumberBounds.ClampNative(value, min, max);
-        static float INumber<float>.Clamp(float value, float min, float max) => Math.Clamp(value, min, max);
+        static float INumber<float>.Clamp(float value, float min, float max) =>
+            // Unlike Math.Clamp, looks at NaN bounds and the sign of zero.
+            min > max ? Math.Clamp(value, min, max) : Math.Min(Math.Max(value, min), max);
         static float IAdditionOperators<float, float, float>.operator +(float a, float b) => a + b;
         static float ISubtractionOperators<float, float, float>.operator -(float a, float b) => a - b;
         static float IMultiplyOperators<float, float, float>.operator *(float a, float b) => a * b;
@@ -785,7 +787,9 @@ namespace System
         public static double MinNative(double x, double y) => x < y ? x : y;
         public static double ClampNative(double value, double min, double max) =>
             NumberBounds.ClampNative(value, min, max);
-        static double INumber<double>.Clamp(double value, double min, double max) => Math.Clamp(value, min, max);
+        static double INumber<double>.Clamp(double value, double min, double max) =>
+            // Unlike Math.Clamp, looks at NaN bounds and the sign of zero.
+            min > max ? Math.Clamp(value, min, max) : Math.Min(Math.Max(value, min), max);
         static double IAdditionOperators<double, double, double>.operator +(double a, double b) => a + b;
         static double ISubtractionOperators<double, double, double>.operator -(double a, double b) => a - b;
         static double IMultiplyOperators<double, double, double>.operator *(double a, double b) => a * b;
@@ -828,13 +832,13 @@ namespace System
     {
         public static Half CreateChecked<T>(T value) where T : INumberBase<T> =>
             !T.IsBuiltIn ? INumberBase<Half>.FromChecked(value) :
-            (Half)NumberConversion.Double(value);
+            NumberConversion.HalfValue(value);
         public static Half CreateSaturating<T>(T value) where T : INumberBase<T> =>
             !T.IsBuiltIn ? INumberBase<Half>.FromSaturating(value) :
-            (Half)NumberConversion.Double(value);
+            NumberConversion.HalfValue(value);
         public static Half CreateTruncating<T>(T value) where T : INumberBase<T> =>
             !T.IsBuiltIn ? INumberBase<Half>.FromTruncating(value) :
-            (Half)NumberConversion.Double(value);
+            NumberConversion.HalfValue(value);
         static int INumberBase<Half>.Radix => 2;
         static bool INumberBase<Half>.IsZero(Half value) => value == Zero;
         static Half IAdditiveIdentity<Half, Half>.AdditiveIdentity => Zero;
@@ -844,6 +848,6 @@ namespace System
         public static Half ClampNative(Half value, Half min, Half max) =>
             NumberBounds.ClampNative(value, min, max);
         static Half INumber<Half>.Clamp(Half value, Half min, Half max) =>
-            min > max ? throw new ArgumentException() : value < min ? min : value > max ? max : value;
+            min > max ? throw new ArgumentException() : Half.Min(Half.Max(value, min), max);
     }
 }

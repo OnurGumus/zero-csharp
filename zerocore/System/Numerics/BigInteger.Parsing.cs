@@ -62,6 +62,7 @@ public readonly partial struct BigInteger
             n.Digits = heap == null ? space : heap;
             n.Capacity = s.Length;
             n.Integer = true;
+            n.Big = true;
             n.Utf8 = utf8;
             if (!Number.ScanDigits(s, style, provider, ref n) ||
                 n.Scale < n.Count || n.Scale == int.MaxValue) return false;

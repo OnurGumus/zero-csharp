@@ -8,6 +8,11 @@ namespace EnumEventsSample;
 [Flags]
 public enum Access : short { Write = 2, None = 0, Read = 1, All = -1 }
 
+[Flags]
+public enum Keys { None = 0, Empty = 0, Shift = 1, LeftShift = 1, Alt = 2 }
+
+public enum Twin { First = 1, Second = 1, Other = 2 }
+
 file class Local { }
 
 public static class Program
@@ -343,6 +348,14 @@ public static class Program
         if (Enum.GetNames<Access>()[1] != "Read" || Enum.GetValues<Access>()[3] != Access.All ||
             Enum.GetName(Access.Write) != "Write") return 2;
         if (Enum.TryParse("32768", out Access _) || Enum.Parse<Access>("-1") != Access.All) return 3;
+        // Flags, and the "F" format, take the last name of a value.
+        if (Keys.Shift.ToString() != "LeftShift" || Keys.Empty.ToString() != "None" ||
+            Enum.GetName(Keys.LeftShift) != "Shift" || Twin.Second.ToString() != "First" ||
+            Twin.First.ToString("F") != "Second") return 18;
+        if (!Enum.TryParse("\u00a01", out Twin twin) || twin != Twin.First ||
+            Catch.Run(() => Enum.Parse<Twin>("99999999999\0")) is not OverflowException ||
+            Catch.Run(() => Enum.Parse<Twin>("99999999999\u00a0")) is not ArgumentException)
+            return 19;
         Changed += A;
         Changed += B;
         Changed += A;

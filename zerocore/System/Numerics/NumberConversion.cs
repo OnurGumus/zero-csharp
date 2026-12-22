@@ -96,6 +96,24 @@ internal static class NumberConversion
         return (float)Double(value);
     }
 
+    internal static Half HalfValue<T>(T value)
+    {
+        double d = Double(value);
+        if (typeof(T) == typeof(decimal))
+        {
+            // Rounding to double may have hit the middle between two halves
+            // (always a multiple of 2^-25): step off it, to where the value was.
+            double scaled = d * 33554432;
+            if (Math.Abs(d) < 65536 && scaled == Math.Truncate(scaled))
+            {
+                decimal exact = Unsafe.As<T, decimal>(ref value), rounded = (decimal)(long)scaled / 33554432;
+                if (exact > rounded) d = double.BitIncrement(d);
+                else if (exact < rounded) d = double.BitDecrement(d);
+            }
+        }
+        return (Half)d;
+    }
+
     internal static decimal DecimalValue<T>(T value, Conversion mode)
     {
         if (typeof(T) == typeof(decimal)) return Unsafe.As<T, decimal>(ref value);
@@ -105,7 +123,7 @@ internal static class NumberConversion
             double d = Double(value);
             if (mode != Conversion.Checked)
             {
-                if (double.IsNaN(d)) return 0;
+                if (double.IsNaN(d)) return 0.0m;
                 if (d >= (double)decimal.MaxValue) return decimal.MaxValue;
                 if (d <= (double)decimal.MinValue) return decimal.MinValue;
             }
