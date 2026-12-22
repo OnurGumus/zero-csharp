@@ -158,8 +158,10 @@ Console.WriteLine(PrimesBelow(work, 3_000_000));     // 216816
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+open System
+
 let work = Arena.Create(16un * 1024un)     // once, before any loop
-printfn "%d" (primesBelow work 3_000_000)     // 216816
+Console.WriteLine(primesBelow work 3_000_000)     // 216816
 ```
 
 A hundred calls leave nothing on the heap. Your other async methods and fibers go on while `.Result`

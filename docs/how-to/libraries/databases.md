@@ -249,8 +249,10 @@ Console.WriteLine(CountItems(work, db));
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+open System
+
 let work = Arena.Create(16un * 1024un)   // made once
-printfn "%d" (countItems work db)
+Console.WriteLine(countItems work db)
 ```
 
 We called it 100 times, and the heap grew 0 bytes. An `INSERT` with parameters and a transaction work in the same

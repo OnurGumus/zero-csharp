@@ -147,8 +147,11 @@ Console.WriteLine($"Soups on this ticket: {CountSoups(work, ticket)}");
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System
+
 let work = Arena.Create(4096un)   // made once
-printfn "Soups on this ticket: %d" (countSoups work ticket)
+Console.Write("Soups on this ticket: ")
+Console.WriteLine(countSoups work ticket)
 ```
 
 It prints `Soups on this ticket: 1`. Without the scope, each call for this ticket leaves 228 bytes. With

@@ -31,7 +31,7 @@ using System;
 using System.IO;
 using System.IO.Compression;
 
-using (var log = new StreamWriter(File.Create("log.txt")))
+using (var log = new StreamWriter(File.Create("log.txt")) { NewLine = "\n" })
     for (int i = 0; i < 1000; i++)
         log.WriteLine("A line that is repeated many times.");
 
@@ -62,7 +62,7 @@ let pack (source: string) (target: string) =
     input.CopyTo(gzip)
 
 let writeLog () =
-    use log = new StreamWriter(File.Create("log.txt"))
+    use log = new StreamWriter(File.Create("log.txt"), NewLine = "\n")
     for _ in 1 .. 1000 do
         log.WriteLine("A line that is repeated many times.")
 
