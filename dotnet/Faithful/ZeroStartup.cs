@@ -7,7 +7,7 @@ static class ZeroStartup
     {
 #if !ZERO_DOTNET_LIBRARY
         // Not from ZeroLib.dll, which a plain .NET program may load after its
-        // Console has taken the code page (F# programs: ZeroStartup.fs).
+        // Console has taken the code page (F# programs: ZeroLib/ProgramStartup.cs).
         NativeResolver.UseUtf8Console();
 #endif
         StartInvariant();

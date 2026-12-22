@@ -108,9 +108,18 @@
     <PackageReference Include="ZeroCSharp.Dotnet" Version="[$(ZeroSdkVersion)]" IsImplicitlyDefined="true" Condition="'$(ZeroDotnetTypes)' != 'Net'" />
     <PackageReference Include="ZeroCSharp.Dotnet.Net" Version="[$(ZeroSdkVersion)]" IsImplicitlyDefined="true" Condition="'$(ZeroDotnetTypes)' == 'Net'" />
   </ItemGroup>
-  <!-- The console's code page, set before the program's first line. -->
-  <ItemGroup Condition="'$(ZeroLanguage)' == 'FSharp' and '$(OutputType)' != 'Library'">
-    <CompileBefore Include="$(ZeroDotnetDir)compat-net/ZeroStartup.fs" Link="Zero/compat/ZeroStartup.fs" Visible="false" />
+  <!-- What runs before an F# program's first line is in the lib/ assembly
+       (dotnet/ZeroLib/ProgramStartup.cs): F# has no module initializers. -->
+  <PropertyGroup Condition="'$(ZeroLanguage)' == 'FSharp' and '$(OutputType)' != 'Library'">
+    <_ZeroDotnetAssembly>ZeroLib</_ZeroDotnetAssembly>
+    <_ZeroDotnetAssembly Condition="'$(ZeroDotnetTypes)' == 'Net'">ZeroLib.Net</_ZeroDotnetAssembly>
+    <!-- .NET turns the hooks off in trimmed programs; program.xml keeps this one. -->
+    <StartupHookSupport Condition="'$(StartupHookSupport)' == '' and '$(PublishTrimmed)' == 'true' and '$(PublishAot)' != 'true'">true</StartupHookSupport>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_ZeroDotnetAssembly)' != ''">
+    <RuntimeHostConfigurationOption Include="STARTUP_HOOKS" Value="$(_ZeroDotnetAssembly)" />
+    <RuntimeHostConfigurationOption Include="Zero.FSharpProgram" Value="true" />
+    <TrimmerRootDescriptor Include="$(ZeroDotnetDir)compat-net/program.xml" />
   </ItemGroup>
   <ItemGroup>
     <!-- lib/Gpu.cs and the tensor samples use it; zerocore has its own. -->

@@ -28,6 +28,7 @@
     <!-- lib/ArenaGuard.cs passes signals on through it, as Faults.cs does. -->
     <Compile Include="../../zerocore/Runtime/SignalChain.cs" />
     <Compile Include="../Faithful/*.cs" />
+    <Compile Include="ProgramStartup.cs" />
     <!-- The code that carries [ThreadStatic] fields between fibers' threads (Fibers.cs). -->
     <ProjectReference Include="../../sdk/ZeroCSharp.ThreadStatics/ZeroCSharp.ThreadStatics.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <PackageReference Include="System.Numerics.Tensors" Version="11.0.0" />

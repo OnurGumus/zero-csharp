@@ -2838,7 +2838,7 @@ case "$TARGET" in
         # package, and a C# program compiles only compat-net/'s startup.
         cp dotnet/ZeroCompat/Shims.cs dotnet/ZeroCompat/Fibers.cs dotnet/ZeroCompat/Additions.cs zerocore/Runtime/SignalChain.cs "$PAYLOAD_DIR/dotnet/compat/"
         cp dotnet/Faithful/CryptoBridge.cs dotnet/Faithful/TlsBridge.cs dotnet/Faithful/ZeroStartup.cs "$PAYLOAD_DIR/dotnet/compat-zero/"
-        cp dotnet/Sample/ZeroStartup.cs dotnet/ZeroLib.FSharp/ZeroStartup.fs "$PAYLOAD_DIR/dotnet/compat-net/"
+        cp dotnet/Sample/ZeroStartup.cs dotnet/ZeroLib/program.xml "$PAYLOAD_DIR/dotnet/compat-net/"
         # The warnings these files give are theirs to answer, not the
         # project's that compiles them in: off for this folder only.
         cp dotnet/payload.editorconfig "$PAYLOAD_DIR/dotnet/zero.editorconfig"

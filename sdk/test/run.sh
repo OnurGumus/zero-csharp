@@ -344,7 +344,7 @@ test_payload_complete() {
              tools/zero-bitcode/SharpCompress.dll tools/zero-bitcode/Mono.Cecil.dll tools/zero-bitcode/THIRD-PARTY-NOTICES.txt \
              analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll analyzers/ZeroCSharp.Xml.dll analyzers/ZeroCSharp.Shapes.dll tools/zero-fsshapes/zero-fsshapes.dll tools/zero-fsshapes/FSharp.Compiler.Service.dll tools/zero-fsshapes/THIRD-PARTY-NOTICES.txt analyzers/ZeroCSharp.ThreadStatics.dll THIRD-PARTY-NOTICES.txt \
              dotnet/lib/Fibers.cs dotnet/lib/Tasks.cs dotnet/compat/{Shims,Fibers,Additions,SignalChain}.cs dotnet/compat-zero/{CryptoBridge,TlsBridge,ZeroStartup}.cs \
-             dotnet/compat-net/ZeroStartup.cs \
+             dotnet/compat-net/{ZeroStartup.cs,program.xml} \
              dotnet/zero.editorconfig; do
         if [ ! -s "$payload/$f" ]; then fail "payload complete" "missing $f"; return; fi
     done
@@ -1597,7 +1597,7 @@ test_dotnet_publish() {
         *) rid=linux-${rid##*-} ;;
     esac
     printf 'caf\303\251\n8 characters\n1 file\nchild exit 0, printed True\nsocket got 4 bytes\nstrlen 5\n' > "$WORK/dotnetpublish-Cs.expected"
-    printf 'caf\303\251\n8 characters\ntask 42\n' > "$WORK/dotnetpublish-Fs.expected"
+    printf 'caf\303\251\n8 characters\ntask 42\nown import true\n' > "$WORK/dotnetpublish-Fs.expected"
     for project in Cs:Zero Fs:Zero Fs:Net; do
         types=${project#*:}
         project=${project%:*}
@@ -1628,15 +1628,18 @@ test_dotnet_publish() {
     # NativeAOT links what a program imports, so a process and a socket take
     # their own check. (Windows arm64's job has no NativeAOT linker set up.)
     if [ "$rid" = "$HOST_RID" ] && [ "$rid" != win-arm64 ]; then
-        dir=$(fixture dotnetpublish dotnetpublish-aot)
-        if ! run_in "$dir/Cs" dotnetpublish-aot publish -c Release -r "$rid" -p:ZeroTarget=dotnet -p:PublishAot=true -o ../aot; then
-            fail "$name" "the NativeAOT publish failed"; return
-        fi
-        LOG=$WORK/dotnetpublish-aot.txt
-        if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe aot/Cs)"); then fail "$name" "the NativeAOT program failed"; return; fi
-        if ! same_output "$LOG" "$WORK/dotnetpublish-Cs.expected" "$WORK/dotnetpublish.diff"; then
-            fail "$name" "with NativeAOT: $(cat "$WORK/dotnetpublish.diff")"; return
-        fi
+        for project in Cs Fs; do
+            log=dotnetpublish-$project-aot
+            dir=$(fixture dotnetpublish "$log")
+            if ! run_in "$dir/$project" "$log" publish -c Release -r "$rid" -p:ZeroTarget=dotnet -p:PublishAot=true -o ../aot; then
+                fail "$name" "the NativeAOT publish of $project failed"; return
+            fi
+            LOG=$WORK/$log.txt
+            if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe "aot/$project")"); then fail "$name" "the NativeAOT program $project failed"; return; fi
+            if ! same_output "$LOG" "$WORK/dotnetpublish-$project.expected" "$WORK/dotnetpublish.diff"; then
+                fail "$name" "$project with NativeAOT: $(cat "$WORK/dotnetpublish.diff")"; return
+            fi
+        done
     fi
     pass "$name"
 }
