@@ -41,7 +41,7 @@ namespace ZeroCSharp.ThreadStatics
     {
         // Each fiber's own (dotnet/ZeroCompat's turn and wait state, and
         // Catch.Run's marks), and what Fibers.cs carries itself (the pthread
-        // keys' values, on Windows in t_keyValues): not carried. Named with their types, so a
+        // keys' values, in t_keyValues): not carried. Named with their types, so a
         // program's own field of the same name is still carried.
         static readonly string[] PerFiber =
         {

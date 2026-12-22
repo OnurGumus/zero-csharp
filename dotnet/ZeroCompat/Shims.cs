@@ -367,15 +367,15 @@ namespace System.Runtime
     internal static class Platform
     {
         internal const int MaxKeys = 16;
-        static readonly nuint[] s_keys = new nuint[MaxKeys];
         static int s_keyCount;
 
-        // Windows calls a key's destructor for no thread .NET makes: its
-        // thread-local slots have none, and win/runtime.c's keys run theirs
-        // only on threads its own pthread_create made. So there the values
-        // are in an object of the thread's: once the thread has ended, the
-        // collector finds it unused, and its finalizer calls the destructors.
-        // (Not when the program ends, as no system does.)
+        // Not the system's own keys, whose destructors are C# here: a thread's
+        // end runs them after .NET is done with the thread, and .NET 11 on
+        // Linux stops the program then ("Attempt to reattach detached
+        // thread"). Windows runs none at all for the threads .NET makes. So
+        // the values are in an object of the thread's: once the thread has
+        // ended, the collector finds it unused, and its finalizer calls the
+        // destructors. (Not when the program ends, as no system does.)
         sealed class KeyValues
         {
             internal readonly nint[] Values = new nint[MaxKeys];
@@ -408,69 +408,31 @@ namespace System.Runtime
         [ThreadStatic] static KeyValues? t_keyValues;
 
         internal static int KeyCount => System.Threading.Volatile.Read(ref s_keyCount);
-        internal static nuint Key(int index) => s_keys[index];
+        internal static nuint Key(int index) => (nuint)index;
 
         internal static unsafe int pthread_key_create(nuint* key, void* destructor)
         {
-            unsafe
+            lock (s_destructors)
             {
-                // SAFETY: the caller's arguments, passed on; key is written on success.
-                if (OperatingSystem.IsWindows())
-                {
-                    lock (s_keys)
-                    {
-                        if (s_keyCount == MaxKeys)
-                            Environment.FailFast("ZeroCompat: more pthread keys than Platform.MaxKeys");
-                        s_destructors[s_keyCount] = (nint)destructor;
-                        s_keys[s_keyCount] = *key = (nuint)s_keyCount;
-                        System.Threading.Volatile.Write(ref s_keyCount, s_keyCount + 1);
-                    }
-                    return 0;
-                }
-                int result = KeyCreate(key, destructor);
-                if (result == 0)
-                {
-                    lock (s_keys)
-                    {
-                        if (s_keyCount == MaxKeys)
-                            Environment.FailFast("ZeroCompat: more pthread keys than Platform.MaxKeys");
-                        s_keys[s_keyCount] = *key;
-                        System.Threading.Volatile.Write(ref s_keyCount, s_keyCount + 1);
-                    }
-                }
-                return result;
+                if (s_keyCount == MaxKeys)
+                    Environment.FailFast("ZeroCompat: more pthread keys than Platform.MaxKeys");
+                s_destructors[s_keyCount] = (nint)destructor;
+                unsafe { *key = (nuint)s_keyCount; } // SAFETY: the caller's, for the result
+                System.Threading.Volatile.Write(ref s_keyCount, s_keyCount + 1);
             }
+            return 0;
         }
 
-        [DllImport("libc", EntryPoint = "pthread_key_create")] static unsafe extern int KeyCreate(nuint* key, void* destructor);
-        [DllImport("libc", EntryPoint = "pthread_getspecific")] static unsafe extern void* KeyGet(nuint key);
-        [DllImport("libc", EntryPoint = "pthread_setspecific")] static unsafe extern int KeySet(nuint key, void* value);
         [DllImport("libc")] internal static unsafe extern nint write(int fd, void* buffer, nuint count);
 
         internal static unsafe void* pthread_getspecific(nuint key)
-        {
-            unsafe
-            {
-                // SAFETY: a key pthread_key_create made.
-                if (OperatingSystem.IsWindows())
-                    return t_keyValues is { } values ? (void*)values.Values[(int)key] : null;
-                return KeyGet(key);
-            }
-        }
+            => t_keyValues is { } values ? (void*)values.Values[(int)key] : null;
 
         internal static unsafe int pthread_setspecific(nuint key, void* value)
         {
-            unsafe
-            {
-                // SAFETY: a key pthread_key_create made.
-                if (OperatingSystem.IsWindows())
-                {
-                    if (value != null || t_keyValues != null)
-                        (t_keyValues ??= new KeyValues()).Values[(int)key] = (nint)value;
-                    return 0;
-                }
-                return KeySet(key, value);
-            }
+            if (value != null || t_keyValues != null)
+                (t_keyValues ??= new KeyValues()).Values[(int)key] = (nint)value;
+            return 0;
         }
     }
 }

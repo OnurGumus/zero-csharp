@@ -72,7 +72,7 @@ opt into running continuations on their own thread at startup.
 | Fibers of a thread share its thread-local state | That state travels from thread to thread with the turn |
 | zerocore's internals (`ObjectAllocator`, exit hooks) | Stand-ins in `ZeroCompat/Shims.cs` |
 | glibc's functions, linked in | Linux: glibc itself. macOS: `native/` (glibc's names over macOS's). Windows: `native/` too, `win/runtime.c` as `zerocompat.dll` |
-| Thread-local keys whose destructors free a thread's scratch arena | The same on Linux and macOS. Windows runs none for .NET's threads: there a finalizer does, after the thread has ended (`ZeroCompat/Shims.cs`). A program's own `pthread_key_create` from `"libc"` gets no destructor calls there for .NET's threads, only for those `pthread_create` made |
+| Thread-local keys whose destructors free a thread's scratch arena | An object of each thread's, whose finalizer calls the destructors after the thread has ended (`ZeroCompat/Shims.cs`): .NET on Linux stops a program whose C# is called at a thread's very end. A program's own `pthread_key_create` from `"libc"` is the system's, so its destructor must not be C#; on Windows .NET's threads call none |
 
 Changes inside `lib/` for .NET are behind `#if ZERO_DOTNET`.
 
