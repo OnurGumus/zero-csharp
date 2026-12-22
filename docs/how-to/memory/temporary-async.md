@@ -191,7 +191,9 @@ The function takes one `int` and returns a `Task<int>`. Inside it, SDK 0.27.0 ac
 - `+`, `-`, `*` and comparisons of numbers. `/` and `%` are refused;
 - waiting with `await Task.Yield()`, or for the task of a `static readonly TaskCompletionSource<int>`. That
   is an object with which another part of the program can send one number to the waiting function;
-- `try` with `catch`, and throwing an `InvalidOperationException`. Most other exception types are refused;
+- throwing an `InvalidOperationException`. Most other exception types are refused. The build also accepts `try` with
+  `catch`, but [a `catch` block never runs](../errors/recover-from-errors.html) in a native program. Handle the
+  exception where you call the handler;
 - [starting child functions](#wait-for-every-child) and waiting for them.
 
 The function must be a static method, and you must pass it by its name, as above. A lambda is refused with
@@ -217,8 +219,22 @@ Otherwise the build says `an unresolved async handler. Use a static method`.
 </div>
 
 It refuses `Task.Run`, new threads and new fibers, because their work could go on after the objects are
-freed. If you store a list in a static field, you get the other error, `ZERO035`, because the field would
-still point at the freed list.
+freed.
+
+<div class="lang-text" data-lang="csharp">
+
+If you store a list in a static field, you get the other error, `ZERO035`, because the field would still point
+at the freed list.
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+It also refuses to store a list in a `let mutable` at the top level, because that would still point at the freed
+list. For a value named `saved`, the message is `ZERO036` with `set_saved`. This is a real mistake in the
+program, and not only something that the build can't follow.
+
+</div>
 
 <a id="save-an-order-and-print-the-ticket"></a>
 <a id="wait-for-a-timer"></a>

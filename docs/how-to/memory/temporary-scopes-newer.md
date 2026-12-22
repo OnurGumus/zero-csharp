@@ -66,8 +66,14 @@ early, as it does for -1.
 If each round makes objects of its own, open the scope [inside the loop](temporary-scopes.html#open-the-scope-inside-the-loop).
 Otherwise all of them stay in memory until the loop is over.
 
-Loops with `for` and `while` work, and so does `foreach` over an array. A `foreach` over a `List` or a `Dictionary` is still
-refused.
+These work inside a scope:
+
+- loops with `for` and `while`, and a loop over an array;
+- `if`, F#'s `match` on a number, and comparing numbers with `<` and `>`;
+- calculating with `%`.
+
+A loop over a `List` or a `Dictionary` is still refused, and so is comparing two strings.
+[The table at the end](#what-is-still-refused) has the whole list.
 
 <a id="build-a-query-and-keep-its-length"></a>
 
@@ -183,7 +189,25 @@ parameter of the method.
 These work:
 
 - `Func` and `Action` in C#, and F# functions with one argument, if they are local variables or go directly to a function;
-- `Array.init`, `map`, `filter`, `where`, `iter`, `exists` and `forall` in F#.
+- `Array.init`, `map`, `filter`, `where`, `iter`, `exists`, `forall` and `sum` in F#.
+
+<div class="lang-text" data-lang="csharp">
+
+**A lambda that uses nothing from outside is refused**, for example `SumPair(i => i * 2)`. C# keeps such a lambda in a hidden static
+field to use it again, and the build doesn't accept that here. The name of a method, `SumPair(Twice)`, is refused for the same reason.
+Write `SumPair(new Func<int, int>(Twice))`, which makes a new object each time:
+
+```csharp no-sample
+static int Twice(int i) => i * 2;
+
+static int ReadTwice()
+{
+    using (Temporary.Open())
+        return SumPair(new Func<int, int>(Twice));
+}
+```
+
+</div>
 
 LINQ is still refused, and so are the functions for F# lists. If the build can't find out which function is called, for example because
 a caller passed it in, you get `ZERO036`. If you store a new lambda in a static field, you can get `ZERO035`.
@@ -300,10 +324,19 @@ freed.
 
 | Code | Use instead |
 |---|---|
-| `foreach` over a `List` or a `Dictionary`, and LINQ | an array and a `for` loop, or an [object scope](temporary-scopes.html#use-an-object-scope-instead) |
-| F# lists, `sprintf` and `printfn` | a `ResizeArray` or an array, and `Console.WriteLine` |
+| A loop over a `List`, a `ResizeArray` or a `Dictionary` | a loop over an array |
+| Reading one item of a list, `list[0]` | an array |
+| Comparing strings with `==`, `!=` or `Equals`, or `=` in F#; reading one character, `text[0]` | do it before or after the scope |
+| LINQ; F# lists and their functions; `list.Sort()`; `HashSet` | an [object scope](temporary-scopes.html#use-an-object-scope-instead) |
+| `$"{n} dishes"` with a number, `n.ToString()`; `sprintf` in F# | a `StringBuilder` with `Append(n)` |
+| `printfn` in F# | [`Console.Write`](temporary-scopes.html#process-text-inside-a-scope) with one value at a time |
+| Five or more strings joined with `+` in one expression | join up to four, and add the rest in the next line |
 | `try` inside the scope | `Catch.Run` around the function that has the scope |
-| `await`, `Task.Run`, `Fiber.Spawn` | a [temporary async handler](temporary-async.html) |
+| `await` | a [temporary async handler](temporary-async.html) |
+| `Task.Run`, `Fiber.Spawn` | close the scope first, and give the other task a number |
+
+So `CountFood` from [the first page](temporary-scopes.html#when-the-sdk-refuses-a-scope) still needs an object scope, because it
+compares strings.
 
 The build looks at every way through your code, also at those that your input never takes. If a variable holds a temporary array in one
 branch and you store it in a static field later, you get `ZERO035`, even if that branch never runs in practice.

@@ -115,6 +115,10 @@ for name in names do
     total <- total + length
 ```
 
+This works for a loop over an array, a range of numbers or an F# list. **If you loop over a `List` with
+`foreach`** (in F#, over a `ResizeArray` with `for`), the build refuses a scope directly in the loop, because the
+compiler adds a hidden `try` to such a loop. Call a function that opens the scope, as in the first program.
+
 If you open one scope *around* the loop, all 1,000 lists stay in memory until the loop is over, which is
 the problem you wanted to solve. SDK 0.27.0 refuses it in any case
 ([What the build accepts](#when-the-sdk-refuses-a-scope)).
@@ -154,8 +158,8 @@ one after the other**. It refuses a loop, an `if` or a lambda inside the scope, 
 correct. You will probably meet this in your first real function, so here is what it looks like.
 
 A build newer than 0.27.0 accepts conditions, most loops, dictionaries and simple lambdas. [Use loops,
-dictionaries and lambdas in a temporary scope](temporary-scopes-newer.html) shows them. The rest of this
-section is for 0.27.0.
+dictionaries and lambdas in a temporary scope](temporary-scopes-newer.html) shows them, and what is still
+refused. The rest of this section is for 0.27.0.
 
 Suppose the count should leave out the tea:
 
@@ -218,7 +222,8 @@ what the message means by an "explicit arena".
 ### A loop: open the scope inside it
 
 If every round of the loop is a piece of work of its own, put the scope into the loop, as in the first
-program. Outside the scope you can write any code you like.
+program. For a loop over a `List` or a `ResizeArray`, call a function that opens the scope. Outside the scope you
+can write any code you like.
 
 ### An `if`: take the number out first, then decide
 
@@ -370,7 +375,8 @@ This is what SDK 0.27.0 accepts inside a temporary scope:
 
 - make a `List` or an array, add existing items, and read `Count` or `Length`;
 - read and write the elements of an array of numbers;
-- join strings with `+` and read their `Length`;
+- join strings with `+` and read their `Length`. One expression can have up to four parts. For more, join the
+  first ones in a line of their own, and add the rest in the next line;
 - calculate with `+`, `-`, `*` and `/`, and compare two numbers for equality;
 - call your own functions in the same project, if they follow the same rules.
 

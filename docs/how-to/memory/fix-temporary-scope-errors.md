@@ -48,7 +48,9 @@ scope](temporary-scopes.html#use-an-object-scope-instead) shows a complete examp
 | Code inside the scope | The message names | What to do |
 |---|---|---|
 | `for`, `while`, `foreach` over an array | `br.s` | Open the scope inside the loop |
-| `foreach` over a `List` | `nested exception handlers` | The same. This loop contains a hidden `try` |
+| `foreach` over a `List`, also with the scope inside the loop | `nested exception handlers` | Open the scope in a function of its own, and call that from the loop. This loop contains a hidden `try` |
+| `text == "Tea"`, `text != "Tea"` | `String.op_Equality`, `String.op_Inequality` | Compare before or after the scope |
+| Five or more strings joined with `+` in one expression | `String.Concat` | Join up to four, and add the rest in the next line |
 | `if`, `? :`, `??`, and conditions joined with "and" (`&&`) or "or" | `brfalse.s`, `ble.s`, `bgt.s`, `brtrue.s` and similar | Decide before or after the scope |
 | `a > b`, `a % b` | `cgt`, `rem` | Take `a` out and do it after the scope |
 | A lambda, and LINQ calls that take one | `brtrue.s`, or a name such as `<>c__DisplayClass0_0` | |
@@ -69,7 +71,9 @@ scope](temporary-scopes.html#use-an-object-scope-instead) shows a complete examp
 | Code inside the scope | The message names | What to do |
 |---|---|---|
 | `for` over a range, `while` | `blt.s`, `br.s` | Open the scope inside the loop |
-| `for` over a `ResizeArray` | `nested exception handlers` | The same. This loop contains a hidden `try` |
+| `for` over a `ResizeArray`, also with the scope inside the loop | `nested exception handlers` | Open the scope in a function of its own, and call that from the loop. This loop contains a hidden `try` |
+| `text = "Tea"` | `String.Equals` | Compare before or after the scope |
+| Five or more strings joined with `+` in one expression | `String.Concat` | Join up to four, and add the rest in the next line |
 | `if`, `match`, and conditions joined with "and" (`&&`) or "or" | `brfalse.s`, `ble.s`, `brtrue.s` and similar | Decide before or after the scope |
 | `a > b`, `a % b` | `cgt`, `rem` | Take `a` out and do it after the scope |
 | A list: `[ 1; 2; 3 ]`, `[ 1 .. 10 ]`, `ResizeArray [ "Tea" ]` | `` FSharpList`1.get_Empty ``, `OperatorIntrinsics.RangeInt32` | Make an empty `ResizeArray` and call `Add` |
