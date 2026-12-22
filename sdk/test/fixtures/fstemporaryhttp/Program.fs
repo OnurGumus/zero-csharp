@@ -48,7 +48,7 @@ let ask (http: HttpClient) (address: string) (body: string) =
     use request = new HttpRequestMessage(HttpMethod.Post, address)
     request.Headers.Add("X-Tag", body.Trim())
     request.Content <- new StringContent(body, Encoding.UTF8, "text/plain")
-    for _ in 1 .. 2 do request.Headers.Add("X-Try", body)
+    for name in [| "X-First"; "X-Second" |] do request.Headers.Add(name, body)
     match http.TrySend(request) with
     | true, response, _ ->
 #if TRY_ESCAPE
