@@ -47,9 +47,10 @@ static class C64
     // microcontrollers (Arm.cs), whose flash has room for speed, and for the
     // GPU; entryPoints: also compile IN.dll's [RuntimeExport] methods, called
     // or not (the GPU's kernels); extra: more of ILC's arguments (WasmBuild.cs's
-    // for a page module's exports).
+    // for a page module's exports); initializers: whether the target runs
+    // [ModuleInitializer] methods.
     public static void Bitcode(string[] args, string command = "c64-bitcode", string optimize = "--Os", bool entryPoints = false,
-        IEnumerable<string>? extra = null)
+        IEnumerable<string>? extra = null, bool initializers = true)
     {
         if (args.Length < 3)
             throw Fail($"usage: zero-bitcode {command} IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...]");
@@ -70,10 +71,16 @@ static class C64
         foreach (string folder in Directory.GetDirectories(outDir))
             Directory.Delete(folder, recursive: true);
 
-        string[] copies = CompilerCaches.Copy(core, Path.Combine(outDir, "assemblies"), [input, core, .. references]);
-        input = copies[0];
-        core = copies[1];
-        references = copies[2..];
+        if (!initializers)
+        {
+            string copies = Path.Combine(outDir, "il");
+            input = ModuleInitializers.Drop(input, copies);
+            references = references.Select(r => ModuleInitializers.Drop(r, copies)).ToArray();
+        }
+        string[] assemblies = CompilerCaches.Copy(core, Path.Combine(outDir, "assemblies"), [input, core, .. references]);
+        input = assemblies[0];
+        core = assemblies[1];
+        references = assemblies[2..];
 
         // As ./build.sh compiles for the C64 and the microcontrollers
         // (compile_bitcode); [DllImport("libc")] and ("libm.so.6") bound at
@@ -103,10 +110,10 @@ static class C64
             var docker = new List<string> { "run", "--rm" };
             var folders = new[] { ilcFolder, outDir, Path.GetDirectoryName(input)!, Path.GetDirectoryName(core)! }
                 .Concat(references.Select(r => Path.GetDirectoryName(r)!))
-                .Distinct(StringComparer.Ordinal)
-                // outDir's own folders come with it. Mounted by themselves,
-                // Docker could still hold them when the next build deletes them.
-                .Where(f => !f.StartsWith(outDir.TrimEnd('/') + "/", StringComparison.Ordinal));
+                // outDir's folders come with it. Mounted on their own, Docker
+                // Desktop could refuse the next build to delete them (above).
+                .Where(folder => !folder.StartsWith(outDir + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                .Distinct(StringComparer.Ordinal);
             foreach (string folder in folders)
                 docker.AddRange(["-v", $"{folder}:{folder}"]);
             // The tools are Linux arm64 builds: say so, or a local ubuntu:24.04

@@ -1,6 +1,9 @@
 module Program
 open System
+open System.Collections.Generic
+open System.Text
 open System.Runtime.CompilerServices
+open System.Runtime.InteropServices
 let mutable s_cache : int[] = [||]
 #if LEXICAL
 // docs:temporary-lexical
@@ -112,8 +115,120 @@ let fill n =
     }
 #endif
 
+[<NoEscape>]
+// docs:temporary-loop
+let countDigits (digits: int[]) =
+    use scope = Temporary.Open()
+    let seen: bool[] = Array.zeroCreate 10
+    let mutable count = 0
+    let mutable i = 0
+    while i < digits.Length && count >= 0 do
+        let digit = digits.[i]
+        if digit < 0 || digit > 9 then count <- -1
+        elif not seen.[digit] then
+            seen.[digit] <- true
+            count <- count + 1
+        i <- i + 1
+    count
+// docs:end
+
+#if BRANCH_LEAK
+let choose (outside: int[]) n =
+    use scope = Temporary.Open()
+    s_cache <- if n > 0 then outside else Array.zeroCreate 2
+#endif
+
+// docs:temporary-callback
+let countAbove (limit: int) =
+    use scope = Temporary.Open()
+    let readings = Array.init 6 (fun i -> i * 2)
+    let high = readings |> Array.filter (fun x -> x > limit)
+    high.Length
+// docs:end
+
+let checkCallbacks (offset: int) =
+    use scope = Temporary.Open()
+    let cells: int[] = Array.zeroCreate 2
+    let read i = cells.[i] + offset
+    let values = Array.map (fun n -> n + offset) cells
+    Array.iter (fun n -> cells.[0] <- n) values
+    Array.exists (fun n -> n > 0) values &&
+    Array.forall (fun n -> n = offset) values && read 0 = offset * 2
+
+let checkRows (width: int) =
+    use scope = Temporary.Open()
+    let rows = Array.init 3 (fun i -> Array.zeroCreate<int> (width + i))
+#if CALLBACK_ELEMENT
+    Array.exists (fun row -> s_cache <- row; true) rows
+#else
+    let copied = Array.map (fun row -> row) rows
+    copied.[2].Length = width + 2
+#endif
+
+#if CALLBACK_STORE
+let publish (limit: int) =
+    use scope = Temporary.Open()
+    let cells: int[] = Array.zeroCreate 2
+    Array.filter (fun n -> s_cache <- cells; n > limit) cells
+    |> Array.length
+#endif
+#if CALLBACK_SINGLETON
+let publishSingleton (cells: int[]) =
+    use scope = Temporary.Open()
+    Array.exists (fun n -> s_cache <- Array.zeroCreate n; true) cells
+#endif
+#if CALLBACK_UNKNOWN
+let unknown (predicate: int -> bool) (cells: int[]) =
+    use scope = Temporary.Open()
+    Array.exists predicate cells
+#endif
+
+// docs:temporary-builders
+let requestLength () =
+    use scope = Temporary.Open()
+    let counts = Dictionary<string, int>()
+    counts.Add("n", 1)
+    counts.["n"] <- counts.["n"] + 1
+    let mutable n = 0
+    if not (counts.TryGetValue("n", &n)) then -1
+    else
+        let text = StringBuilder().Append("n=").Append(n)
+        let url = UriBuilder("https", "example.org")
+        url.Path <- "/a"
+        url.Query <- text.ToString()
+        url.Uri.PathAndQuery.Length
+// docs:end
+
+#if TEXT_LEAK
+let mutable s_text = ""
+let retain () =
+    use scope = Temporary.Open()
+    s_text <- StringBuilder().Append("hello").ToString()
+#endif
+
+let countWords (line: string) =
+    use scope = Temporary.Open()
+    let counts = Dictionary<string, int>()
+    let keys = counts.GetAlternateLookup<ReadOnlySpan<char>>()
+    let mutable found = false
+    let count = &CollectionsMarshal.GetValueRefOrAddDefault(keys, line.AsSpan(0, 3), &found)
+    count <- count + 1
+    let saved = &CollectionsMarshal.GetValueRefOrNullRef(keys, line.AsSpan(4))
+    if Unsafe.IsNullRef(&saved) then -1 else saved
+
+let readPort (text: string) =
+    use scope = Temporary.Open()
+    let uri = Uri(text)
+    uri.Port
+
 [<EntryPoint>]
 let main _ =
+    let valid =
+        countAbove 4 = 3 && checkCallbacks 5 && checkRows 2 &&
+        requestLength () = 6 && countWords "red red" = 1 &&
+        countDigits [||] = 0 && countDigits [|1; 2; 1; 0|] = 3 &&
+        countDigits [|9; 10|] = -1 && countDigits [|-1|] = -1
+    let port = readPort "https://example.org/"
     let config = [| 16 |]
 #if !LEXICAL
     let dishes = countDishes ()
@@ -139,4 +254,4 @@ let main _ =
     // The GC target can allocate and collect these arrays normally.
     let stable = true
 #endif
-    if stable && examplesOk && countLunch () = 2 && warm = 16 && first = 9 && total = 25000 then 0 else 1
+    if valid && port = 443 && stable && examplesOk && countLunch () = 2 && warm = 16 && first = 9 && total = 25000 then 0 else 1

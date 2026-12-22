@@ -24,7 +24,7 @@ namespace System.Text
             return byteCount;
         }
 
-        internal override int Encode(char* chars, int charCount, byte* bytes, int capacity)
+        internal override int Encode(char* chars, int charCount, byte* bytes, int capacity, int at)
         {
             if (capacity >= 0)
             {
@@ -36,7 +36,7 @@ namespace System.Text
             return charCount;
         }
 
-        internal override int Decode(byte* bytes, int byteCount, char* chars, int capacity)
+        internal override int Decode(byte* bytes, int byteCount, char* chars, int capacity, int at)
         {
             if (capacity >= 0)
             {
@@ -74,7 +74,7 @@ namespace System.Text
             return byteCount;
         }
 
-        internal override int Encode(char* chars, int charCount, byte* bytes, int capacity)
+        internal override int Encode(char* chars, int charCount, byte* bytes, int capacity, int at)
         {
             if (capacity >= 0)
             {
@@ -89,7 +89,7 @@ namespace System.Text
             return charCount;
         }
 
-        internal override int Decode(byte* bytes, int byteCount, char* chars, int capacity)
+        internal override int Decode(byte* bytes, int byteCount, char* chars, int capacity, int at)
         {
             if (capacity >= 0)
             {

@@ -167,3 +167,10 @@ sorted arrays: 1,1,2
 Result: Some(4) [] true false
 Result: 0 6 13 true false
 ResizeArray: 2 1 4
+Concurrent 2 3 2 true true 3 1 3
+Alternate lookups true
+Frozen collections true
+Immutable collections true
+Immutable sequences true
+Immutable sorted collections true
+Immutable updates true

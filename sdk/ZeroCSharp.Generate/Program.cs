@@ -1,7 +1,8 @@
 // zero-generate <out-dir> <sample.cs>... [-- <library sources>...]
 //
-// For each sample, runs the SDK's source generators over the sample together
-// with the library sources (zerocore/ and lib/, given after --), and writes
+// For each sample, runs the SDK's source generators over the sample, with the
+// library sources (zerocore/ and lib/, given after --) as a reference, as in
+// an SDK project (so they don't search the library again), and writes
 // what they generate for it to <out-dir>/<sample>.g.cs. A sample they write
 // nothing for gets no file (an old one is deleted). Exit code 1 on a
 // generator's error, which is printed as the compiler would.
@@ -28,14 +29,16 @@ var parse = new CSharpParseOptions(LanguageVersion.Preview, DocumentationMode.No
     .WithFeatures(new[] { new KeyValuePair<string, string>("updated-memory-safety-rules", "true") });
 var trees = library.Select(path => CSharpSyntaxTree.ParseText(File.ReadAllText(path), parse, path)).ToList();
 var options = new CSharpCompilationOptions(OutputKind.ConsoleApplication, allowUnsafe: true, nullableContextOptions: NullableContextOptions.Disable);
-var generators = new[] { new ZeroCSharp.Json.JsonGenerator().AsSourceGenerator(), new ZeroCSharp.Xml.XmlGenerator().AsSourceGenerator(), new ZeroCSharp.Shapes.ShapeGenerator().AsSourceGenerator() };
+var generators = new[] { new ZeroCSharp.Json.JsonGenerator().AsSourceGenerator(), new ZeroCSharp.Xml.XmlGenerator().AsSourceGenerator(), new ZeroCSharp.Shapes.ShapeGenerator().AsSourceGenerator(), new ZeroCSharp.Shapes.InvocationGenerator().AsSourceGenerator() };
 
+var reference = CSharpCompilation.Create("System.Private.CoreLib", trees, Array.Empty<MetadataReference>(),
+    options.WithOutputKind(OutputKind.DynamicallyLinkedLibrary)).ToMetadataReference();
 Directory.CreateDirectory(outDir);
 int status = 0;
 foreach (string sample in samples)
 {
     SyntaxTree tree = CSharpSyntaxTree.ParseText(File.ReadAllText(sample), parse, sample);
-    var compilation = CSharpCompilation.Create(Path.GetFileNameWithoutExtension(sample), trees.Append(tree), Array.Empty<MetadataReference>(), options);
+    var compilation = CSharpCompilation.Create(Path.GetFileNameWithoutExtension(sample), new[] { tree }, new[] { reference }, options);
     GeneratorDriver driver = CSharpGeneratorDriver.Create(generators, parseOptions: parse);
     driver = driver.RunGenerators(compilation);
     GeneratorDriverRunResult result = driver.GetRunResult();

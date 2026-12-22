@@ -1,0 +1,123 @@
+module Program
+open System
+open System.Threading.Tasks
+
+[<NoEscape>]
+// docs:round
+let countDistinct (arena: Arena) (input: byte[]) =
+    use round = Temporary.Open(arena)
+    let seen: bool[] = Array.zeroCreate 256
+    let mutable count = 0
+    for value in input do
+        let index = int value
+        if not seen.[index] then
+            seen.[index] <- true
+            count <- count + 1
+    count
+// docs:end
+
+[<NoEscape>]
+// docs:factorial
+let factorialDigits (arena: Arena) (n: int) =
+    use round = Temporary.Open(arena)
+    let mutable product = 1I
+    for i = 2 to n do
+        product <- product * bigint i
+    product.ToString().Length
+// docs:end
+
+#if LOCAL_PATH_LEAK
+let mutable saved = ""
+#endif
+let localPathLength (arena: Arena) (text: string) =
+    use round = Temporary.Open(arena)
+    let uri = Uri(text)
+#if LOCAL_PATH_LEAK
+    saved <- uri.LocalPath
+#endif
+    if uri.IsFile && not uri.IsUnc then uri.LocalPath.Length else -1
+
+let checkNumbers (factor: int) =
+    use round = Temporary.Open()
+    let n = 12345678901234567890123I
+    let m = n * bigint factor + 1I
+    m > n && m.IsEven && int (m % 10I) = 0 &&
+        pown 2I 100 = (1I <<< 100) &&
+        bigint.IsNegative(bigint.CopySign(m, -n)) &&
+        m.ToByteArray().Length > 8 && m.Sign = 1
+
+#if BIGINT_LEAK
+let mutable saved = 0I
+let leak (a: bigint) (b: bigint) =
+    use round = Temporary.Open()
+    saved <- a + b
+#endif
+#if BIGINT_ARRAY
+let leak (output: bigint[]) =
+    use round = Temporary.Open()
+    output.[0] <- 42I
+#endif
+#if BIGINT_RETURN
+let leak (a: bigint) =
+    use round = Temporary.Open()
+    bigint.CopySign(-a, a)
+#endif
+#if BIGINT_TEXT
+let mutable saved = ""
+let leak (n: bigint) =
+    use round = Temporary.Open()
+    let copy = n
+    saved <- copy.ToString()
+#endif
+#if BIGINT_PROVIDER
+let parse (provider: IFormatProvider) =
+    use round = Temporary.Open()
+    bigint.Parse("42", provider) |> ignore
+#endif
+#if ARENA_LEAK
+let mutable saved: int[] = [||]
+let leak (arena: Arena) =
+    use round = Temporary.Open(arena)
+    saved <- Array.zeroCreate 2
+#endif
+#if ARENA_TASK
+let start (arena: Arena) (work: Action) =
+    use round = Temporary.Open(arena)
+    Task.Run(work) |> ignore
+#endif
+#if ARENA_FIBER
+let start (arena: Arena) (work: Action<int>) =
+    use round = Temporary.Open(arena)
+    Fiber.Spawn(1, work) |> ignore
+#endif
+#if ARENA_YIELD
+let suspend (arena: Arena) =
+    use round = Temporary.Open(arena)
+    Fiber.Yield()
+#endif
+
+[<Safety "The calls returned only scalars and closed their rounds.">]
+let worker () =
+    let arena = Arena.Create(4096un)
+    let before = arena.Used
+    let result = countDistinct arena [| 0uy; 255uy; 0uy; 42uy |]
+    let restored = countDistinct arena [| 42uy; 42uy |] = 1 && arena.Used = before
+#if ZERO_DOTNET
+    let used = true
+#else
+    let used = arena.PeakUsed > before
+#endif
+    let path = localPathLength arena "file:///a%20b" = 4 && arena.Used = before
+    let numbers =
+        factorialDigits arena 100 = 158 && arena.Used = before &&
+        factorialDigits arena 20 = 19 && arena.Used = before && checkNumbers 3
+    arena.Destroy()
+    if restored && used && path && numbers then result else -1
+
+[<EntryPoint>]
+let main _ =
+    let mutable fiber = 0
+    Fiber.Spawn(0, fun _ -> fiber <- worker ()) |> ignore
+    let pending = Task.Run(Func<int>(worker))
+    Fiber.Run()
+    if fiber = 3 && pending.Result = 3 then 0 else 1

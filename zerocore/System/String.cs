@@ -88,20 +88,34 @@ namespace System
                 hash = (hash ^ Unsafe.Add(ref c, i)) * 16777619;
             return (int)hash;
         }
+
+        // Sharing a helper adds 56 bytes even when only strings are hashed.
+        public static int GetHashCode(ReadOnlySpan<char> value)
+        {
+            uint hash = 2166136261;
+            foreach (char c in value)
+                hash = (hash ^ c) * 16777619;
+            return (int)hash;
+        }
 #else
+        public override int GetHashCode() => HashOrdinal(ref _firstChar, _stringLength);
+
+        public static int GetHashCode(ReadOnlySpan<char> value) =>
+            HashOrdinal(ref MemoryMarshal.GetReference(value), value.Length);
+
         // Marvin over UTF-16 code units, with a key shared by the process.
-        public override int GetHashCode()
+        private static int HashOrdinal(ref char first, int length)
         {
             ulong seed = OrdinalHash.Seed;
             uint p0 = (uint)seed, p1 = (uint)(seed >> 32);
             int i = 0;
-            for (; i < _stringLength - 1; i += 2)
+            for (; i < length - 1; i += 2)
             {
-                p0 += (uint)Unsafe.Add(ref _firstChar, i) | ((uint)Unsafe.Add(ref _firstChar, i + 1) << 16);
+                p0 += (uint)Unsafe.Add(ref first, i) | ((uint)Unsafe.Add(ref first, i + 1) << 16);
                 OrdinalHash.Block(ref p0, ref p1);
             }
             // Append the padding byte after the last code unit, if any.
-            p0 += i < _stringLength ? 0x800000u | Unsafe.Add(ref _firstChar, i) : 0x80u;
+            p0 += i < length ? 0x800000u | Unsafe.Add(ref first, i) : 0x80u;
             OrdinalHash.Block(ref p0, ref p1);
             OrdinalHash.Block(ref p0, ref p1);
             return (int)(p0 ^ p1);

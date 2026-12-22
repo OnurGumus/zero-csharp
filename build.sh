@@ -92,6 +92,7 @@ SMALL_SAMPLES=(
     SmallNative
     SmallNativeSource
     SmallLists
+    SmallBuffers
     SmallOrdering
     SmallLinq
     SmallDicts
@@ -135,11 +136,19 @@ ALL_SAMPLES=(
     Arena
     ArenaCopies
     Collections
+    GenericNumbers
+    CheckedNumbers
+    NumericParsing
+    NumericFormatting
+    NetworkUris
+    LargeIntegers
+    BinaryData
     VirtualTest
     Casts
     Core
     Atomics
     ModuleInitializers
+    EnumEvents
     Platform
     Bits
     Tables
@@ -174,6 +183,13 @@ ALL_SAMPLES=(
     CollectionQueries
     ScratchQueries
     Threads
+    ConcurrentCollections
+    AlternateLookups
+    FrozenCollections
+    ImmutableCollections
+    ImmutableSequences
+    ImmutableSortedCollections
+    ImmutableUpdates
     Fibers
     Timers
     Tasks
@@ -218,6 +234,7 @@ ALL_SAMPLES=(
     NBody
     TensorTypes
     NetCollections
+    OrderedCollections
     Linq
     LinqErrors
     Unboxing
@@ -255,11 +272,19 @@ DOS_SAMPLES=(
     Arena
     ArenaCopies
     Collections
+    GenericNumbers
+    CheckedNumbers
+    NumericParsing
+    NumericFormatting
+    NetworkUris
+    LargeIntegers
+    BinaryData
     VirtualTest
     Casts
     Core
     Atomics
     ModuleInitializers
+    EnumEvents
     Bits
     Files
     Paths
@@ -283,6 +308,13 @@ DOS_SAMPLES=(
     CollectionQueries
     ScratchQueries
     Threads
+    ConcurrentCollections
+    AlternateLookups
+    FrozenCollections
+    ImmutableCollections
+    ImmutableSequences
+    ImmutableSortedCollections
+    ImmutableUpdates
     Records
     Equality
     Shapes
@@ -318,6 +350,7 @@ DOS_SAMPLES=(
     Vectors
     NBody
     NetCollections
+    OrderedCollections
     Linq
     LinqErrors
     Unboxing
@@ -375,6 +408,7 @@ CX16_SAMPLES=(
     SvmRepro
     SmallArena
     SmallLists
+    SmallBuffers
     SmallDicts
     SmallStrDicts
     SmallText
@@ -437,6 +471,13 @@ ARM_SAMPLES=(
     Hello
     Arena
     Collections
+    GenericNumbers
+    CheckedNumbers
+    NumericParsing
+    NumericFormatting
+    NetworkUris
+    LargeIntegers
+    BinaryData
     VirtualTest
     Casts
     Core
@@ -462,6 +503,13 @@ ARM_SAMPLES=(
     CollectionQueries
     ScratchQueries
     Threads
+    ConcurrentCollections
+    AlternateLookups
+    FrozenCollections
+    ImmutableCollections
+    ImmutableSequences
+    ImmutableSortedCollections
+    ImmutableUpdates
     Fibers
     Timers
     Tasks
@@ -496,6 +544,7 @@ ARM_SAMPLES=(
     Vectors
     NBody
     NetCollections
+    OrderedCollections
     Linq
     LinqErrors
     Unboxing
@@ -849,8 +898,8 @@ sample_sources() {
     else
         echo "samples/$1.cs"
     fi
-    # A [JsonSerializable] context's or an XmlSerializer's code, from generate_sources.
-    if needs_generators "samples/$1.cs"; then
+    # zero-generate deletes the output when no generator emitted code.
+    if [ -f "bin/gen/$1.g.cs" ]; then
         echo "bin/gen/$1.g.cs"
     fi
     if [ "$1" = Llama ]; then
@@ -1118,8 +1167,12 @@ compile_bitcode() {
     rm -rf "$obj"
     mkdir -p "$obj"
 
+    # These targets run no [ModuleInitializer] (zerocore/Runtime/Startup.cs):
+    # leave out the names and delegates that generated ones register.
+    local defines=()
+    case "$core" in "${C64_CORE:-}" | "${CX16_CORE:-}" | "${ARM_CORE:-}") defines=(-d NO_MODULE_INITIALIZERS) ;; esac
     # BITCODE_SOURCES: a program's files instead of the sample's.
-    "$BFLAT_DIR/bflat" build-il ${BITCODE_SOURCES:-$(sample_sources "$name")} "${LIB_REFS[@]}" -r "$CORE" -O --stdlib:none "${CSHARP_FLAGS[@]}" -o "$obj/$name.dll"
+    "$BFLAT_DIR/bflat" build-il ${BITCODE_SOURCES:-$(sample_sources "$name")} "${LIB_REFS[@]}" -r "$CORE" -O --stdlib:none "${CSHARP_FLAGS[@]}" "${defines[@]}" -o "$obj/$name.dll"
 
     # NativeAOT-LLVM compiles copies in which the objects that C# keeps in
     # hidden static fields stay out of arenas (CompilerCaches.cs). bflat does
@@ -1301,10 +1354,13 @@ zero_bitcode() {
 # contexts; sdk/ZeroCSharp.Xml, for `new XmlSerializer(typeof(T))`;
 # sdk/ZeroCSharp.Shapes, for [Shape(typeof(T))]), which
 # bflat can't run: zero-generate (sdk/ZeroCSharp.Generate) runs them on the
-# host before the build, for the samples that need them, and writes what they
-# generate to bin/gen/<sample>.g.cs (sample_sources).
+# host before the build, over every sample, and writes what they generate to
+# bin/gen/<sample>.g.cs (sample_sources). It needs the .NET SDK. Without it,
+# only the samples that surely need a generator can't be built: no text match
+# finds them all (an enum can print its name without being named).
 needs_generators() {
-    grep -q '\[JsonSerializable\|new XmlSerializer(\|\[Shape(' "$1"
+    grep -Eq '\[JsonSerializable|new XmlSerializer\(|\[Shape\(|Enum\.|Delegate\.|event[[:space:]]|enum[[:space:]]' "$1" ||
+        { grep -Eq 'Action|Func<|delegate ' "$1" && grep -Eq '[+-]=' "$1"; }
 }
 
 needs_layouts() {
@@ -1358,14 +1414,17 @@ generate_sources() {
     generate_layouts "$@"
     local wanted=() name
     for name in "$@"; do
-        if [ -f "samples/$name.cs" ] && needs_generators "samples/$name.cs"; then
-            wanted+=("samples/$name.cs")
-        fi
+        if [ -f "samples/$name.cs" ]; then wanted+=("samples/$name.cs"); fi
     done
     [ ${#wanted[@]} -gt 0 ] || return 0
     if ! command -v dotnet >/dev/null 2>&1; then
-        echo "Error: the .NET SDK (10 or newer) is needed to run the source generators of ${wanted[*]} (sdk/ZeroCSharp.Generate)" >&2
-        exit 1
+        for name in "${wanted[@]}"; do
+            if needs_generators "$name"; then
+                echo "Error: the .NET SDK (10 or newer) is needed to run the source generators of $name (sdk/ZeroCSharp.Generate)" >&2
+                exit 1
+            fi
+        done
+        return 0
     fi
     mkdir -p bin/tools
     if ! dotnet build sdk/ZeroCSharp.Generate -c Release -o bin/tools/zero-generate -v q -nologo > bin/tools/zero-generate.log 2>&1; then
@@ -2838,7 +2897,7 @@ case "$TARGET" in
         echo "[cp]    lib/*.cs, dotnet/ -> $PAYLOAD_DIR/dotnet"
         mkdir -p "$PAYLOAD_DIR/dotnet/lib" "$PAYLOAD_DIR/dotnet/compat" "$PAYLOAD_DIR/dotnet/compat-zero" \
             "$PAYLOAD_DIR/dotnet/compat-net" "$PAYLOAD_DIR/dotnet/native/osx"
-        cp lib/*.cs "$PAYLOAD_DIR/dotnet/lib/"
+        cp lib/*.cs zerocore/System/IpLiteral.cs "$PAYLOAD_DIR/dotnet/lib/"
         # (As dotnet/Faithful/Faithful.csproj: lib/'s own cryptography and
         # TLS stay out, all but X25519, which .NET has no type for, and so does
         # WebUtility: lib/ has only HtmlEncode, and would hide .NET's whole class.)
