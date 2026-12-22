@@ -359,7 +359,7 @@ We measured 100 reports: the heap grew 0 bytes. Without the scope, each report l
 
 The first report is made without a scope for a reason. `Report` contains lambdas such as `p => p.Value`. The compiler
 makes each of these objects at its first use and keeps it for the whole program, so it must not be made inside a scope.
-If you forget this, a Debug build stops with `a static field points at an object it is about to free`
+If you forget this, a Release build crashes, and a Debug build stops with `a static field points at an object it is about to free`
 ([why](../how-to/memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope)).
 
 </div>
