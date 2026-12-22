@@ -348,6 +348,8 @@ static void TryGreet(Arena work, string json)
         });
         if (error != null)
             Console.WriteLine(error.Message);
+        else if (person == null)
+            Console.WriteLine("There is no person in the text.");
         else
             Console.WriteLine($"Hello {person.Name}");
     }   // the person, the lambda and the exception are freed here
@@ -360,15 +362,19 @@ It uses the first program's `Person` and `AppJson`. Call it with one arena for a
 Arena work = Arena.Create(16 * 1024);
 TryGreet(work, "{\"Name\":\"Ada\",\"Age\":36}");
 TryGreet(work, "{\"Name\":\"Ada\",\"Age\":\"x\"}");
+TryGreet(work, "null");
 ```
 
 ```text
 Hello Ada
 The JSON value could not be converted to System.Int32. Path: $.Age | LineNumber: 0 | BytePositionInLine: 23.
+There is no person in the text.
 ```
 
-100 calls leave nothing, whether the text is right or wrong. Three details matter:
+100 calls leave nothing, whether the text is right or wrong. Four details matter:
 
+- **The text `null` is valid JSON**, so it gives no error, but `person` is `null`. Without the test, reading
+  `person.Name` would stop the program.
 - **`Catch.Run` is inside the scope.** If it is around the scope, the exception jumps over the end of the scope, and
   the scope's objects stay in the arena.
 - **The lambda uses `text`, which is declared inside the scope.** C# makes the object for a lambda where its variables

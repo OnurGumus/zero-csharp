@@ -135,9 +135,9 @@ static void PrintTicks()
     while (seen < 30)
     {
         Board.WaitForInterrupt();
-        if (s_ticks != seen)
+        while (seen < s_ticks)    // more than one may have come
         {
-            seen = s_ticks;
+            seen++;
             Console.WriteLine($"tick {seen}");
         }
     }

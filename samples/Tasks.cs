@@ -775,10 +775,10 @@ public static class Program
     {
         Arena work = Arena.Create(4096, "wait in a scope");
         bool ok = CountLetters(work, "news") == 9;
-        long before = GC.GetTotalAllocatedBytes();
+        long before = GC.GetTotalAllocatedBytes(true);
         for (int i = 0; i < 20; i++)
             ok &= CountLetters(work, "weather") == 12;
-        ok &= GC.GetTotalAllocatedBytes() == before && work.Used == 0;
+        ok &= GC.GetTotalAllocatedBytes(true) == before && work.Used == 0;
         unsafe { work.Destroy(); } // SAFETY: every call has ended
         return ok;
     }
