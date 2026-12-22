@@ -749,6 +749,55 @@ public static class Program
         return ok && AllocatorContext() == previous && ResumeIn(previous).Result;
     }
 
+    // docs:wait-in-scope
+    static async Task<string> LoadPage(string name)
+    {
+        await Task.Delay(5);
+        return $"{name} page";
+    }
+
+    static int CountLetters(Arena work, string name)
+    {
+        Arena.ObjectScope scope;
+        // SAFETY: the task ends in the block; only a number leaves it.
+        unsafe { scope = work.OpenObjectScope(); }
+        using (scope)
+        {
+            Task<string> page = LoadPage(name);
+            page.Wait();
+            return page.Result.Length;
+        }   // the task, its delay and the page are freed here
+    }
+    // docs:end
+
+    // Every object of the call is in its arena, so the heap doesn't grow.
+    static bool WaitInScopeLeavesNothing()
+    {
+        Arena work = Arena.Create(4096, "wait in a scope");
+        bool ok = CountLetters(work, "news") == 9;
+        long before = GC.GetTotalAllocatedBytes();
+        for (int i = 0; i < 20; i++)
+            ok &= CountLetters(work, "weather") == 12;
+        ok &= GC.GetTotalAllocatedBytes() == before && work.Used == 0;
+        unsafe { work.Destroy(); } // SAFETY: every call has ended
+        return ok;
+    }
+
+    // Two calls that overlap, each with an arena of its own.
+    static async Task<bool> WaitInTwoScopes()
+    {
+        // docs:two-arenas
+        Arena first = Arena.Create(4096);
+        Arena second = Arena.Create(4096);
+        int[] letters = await Task.WhenAll(
+            Task.Run(() => CountLetters(first, "news")),
+            Task.Run(() => CountLetters(second, "weather")));
+        // docs:end
+        bool ok = letters[0] == 9 && letters[1] == 12 && first.Used == 0 && second.Used == 0;
+        unsafe { first.Destroy(); second.Destroy(); } // SAFETY: both calls have ended
+        return ok;
+    }
+
     // A WhenAny and a WaitAsync made in an object scope, on tasks from outside
     // it that complete only after the scope has ended: those tasks must not
     // keep the observers the scope made, which it frees. The memory is
@@ -1577,6 +1626,8 @@ public static class Program
         Check("object allocator follows a suspended method", ScopedSteps());
         Check("an outer await survives an inner WhenAll scope", NestedObserverScopes());
         Check("WhenAll completes in registration order", CompleteInOrder(small ? 64 : 2000));
+        Check("a wait in an object scope leaves nothing on the heap", WaitInScopeLeavesNothing());
+        Check("two waits at once, each in its own arena", await WaitInTwoScopes());
         Check("WhenAny and WaitAsync leave the tasks they gave up on", ObserversLeaveWithTheirScope());
         Check("an observer removed by an earlier one isn't called", CallbackEndsAnotherObserversScope());
         Check("WhenAny is done with its memory before its callbacks", WhenAnyCallbackEndsItsScope());

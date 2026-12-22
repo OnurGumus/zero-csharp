@@ -94,6 +94,89 @@ all done
 `Cook` is an ordinary function. It isn't `async`, and there is no `await` in it. It simply calls
 `Fiber.Sleep`, and the library switches to another fiber inside that call.
 
+<a id="free-what-a-fiber-makes"></a>
+
+### Free what a fiber makes
+
+A fiber gives its stack back when it ends, so in C# you can run the program above again and again
+without using more memory. But Zero has no garbage collector. If the fiber makes objects, such as a
+string, they stay in memory until the program ends.
+
+To free them, open an [object scope](../../concepts/glossary.html#object-scope) in the fiber. While
+it is open, all new objects of this fiber go into an
+[arena](../../concepts/glossary.html#arena), a block of memory that you made before.
+When it closes, they are freed. Here each dish gets a label:
+
+```csharp no-sample
+static void Cook((Arena work, string name, int milliseconds) dish)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: nothing made in the block is used after it.
+    unsafe { scope = dish.work.OpenObjectScope(); }
+    using (scope)
+    {
+        string label = $"{dish.name} for table 4";
+        Fiber.Sleep(dish.milliseconds);
+        Console.WriteLine($"{label}: ready");
+    }   // label is freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+[<Safety "nothing made in the scope is used after it">]
+let cook (struct (work: Arena, name: string, milliseconds: int)) =
+    arena work {
+        let label = name + " for table 4"
+        Fiber.Sleep(int64 milliseconds)
+        Console.WriteLine(label + ": ready")
+    }   // label is freed here
+
+// Made once: passing `cook` itself makes a new object each time.
+let cookDish = Action<struct (Arena * string * int)>(cook)
+```
+
+The fibers take turns while their scopes are open, so **each fiber needs an arena of its own**. Make the
+arenas once, and use them for every meal:
+
+```csharp no-sample
+Arena tea = Arena.Create(4096);
+Arena toast = Arena.Create(4096);
+for (int meal = 1; meal <= 3; meal++)
+{
+    Fiber.Spawn((tea, "tea", 30), Cook);
+    Fiber.Spawn((toast, "toast", 10), Cook);
+    Fiber.Run();
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+let tea = Arena.Create(4096un)
+let toast = Arena.Create(4096un)
+for meal in 1 .. 3 do
+    Fiber.Spawn(struct (tea, "tea", 30), cookDish) |> ignore
+    Fiber.Spawn(struct (toast, "toast", 10), cookDish) |> ignore
+    Fiber.Run()
+```
+
+A hundred meals leave nothing on the heap. Without the scopes, each meal leaves about 110 bytes in C#.
+
+Never let two fibers that can wait share one arena. The first scope to close frees memory that the other
+fiber still needs, and the program crashes. The same holds for
+[tasks](async-memory.html#wait-inside-an-object-scope) and
+[threads](protect-shared-data.html#give-each-thread-its-own-arena). SDK 0.27.0 refuses `Fiber.Sleep` in
+a [temporary scope](../memory/temporary-scopes.html) (`ZERO036`), so this example uses arenas.
+
+<div class="lang-text" data-lang="fsharp">
+
+In F#, the first program on this page leaves about 160 bytes per run, because an ordinary tuple and the
+function that you pass are objects. The `struct` tuple and `cookDish` avoid both.
+
+</div>
+
 ## When a fiber gives up its turn
 
 A fiber keeps the thread until it waits. So what happens if it calculates instead of waiting? This
@@ -203,6 +286,13 @@ for id in 1 .. 3 do
             Fiber.Yield()) |> ignore
 Fiber.Run()
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again**, because each run makes a new log. Make the log once, and empty
+it before each run. In F#, use an array for it: `::` makes a new object for every number.
+
+</div>
 
 The numbers are added in the order `1 2 3 1 2 3 1 2 3`. (The F# program puts each new number at
 the front of its list, so the list holds them in reverse.) Without `Fiber.Yield()` the order would

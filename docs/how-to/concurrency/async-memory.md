@@ -112,6 +112,129 @@ temporary objects across an await](../memory/temporary-async.html) explains it s
 - `Temporary.Open()`, the form without `await`, must be closed before the next wait. Use it only
   in a function that finishes without waiting.
 
+<a id="wait-inside-an-object-scope"></a>
+
+### Free the rest with an object scope
+
+SDK 0.27.0 refuses many waits in a handler, `Task.Delay` among them (`ZERO036`). For such work, use an
+[object scope](../memory/run-dotnet-code-in-an-arena.html). While it is open, every new object goes
+into the arena that you give it, and when it closes, all of them are freed.
+
+The scope can't stay open across an `await`: C# stops with error `CS4007`. So open it in an ordinary
+function, start the async work there, and wait for it with `Wait()`:
+
+<!-- sample: samples/Tasks.cs wait-in-scope -->
+```csharp
+static async Task<string> LoadPage(string name)
+{
+    await Task.Delay(5);
+    return $"{name} page";
+}
+
+static int CountLetters(Arena work, string name)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: the task ends in the block; only a number leaves it.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        Task<string> page = LoadPage(name);
+        page.Wait();
+        return page.Result.Length;
+    }   // the task, its delay and the page are freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+let loadPage (name: string) =
+    task {
+        do! Task.Delay(5)
+        return name + " page"
+    }
+
+[<Safety "the task ends in the scope; only a number leaves it">]
+let countLetters (work: Arena) (name: string) =
+    arena work {
+        let page = loadPage name
+        page.Wait()
+        return page.Result.Length
+    }   // the task, its delay and the page are freed here
+```
+
+Make the arena once, before the loop that calls the function:
+
+```csharp no-sample
+Arena work = Arena.Create(4096);
+foreach (string name in new[] { "news", "weather" })
+    Console.WriteLine(CountLetters(work, name));     // 9, then 12
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+let work = Arena.Create(4096un)
+for name in [ "news"; "weather" ] do
+    printfn "%d" (countLetters work name)     // 9, then 12
+```
+
+After the first few calls, a hundred more leave nothing on the heap. Without the scope, each call of
+this small function leaves about 300 bytes in C# and about 660 in F#.
+
+Five rules keep this safe:
+
+- **All the work must end inside the scope.** Work that is still running would go on with memory that
+  is gone. If you start several tasks, wait for all of them with `Task.WhenAll(...).Wait()` before you
+  read a result. A Debug build [stops the program](../memory/fix-objects-that-outlive-a-scope.html#async-work-still-waiting)
+  if something is still waiting.
+- **Calls that use the same arena must run one after another.** While this function waits, other
+  tasks and fibers run. If one of them opens a scope on the same arena, the first scope to close frees
+  memory that the other still needs, and the program crashes. Give each task or fiber that can wait in
+  the middle an arena of its own, just as
+  [each thread needs one](protect-shared-data.html#give-each-thread-its-own-arena).
+- **Only numbers and copies may leave.** To return a text, copy it out with `scope.CopyOut(text)`. In
+  F#, `return` makes the copy.
+- **Catch errors inside the scope.** If the work can fail, wait for it with
+  `Catch.Run(() => page.Wait())` in the block (`Catch.Run(fun () -> page.Wait())` in F#), and use the
+  exception there. With a `Catch.Run` around the whole function, the scope's objects stay in the arena
+  after every error, and the arena grows.
+- **In C#, don't create a lambda that uses no variables inside the scope**, such as `() => 6 * 7`. The
+  compiler makes it at its first use and
+  [keeps it for the whole program](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope).
+  If that first use is inside a scope, the lambda is freed with it, and the program crashes later. Keep
+  such a lambda in a `static readonly` field instead.
+
+Here two calls overlap, so each has its own arena. `Task.Run` gives each call a fiber to wait on:
+
+<!-- sample: samples/Tasks.cs two-arenas -->
+```csharp
+Arena first = Arena.Create(4096);
+Arena second = Arena.Create(4096);
+int[] letters = await Task.WhenAll(
+    Task.Run(() => CountLetters(first, "news")),
+    Task.Run(() => CountLetters(second, "weather")));
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+let first = Arena.Create(4096un)
+let second = Arena.Create(4096un)
+let! (letters: int[]) =
+    Task.WhenAll(
+        Task.Run(fun () -> countLetters first "news"),
+        Task.Run(fun () -> countLetters second "weather"))
+```
+
+<div class="leak-note">
+
+⚠️ **The calls of `Task.Run` and `WhenAll` leak if they run again and again.** They stand outside the
+scopes, so their tasks stay in memory. Start a fixed number of such tasks once, and let each one loop
+over its share of the work with its own arena.
+
+</div>
+
 <a id="await-a-helper-inside-a-request"></a>
 
 ### Call another async method inside a handler
@@ -182,4 +305,5 @@ above.
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-- `samples/Tasks.cs` checks that the waits marked 0 in the table allocate nothing.
+- `samples/Tasks.cs` checks that the waits marked 0 in the table allocate nothing, and that
+  `CountLetters` leaves nothing on the heap.
