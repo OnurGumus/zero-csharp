@@ -96,7 +96,7 @@ namespace System.Runtime
         private static extern void ZeroCatchJump(void* saved);
 
         // A handler may have stopped malloc halfway through.
-        private static bool InHandler()
+        internal static bool InHandler()
         {
 #if WASM && INTERRUPTS
             return Platform.zero_in_interrupt() != 0;

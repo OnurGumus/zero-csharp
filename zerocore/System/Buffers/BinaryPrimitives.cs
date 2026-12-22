@@ -726,6 +726,6 @@ namespace System.Buffers.Binary
         private static void Store<T>(Span<byte> destination, T value) where T : unmanaged
             => Unsafe.WriteUnaligned(ref MemoryMarshal.GetReference(destination), value);
 
-        private static void TooShort() => Environment.FailFast("BinaryPrimitives: the span is too short for the value");
+        private static void TooShort() => ArgumentFailure.OutOfRange("length");
     }
 }

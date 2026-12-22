@@ -634,6 +634,22 @@ public static class Program
         Check(e is ArgumentException && e is not ArgumentOutOfRangeException,
             "a destination that is too small throws ArgumentException");
 
+        // The same for char's members that read from a string.
+        e = Catch.Run(static () => { Numbers[0] = char.IsDigit(NullText[Opaque(0)], 0) ? 1 : 0; });
+        Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 's')",
+            "char.IsDigit of a null string throws ArgumentNullException");
+        e = Catch.Run(static () => { Numbers[0] = char.IsDigit("ab", Opaque(2)) ? 1 : 0; });
+        Check(e is ArgumentOutOfRangeException, "and an index past the end ArgumentOutOfRangeException");
+        e = Catch.Run(static () => { Numbers[0] = char.Parse("ab".Substring(Opaque(0))); });
+        Check(e is FormatException && e.Message == "String must be exactly one character long.",
+            "char.Parse of two characters throws FormatException");
+        e = Catch.Run(static () => { Numbers[0] = char.ConvertToUtf32("a\uD800b", Opaque(1)); });
+        Check(e is ArgumentException && e.Message == "Found a high surrogate char without a following low surrogate at index: 1."
+            + " The input may not be in this encoding, or may not contain valid Unicode (UTF-16) characters. (Parameter 's')",
+            "char.ConvertToUtf32 of a lone surrogate throws ArgumentException");
+        e = Catch.Run(static () => { Numbers[0] = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(new byte[Opaque(2)]); });
+        Check(e is ArgumentOutOfRangeException, "reading a number from too few bytes throws ArgumentOutOfRangeException");
+
         // What .NET throws for encodings it has no data for, without an
         // encoding provider.
         e = Catch.Run(static () => { Words[0] = Encoding.GetEncoding(Words[0] + "windows-1252").WebName; });

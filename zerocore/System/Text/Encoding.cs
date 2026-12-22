@@ -1,5 +1,6 @@
 #nullable enable annotations
 using System.Diagnostics.CodeAnalysis;
+using Internal.Runtime.CompilerHelpers;
 using System.Runtime.CompilerServices;
 
 namespace System.Text
@@ -461,19 +462,24 @@ namespace System.Text
         // Wrong arguments throw as in .NET, with its parameter names, so that
         // Catch.Run can go on after them. .NET words some of the messages
         // differently from one encoding to another: these are UTF-8's.
-        private enum Failure { Null, Negative, Range, Index, TooManyChars, TooSmall }
+        private protected enum Failure { Null, Negative, Range, Index, TooManyChars, TooManyBytes, TooSmall }
 
-        // As in RangeFailure: the exceptions and their messages (3 KB on the
-        // C64) are only in programs with a Catch.Run, which can read them.
+        // The exceptions are only in programs with a Catch.Run
+        // (ArgumentFailure).
         [DoesNotReturn]
-        private static void Fail(Failure failure, string name)
+        private protected static void Fail(Failure failure, string name)
         {
-            if (System.Runtime.CatchFrames.s_throw != null)
+            if (System.Runtime.CatchFrames.s_throw != null && ArgumentFailure.MayAllocate)
                 throw Exception(failure, name);
-            Environment.FailFast(failure == Failure.Null ? "Encoding: an argument is null"
-                : failure == Failure.TooSmall ? "Encoding: the destination is too small"
-                : failure == Failure.TooManyChars ? "Encoding: the number of bytes doesn't fit in an int"
-                : "Encoding: an index or count is out of range");
+            switch (failure)
+            {
+                case Failure.Null: ArgumentFailure.Stop(RuntimeFailure.ArgumentNull, "Encoding: an argument is null"); break;
+                case Failure.TooSmall: ArgumentFailure.Stop(RuntimeFailure.Argument, "Encoding: the destination is too small"); break;
+                case Failure.TooManyChars:
+                case Failure.TooManyBytes:
+                    ArgumentFailure.Stop(RuntimeFailure.ArgumentOutOfRange, "Encoding: the number of bytes doesn't fit in an int"); break;
+                default: ArgumentFailure.Stop(RuntimeFailure.ArgumentOutOfRange, "Encoding: an index or count is out of range"); break;
+            }
         }
 
         private static Exception Exception(Failure failure, string name) => failure switch
@@ -485,10 +491,21 @@ namespace System.Text
                 "Index was out of range. Must be non-negative and less than or equal to the size of the collection."),
             Failure.TooManyChars => new ArgumentOutOfRangeException(name,
                 "Too many characters. The resulting number of bytes is larger than what can be returned as an int."),
+            Failure.TooManyBytes => new ArgumentOutOfRangeException(name,
+                "Too many bytes. The resulting number of chars is larger than what can be returned as an int."),
             _ => new ArgumentException(name == "bytes"
                 ? "The output byte buffer is too small to contain the encoded data."
                 : "The output char buffer is too small to contain the decoded characters.", name),
         };
+
+        // For the encodings' GetMaxByteCount and GetMaxCharCount.
+        private protected static void CheckMax(int count, int limit, Failure failure, string name)
+        {
+            if (count < 0)
+                Fail(Failure.Negative, name);
+            if (count >= limit)
+                Fail(failure, name);
+        }
 
         private static void CheckNull(object value, string name)
         {
