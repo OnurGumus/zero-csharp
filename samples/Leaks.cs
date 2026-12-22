@@ -170,8 +170,11 @@ public static class Program
         byte[] text = new byte[200];
         text.AsSpan().Fill((byte)'1');
         BigInteger large = BigInteger.Pow(10, 200);
+        _ = new NumberFormatInfo(); // from here on numbers ask their provider
         return Catch.Run(() => Read<char>(text)) is FormatException &&
             Catch.Run(() => large.ToString("Z")) is FormatException &&
+            Catch.Run(() => decimal.Parse(text, FailingProvider.Instance)) is InvalidOperationException &&
+            Catch.Run(() => double.Parse(text, FailingProvider.Instance)) is InvalidOperationException &&
             Catch.Run(() => int.TryParsePartial(text, (NumberStyles)(-1),
                 null, out _, out _)) is ArgumentException;
     }
@@ -188,6 +191,8 @@ public static class Program
         var set = numbers.ToHashSet();
         var immutable = numbers.ToImmutableHashSet();
         var frozen = numbers.ToFrozenSet();
+        var sorted = new SortedSet<int>(numbers);
+        var builder = ImmutableArray.CreateBuilder<int>();
         // Enough runs for one lost array of a bool, or of an int, per item.
         const int bools = 250, ints = 60;
         return Frees("ImmutableArray.RemoveAll", bools, () => numbers.RemoveAll(static n => n == Items - 1 && Fail() == 0))
@@ -195,6 +200,14 @@ public static class Program
             & Frees("ImmutableArray.Sort", ints, () => numbers.Sort(DisorderThenFail))
             & Frees("ToImmutableArray", 2 * ints, static () => Broken(1).ToImmutableArray())
             & Frees("ImmutableList.Sort", ints, () => list.Sort(DisorderThenFail))
+            & Frees("ToImmutableList", 2 * ints, static () => Broken(1).ToImmutableList())
+            & Frees("ImmutableList.FindAll", 2 * ints, () => list.FindAll(static n => n < Items - 1 || Fail() == 0))
+            & Frees("ImmutableList.ConvertAll", ints, () => list.ConvertAll(static n => n < Items - 1 ? n : Fail()))
+            & Frees("ToImmutableSortedSet", 2 * ints, static () => Broken(1).ToImmutableSortedSet())
+            & Frees("ImmutableSortedSet.Create", ints, () => ImmutableSortedSet.Create(FailingComparer.Instance, numbers.AsSpan()))
+            & Frees("SortedSet.IntersectWith", 2 * ints, () => sorted.IntersectWith(Broken(1)))
+            & Frees("SortedSet.SetEquals", 2 * ints, () => sorted.SetEquals(Broken(1)))
+            & Frees("ImmutableArray.Builder.AddRange", 2 * ints, () => builder.AddRange(Broken(1)))
             & Frees("ImmutableHashSet.SetEquals", bools, () => immutable.SetEquals(Broken(1000)))
             & Frees("FrozenSet.SetEquals", bools, () => frozen.SetEquals(Broken(1000)))
             & Frees("ToFrozenDictionary", ints, () => numbers.ToFrozenDictionary(static n => n < Items - 1 ? n : 0))
@@ -223,6 +236,19 @@ public static class Program
     }
 
     static int Fail() => throw new InvalidOperationException();
+
+    sealed class FailingComparer : IComparer<int>
+    {
+        public static readonly FailingComparer Instance = new();
+        public int Compare(int a, int b) => Fail();
+    }
+
+    // A culture that throws when a number asks for its symbols.
+    sealed class FailingProvider : IFormatProvider
+    {
+        public static readonly FailingProvider Instance = new();
+        public object? GetFormat(Type? type) => Fail();
+    }
 
     // ImmutableArray.Sort copies the items only once two are out of order.
     static bool s_compared;

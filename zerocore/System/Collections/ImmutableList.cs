@@ -24,14 +24,14 @@ public static class ImmutableList
         if (items is T[] array) return Create<T>(array);
         if (items is ImmutableArray<T> immutable) return Create<T>(immutable.AsSpan());
 
-        return Finish(new List<T>(items));
+        return Finish(HeldBuffer<T>.Read(items, CollectionHome.Here()));
     }
 
-    internal static ImmutableList<T> Finish<T>(List<T> buffer)
+    // Frees the buffer.
+    internal static ImmutableList<T> Finish<T>(HeldBuffer<T> buffer)
     {
-        var result = Create<T>(new ReadOnlySpan<T>(buffer._items, 0, buffer.Count));
-        buffer.Clear();
-        buffer.Capacity = 0;
+        var result = Create<T>(buffer.Used);
+        buffer.Free();
         return result;
     }
 
@@ -292,14 +292,14 @@ public sealed class ImmutableList<T> : IImmutableList<T>, IList<T>, IList
     public ImmutableList<T> FindAll(Predicate<T> match)
     {
         ArgumentNullException.ThrowIfNull(match);
-        var result = new List<T>();
+        var result = new HeldBuffer<T>(0, CollectionHome.Here());
         foreach (T item in this) if (match(item)) result.Add(item);
         return ImmutableList.Finish(result);
     }
     public ImmutableList<TResult> ConvertAll<TResult>(Func<T, TResult> converter)
     {
         ArgumentNullException.ThrowIfNull(converter);
-        var result = new List<TResult>(Count);
+        var result = new HeldBuffer<TResult>(Count, CollectionHome.Here());
         foreach (T item in this) result.Add(converter(item));
         return ImmutableList.Finish(result);
     }
@@ -496,7 +496,7 @@ public sealed class ImmutableList<T> : IImmutableList<T>, IList<T>, IList
                 // Unlike an immutable edit, a builder can outlive the list
                 // passed to it. Keep incoming nodes in the builder's home.
                 if (items is ImmutableList<T> || items is Builder)
-                    items = ImmutableList.Finish(new List<T>(items));
+                    items = ImmutableList.Finish(HeldBuffer<T>.Read(items, CollectionHome.Here()));
                 Update(ToImmutable().InsertRange(index, items));
             }
         }

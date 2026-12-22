@@ -44,6 +44,26 @@ internal static class ListChange
         System.Runtime.InteropServices.CollectionsMarshal.SetCount(list, list.Count);
 }
 EOF
+# The arrays the collections fill for a while come from .NET's heap here.
+sed -E 's/^namespace System[.]Collections[.]Generic$/namespace ZeroTest/' \
+    "$root/zerocore/System/Collections/Generic/HeldBuffer.cs" > "$work/HeldBuffer.cs"
+cat > "$work/CollectionMemory.cs" <<'EOF'
+namespace ZeroTest;
+internal readonly struct CollectionHome
+{
+    internal static CollectionHome Here() => default;
+    internal bool IsHeap => true;
+}
+internal static class CollectionMemory
+{
+    internal static T[] NewArray<T>(int length, CollectionHome home) => new T[length];
+    internal static void Free(object array, CollectionHome home) { }
+}
+internal static class ArraySortHelper
+{
+    internal static void Sort<T>(Span<T> items, IComparer<T> comparer) => items.Sort(comparer);
+}
+EOF
 cat > "$work/check.csproj" <<'PROJ'
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>

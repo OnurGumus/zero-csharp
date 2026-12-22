@@ -18,9 +18,10 @@ public static class ImmutableSortedSet
     public static ImmutableSortedSet<T> Create<T>(params ReadOnlySpan<T> items) => Create(null, items);
     public static ImmutableSortedSet<T> Create<T>(IComparer<T>? comparer, params ReadOnlySpan<T> items)
     {
-        var buffer = new List<T>(items.Length);
-        buffer.AddRange(items);
-        return Create(comparer).Fill(buffer);
+        var set = Create(comparer);
+        var buffer = new HeldBuffer<T>(items.Length, CollectionHome.Here()) { Count = items.Length };
+        items.CopyTo(buffer.Items);
+        return set.Fill(buffer);
     }
 
     public static ImmutableSortedSet<T> CreateRange<T>(IEnumerable<T> items) => items.ToImmutableSortedSet();
@@ -131,7 +132,7 @@ public sealed class ImmutableSortedSet<T> :
         // That decides which of several equal items stays.
         if (IsEmpty || (other is ICollection<T> known && 3 * ((long)Count + known.Count) > 20L * Count))
         {
-            var buffer = new List<T>();
+            var buffer = new HeldBuffer<T>(0, CollectionHome.Here());
             if (!IsEmpty) buffer.AddRange(this);
             buffer.AddRange(other);
             return Fill(buffer);
@@ -141,18 +142,17 @@ public sealed class ImmutableSortedSet<T> :
         return result.Freeze();
     }
 
-    // The items of buffer, which it empties: the first one of each equal run.
-    internal ImmutableSortedSet<T> Fill(List<T> buffer)
+    // The items of buffer, which it frees: the first one of each equal run.
+    internal ImmutableSortedSet<T> Fill(HeldBuffer<T> buffer)
     {
         if (buffer.Count == 0) return this;
-        var items = new Span<T>(buffer._items, 0, buffer.Count);
+        var items = new Span<T>(buffer.Items, 0, buffer.Count);
         ArraySortHelper.Sort(items, KeyComparer);
         int kept = 1;
         for (int i = 1; i < items.Length; i++)
             if (KeyComparer.Compare(items[i], items[i - 1]) != 0) items[kept++] = items[i];
         var root = ImmutableTree<T, byte>.FromSpan(items.Slice(0, kept));
-        buffer.Clear();
-        buffer.Capacity = 0;
+        buffer.Free();
         return new(root, KeyComparer);
     }
     public ImmutableSortedSet<T> Except(IEnumerable<T> other)

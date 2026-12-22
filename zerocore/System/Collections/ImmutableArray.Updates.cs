@@ -51,15 +51,9 @@ public static class ImmutableArray
             collection.CopyTo(copy.Items, 0);
             return new(copy.Release());
         }
-        var read = new HeldBuffer<T>(0, CollectionHome.Here());
-        int count = 0;
-        foreach (var item in items)
-        {
-            read.Reserve(count);
-            read.Items[count++] = item;
-        }
-        if (count == read.Items.Length) return count == 0 ? Create<T>() : new(read.Release());
-        var result = Create(new ReadOnlySpan<T>(read.Items, 0, count));
+        var read = HeldBuffer<T>.Read(items, CollectionHome.Here());
+        if (read.Count == read.Items.Length) return read.Count == 0 ? Create<T>() : new(read.Release());
+        var result = Create(read.Used);
         read.Free();
         return result;
     }
@@ -392,7 +386,12 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
                 EnsureCapacity(checked(Count + known.Count));
                 _list.AddRange(items);
             }
-            else foreach (var item in Settled(items)) Add(item);
+            else
+            {
+                var read = Settle(items);
+                for (int i = 0; i < read.Count; i++) Add(read.Items[i]);
+                read.Free();
+            }
         }
         public void AddRange(ImmutableArray<T> items) => AddRange(items.Initialized);
         public void AddRange(Builder items)
@@ -436,14 +435,21 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
         public void InsertRange(int index, IEnumerable<T> items)
         {
             CheckIndex(index);
-            items = Settled(items);
-            if (items is ICollection<T> known) EnsureCapacity(checked(Count + known.Count));
-            // List knows how to insert itself.
-            _list.InsertRange(index, items is Builder builder ? builder._list : items);
+            if (items is null or ICollection<T>)
+            {
+                if (items is ICollection<T> known) EnsureCapacity(checked(Count + known.Count));
+                // List knows how to insert itself.
+                _list.InsertRange(index, items is Builder builder ? builder._list : items!);
+                return;
+            }
+            var read = Settle(items);
+            EnsureCapacity(checked(Count + read.Count));
+            _list.InsertRange(index, read.Used);
+            read.Free();
         }
         // A query over this builder would meet the edits made while it is read.
-        private static IEnumerable<T> Settled(IEnumerable<T> items) =>
-            items is null or ICollection<T> ? items! : ImmutableArray.CreateRange(items);
+        private static HeldBuffer<T> Settle(IEnumerable<T> items) =>
+            HeldBuffer<T>.Read(items, CollectionHome.Here());
         public void InsertRange(int index, ImmutableArray<T> items)
         {
             CheckIndex(index);
@@ -478,11 +484,7 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
             // Ask about every item before moving any: match may read this
             // builder, or throw.
             var held = new HeldBuffer<bool>(Count, CollectionHome.Here());
-            for (int i = 0; i < Count; i++)
-            {
-                held.Reserve(i);
-                held.Items[i] = match(_list[i]);
-            }
+            for (int i = 0; i < Count; i++) held.Add(match(_list[i]));
             int kept = 0;
             while (kept < Count && !held.Items[kept]) kept++;
             if (kept < Count)
@@ -502,7 +504,9 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
         {
             ArgumentNullException.ThrowIfNull(items);
             if (ReferenceEquals(items, this)) { Clear(); return; }
-            foreach (var item in Settled(items)) Remove(item, equalityComparer);
+            var read = Settle(items);
+            for (int i = 0; i < read.Count; i++) Remove(read.Items[i], equalityComparer);
+            read.Free();
         }
         public void Replace(T oldValue, T newValue, IEqualityComparer<T>? equalityComparer = null)
         {

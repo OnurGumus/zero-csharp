@@ -82,18 +82,21 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
         ArgumentNullException.ThrowIfNull(other);
         if (Count == 0 || ReferenceEquals(this, other)) return;
         // The other's items stay, not the equal ones of this set.
-        var keep = new List<T>();
+        var keep = new HeldBuffer<T>(0, CollectionHome.Here());
         foreach (var item in other) if (Contains(item)) keep.Add(item);
         Clear();
-        foreach (var item in keep) Add(item);
+        for (int i = 0; i < keep.Count; i++) Add(keep.Items[i]);
+        keep.Free();
     }
     public void SymmetricExceptWith(IEnumerable<T> other)
     {
         ArgumentNullException.ThrowIfNull(other);
         if (Count == 0) { UnionWith(other); return; }
         if (ReferenceEquals(this, other)) { Clear(); return; }
-        foreach (var item in Distinct(other))
-            if (!Remove(item)) Add(item);
+        var items = Distinct(other);
+        for (int i = 0; i < items.Count; i++)
+            if (!Remove(items.Items[i])) Add(items.Items[i]);
+        items.Free();
     }
     public bool Overlaps(IEnumerable<T> other)
     {
@@ -107,25 +110,43 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
         foreach (var item in other) if (!Contains(item)) return false;
         return true;
     }
-    // A different comparer may consider two of the other's entries equal.
-    private SortedSet<T> Distinct(IEnumerable<T> other) =>
-        other is SortedSet<T> set && ReferenceEquals(set.Comparer, Comparer)
-            ? set : new SortedSet<T>(other, Comparer);
-    public bool IsSubsetOf(IEnumerable<T> other) => Distinct(other).IsSupersetOf(this);
+    // The other's items in this set's order, without equal ones.
+    private HeldBuffer<T> Distinct(IEnumerable<T> other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        var items = HeldBuffer<T>.Read(other, CollectionHome.Here());
+        if (items.Count < 2 || (other is SortedSet<T> set && SameOrder(set))) return items;
+        ArraySortHelper.Sort(new Span<T>(items.Items, 0, items.Count), Comparer);
+        int kept = 1;
+        for (int i = 1; i < items.Count; i++)
+            if (Comparer.Compare(items.Items[i], items.Items[i - 1]) != 0) items.Items[kept++] = items.Items[i];
+        items.Count = kept;
+        return items;
+    }
+    // How many different items the other has, and how many are in this set.
+    private (int Items, int Found) Compare(IEnumerable<T> other)
+    {
+        var items = Distinct(other);
+        int found = 0;
+        for (int i = 0; i < items.Count; i++) if (Contains(items.Items[i])) found++;
+        items.Free();
+        return (items.Count, found);
+    }
+    public bool IsSubsetOf(IEnumerable<T> other) => Compare(other).Found == Count;
     public bool IsProperSubsetOf(IEnumerable<T> other)
     {
-        var set = Distinct(other);
-        return Count < set.Count && set.IsSupersetOf(this);
+        var (items, found) = Compare(other);
+        return Count < items && found == Count;
     }
     public bool IsProperSupersetOf(IEnumerable<T> other)
     {
-        var set = Distinct(other);
-        return Count > set.Count && IsSupersetOf(set);
+        var (items, found) = Compare(other);
+        return Count > items && found == items;
     }
     public bool SetEquals(IEnumerable<T> other)
     {
-        var set = Distinct(other);
-        return Count == set.Count && IsSupersetOf(set);
+        var (items, found) = Compare(other);
+        return Count == items && found == items;
     }
     public void CopyTo(T[] array) => _items.CopyTo(array);
     public void CopyTo(T[] array, int index) => _items.CopyTo(array, index);

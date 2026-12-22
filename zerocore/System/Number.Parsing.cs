@@ -803,11 +803,10 @@ namespace System
             ValidateFloatStyle(style);
         }
 
-        internal static int TryParseDecimal(ReadOnlySpan<char> s, NumberStyles style, IFormatProvider? provider, out DecimalParts value, bool utf8 = false)
+        internal static int TryParseDecimal(ReadOnlySpan<char> s, NumberStyles style, NumberFormatInfo? info, out DecimalParts value, bool utf8 = false)
         {
             ValidateDecimalStyle(style);
             value = default;
-            NumberFormatInfo? info = InfoFor(provider);
             byte* digits = stackalloc byte[DecimalDigits];
             NumberText n = default;
             n.Digits = digits;
@@ -978,10 +977,11 @@ namespace System
         internal static bool TryParseFloat(ReadOnlySpan<byte> utf8, NumberStyles style, FloatFormat format, IFormatProvider? provider, out ulong bits)
         {
             ValidateFloatStyle(style);
+            NumberFormatInfo? info = InfoFor(provider); // may throw: before Utf16
             Span<char> space = stackalloc char[Utf16Space(utf8)];
             ReadOnlySpan<char> s = Utf16(utf8, space, out char* heap, out bool valid);
             bits = 0;
-            bool parsed = valid && ParseFloatCore(s, style, format, InfoFor(provider), true, out bits);
+            bool parsed = valid && ParseFloatCore(s, style, format, info, true, out bits);
             NativeMemory.Free(heap);
             return parsed;
         }
