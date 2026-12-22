@@ -355,6 +355,25 @@ loop.
 `OpenObjectScope()` must be in an `unsafe` block. That is where you make your promise, and the `SAFETY`
 comment says why it is true: here, because the function returns only a number.
 
+**Be careful with lambdas, also in LINQ calls.** C# keeps some lambdas to use them again, and that breaks your
+promise although you did nothing wrong. A lambda that uses nothing from outside, such as `x => x != "Tea"`, is made
+the first time it runs, and C# stores it in a hidden static field. If that happens inside the scope, the lambda is
+freed with everything else, and the next round uses freed memory. A Debug build stops with a message about a static
+field. A Release build can crash without a message.
+
+To avoid this, put such code into a method, and call that method once before you open the first scope. The lambda
+then stays in memory for good, and the calls inside the scope use it again:
+
+```csharp no-sample
+static int WithoutTea(string[] order)
+    => order.Where(x => x != "Tea").Count();
+
+WithoutTea(order);   // once, before the first scope opens
+```
+
+A lambda that uses a local variable has a similar problem if the variable is declared outside the scope. [Fix objects
+that outlive their scope](fix-objects-that-outlive-a-scope.html) explains both.
+
 </div>
 
 <div class="lang-text" data-lang="fsharp">

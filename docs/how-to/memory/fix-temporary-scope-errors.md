@@ -53,7 +53,7 @@ scope](temporary-scopes.html#use-an-object-scope-instead) shows a complete examp
 | Five or more strings joined with `+` in one expression | `String.Concat` | Join up to four, and add the rest in the next line |
 | `if`, `? :`, `??`, and conditions joined with "and" (`&&`) or "or" | `brfalse.s`, `ble.s`, `bgt.s`, `brtrue.s` and similar | Decide before or after the scope |
 | `a > b`, `a % b` | `cgt`, `rem` | Take `a` out and do it after the scope |
-| A lambda, and LINQ calls that take one | `brtrue.s`, or a name such as `<>c__DisplayClass0_0` | |
+| A lambda, and LINQ calls that take one | `brtrue.s`, or a name such as `<>c__DisplayClass0_0` | An object scope, but [run the code once before the first scope](temporary-scopes.html#use-an-object-scope-instead) |
 | `list[0]`, `Sort()`, `AddRange` and other list methods | `` List`1.get_Item ``, `` List`1.Sort ``, `` List`1.AddRange `` | For `list[0]`, use an array |
 | `new Dictionary<...>()`, `new HashSet<...>()`, `new StringBuilder()`, or a class of your own | `` Dictionary`2..ctor ``, `Dish..ctor`. `.ctor` means the constructor | |
 | `$"{n} dishes"` with a number, `n.ToString()` | `box`, `ldarga.s` | |

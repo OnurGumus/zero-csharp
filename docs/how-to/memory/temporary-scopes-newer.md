@@ -332,7 +332,7 @@ freed.
 | Comparing strings with `==`, `!=` or `Equals`, or `=` in F#; reading one character, `text[0]` | do it before or after the scope |
 | A lookup in a dictionary from outside the scope | read the value before the scope opens |
 | A method or a property of your own object | a field, or a static function that takes the object |
-| LINQ; F# lists and their functions; `list.Sort()`; `HashSet` | an [object scope](temporary-scopes.html#use-an-object-scope-instead) |
+| LINQ; F# lists and their functions; `list.Sort()`; `HashSet` | an [object scope](temporary-scopes.html#use-an-object-scope-instead). In C#, first read what that section says about lambdas |
 | `$"{n} dishes"` with a number, `n.ToString()`; `sprintf` in F# | a `StringBuilder` with `Append(n)` |
 | `printfn` in F# | [`Console.Write`](temporary-scopes.html#process-text-inside-a-scope) with one value at a time |
 | Five or more strings joined with `+` in one expression | join up to four, and add the rest in the next line |
