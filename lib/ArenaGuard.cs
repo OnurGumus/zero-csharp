@@ -514,5 +514,16 @@ public static class ArenaTestHooks
     // Arena.PageProtection, on a thread waiting for another's setup to finish:
     // each time round its wait.
     public static delegate*<void> WaitingForSetUp;
+
+    // Opening an object scope, between taking the list of records and putting
+    // the rest back: another thread that opens one now finds it empty.
+    public static delegate*<void> ScopeListTaken;
+
+    // Opening an object scope, on a thread that found the list empty while
+    // another was taking from it, before it looks again.
+    public static delegate*<void> ScopeListBusy;
+
+    // How many records there are, in the list or not.
+    public static int ScopeRecordsMade;
 }
 #endif

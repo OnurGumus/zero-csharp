@@ -1,5 +1,6 @@
 // Test: the cross-thread close races in lib/Sockets.cs and lib/Catch.cs, and
-// Arena.PageProtection's setup (lib/ArenaGuard.cs), each
+// Arena.PageProtection's setup (lib/ArenaGuard.cs) and object scopes' records
+// (lib/Arena.cs), each
 // forced to happen by a hook (lib/TestHooks.cs) instead of waited for.
 // Only built with ZERO_TEST_HOOKS=1 (./build.sh sets it up; test.sh passes it
 // on): without it the hooks aren't in lib/, and this prints that it did
@@ -132,6 +133,77 @@ public static class Program
         Check("guard pages are on", Arena.PageProtection != PageProtection.None);
         Arena.PageProtection = PageProtection.None;
         Section("Guard pages set up once, two threads turning them on");
+    }
+
+    // ---- 0b. Object scopes opened by several threads at once ----
+
+    static int s_takeArmed, s_listTaken, s_listBusy, s_scopeOpened;
+
+    // On the first thread to open a scope once armed.
+    static void ScopeListTaken()
+    {
+        if (Interlocked.Exchange(ref s_takeArmed, 0) == 0)
+            return;
+        Raise(ref s_listTaken);
+        WaitFor(ref s_listBusy, 2000);
+    }
+
+    static void ScopeListBusy()
+    {
+        if (Interlocked.Exchange(ref s_listBusy, 1) == 0)
+            WaitFor(ref s_scopeOpened, 2000);
+    }
+
+    static void OpenAndClose(int times)
+    {
+        var arena = Arena.Create();
+        unsafe
+        {
+            // SAFETY: nothing is allocated in the scopes
+            for (int i = 0; i < times; i++)
+                using (arena.OpenObjectScope()) { }
+            arena.Destroy();
+        }
+    }
+
+    // A thread that found the list of records empty, because another had it
+    // at that moment, made a record. They are never freed: the list grew for
+    // as long as the program ran, and each scope took longer to open.
+    static void ScopeRecordsReused()
+    {
+        var arena = Arena.Create();
+        var other = Task.RunOnThread(static () =>
+        {
+            if (WaitFor(ref s_listTaken, 5000))
+                OpenAndClose(1);
+        });
+        unsafe
+        {
+            // SAFETY: nothing is allocated in the scopes; static methods
+            using (arena.OpenObjectScope())
+            using (arena.OpenObjectScope())
+            using (arena.OpenObjectScope()) { } // three records for the list
+            int made = Volatile.Read(ref ArenaTestHooks.ScopeRecordsMade);
+            ArenaTestHooks.ScopeListTaken = &ScopeListTaken;
+            ArenaTestHooks.ScopeListBusy = &ScopeListBusy;
+            Raise(ref s_takeArmed);
+            using (arena.OpenObjectScope())
+            {
+                Raise(ref s_scopeOpened);
+                other.Wait();
+            }
+            ArenaTestHooks.ScopeListTaken = null;
+            ArenaTestHooks.ScopeListBusy = null;
+            Check("the other thread found the list taken", Flag(ref s_listBusy));
+            Check("and reused a record", Volatile.Read(ref ArenaTestHooks.ScopeRecordsMade) == made);
+
+            // Not forced: threads that give up waiting may make a few.
+            Parallel.For(0, 8, static _ => OpenAndClose(20000));
+            Check("160,000 scopes on 8 threads share their records",
+                Volatile.Read(ref ArenaTestHooks.ScopeRecordsMade) - made < 200);
+            arena.Destroy();
+        }
+        Section("Object scopes on several threads reuse their records");
     }
 
     // ---- 1. Wakes.Woken: a byte written between its read and its clear ----
@@ -475,6 +547,7 @@ public static class Program
     public static int Main()
     {
         GuardPagesSetUpOnce(); // first: before anything sets guard pages up
+        ScopeRecordsReused();
         WokenLosesNoWake();
         ClosedBeforeFirstWait();
         ClosedBeforeFirstPoll();
