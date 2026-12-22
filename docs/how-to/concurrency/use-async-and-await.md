@@ -364,9 +364,11 @@ printfn "%s" (load "news" 10).Result     // news page
 <div class="leak-note">
 
 ⚠️ **`Task.Run` and `Load` leak if they run again and again**, because each call makes new tasks. Start
-them in a function with an [object scope](#free-what-the-tasks-leave-behind), and wait for them there. In
-C#, keep a lambda that uses no variables, such as `() => 6 * 7`, in a `static readonly` field, as in the
-warning above.
+them in a function with an [object scope](#free-what-the-tasks-leave-behind), and wait for them there. That
+frees the tasks, but not what the function inside `Task.Run` makes, because it runs on a new fiber, and a scope
+is only for the fiber that opened it. If that function makes objects, open
+[a scope in it too](use-fibers.html#free-what-a-fiber-makes), on an arena that only this fiber uses. In C#, keep a
+lambda that uses no variables, such as `() => 6 * 7`, in a `static readonly` field, as in the warning above.
 
 </div>
 

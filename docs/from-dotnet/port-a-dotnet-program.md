@@ -437,7 +437,8 @@ reports left nothing.
 `Console.Write(Report(path, 3))`. `Report` has lambdas such as
 `p => p.Value`. C# makes each one at its first use and keeps it for the
 whole program. If that happens in the scope, the lambda is freed with
-it, and a later report crashes.
+it, and a later report crashes. So the first report must also succeed:
+if the file is missing, `Report` stops before it makes them.
 
 </div>
 

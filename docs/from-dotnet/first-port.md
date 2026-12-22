@@ -407,6 +407,11 @@ let printOrExplain (work: Arena) (path: string) =
 Don't write this lambda as `static () => ...`, as in step 3. The compiler would make it once and keep it, like the
 lambdas in `Report`.
 
+The first report without a scope must also have **succeeded** before you call `PrintOrExplain`. If the file was missing,
+`Report` stopped at `File.ReadAllText`, before it came to its lambdas, so they don't exist yet. If the file can be
+missing at the start, make the lambdas yourself, outside every scope: put each one in a `static readonly` field, and
+give the field to `OrderByDescending` and `ThenBy`.
+
 </div>
 
 ### Try more copies
