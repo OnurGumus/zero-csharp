@@ -155,6 +155,11 @@ public static class Program
         Check("messages of a copy", Message(() => File.Copy(far + "long.txt", far + "no/x")) == part
             && Message(() => File.Copy(far + "long.txt", far + "long3.txt")) == "The file '" + three + "' already exists.");
         Check("message of a move", Message(() => File.Move(far + "no/x", "dirs.tmp/y")) == "Could not find file '" + none + "'.");
+        Directory.CreateDirectory(far + "long");
+        Directory.Move(far + "long", far + "long4");
+        Check("moved a directory", !Directory.Exists("dirs.tmp/long") && Directory.Exists("dirs.tmp/long4"));
+        Check("messages of a directory's move", Message(() => Directory.Move(far + "no/x", "dirs.tmp/y")) == part
+            && Message(() => Directory.Move(far + "long4", far + "no/x")) == part);
         Check("the second path's checks", Throws<ArgumentException>(() => File.Copy(far + "long.txt", "a\0b"))
             && Throws<ArgumentNullException>(() => File.WriteAllBytes("dirs.tmp/y", null!))
             && Throws<ArgumentException>(() => File.WriteAllBytes("a\0b", null!)));
@@ -168,6 +173,8 @@ public static class Program
             File.Move("dirs.tmp/long4.txt", "dirs.tmp/long3.txt", overwrite: true);
             File.WriteAllText("dirs.tmp/long4.txt", "");
             File.Delete("dirs.tmp/long4.txt");
+            Directory.Move("dirs.tmp/long4", "dirs.tmp/long");
+            Directory.Move("dirs.tmp/long", "dirs.tmp/long4");
         };
         all();
         long before = GC.GetTotalAllocatedBytes();
@@ -176,6 +183,7 @@ public static class Program
         Check("nothing left on the heap", GC.GetTotalAllocatedBytes() == before);
         File.Delete(far + "long.txt");
         File.Delete(far + "long3.txt");
+        Directory.Delete(far + "long4");
         Check("deleted", !File.Exists("dirs.tmp/long.txt") && !File.Exists("dirs.tmp/long3.txt"));
         Section("Long paths");
     }

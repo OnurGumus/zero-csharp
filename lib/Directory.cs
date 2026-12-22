@@ -72,11 +72,21 @@ public static class Directory
         Contract.Requires(!string.IsNullOrEmpty(destDirName));
         ArgumentException.ThrowIfNullOrEmpty(sourceDirName);
         ArgumentException.ThrowIfNullOrEmpty(destDirName);
-        string from = File.CheckPath(sourceDirName);
-        string to = File.CheckPath(destDirName);
-        FileError error = Move(from.AsSpan(), to);
-        if (error != FileError.None)
-            throw File.Failure(Exists(from) ? to : from, error, true);
+        Span<char> fromRoom = stackalloc char[File.FullRoom], toRoom = stackalloc char[File.FullRoom];
+        HeldMemory fromMemory = default, toMemory = default;
+        try
+        {
+            ReadOnlySpan<char> from = File.CheckPath(sourceDirName, fromRoom, ref fromMemory);
+            ReadOnlySpan<char> to = File.CheckPath(destDirName, toRoom, ref toMemory);
+            FileError error = Move(from, to);
+            if (error != FileError.None)
+                throw File.Failure(new string(Exists(from) ? to : from), error, true);
+        }
+        finally
+        {
+            File.FreePath(ref toMemory);
+            File.FreePath(ref fromMemory);
+        }
     }
 
     /// <summary>Changes the program's current directory.</summary>

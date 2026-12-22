@@ -181,9 +181,9 @@ public static class Program
             Path = string.Join('/', new string('x', 200), new string('y', 200), new string('z', 200)),
         };
         int wrong = 0;
-        for (int i = 0; i < 3 * 5; i++)
+        for (int i = 0; i < 3 * 6; i++)
         {
-            job.What = i % 5;
+            job.What = i % 6;
             Exception? error = Catch.Run(ref job, static (ref Job j) =>
             {
                 Arena.ObjectScope scope;
@@ -200,6 +200,7 @@ public static class Program
                         case 1: File.Delete(j.Path); break;
                         case 2: Directory.Delete(j.Path); break;
                         case 3: Directory.SetCurrentDirectory(j.Path); break;
+                        case 4: Directory.Move(j.Path, j.Path); break;
                         default: File.Copy(j.Path, j.Path); break;
                     }
                 }
