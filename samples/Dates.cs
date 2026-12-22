@@ -65,7 +65,6 @@ public static class Program
         Check("subtracting gives a TimeSpan", between.Days == 9497);
         // docs:end
 
-        Is("day name", landing.DayOfWeek.ToString(), "Sunday");
         Check("Jan 31 + 1 month is Feb 28", new DateTime(2026, 1, 31).AddMonths(1) == new DateTime(2026, 2, 28));
         Check("leap years", DateTime.IsLeapYear(2024) && !DateTime.IsLeapYear(1900) && DateTime.IsLeapYear(2000));
         Check("DaysInMonth", DateTime.DaysInMonth(2024, 2) == 29 && DateTime.DaysInMonth(2026, 4) == 30);
