@@ -1,18 +1,25 @@
 ---
 title: F# async, tasks and agents
-index: 2
+index: 7
 ---
 
 # F# async, tasks and agents
 
-You need five replies. They take 10, 20, 30, 40 and 50 milliseconds.
-Should you have to wait 150 milliseconds? Only if each request depends on
-the previous answer. For independent requests, you can start all five
-and wait for the slowest one.
+`async { }`, `task { }` and `MailboxProcessor` work in a native F# program, and you write them as you do in
+.NET. This page shows each of them with its output, and how to catch errors. At the end is
+[a table of what differs from .NET](#what-differs-from.net). If you know the F# side already, start there.
 
-This example uses `Async.Sleep` to stand in for a reply. The square of
-each request number lets you tell which answer came from which request.
-Calling `square` prepares the work. The next block starts it.
+The main difference is where the code runs. A native program has no thread pool. All your `async` code, tasks
+and agents take turns on one thread.
+
+## Wait for several things at once
+
+Suppose you need five replies from a server, and they take 10, 20, 30, 40 and 50 milliseconds. If you ask for one
+after the other, you wait 150 milliseconds. If the requests don't depend on each other, you can ask for all
+five at once, and then you wait only for the slowest.
+
+In this example `Async.Sleep` stands in for the server. Each computation waits, and then returns the square of
+its number:
 
 <!-- sample: sdk/test/fixtures/fsasync/Program.fs async -->
 ```fsharp
@@ -23,7 +30,8 @@ let square (i: int) =
     }
 ```
 
-Five of them run side by side:
+Calling `square 3` doesn't run anything yet. It only gives you a description of the work, as in .NET.
+`Async.Parallel` combines five of them, and `Async.RunSynchronously` runs them and waits for all the results:
 
 <!-- sample: sdk/test/fixtures/fsasync/Program.fs async-run -->
 ```fsharp
@@ -37,31 +45,31 @@ printfn "parallel: %s" (String.concat "," (Array.map string squares))
 parallel: 1,4,9,16,25
 ```
 
-The waits overlap. Allow about 50 ms for the slowest timer plus the time
-to run the code. The result array keeps the input order. Squaring the
-numbers still runs on one thread. The saving comes from overlapping waits.
+The results are in the order of the inputs. On a Mac this took about 52 milliseconds, and 160 with
+`Async.Sequential` instead, which runs one after the other.
 
-What differs is what runs them. In .NET, `task { }`, `async { }` and agents run on the thread
-pool: a computation that waits gives its thread back, and goes on later on whichever pool thread
-is free. Zero mode has no thread pool. Here they run on the library's [fibers](../../concepts/glossary.html#fiber) and tasks, the
-same ones C#'s `async` and `await` use ([Use async and await](../concurrency/use-async-and-await.html)):
-every computation takes turns on one thread, where it waits. A fiber is a function with a small
-stack of its own; many share one system thread.
+How can five things happen at once on one thread? They don't need the thread while they wait. Each `square` runs until
+its `do!`, and then the next one gets the thread:
 
 ```text
 time    square 1          square 5          RunSynchronously
- 0 ms   starts, waits     starts, waits     runs the fibers until all are done
+ 0 ms   starts, waits     starts, waits     lets them take turns
 10 ms   returns 1
 50 ms                     returns 25 -----> gives [| 1; 4; 9; 16; 25 |]
 ```
 
-The rest of this page goes through tasks, async computations, agents and errors, then
-[what differs from .NET](#what-differs-from.net), and ends with how an agent that runs for days
-frees what each message made.
+So this helps when the program is waiting. It doesn't make a calculation faster, because the calculations
+still run one at a time. To use several processor cores, see
+[Run a loop on every processor](../concurrency/run-in-parallel.html).
+
+These functions work as in .NET: `Async.RunSynchronously`, `Start`, `StartImmediate`, `StartAsTask`, `StartChild`,
+`Parallel`, `Sequential`, `Sleep`, `AwaitTask` and `FromContinuations`. A computation also passes its cancellation token
+on to what it waits for.
 
 ## Write a task
 
-A `task` starts at once and gives a `Task`:
+`task { }` makes a .NET `Task`. Use it when you call a library method that returns a task, or when C# code
+should call yours. Unlike `async`, a task starts as soon as you call the function:
 
 <!-- sample: sdk/test/fixtures/fsasync/Program.fs task -->
 ```fsharp
@@ -74,38 +82,20 @@ let addLater (a: int) (b: int) =
     }
 ```
 
-`printfn "addLater: %d" (addLater 2 3).Result` prints `addLater: 5`.
+`printfn "addLater: %d" (addLater 2 3).Result` prints `addLater: 5`. `.Result` waits until the task is done.
 
-- `let!` and `do!` wait for a `Task`, a `Task<'T>`, an `Async`, a `ValueTask` (a channel's
-  `Writer.WriteAsync`), `Task.Yield()` or what `ConfigureAwait` returns.
-- `let mutable` values work across a wait, as in .NET: the compiler keeps a value that a later step
-  uses in a ref cell.
-- .NET events work too: `timer.Elapsed.Add(fun _ -> ...)` subscribes, as in .NET.
+Inside a task, `do!` waits, and `let!` waits and gives the result a name. Both accept a `Task`, a `Task<'T>`, a
+`ValueTask`, an `Async`, `Task.Yield()` and the result of `ConfigureAwait`. A `let mutable` variable keeps its value
+across a wait, as in .NET.
 
-### Reuse a request handler in a task loop
-
-In a long-running native `task` loop, `let!` can create a continuation
-in the caller before the request completes. Prepare a
-[`Temporary.AsyncHandler`](../memory/temporary-async.html)
-once and use `let! n = handler.RunAsync(i)`. The native SDK can reclaim
-those continuations in [checked request loops](../memory/temporary-async.html#await-requests-in-an-f-loop).
-Keep the handler and scalar counters local. A `ZERO037` warning means
-the caller's storage can grow even if every request finishes.
-
-## Run async computations
-
-An `async` computation runs when it's started, as `square` above does under `Async.Parallel`, and
-passes its cancellation token on to what it waits for. These work as in .NET:
-
-- `Async.RunSynchronously`, `Start`, `StartImmediate`, `StartAsTask` and `StartChild`
-- `Async.Parallel` and `Sequential`
-- `Async.Sleep`, `AwaitTask` and `FromContinuations`
-- cancellation
+Handlers for .NET events work too, for example `timer.Elapsed.Add(fun _ -> ...)`.
 
 ## Pass messages to an agent
 
-A `MailboxProcessor` takes the messages posted to it one at a time. `Receive`, `TryReceive`,
-`Scan`, `PostAndReply` and `PostAndAsyncReply` work, with timeouts:
+An agent is a piece of code with its own queue. Other code posts messages to it, and the agent takes them out one at a
+time. Because only the agent touches its data, you need no lock.
+
+This agent keeps a running total. `Add` changes the total. `Get` asks for it, and carries a channel for the answer:
 
 <!-- sample: sdk/test/fixtures/fsasync/Program.fs mailbox -->
 ```fsharp
@@ -135,12 +125,21 @@ printfn "counter: %d" (counter.PostAndReply Get)
 counter: 5050
 ```
 
-An agent waiting for a message takes about 1 KB (the agent, its closures and what waits), not a
-thread or a fiber, so a program can have thousands.
+The state of the agent is the parameter `total`. For each message, `loop` calls itself with the new total and waits
+for the next message. `PostAndReply` posts a message and waits until the agent answers.
+
+`Receive`, `TryReceive`, `Scan`, `PostAndReply` and `PostAndAsyncReply` are there, with timeouts. An agent that waits takes
+about 1 KB of memory and no thread, so a program can have thousands.
+
+### Let the agent run before the program ends
+
+`Post` only puts the message in the queue. The agent gets the thread when the rest of your program waits for something.
+If your program posts a message and then ends, the message is never handled. Here `PostAndReply` was the wait. Without a
+reply to wait for, wait for something else before the end, such as `Async.RunSynchronously(Async.Sleep 1)`.
 
 ## Catch errors
 
-`try ... with` catches what's thrown inside, before or after a wait:
+Inside `async` and `task`, `try ... with` catches exceptions, whether they are raised before or after a wait:
 
 <!-- sample: sdk/test/fixtures/fsasync/Program.fs async-errors -->
 ```fsharp
@@ -161,8 +160,7 @@ let safeFetch name =
     }
 ```
 
-Running `safeFetch "zero"` and then `safeFetch ""` with `Async.RunSynchronously`, and printing each
-result, gives:
+If you run `safeFetch "zero"` and then `safeFetch ""` with `Async.RunSynchronously`, and print each result, you get:
 
 ```text
 safeFetch: 4
@@ -170,184 +168,65 @@ failed: no name
 safeFetch: -1
 ```
 
-This matters because outside `async` and `task`, the `with` part of `try ... with` never runs in
-zero mode ([Exceptions outside async and task](write-fsharp.html#exceptions-outside-async-and-task)).
-Inside them it does: the builders run each piece under `Catch.Run`, which runs a function and gives
-back what it threw ([Recover from errors](../errors/recover-from-errors.html)).
+This is worth remembering, because in ordinary code, outside these two builders, the `with` part never runs in a native
+program. There you use [`Catch.result`](write-fsharp.html#exceptions-outside-async-and-task) instead.
 
-- `try ... finally` and `use` run when the body throws or is canceled, too.
-- `Async.Catch` gives a `Choice`.
-- `RunSynchronously` throws what the computation didn't catch, and so does awaiting a child from
+The rest is as in .NET:
+
+- `try ... finally` and `use` also run when the body raises an exception or is canceled.
+- `Async.Catch` gives a `Choice`: the result or the exception.
+- `RunSynchronously` raises the exception that the computation didn't catch. So does waiting for a child from
   `StartChild`.
-- When one of `Parallel`'s computations throws, the others are canceled and `Parallel` throws it.
+- When one computation in `Async.Parallel` fails, the others are canceled, and `Parallel` raises the exception.
+
+An agent is different: there is nobody to raise the exception to. If a message makes your agent fail and you don't
+catch it there, the whole program ends with `Unhandled exception:` and the message. Put a `try ... with` inside the loop.
+
+## Reuse a request handler in a task loop
+
+This section is about memory, and matters for a server or another program that runs a `task` loop for a long time.
+
+A native program has no garbage collector. Each `let!` makes a small object that holds the rest of the computation, and in
+a loop those objects add up. For a `task` loop the library has a
+[temporary async handler](../memory/temporary-async.html). It runs one request and then frees what the request made.
+
+Make the handler once, before the loop, with `Temporary.AsyncHandler`, and wait for each request with
+`let! n = handler.RunAsync(i)`. If the loop keeps only the handler and simple counters, the build can also free the objects
+of the loop itself ([requests in an F# loop](../memory/temporary-async.html#await-requests-in-an-f-loop)). Otherwise it shows
+warning `ZERO037`, which means that the loop's memory can grow although every request finishes.
+
+For `async` and agents, see [Keep an agent's memory from growing](fsharp-long-running-agents.html).
 
 ## What differs from .NET
 
-| | .NET | Here |
+| | .NET | A native program |
 |---|---|---|
-| Where it runs | The thread pool | One thread. Computations take turns where they wait |
-| When started work runs | At once, on a pool thread | When the program waits: `RunSynchronously`, `PostAndReply`, `Task.Wait` or `Fiber.Run()` |
-| When `Main` returns | Thread pool work still waiting ends | The same: what's still waiting ends |
-| An exception nothing catches, in a `task` or a `StartAsTask` computation | Faults the `Task`; `Async.AwaitTask` wraps it in an `AggregateException` | Faults the `Task`, and awaiting it throws the exception itself: zero mode has no `AggregateException` |
-| An exception nothing catches, in `Async.Start`, `StartImmediate` or an agent | An agent's goes to its `Error` event; one in `Async.Start` is rethrown on a pool thread | Ends the program. There's no `MailboxProcessor.Error`: catch inside the agent's loop |
-| An agent's loop built with `Optimize` false | Works | Give the loop its type (`let rec loop n : Async<unit> = ...`). Without optimizing, the compiler makes a loop that only ever calls itself a generic closure, which zero mode can't run. The default build is optimized and doesn't need it |
-| WebAssembly | Works | Not there: WebAssembly has no fibers |
+| Where the code runs | On the threads of the thread pool | On one thread. Computations take turns where they wait |
+| When started work runs | At once, on a pool thread | A `task` and `Async.StartImmediate` run at once, up to the first wait. `Async.Start`, `StartAsTask` and agents run when the program waits: in `RunSynchronously`, `PostAndReply`, `Task.Wait` or `Fiber.Run()` |
+| When `main` returns | Work on the pool that is still waiting ends | The same |
+| An exception that nothing catches, in a `task` or `StartAsTask` | The `Task` fails. `Async.AwaitTask` wraps the exception in an `AggregateException` | The `Task` fails. Waiting for it raises the exception itself, because there is no `AggregateException` |
+| An exception that nothing catches, in `Async.Start`, `StartImmediate` or an agent | An agent has an `Error` event for it. From `Async.Start` it is raised on a pool thread | It ends the program. There is no `MailboxProcessor.Error` |
+| An agent's loop in a project with `Optimize` set to false | Works | Write the type of the loop, as above: `let rec loop total : Async<unit> = ...`. Otherwise the compiler makes a generic closure, which a native program can't run. The default build is optimized and doesn't need this |
+| WebAssembly | Works | Not there, because WebAssembly has no fibers |
 
-## Give each message a scope
+A [fiber](../../concepts/glossary.html#fiber) is how the library lets code take turns: a function with a small stack of its
+own, which can stop in the middle and go on later. Many fibers share one thread. C#'s `async` and `await` use the same
+ones, so F# and C# code can wait for each other.
+[Use async and await](../concurrency/use-async-and-await.html) covers timers, channels and cancellation, with F# tabs.
 
-A long-running agent can process thousands of messages. Keep its
-running total between messages, then reclaim each message's working data.
+<a id="give-each-message-a-scope"></a>
+<a id="async.inarena"></a>
+<a id="mailboxprocessor.startscoped"></a>
+<a id="rules-for-both"></a>
 
-For a synchronous calculation inside the agent, start with
-[`use scope = Temporary.Open()`](../memory/temporary-scopes.html).
-For a supported `task` that suspends, see [temporary async handlers](../memory/temporary-async.html).
-The examples here use F# `async` and `MailboxProcessor`. They need a scope
-that stays open across the agent's waits.
+## An agent that runs for days
 
-| Call | What it does | Left behind per message |
-|---|---|---|
-| `Async.InArena(frame, computation)` | Runs one computation in a scope of `frame`, across its waits | The agent's own loop: about 1.1 KB instead of 3.1 KB |
-| `MailboxProcessor.StartScoped(frame, handler)` | An agent whose loop is the library's, with a scope of `frame` per message | Nothing on the agent's side |
-
-```text
- message arrives
-   scope of frame opens
-     handler runs: lists, closures, strings   -> into frame
-     do! Async.Sleep 1                        the scope stays open
-     more work                                -> into frame
-   scope closes: everything above is freed
- next message
-```
-
-### Async.InArena
-
-`Async.InArena(frame, computation)` runs an `async` computation inside an object scope of `frame`:
-each piece of it, from a wait to the next, allocates in `frame`, whatever else runs in between, and
-the scope is freed when it ends. A C# async method also keeps the allocator across waits, but its
-caller manages the scope. In an F# agent `Async.InArena` gives each message a scope of its own:
-
-<!-- sample: sdk/test/fixtures/fsmemory/Program.fs agent-arena -->
-```fsharp no-check reason="uses the zero library: the SDK tests build and run it"
-type Job =
-    | Work of int
-    | Describe of int * AsyncReplyChannel<string>
-    | Total of AsyncReplyChannel<int>
-
-let perMessage = Arena.Create(4096un, "message")
-
-// What one message needs: a list, a wait, a sum.
-let handle (n: int) =
-    async {
-        let squares = [ for i in 1 .. n -> i * i ]
-        do! Async.Sleep 1
-        return List.sum squares % 1000
-    }
-
-// Each message's work runs in its own scope of perMessage, across its waits,
-// and is freed when the message is done.
-[<Safety "a message's values stay in its scope; the agent keeps an int">]
-let startWorker () =
-    MailboxProcessor.Start(fun inbox ->
-        let rec loop (total: int) : Async<unit> =
-            async {
-                let! job = inbox.Receive()
-                match job with
-                | Work n ->
-                    let! part = Async.InArena(perMessage, handle n)
-                    return! loop (total + part)
-                | Describe(n, reply) ->
-                    let numbers = async {
-                        do! Async.Sleep 1
-                        let parts = [ for i in 1 .. n -> string i ]
-                        return String.concat "," parts }
-                    let! text = Async.InArena(perMessage, numbers)
-                    reply.Reply text
-                    return! loop total
-                | Total reply ->
-                    reply.Reply total
-                    return! loop total
-            }
-        loop 0)
-```
-
-The result follows `arena { }`'s rule: a number, a struct of numbers or a string (copied out).
-
-Here an agent left 1.1 KB behind per message instead of 3.1 KB: the list and its closures went into
-the arena, and what's left is the agent's own work for each message, `Receive` and the loop. There's
-no garbage collector, so an agent written this way still grows by that much per message, as any
-`async` code does at each `let!`. For one that runs for long, use `StartScoped` (below).
-
-Details:
-
-- Some things are made outside the arena on purpose, because they can outlive the message: the
-  objects behind each wait, the timer behind `Sleep`, an agent's queue nodes, and the message and
-  reply channel `PostAndReply` makes.
-- A string reply is copied to where the waiting computation started.
-- After a throw nothing is freed, so the exception stays readable until the arena is reset.
-- Cancellation runs the `finally` parts, then frees the scope.
-
-### MailboxProcessor.StartScoped
-
-`MailboxProcessor.StartScoped(frame, handler)` makes an agent that leaves nothing behind per
-message. The loop is the library's, made once. For each message it opens a scope of `frame` and
-calls `handler` with the message there, so the computation it returns, and every closure for its
-steps, is in the arena. It frees the scope when the handler is done, across its waits. Queue
-nodes are reused, and so is what the loop waits on. State lives outside the handler:
-
-<!-- sample: sdk/test/fixtures/fsmemory/Program.fs scoped-agent -->
-```fsharp no-check reason="uses the zero library: the SDK tests build and run it"
-// The library runs this agent's loop: each message's handler gets a scope of
-// perMessage, across its waits, and the loop makes nothing per message.
-// State lives outside the handler.
-let seen = ref 0
-
-[<Safety "a message's values stay in its scope; only an int is kept">]
-let startSummer () =
-    MailboxProcessor<int>.StartScoped(perMessage, fun n ->
-        async {
-            let squares = [ for i in 1 .. n -> i * i ]
-            do! Async.SwitchToThreadPool() // a wait inside the scope
-            seen.Value <- seen.Value + List.sum squares % 1000
-        })
-```
-
-A thousand messages, each making a list and waiting once, leave 0 bytes behind. That's the agent's
-side. Two other costs remain:
-
-- **The message itself** is made by whoever posts it, usually outside any arena. A number or a
-  `[<Struct>]` union is copied into the queue and costs nothing. An ordinary union case such as
-  `Add 5`, a record or a string is an object, 24 bytes or more per message, never freed. Make
-  message types `[<Struct>]` for an agent that runs for long.
-- **What the handler makes outside the arena**: `Async.Sleep`'s timer, or the message and channel
-  of a `PostAndReply`, which allocates per call.
-
-A throw the handler doesn't catch ends the program, and canceling the agent's token stops it.
-
-### Rules for both
-
-`InArena` and `StartScoped` are unsafe to call, as `OpenObjectScope` is: the function that calls
-them says why its use is correct with `[<Safety>]`
-([Say why an unsafe call is safe](write-fsharp.html#say-why-an-unsafe-call-is-safe)). Besides the
-usual rule of an object scope ([Ordinary objects in an arena](../../concepts/memory.html#ordinary-objects-in-an-arena)),
-mind what you `Post` from inside the scope:
-
-- A message made inside it, such as `Add 5`, is in the arena, so the agent must take it before the
-  scope ends: wait for its reply inside the scope, or make the message outside.
-- A `[<Struct>]` message is copied, and `PostAndReply` makes its message outside.
-- With `Arena.DebugChecks` on, ending an `arena { }` or `InArena` scope stops the program if a
-  message made inside it is still in an agent's queue.
-
-## Where to go next
-
-- [Use async and await](../concurrency/use-async-and-await.html) covers the tasks, timers,
-  channels and cancellation underneath, with F# tabs.
-- [Write a program in F#](write-fsharp.html) covers the rest of F# in zero mode.
+Each message leaves some memory behind. The library can give every message its own memory and free it afterwards.
+[Keep an agent's memory from growing](fsharp-long-running-agents.html) shows how.
 
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-- The examples on this page are the SDK test projects `sdk/test/fixtures/fsasync` (task, async,
-  agents, errors; its `expected.txt` has what it prints) and `sdk/test/fixtures/fsmemory` (the
-  scoped agents).
-- `task`, `async`, `MailboxProcessor`, `Async.InArena` and `StartScoped` are in `fsharp/control/`.
+The examples are the SDK test project `sdk/test/fixtures/fsasync`, and its `expected.txt` has what it prints. `task`, `async`
+and `MailboxProcessor` are in `fsharp/control/`.

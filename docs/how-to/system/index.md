@@ -5,24 +5,31 @@ index: 4
 
 # Files, processes and time
 
-Imagine writing a tool that takes a folder of receipts and produces a
-daily sales report. Start with a single file, then decide how the tool
-should handle a month's worth of data.
+These pages show how a program works with the computer it runs on: its files, its clock, its
+command line and other programs. The classes have the same names as in .NET, and each page says what
+is different.
 
-- [Read and write files](read-and-write-files.html) shows how to add a
-  second line without erasing the first. For a large file, [use a stream](use-streams.html)
-  to work on a small part at a time.
-- [Work with paths and directories](work-with-paths-and-directories.html)
-  to list the receipts and build an output name alongside each one.
-- [Work with dates and times](work-with-dates-and-times.html) to group
-  receipts by calendar day and measure how long the report took.
+## Files and directories
 
-## Run it every day
+- [Read and write files](read-and-write-files.html): save text or bytes to a file, add to it, and
+  read it back.
+- [Work with paths and directories](work-with-paths-and-directories.html): split and join file
+  paths, and create, list and delete directories.
+- [Use streams](use-streams.html): work through a large file a piece at a time, or change a few
+  bytes in the middle.
 
-Pass the folder as an [argument or environment variable](use-the-environment.html)
-and return an exit code so the caller can tell whether the report succeeded.
-If the tool [starts another program](start-programs.html), capture its
-output and check its exit code too.
+## Command-line tools
 
-For repeatable test data, [use a seed](use-random-numbers.html) to generate
-the same sequence on the next run.
+- [Read arguments, environment variables and exit](use-the-environment.html): find out what the user
+  typed, read settings, and return an exit code.
+- [Start programs](start-programs.html): run another program, read what it prints, and stop it if it
+  takes too long.
+
+## Time and random numbers
+
+- [Work with dates and times](work-with-dates-and-times.html): calculate with dates, print them,
+  read them from text, and convert between time zones.
+- [Measure how long something takes](measure-time.html): time a piece of code, and know how precise
+  the result is.
+- [Use random numbers](use-random-numbers.html): roll dice, shuffle a list, and get the same numbers
+  again when you need them.

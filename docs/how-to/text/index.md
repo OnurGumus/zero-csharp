@@ -5,27 +5,42 @@ index: 0
 
 # Text and data formats
 
-A customer enters a name and an amount. You want to check the input,
-print a receipt and save the order. Each step needs a different kind of text.
+These pages show how to read text, take values out of it, print results, and store data as JSON or XML.
+Almost all of it works as in .NET. Each page says what is different.
 
-1. [Read the input](read-input.html). Learn what happens to the Enter key
-   and how to give the next customer a fresh line without allocating
-   another string each time.
-2. [Recognize a pattern](match-patterns.html) when a piece of information,
-   such as a date, is buried in a longer line.
-3. [Format the receipt](format-text.html). Line up the quantities and
-   display two decimal places. [Choose the customer's culture](use-cultures-and-sort-text.html)
-   when the decimal separator and date format depend on the reader.
+## Read text and take it apart
 
-## Choose how to read a saved order
+- [Read input from the user](read-input.html): get a line, and read many lines without using more memory.
+- [Turn text into numbers](parse-numbers.html): get a number from `"1,234.50"`, and notice when the text
+  isn't one.
+- [Read keys one at a time](read-keys.html): react to a key without waiting for Enter.
+- [Match text with regular expressions](match-patterns.html): find a date or another pattern in a longer
+  text, and replace it.
 
-| What the program needs | JSON | XML |
+## Print and build text
+
+- [Format text](format-text.html): show two decimals, line up columns, and choose a number format.
+- [Round numbers](round-numbers.html): change the number itself, and choose what happens in the middle.
+- [Build a string](build-strings.html): put a text together from parts, and decide when its memory is
+  freed.
+- [Write errors to stderr](write-to-stderr.html): keep warnings out of the results.
+
+## Text for readers in other countries
+
+- [Format numbers and dates for a culture](use-cultures-and-sort-text.html): write `1.234,50` for a German
+  reader.
+- [Sort text in a language's order](sort-text.html): put `ö` where the reader expects it.
+
+## Store data as JSON or XML
+
+First decide what your program does with the data. The answer leads to the same kind of page for both
+formats:
+
+| What you want to do | JSON | XML |
 |---|---|---|
-| Read fields in order without building a document tree | [Read and write tokens](read-and-write-json.html) | [Read and write nodes](read-and-write-xml.html) |
-| Look up a field again or edit a document | [Use JSON documents](use-json-documents.html) | [Work with an XML document](read-and-write-xml.html) |
-| Load and save a whole object with known fields | [Turn objects into JSON and back](serialize-json.html) | [Turn objects into XML and back](serialize-xml.html) |
+| Save an object of your own class and load it again. Start here if you aren't sure | [Turn objects into JSON and back](serialize-json.html) | [Turn objects into XML and back](serialize-xml.html) |
+| Look up or change some values in a document that has no matching class | [Use JSON documents](use-json-documents.html) | [Use XML documents](use-xml-documents.html) |
+| Write or read each piece yourself, with the least memory | [Read and write JSON piece by piece](read-and-write-json.html) | [Read and write XML piece by piece](read-and-write-xml.html) |
 
-For example, a sales report can read each order amount and add it to a
-running total. In zero mode, `Utf8JsonReader` needs the [entire JSON
-document in one span](read-and-write-json.html#read) before it starts.
-You save memory by skipping the step of building a tree of objects.
+In F#, use [Thoth.Json](../fsharp/fsharp-json.html) to turn your types
+into JSON and back.

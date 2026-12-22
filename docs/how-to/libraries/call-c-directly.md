@@ -1,16 +1,21 @@
 ---
-title: Call C directly
-index: 8
+title: Call a C function
+index: 9
 ---
 
-# Call C directly
+# Call a C function
 
-You can call a function from the C library in a zero-mode program. Here we'll replace the
-[hello program's](../../get-started/install-with-dotnet.html) usual output call with C's `puts`.
-It takes the address of a sequence of bytes ending in zero and adds a newline itself.
+Every operating system comes with a C library: functions for printing, files, memory and so on. This
+page shows how to call one of them from C# or F#. The example is `puts`, which prints a line of text.
+You would normally use `Console.WriteLine` for that, but `puts` is short and shows everything you
+need to call the others.
 
-Use a Linux or macOS project from [Your first program](../../get-started/install-with-dotnet.html).
-Replace its `Program.cs` or `Program.fs` with the following program.
+You need a project on Linux or macOS. If you have none, make one with
+[Your first program](../../get-started/install-with-dotnet.html).
+
+## Call puts
+
+Replace `Program.cs` or `Program.fs` with this program:
 
 <!-- sample: samples/Minimal.cs file -->
 ```csharp
@@ -67,32 +72,128 @@ let say (text: byte[]) =
 say "Hello from zero-mode!\000"B
 ```
 
+Run it with `dotnet run`. It prints:
+
+```text
+Hello from zero-mode!
+```
+
+## Declare the function
+
+`puts` is written in C, so the compiler doesn't know what it looks like. You have to say it. In a C
+manual the function is described like this:
+
+```c
+int puts(const char *s);
+```
+
+It takes the address of a text and returns an `int`. The declaration in the program says the same:
+
 <div class="lang-text" data-lang="csharp">
 
-That's possible because a zero-mode program is a native program: `[DllImport("libc")]` binds to the C
-function when the program is linked, with no marshalling layer in between. The message is a
-`stackalloc` byte array, which is safe to create; only the call that reads through the pointer needs
-an `unsafe` block, with a comment saying why it's safe. That is C# 15's
-[updated memory safety rules](../../concepts/safety-rules.html) at work. `Tiny`, which prints `Hi` the
-same way, is the smallest sample: 6 KB on Linux x64.
+- `[DllImport("libc")]` says that the function is in the C library.
+- `extern` means that the body is somewhere else.
+- `byte*` is a **pointer**: the address of a byte in memory. A `char` in C is one byte, so C's
+  `char *` is `byte*` here. C#'s own `char` has two bytes and would not fit.
+- `unsafe` says that a wrong argument can make this function read memory it shouldn't. The compiler
+  can't check a pointer, so whoever calls the function has to.
 
 </div>
 
 <div class="lang-text" data-lang="fsharp">
 
-That's possible because a zero-mode program is a native program: `[<DllImport("libc")>]` binds to
-the C function when the program is linked, with no marshalling layer in between. `"..."B` is the
-text's bytes, and `use bytes = fixed text` pins them and gives their address, inside a function as
-F# requires. F# has no `unsafe` block: `#nowarn "9"` at the top says the file reads through a native
-pointer on purpose, which is what the C# version's comment says.
+- `[<DllImport("libc")>]` says that the function is in the C library.
+- `extern` means that the body is somewhere else. After it, F# writes the return type first, as C does.
+- `nativeint` is an integer large enough to hold an address in memory. C's `char *` is such an
+  address.
 
 </div>
 
-## Check the result
+The name must be exactly the C name. If you write `putz`, the C# or F# compiler accepts it, because
+it can't look inside a C library. The build stops one step later, when the parts of the program are
+put together:
 
-Run `dotnet run`. You should still see `Hello from zero-mode!` on a line of its own.
-The last zero in the message tells `puts` where to stop reading. A missing zero would let it
-read past the end of the buffer.
+```text
+error : lld: error: undefined symbol: _putz
+```
 
-For another library, see [Call C functions](../platforms/call-c-libraries.html).
-To go in the other direction, [build a library C can call](build-a-native-library.html).
+"Undefined symbol" means that no library in the build has a function with this name. (On macOS the
+message adds an underscore in front, on Linux it doesn't.)
+
+## Make a text that C understands
+
+A C# or F# string knows its own length and has two bytes for each character. C knows neither. A C
+function gets only the address of the first byte, and reads on until it finds a byte with the value
+zero:
+
+```text
+ address passed to puts
+ |
+ v
+ 'H' 'e' 'l' 'l' 'o' ... 'm' 'o' 'd' 'e' '!'  0
+                                              ^ puts stops here
+```
+
+The zero at the end is therefore your job. If you forget it, `puts` goes on and prints whatever comes
+next in memory, until it finds a zero by chance or the program crashes.
+
+<div class="lang-text" data-lang="csharp">
+
+The program makes the bytes with `stackalloc`, which gives it a small piece of memory that belongs to
+the method and is given back when the method returns. The last value in the list is the `0`.
+
+There is a shorter way. A text with `u8` after it is made of bytes, and `fixed` gives you its
+address. The `\0` is the zero:
+
+```csharp no-sample
+fixed (byte* msg = "Hello from zero-mode!\0"u8)
+{
+    unsafe { puts(msg); } // SAFETY: msg is NUL-terminated.
+}
+```
+
+## Mark the call as unsafe
+
+The call stands in an `unsafe` block, because `puts` was declared `unsafe`. Without the block the
+compiler refuses it:
+
+```text
+error CS9362: 'Program.puts(byte*)' must be used in an unsafe context because
+it is marked as 'unsafe'
+```
+
+The block changes nothing in how the program runs. It shows a reader where a mistake could damage
+memory, and the comment that starts with `SAFETY:` says why this call is right. "NUL" is the name of
+the zero byte. [The memory safety rules](../../concepts/safety-rules.html) has more about this.
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+In F#, `"..."B` makes an array of bytes from the text, and `\000` is the zero. `fixed` gives the
+address of the array's first byte. F# allows `use ... = fixed ...` only inside a function, which is
+why the program has the function `say`.
+
+F# has no `unsafe` block. Instead, the compiler warns when code reads through a pointer, and
+`#nowarn "9"` at the top of the file says that you do it on purpose.
+
+</div>
+
+## Why this works without extra files
+
+In .NET, `[DllImport]` looks for the library when the program calls the function for the first time,
+and helper code converts the arguments. A zero program is a native program, like one written in C.
+The function is connected at build time, and the arguments go to C exactly as you wrote them. That is
+also why you can't pass a `string` here: nothing would convert it.
+
+It keeps programs small, too. The smallest sample of the project calls `puts` to print `Hi`, and is
+6 KB on Linux x64.
+
+## Where to go next
+
+- [Call C libraries](../platforms/call-c-libraries.html) shows how to use other libraries than the C
+  library, and what you can pass to them.
+- [Add C or assembly to a project](write-c-and-assembly.html) shows how to add a C file of your own to the
+  project.
+- [Build a native library](build-a-native-library.html) goes the other way: C programs call your C# or
+  F# code.

@@ -147,7 +147,10 @@ def prepare():
             target.parent.mkdir(parents=True, exist_ok=True)
             # Front matter keys FsLiveDocs doesn't know are removed from the front matter only.
             matter = re.sub(r'^(?:category|categoryindex|index): .*\n', '', front[0], flags=re.M)
-            target.write_text(matter + body[front.end():], encoding='utf-8')
+            # "no-sample" is for check-doc-snippets.py: FsLiveDocs refuses an F# fence with a word it
+            # doesn't know. (On a C# fence it ignores it.)
+            text = re.sub(r'^( *```fsharp) no-sample\b', r'\1', body[front.end():], flags=re.M)
+            target.write_text(matter + text, encoding='utf-8')
             pages.append(f'{section}/{relative.with_suffix(".html").as_posix()}')
     return pages
 

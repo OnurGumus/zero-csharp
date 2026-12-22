@@ -5,14 +5,18 @@ index: 2
 
 # Try the samples in your browser
 
-Run real zero-mode programs right here, without installing anything. Each one is compiled to
-WebAssembly, so your browser runs it: a few dozen kilobytes each, and 1.1 MB for the language
-model, whose weights are inside it. They are the same programs the project's tests check.
+You can run real zero programs on this page without installing anything. They are the same programs that the
+project's own tests check, built for WebAssembly, a format that every modern browser can run. Most of them
+are a few dozen kilobytes. The story model is 1.1 MB, because the numbers it learned are inside the program.
 
 ## Pick a sample and run it
 
-Each sample runs as soon as you pick it: the terminal shows the command and what the program
-prints, and the program's source is below it. Change the arguments or the input and run it again.
+Press one of the buttons. The sample runs at once. The page shows the command, what the program printed, and
+the program's source code. To run it again in another way, change the text after the program's name (its
+arguments), or open **Standard input** and change what the program reads, then press **Run**.
+
+If you don't know where to begin, try **Quiz**. It is the program that the [tutorial](../tutorial/index.html)
+builds.
 
 <div data-wasm-runner="../wasm/" class="not-prose wasm-runner">
   <div class="runner-picks" role="group" aria-label="Samples">
@@ -49,14 +53,22 @@ prints, and the program's source is below it. Change the arguments or the input 
   </div>
 </div>
 
-## What the page does
+<a id="what-the-page-does"></a>
 
-The page gives each program what a terminal would: its arguments, standard input from the box, and
-standard output and error printed below, with the exit code. It implements that much of WASI itself,
-in `docs/content/run-wasm.js`, instead of loading a library. It has no files, directories or
-environment variables, so `File.Exists` says no and opening a file fails, as it would on a system
-without them; the samples that write files don't run here.
+## What works differently here
 
-The programs run as they do under wasmtime, on one thread: WebAssembly here has no threads, so
-`Parallel.For` runs its loop on the calling thread. [Build for WebAssembly](../how-to/web/build-for-webassembly.html) shows how
-to build and run the same modules yourself.
+A program on this page runs inside the browser, so some things that it could do on your computer are missing:
+
+- **No files or folders.** `File.Exists` returns `false`, and opening a file fails. Samples that write
+  files don't run here.
+- **No environment variables.**
+- **One thread.** `Parallel.For` still works, but it runs its passes one after another.
+
+The page gives the program its arguments and its input, and shows its output, its error messages and its exit
+code. The functions a WebAssembly program calls for this are a standard named WASI. The page implements the
+part that these samples need in one small script, `docs/content/run-wasm.js` in the repository. The samples run
+the same way in wasmtime, a program that runs WebAssembly outside a browser.
+
+To build your own program for WebAssembly, see
+[Build for WebAssembly](../how-to/web/build-for-webassembly.html). To build one for your own computer, start with
+[Your first program](install-with-dotnet.html).

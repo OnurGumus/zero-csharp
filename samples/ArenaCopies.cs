@@ -113,11 +113,13 @@ public static class Program
 #endif
     }
 
+    // docs:copy-out-into
     static Arena.ObjectScope Into(Arena arena)
     {
         // SAFETY: each caller keeps only what it copies out before a Reset.
         unsafe { return arena.AllocateObjectsHere(); }
     }
+    // docs:end
 
     public static void Main()
     {

@@ -59,5 +59,7 @@ let rec quiz i right asked =
             quiz (i + 1) (right + gained) (asked + 1)
 // docs:end
 
+// docs:score
 let right, asked = quiz 1 0 0
 printfn "%d of %d right" right asked
+// docs:end

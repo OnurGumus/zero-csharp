@@ -1,14 +1,75 @@
 ---
 title: Find memory leaks
-index: 11
+index: 27
 ---
 
 # Find memory leaks
 
-An [arena](../../concepts/glossary.html#arena) frees everything in it at once, so a forgotten
-`free` can't leak one object. What can leak is the arena itself. A function that creates an
-arena and returns without calling `Destroy` loses all of the arena's memory. In a loop, or in
-a server's request handler, it loses that much again on every call:
+If your program uses more and more memory while it runs, something is allocated again and again and
+never freed. This page shows how to make a zero program tell you what that is, and which method
+allocated it.
+
+A zero program has no garbage collector, so memory grows for one of three reasons. Pick the one that
+fits, or start with the first:
+
+| What grows | How to find it |
+|---|---|
+| Arenas that are created and never destroyed | [Read the exit report](#read-the-exit-report) |
+| One arena that gets a little fuller with every pass of a loop | [Find an arena that keeps growing](#an-arena-that-keeps-growing) |
+| Ordinary objects made with `new`, or strings | [Find what fills the heap](find-heap-allocations.html), on its own page |
+
+These tools only print what they find. To make a test fail when memory grows, use
+[Test memory usage](test-memory-usage.html).
+
+## Read the exit report
+
+An [arena](../../concepts/glossary.html#arena) frees everything in it at once, so you can't forget a
+single object. But you can forget the arena itself. This program handles three requests. Each one
+gets an arena of its own, and nobody destroys it:
+
+```csharp no-sample
+using System;
+
+static class Program
+{
+    static void Main()
+    {
+        for (int i = 1; i <= 3; i++)
+            Console.WriteLine($"request {i}: {HandleRequest(i)}");
+    }
+
+    static int HandleRequest(int id)
+    {
+        Arena request = Arena.Create(4096, "request");
+        ArenaList<int> numbers = ArenaList<int>.Create(request);
+        for (int i = 0; i < 10; i++)
+            numbers.Add(i * id);
+        int sum = 0;
+        for (int i = 0; i < numbers.Count; i++)
+            sum += numbers.Get(i);
+        return sum;     // a mistake: `request` is never destroyed
+    }
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let handleRequest id =
+    let request = Arena.Create(4096un, "request")
+    let numbers = ArenaList<int>.Create(request)
+    for i in 0 .. 9 do
+        numbers.Add(i * id) |> ignore
+    let mutable sum = 0
+    for i in 0 .. numbers.Count - 1 do
+        sum <- sum + numbers.Get(i)
+    sum                 // a mistake: `request` is never destroyed
+
+for i in 1 .. 3 do
+    printfn "request %d: %d" i (handleRequest i)
+```
+
+The answers are right, so nothing looks wrong. But every request leaves an arena behind:
 
 ```text
  request 1:  [arena "request": 4 KB]                      never destroyed
@@ -16,91 +77,89 @@ a server's request handler, it loses that much again on every call:
  request 3:  [arena "request": 4 KB] [4 KB] [4 KB]        ... and so on
 ```
 
-An [object scope](../../concepts/glossary.html#object-scope) that is never disposed, or a
-`NativeMemory` block that is never freed, piles up the same way. Nothing goes wrong at once:
-memory grows until the program ends or runs out. Two more kinds of growth look the same from
-outside: objects made with `new` on the heap, which a zero program never frees, and an arena
-that ends each pass a little fuller. [Memory without a GC](../../concepts/memory.html) explains
-why.
-
-**Try three identical requests and let the server exit normally.** If the
-report names three leftover request arenas, look for the missing `Destroy`.
-If the same arena stays open by design, compare how full it is after each
-request. A steady arena and a rising heap count point you to ordinary
-allocations outside the scope. The tools below separate those cases.
-
-| What grows | What to run |
-|---|---|
-| Arenas, object scopes or `NativeMemory` blocks made over and over and never freed | [The exit report](#read-the-exit-report): `dotnet run -p:ZeroLeakReport=true` |
-| One forgotten arena should fail a test | [`Arena.AssertNoLeaks()`](#find-a-missing-destroy), also on .NET |
-| Ordinary objects on the heap | [The allocation report](#objects-that-pile-up-on-the-heap): `dotnet run -p:ZeroAllocationReport=true` |
-| One arena, in a server or a game that never exits | [The growth warning](#an-arena-that-keeps-growing), on with `ZeroLeakReport` |
-
-The reports print clues; they don't fail anything. To fail a test as soon as a repeated
-operation grows, use the checks in [Test memory usage](test-memory-usage.html). None of the
-tools here depends on the [arena checks](catch-arena-mistakes.html).
-
-## Read the exit report
-
-Build and run with the leak report on:
+Run the program with the **leak report** turned on:
 
 ```bash
 dotnet run -p:ZeroLeakReport=true
 ```
 
-When `Main` returns, the program lists on standard error what was made and never freed. A
-report from a server looks like this:
+When `Main` returns, the program prints what it made and never freed:
 
 ```text
+request 1: 45
+request 2: 90
+request 3: 135
 leak: 3 arenas never destroyed ("request"), made at:
-   at Server_Program__HandleRequest +0x24
-   at Server_Program__Main +0xa4
-leak: 4 NativeMemory blocks never freed (160 bytes), allocated at:
-   at Server_Program__Parse +0x20
-   at Server_Program__Main +0xd4
+at +0x8be8 +0x15cc +0xc830 +0xc788 +0xd618
+   at zero_native_osx_arm64_Program__HandleRequest +0x50
+   at zero_native_osx_arm64_Program__Main +0x88
+   at zero_native_osx_arm64__Module___StartupCodeMain +0x38
 ```
 
-Read each entry from the top. The first line says what leaked, how many, and the arena's name.
-The lines under it are the calls that made it, innermost first: here `HandleRequest` created
-three arenas called `"request"` and never destroyed them. Call `Destroy` on each before the
-handler returns, on every path out of it.
+Read it from the top. The `leak:` line says what leaked, how many of them, and the arena's name. The
+lines after it are the calls that led there, innermost first. So `HandleRequest`, called by `Main`,
+created three arenas named `"request"` that nobody destroyed. (`zero_native_osx_arm64_` is only what
+the compiler puts in front of your program's names on a Mac.)
 
-The program itself prints offsets (`at +0x24 +0xa4`), as a crash trace does. `dotnet run` adds
-the method names: once the program has ended, it prints each trace again with names, in the
-report's order. For a report you saved from another run, give the file to the `ZeroNameTrace`
-target of the same build:
+The fix is one line at the end of `HandleRequest`:
 
-```bash
-dotnet build -t:ZeroNameTrace -p:ZeroTrace=report.txt
+```csharp no-sample
+        unsafe { request.Destroy(); }   // SAFETY: only `sum` is used after
+        return sum;
 ```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+[<Safety "only sum is used after the arena is destroyed">]
+let handleRequest id =
+    // ... as before
+    request.Destroy()
+    sum
+```
+
+Run it again, and the report is gone. If the method has several `return`s, the arena must be
+destroyed before each of them.
+
+The report also covers two other things that you have to free yourself. The lines look like these:
+
+| Line | What was forgotten |
+|---|---|
+| `leak: 3 arenas never destroyed ("request"), made at:` | `Destroy` on an arena |
+| `leak: 2 object scopes never disposed, opened at:` | the `using` on an [object scope](../../concepts/glossary.html#object-scope) |
+| `leak: 4 NativeMemory blocks never freed (160 bytes), allocated at:` | `NativeMemory.Free` |
 
 ### What the report leaves out
 
-The report lists only places that made more than one of a thing that is still alive. The
-system takes back all of a program's memory when it ends, so one of anything is no loss.
+The report lists a place in the code only if it made more than one thing that is still alive. When a
+program ends, the system takes back all of its memory, so a single leftover does no harm. This means:
 
-- **Things kept on purpose don't show,** such as one arena made in `Main` or a buffer a static
-  field holds.
-- **One arena lost by a function that runs once doesn't show** either, for the same reason.
-  [`Arena.AssertNoLeaks()`](#find-a-missing-destroy) finds that one.
-- **A place is where the library was called from.** A loop, or a helper called from several
-  places, counts as one place.
-- **Arenas the library makes for itself aren't listed,** such as each thread's
-  [scratch memory](../../concepts/glossary.html#scratch-memory), nor the scopes that F#'s
-  `arena { }` opens and closes.
-- **`Environment.Exit` skips the report,** as a program that calls it means to leave what it
-  holds. The report never changes the exit code.
+- **Something you keep on purpose isn't listed,** such as one arena made in `Main`.
+- **An arena that was lost only once isn't listed either.** To find that one, use
+  [`Arena.AssertNoLeaks()`](#find-a-missing-destroy).
+- **Arenas that the library makes for itself aren't listed.** An example is each thread's
+  [scratch memory](../../concepts/glossary.html#scratch-memory). The scopes that F#'s `arena { }`
+  opens and closes aren't listed either.
+- **There is no report after `Environment.Exit`,** because a program that calls it means to stop
+  without cleaning up.
+
+"A place in the code" is where the library was called from. Two loops that call the same helper
+count as one place.
+
+The report never changes the program's exit code.
 
 ### Where it is on
+
+In some Debug builds the report is on already, so a plain `dotnet run` prints it:
 
 | Build | Leak report |
 |---|---|
 | Debug, for arm64 Linux, macOS, the iOS simulator or Android | on |
-| x64 Linux, Windows (x64 and arm64) | off unless you ask for it |
-| Release, any target | off unless you ask for it |
-| a native library, `ZeroTarget=dotnet`, UEFI, WebAssembly, DOS, the C64, the X16, microcontrollers | not available |
+| Debug, for x64 Linux or Windows (x64 and arm64) | off, but you can turn it on |
+| Release, for any of these | off, but you can turn it on |
+| A native library, `ZeroTarget=dotnet`, UEFI, WebAssembly, DOS, the C64, the X16, microcontrollers | not available |
 
-Set `ZeroLeakReport` in the project file to choose:
+To choose for a project, and not only for one run, put the property in the project file:
 
 ```xml
 <PropertyGroup>
@@ -109,15 +168,26 @@ Set `ZeroLeakReport` in the project file to choose:
 </PropertyGroup>
 ```
 
-UEFI and the small machines can't walk the stack to say where things were made. On x64 the report
-costs more than on arm64, which is why it is off there; see
-[What the reports cost](#what-the-reports-cost).
+It is off on x64 because it costs more there. For each arena, scope or block, the program has to find
+out which calls led to it. That takes about 20 ns on arm64, and a microsecond or more on x64. You
+notice it only in a program that makes very many of them. When the report is off, it costs nothing.
+UEFI and the small machines have no way to find out the calls, so they have no report.
+
+### Name the calls in a saved report
+
+The program itself knows only the offsets, the line `at +0x8be8 +0x15cc ...`. The method names come from
+`dotnet run`, which adds them after the program has ended. If you have a report from a program that
+was started in another way, save it to a file and ask the same build for the names:
+
+```bash
+dotnet build -t:ZeroNameTrace -p:ZeroTrace=report.txt
+```
 
 ## Find a missing `Destroy`
 
-The exit report ignores a single lost arena. A test can be stricter: turn on
-`Arena.LeakChecks` before it creates any arena, and call `Arena.AssertNoLeaks()` when the work
-is done. If any arena created since is still alive, the program prints each one and stops.
+The exit report says nothing about an arena that was lost once. A test can be stricter. Turn on
+`Arena.LeakChecks` before the test creates any arena, and call `Arena.AssertNoLeaks()` when the work
+is done. If any arena made in between is still alive, the program stops.
 
 This test leaves one arena alive on purpose:
 
@@ -129,149 +199,145 @@ forgotten.Alloc<int>();
 Arena.AssertNoLeaks();
 ```
 
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let forgotten () =
+    Arena.LeakChecks <- true
+    let forgotten = Arena.Create(256un, "forgotten")
+    forgotten.Alloc<int>() |> ignore
+    Arena.AssertNoLeaks()
+```
+
 ```text
-Arena "forgotten" created in ArenaLeak:<line>, used 4 of <capacity>
+Arena "forgotten" created in forgotten:117, used 4 of 256
 Arena.LeakChecks: an arena was left without Destroy
 ```
 
-Each line before the message is one arena: its name, the method and line that created it, and
-how many bytes it uses of its capacity. Here `ArenaLeak` is the test method, and the arena uses
-the 4 bytes of its `int`.
+There is one line for each arena that is left. It gives the arena's name, the method and the line
+number that created it, and how many bytes of it are in use. (This output is from the F# version, in
+which line 117 is the call to `Arena.Create`.)
 
-- **Call it at a quiet moment.** Turn `LeakChecks` on before starting worker threads, and call
-  `AssertNoLeaks` after they have finished.
-- **`Reset` doesn't count as freeing.** A reset arena is still alive; only `Destroy` removes it.
-- **Turning `LeakChecks` off** only stops new arenas from being tracked. `Destroy` still
-  removes the ones already tracked.
-- **What is tracked:** arenas from `Arena.Create`, and on .NET also `FromBuffer(byte[])`,
-  because it pins the array. Each thread's scratch memory and arenas over memory you lend
-  (a pointer or a span) aren't tracked.
-- **On .NET, destroy borrowed-buffer arenas too,** before the buffer goes away, so they release
-  the handles they hold for their name and references.
+When you use it, keep these rules in mind:
 
-## Objects that pile up on the heap
+- **Call `AssertNoLeaks` when no other thread is working.** Turn `LeakChecks` on before you start
+  threads, and check after they have finished.
+- **`Reset` isn't enough.** It empties an arena, but the arena is still alive. Only `Destroy` ends it.
+- **Not every arena is counted.** Each thread's scratch memory isn't, and neither is an arena over
+  memory you lend it with a pointer or a span.
+- **After you turn `LeakChecks` off,** new arenas aren't counted. The ones counted before still are,
+  until they are destroyed.
 
-Objects made with `new` outside an arena are a different question. They live until the
-program ends, so none of them is a leak on its own, but a loop that keeps making them grows the
-heap. That loop is where an [object scope](run-dotnet-code-in-an-arena.html) belongs, and the
-**allocation report** finds such places. Write the program without scopes first, then measure
-which places keep allocating:
+This check doesn't need `ZeroLeakReport`, and it also works on .NET (`ZeroTarget=dotnet`). There it also counts arenas
+made with `FromBuffer(byte[])`, because such an arena keeps the array from being moved. Destroy those
+too, before the buffer goes away.
+
+<a id="an-arena-that-keeps-growing"></a>
+
+## Find an arena that keeps growing
+
+A server or a game runs until somebody stops it, so its `Main` never returns and it never prints an
+exit report. It usually leaks in a different way too: not a whole arena each time, but a few bytes.
+
+Here each pass of the game loop opens a [scope](../../concepts/glossary.html#scope), which frees
+what was allocated inside it. But one allocation is after the scope, so nothing frees it:
+
+```csharp no-sample
+static void Update(Arena frame)
+{
+    unsafe
+    {
+        using (frame.OpenScope())
+            frame.AllocArray<int>(100);   // freed by the scope
+    }
+    frame.Alloc<long>();   // a mistake: outside the scope, kept
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+[<Safety "the array isn't used after the scope">]
+let work (frame: Arena) =
+    use _ = frame.OpenScope()
+    frame.AllocArray<int>(100) |> ignore   // freed by the scope
+
+let update (frame: Arena) =
+    work frame
+    frame.Alloc<int64>() |> ignore   // a mistake: outside the scope, kept
+```
+
+Each pass leaves the arena 8 bytes fuller:
+
+```text
+pass 1:  [scope.......|kept]             the scope began at 0 bytes
+pass 2:  [kept|scope.......|kept]        it began at 8 bytes
+pass 3:  [kept|kept|scope.......|kept]   at 16 bytes, and so on
+```
+
+A build with `ZeroLeakReport` on watches for this while the program runs. When the arena is fuller
+and fuller at the end of its scopes, the program prints a warning. Here is one from `dotnet run`,
+with `Update` called 3,000 times:
+
+```text
+growth: arena "frame" rose from 0 to 8192 bytes over 1024 Restores, restored at:
+at +0xd628 +0xcd0c +0xb8fc +0x2240 +0x22c4 +0x1ee0 +0x58e0 +0xffbc +0xfe5c +0x10508
+   at fram1_zero_native_osx_arm64_Program__Update +0x10
+   at zero_native_osx_arm64_Program__Main +0x6c
+   at zero_native_osx_arm64__Module___StartupCodeMain +0x38
+```
+
+A "Restore" is the end of a scope. So the arena `frame` was empty when the first scope ended, and
+held 8,192 bytes when the 1,024th did. The calls below show which scope it was: the one in `Update`.
+(`fram1_` appears because the compiler makes a separate function of the end of a `using` block.)
+
+**Fix:** look in that method for something that is allocated in the same arena, but outside the
+scope. Move it inside. If you need to keep it, put it in another arena.
+
+The program warns after 1,024 scopes, then after 2,048, 4,096 and so on, so it doesn't fill the
+screen. The warning changes nothing else.
+
+### When the warning is wrong
+
+The program can't know whether you keep something on purpose. Suppose you read a big file, work on
+each line in a scope, and add each result to a list in the same arena. The arena grows with every
+line, as it should, and you still get a warning after 1,024 lines.
+
+To avoid it, keep the results in an arena of their own and do the work for each line in
+[scratch memory](use-scratch-memory.html). That is also safer: a list that grows while a scope is open
+in its arena [loses its items](catch-arena-mistakes.html#a-collection-that-grew-inside-a-scope) when
+the scope ends.
+
+There is no warning for an arena that always goes back to the same size, however big it is, or for one
+that you `Reset` at least once every 64 scopes.
+
+<a id="objects-that-pile-up-on-the-heap"></a>
+<a id="what-the-reports-cost"></a>
+
+## Find objects on the heap
+
+Neither report counts ordinary objects made with `new` outside a scope, because in a zero program
+those live until the end anyway. If the reports show nothing and memory still grows, such objects are
+the likely reason. Run the program once with another report, which lists them:
 
 ```bash
 dotnet run -c Release -p:ZeroAllocationReport=true
 ```
 
-When the program ends, through `Main` returning or `Environment.Exit`, standard error shows the
-total and up to 20 places, the biggest first:
-
-```text
-never freed: 64000 bytes in 1000 allocations
-  64000 bytes in 1000 allocations
-at +0x1234 +0x5678
-```
-
-The first line is the total. Each place then has a line with its bytes and count, and a line
-with the calls that led to it, innermost first. `dotnet run` names these calls once the program
-has ended, as for the leak report, and `ZeroNameTrace` names a saved report. The outer calls
-tell apart two loops that use the same helper.
-
-Before you put a scope around a place, check that nothing made there must outlive it. The
-report can't tell you where a scope is safe.
-
-What the numbers count:
-
-- **Objects still on the heap at the end,** whether or not anything still points at them. That
-  includes objects kept on purpose, and those made under `ObjectAllocator.Lasting()`.
-- **Not** arena memory, collection arrays the library freed when it replaced them, memory from
-  `NativeMemory`, or objects the compiler built ahead of time.
-- **Bytes are the sizes asked for,** without what the allocator or the report adds.
-
-When the list is longer than 20 places, a line says so, and the total still covers them all.
-More lines can appear:
-
-| Line | Meaning |
-|---|---|
-| `(other sites)` | places past the first 1,024, counted together |
-| `(unknown call site)` | the program couldn't walk the stack there |
-| `(site table unavailable)` | allocations the report couldn't get memory to record a place for |
-
-The allocation report works on Linux, macOS, Windows, the iOS simulator and Android. It doesn't
-run on WebAssembly, DOS, the C64, the X16 or microcontrollers, nor on .NET, and it prints
-nothing when the program crashes or when a native library is unloaded.
-
-Once a place is fixed, keep it fixed. If the method now works on fixed memory, mark it
-`[NoAlloc]` and the build warns when a later change makes it allocate again
-([Check that a method never allocates or waits](check-a-method-never-allocates.html)).
-Otherwise put a run-time check around it ([Test memory usage](test-memory-usage.html)).
-
-## An arena that keeps growing
-
-A program whose `Main` never returns, such as a server or a game, never gets an exit report.
-The leak it most often has is also a smaller one: a loop that frees its work with a scope, but
-allocates a little outside the scope on every pass. Each pass leaves the arena a little fuller:
-
-```text
-pass 1:  [scope.......|kept]             Restore goes back to 0 bytes
-pass 2:  [kept|scope.......|kept]        16 bytes
-pass 3:  [kept|kept|scope.......|kept]   32 bytes, and so on for ever
-```
-
-The builds that have the leak report also watch for this while the program runs. Each time a
-[scope](../../concepts/glossary.html#scope) ends, the arena goes back to some level of bytes in
-use. When that level keeps rising, a line on standard error says so: the level at first and
-now, and where the scope ended:
-
-```text
-growth: arena "frame" rose from 0 to 8192 bytes over 1024 Restores, restored at:
-   at Game_Program__Update +0x110
-   at Game_Program__Main +0x114
-```
-
-`Restore` is what ends a scope: `OpenScope` and object scopes both use it. Here the scope in
-`Update` went back to 0 bytes at first, and to 8192 after 1024 passes. Look in `Update` for
-what is allocated in the arena outside the scope.
-
-The warning comes after 1024 Restores, then after 2048, 4096 and so on, so a long run prints a
-few lines, not one per frame. It changes nothing else.
-
-- **An arena that always goes back to the same level is never reported,** however big it is.
-- **Neither is one that is `Reset`** at least once every 64 Restores.
-- **It can't tell a leak from results kept on purpose.** A loop that reads a big file line by
-  line, does each line's work in a scope, and adds each line's result to a list in the same
-  arena rises the same way and gets a warning after 1024 lines. Keep such results in an arena
-  of their own, and do each line's work in [scratch memory](use-scratch-memory.html). The
-  results arena then grows without Restores, which the watch doesn't count, and the scratch
-  arena goes back to the same level every time. (`Restore` gives the same advice for a
-  collection that grows between `Save` and `Restore`.)
-
-## What the reports cost
-
-| | Leak report and growth warning | Allocation report |
-|---|---|---|
-| Turned on by | `ZeroLeakReport` (on in Debug on arm64) | `ZeroAllocationReport` (off by default) |
-| Cost when off | nothing | nothing: no code or storage in the program |
-| Cost when on | a stack walk for each arena, scope and block it tracks: about 20 ns on arm64, a microsecond or more on x64 | a stack walk on every allocation, which slows the program down, and a small header on each |
-| Where | Debug on arm64 Linux, macOS, the iOS simulator, Android; on request on x64 Linux and Windows | Linux, macOS, Windows, the iOS simulator, Android |
-
-On x64 a Debug program that makes millions of blocks a second would run noticeably slower with
-the leak report, so it is off there unless asked for.
+[Find what fills the heap](find-heap-allocations.html) shows how to read it.
 
 ## How it works
 
-- **Stack walks.** On arm64 (macOS, Linux, Android, the iOS simulator, Windows) a walk is a few
-  loads, because the code keeps frame pointers. On x64, where C# code keeps none, it is a
-  lookup in the unwind tables.
-- **Places.** A place is identified by its return addresses. Two functions the linker folds
-  into one, because their code is the same, count as one place. A loop the compiler unrolled,
-  calling `Arena.Create` itself, counts as several. Inlining and tail calls can hide frames.
-- **The allocation report's places** are the first 16 frames in the program, including the
-  library's own way to the memory (`String.Concat`, a list growing). That is why two loops
-  that concatenate strings stay two places. A fixed table holds up to 1,024 places.
-- **The growth watch** counts Restores in rounds of 64 and compares the lowest level of each
-  round, round after round. With nested scopes in the loop, each pass goes back to an inner
-  level and then to the outer one, so the level falls on every pass even when it leaks; the
-  lowest level of a round still rises. A `Reset` counts as a Restore to 0, which is why an
-  arena reset every 64 Restores is never reported.
+- **Finding the calls.** On arm64 (macOS, Linux, Android, the iOS simulator, Windows) the compiled
+  code keeps a chain of frame pointers, so finding the callers takes a few memory reads. On x64, C#
+  code keeps no such chain, and the program looks the callers up in tables.
+- **What counts as one place.** The report compares return addresses. If the linker merges two
+  functions whose code is the same, they count as one place. If the compiler repeats the body of a loop
+  that calls `Arena.Create` itself, that loop counts as several. A method that was inlined doesn't
+  show in the list.
+- **The growth warning** looks at 64 scope ends at a time, and compares the lowest size in each group
+  with the group before. With one scope inside another, the size goes up and down in every pass, but
+  the lowest size still rises if there is a leak. A `Reset` counts as a return to 0.
 
 ## In the zero-csharp repository
 
@@ -279,10 +345,6 @@ This section is for people working on zero-csharp itself, not for SDK projects.
 
 - The `AssertNoLeaks` example is the `arena-leak` case of `samples/Guards.cs`: build the Guards
   sample, then `./run.sh Guards arena-leak`.
-- `./run.sh` names the offsets of both reports in place, with the maps `build.sh` keeps.
+- `./run.sh` names the offsets of the reports in place, with the maps `build.sh` keeps.
   `zero-bitcode name-trace` with the program's `.map` names a report saved elsewhere.
 - `ZERO_LEAK_REPORT=1 ./build.sh` turns the leak report on for every sample.
-- `ZERO_ALLOCATION_REPORT=1 ./build.sh <Sample>`, then `./run.sh <Sample>`, gives a sample's
-  allocation report.
-- With bflat directly, pass `--feature Zero.Diagnostics.AllocationReport=true` and keep unwind
-  tables.

@@ -29,7 +29,9 @@ enum Line
 public static class Program
 {
     static readonly RingBuffer<int> s_ring = new(16);
+    // docs:lock
     static readonly CriticalSection s_lock = new();
+    // docs:end
 
     // As in Guards' shadow-overflow: sixteen references passed on and used
     // after each call, so they live on the shadow stack.
@@ -71,6 +73,7 @@ public static class Program
             s_next++;
     }
 
+    // docs:pair-handler
     // A reader of the pair, inside the lock: never sees one changed without
     // the other.
     [UnmanagedCallersOnly]
@@ -83,6 +86,7 @@ public static class Program
                 s_torn++;
         }
     }
+    // docs:end
 
     // The control: the same, without the lock.
     [UnmanagedCallersOnly]
@@ -145,11 +149,13 @@ public static class Program
         // two scopes, and many to wait for one to end.
         for (int i = 0; i < 3000 || Volatile.Read(ref s_ticks) < 200; i++)
         {
+            // docs:pair-program
             using (s_lock.EnterScope())
             {
                 s_left = i;
                 s_right = i;
             }
+            // docs:end
         }
         Board.StopTicks();
         Check("the handler never saw the pair half changed", s_torn == 0 && s_ticks >= 200);

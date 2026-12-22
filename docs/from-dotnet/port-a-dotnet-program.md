@@ -420,7 +420,7 @@ dotnet run -c Release -p:ZeroAllocationReport=true -- 2000 scoped-only
 
 Each loop checks for 72 characters per copy, so doubling the batch
 raises the expected total from 72,000 to 144,000. In the
-[allocation report](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap),
+[allocation report](../how-to/memory/find-heap-allocations.html),
 find the string concatenation in the first loop. Its allocation count
 should double from 1,000 to 2,000, then disappear in the scoped-only
 run. The dictionary built once for the shared report should stay the
@@ -685,7 +685,7 @@ native targets:
   the program. During a jump to `Catch.Run`, intervening `finally` blocks and disposals are
   skipped too ([Step 3](#step-3-handle-errors-without-catch)).
 - **Heap objects outside a scope accumulate.** Check the native
-  [allocation report](../how-to/memory/find-memory-leaks.html#objects-that-pile-up-on-the-heap).
+  [allocation report](../how-to/memory/find-heap-allocations.html).
 - **Runtime casts that need generic variance can stop the program.** An implicit conversion from
   `List<string>` to `IEnumerable<object>` works with
   [variant dispatch](../concepts/what-works.html#casts-and-variance).
@@ -708,4 +708,4 @@ This section is for people working on zero-csharp itself, not for SDK projects.
 
 See also: [Your first port](first-port.html), [What to use instead](what-to-use-instead.html),
 [Build for .NET](../how-to/platforms/build-for-dotnet.html), and
-[Create a reusable library](../how-to/libraries/create-a-library.html).
+[Create a library](../how-to/libraries/create-a-library.html).

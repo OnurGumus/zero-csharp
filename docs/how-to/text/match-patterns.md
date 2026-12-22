@@ -1,83 +1,113 @@
 ---
 title: Match text with regular expressions
-index: 3
+index: 4
 ---
 
 # Match text with regular expressions
 
-You want to find a date in a line of text and take its year, month and day apart. The library
-has regular expressions with .NET's pattern syntax for the common cases, and .NET's names:
-`IsMatch`, `Match`, `NextMatch`, `Matches`, `Count`, `Groups[n].Value`, `Replace` and `Split`.
+You want to find a date in a line of text and take out its year, month and day. A **regular
+expression** describes what the date looks like, and the library's `Regex` finds it. The patterns are
+written as in .NET, and most of the names are .NET's too: `IsMatch`, `Match`, `Matches`, `Groups`,
+`Replace` and `Split`. You create the `Regex` in a different way, which this page shows first.
+
+If the text is always laid out the same way, such as `name,quantity`, `Split` on a span is simpler
+([Read text without copying it](../../concepts/read-text-with-spans.html)).
 
 ## Find a match
 
-The sample creates `Arena arena = Arena.Create(64 * 1024);` once.
-`Regex.Create` stores the compiled pattern there, so you can reuse it
-for every line in a file. A [temporary scope](../memory/temporary-scopes.html)
-can't supply the `Arena` parameter. Keep the arena alive through the
-last match. The first line below should yield the year `2026` and day `24`.
+```csharp no-sample
+using System;
 
-<!-- sample: samples/Patterns.cs match -->
-```csharp
+Arena arena = Arena.Create(64 * 1024);
 Regex date = Regex.Create(arena, @"(\d{4})-(\d\d)-(\d\d)");
+
 RegexMatch m = date.Match("released on 2026-11-24, at last");
-Check("a match and its groups", m.Success && m.Index == 12
-    && Is(m.Value, "2026-11-24") && Is(m.Groups[1].Value, "2026")
-    && Is(m.Groups[3].Value, "24"));
+if (m.Success)
+{
+    Console.WriteLine($"found {m.Value} at {m.Index}");
+    Console.WriteLine($"year {m.Groups[1].Value}");
+    Console.WriteLine($"day {m.Groups[3].Value}");
+}
 ```
 
-What the match holds:
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System
+
+let arena = Arena.Create(64un * 1024un)
+let date = Regex.Create(arena, @"(\d{4})-(\d\d)-(\d\d)")
+
+let findDate (line: string) =
+    let m = date.Match(line)
+    if m.Success then
+        Console.Write("found ")
+        Console.Write(m.Value)
+        Console.Write(" at ")
+        Console.WriteLine(m.Index)
+        Console.Write("year ")
+        Console.WriteLine(m.Groups[1].Value)
+        Console.Write("day ")
+        Console.WriteLine(m.Groups[3].Value)
+
+findDate "released on 2026-11-24, at last"
+```
+
+```text
+found 2026-11-24 at 12
+year 2026
+day 24
+```
+
+In the pattern, `\d` means a digit and `{4}` means four of them. Each part in parentheses is a
+**group**, which you can read on its own afterwards. Groups are numbered from 1, in the order of their
+opening parentheses:
 
 ```text
 "released on 2026-11-24, at last"
              ^ m.Index is 12
              2026-11-24      m.Value
              2026            m.Groups[1].Value
+                  11         m.Groups[2].Value
                      24      m.Groups[3].Value
-m.Success is true
 ```
 
-`Check` and `Is` are the sample's own helpers: the condition holds, and the span holds that text.
-Two things differ from .NET's `new Regex(pattern)`:
+Always check `m.Success` before you use the rest, because it is false when nothing was found.
 
-- **The pattern is compiled into an [arena](../../concepts/glossary.html#arena)** that you pass:
-  a block of memory that the program frees all at once. Keep the `Regex` and match with it as
-  often as you like. There are no static shortcuts such as `Regex.IsMatch(text, pattern)`.
-- **Matching allocates nothing.** A `RegexMatch` is a `ref struct`, and `Value` and each group's
-  `Value` are spans: slices of the text you searched, not new strings.
+### Why you pass an arena
 
-Because a match refers to the text, it lives only as long as that span does. To keep a match's
-text, copy it, for example with `Str.Format(arena, $"{m.Value}")`.
+`Regex.Create` turns the pattern into a form that is quick to match, and has to keep that form
+somewhere. In .NET it would be an object that the garbage collector frees. Here you say where it goes:
+into an [arena](../../concepts/glossary.html#arena), a block of memory that you create and whose
+contents you free all at once.
 
-In the examples below, `R(pattern)` is the sample's shorthand for
-`Regex.Create(arena, pattern)`.
+Create the `Regex` once, before the loop, and use it for every line. That is also why there is no
+`Regex.IsMatch(text, pattern)`, which would have to prepare the pattern at each call. Keep the arena
+until you no longer need the `Regex`. A [temporary scope](../memory/temporary-scopes.html) can't take
+the arena's place here.
 
-## What a pattern can contain
+### A match is a view of your text
 
-| Supported | Not supported |
-|---|---|
-| Literals; escapes `\t \n \r \f \v \e \0 \xHH \uHHHH`, and `\` before punctuation | Backreferences (`\1`) |
-| `.` (anything but `\n`); classes `[abc]`, `[a-z]`, `[^...]` | Lookahead and lookbehind: `(?=...)`, `(?<=...)` and their negations |
-| `\d \w \s` and `\D \W \S`, ASCII only: `\d` is `[0-9]`, `\w` is `[A-Za-z0-9_]` | `\d`, `\w`, `\s` for other scripts |
-| Anchors `^`, `$` (also before a final `\n`), `\A`, `\z`, `\Z`, `\b`, `\B` | Atomic groups |
-| `(...)` captures, up to 15 groups; `(?:...)` doesn't capture | Groups named by a number: `(?<2>...)` |
-| `(?<name>...)` and `(?'name'...)`, names of ASCII letters, digits and `_` | Inline options such as `(?i)` |
-| Alternatives, with a vertical bar between them | |
-| `*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}`, each lazy with a `?` after it | |
-| Options `IgnoreCase` (ASCII letters), `Multiline`, `Singleline` | `IgnoreCase` for letters outside ASCII |
+Matching creates no strings. `m.Value` and each group's `Value` are
+[spans](../../concepts/glossary.html#span), which means they show a part of the text you searched
+without copying it. So they are good only as long as that text is. To keep a value, copy it into a
+string, for example with `Str.Format(arena, $"{m.Value}")`.
 
-A `{` that doesn't start a count is a literal `{`, as in .NET. A pattern that uses a construct
-from the right-hand column is refused when it is created (see
-[Invalid patterns](#what-they-cant)). The two ASCII limits are not refused, they just don't
-match: `\d` doesn't match a digit of another script, and `IgnoreCase` doesn't pair `é` with `É`.
+<div class="lang-text" data-lang="fsharp">
 
-When several matches start at the same place, you get the one .NET's engine finds first: `a|ab`
-matches `a`, a greedy quantifier takes as much as it can and a lazy one as little.
+F# allows such a view only inside a function, not as a value of a module. That is why the example has
+a `findDate` function. `Console.WriteLine` takes a span, and `printfn` doesn't.
 
-## Every match
+</div>
 
-`foreach` over `Matches` goes through every match, left to right, without overlaps. Here it adds
-up the numbers in a text, and `total` ends as 60:
+The remaining examples come from a test program. There, `Check("name", condition)` reports a condition
+that is false, and every condition is true. `Is(a, b)` compares two texts, and `R(pattern)` is short
+for `Regex.Create(arena, pattern)`.
+
+## Find every match
+
+`Matches` gives all matches from left to right. Here the program adds up the numbers in a text, and
+`total` becomes 60:
 
 <!-- sample: samples/Patterns.cs matches -->
 ```csharp
@@ -90,78 +120,16 @@ foreach (RegexMatch number in Regex.Create(arena, @"\d+").Matches("10 20 30"))
 Check("foreach over the matches", total == 60);
 ```
 
-After an empty match the search moves on one character, so the loop always ends. `NextMatch`
-goes from one match to the next by hand, and `Count` counts the matches.
+`Count` tells you only how many there are. `m.NextMatch()` goes from one match to the next when you
+don't want a loop.
 
-## Replace
+A pattern such as `a*` can match an empty text. After such a match, the search moves on by one
+character, so the loop always ends.
 
-`Replace` takes .NET's replacement patterns, and writes the result as a new string in the arena
-you pass:
+## Give the groups names
 
-<!-- sample: samples/Patterns.cs replace -->
-```csharp
-string? swapped = date.Replace(arena,
-    "on 2026-11-25 and 2025-01-02", "$3/$2/$1");
-// "on 25/11/2026 and 02/01/2025"
-```
-
-| In the replacement | Stands for |
-|---|---|
-| `$1`, `${1}` | group 1 (empty if it didn't take part) |
-| `${name}` | the group named `name` |
-| `$&` | the whole match |
-| `` $` ``, `$'` | the input before the match, after it |
-| `$+` | the last group |
-| `$_` | the whole input |
-| `$$` | a `$` |
-
-Anything else after a `$`, such as `$x` or a group the pattern doesn't have, is kept as it is, as
-.NET does. A last argument limits how many matches are replaced. Other overloads append to a
-`StrBuilder` (the library's string builder) instead, or to a `ScratchText` inside `Arena.Scratch`
-(see [scratch memory](../../concepts/glossary.html#scratch-memory)).
-
-For a replacement that depends on the match, pass a function, as with .NET's `MatchEvaluator`.
-It appends what replaces each match to the builder it is given, so nothing is allocated per
-match:
-
-<!-- sample: samples/Patterns.cs evaluator -->
-```csharp
-// A MatchEvaluator: appends what replaces each match.
-static void Doubled(RegexMatch match, StrBuilder output)
-{
-    Str.TryParse(match.Value, out long number);
-    output.Append(2 * number);
-}
-```
-
-<!-- sample: samples/Patterns.cs evaluator-use -->
-```csharp
-string? doubled = R(@"\d+").Replace(arena, "3 apples, 12 pears", &Doubled);
-```
-
-`doubled` is `"6 apples, 24 pears"`.
-
-## Split
-
-`Split` gives the pieces of the input between matches. They are slices of the input, so it
-allocates nothing:
-
-<!-- sample: samples/Patterns.cs split -->
-```csharp
-int fields = 0;
-foreach (ReadOnlySpan<char> field in R(@"\s*,\s*").Split("a , b,c,,d"))
-    fields++;           // "a", "b", "c", "", "d"
-```
-
-As in .NET:
-
-- The text of each group that took part in a match comes between the pieces around it:
-  splitting `1-2+3` on `(-)|(\+)` gives `1`, `-`, `2`, `+`, `3`.
-- A count above 0 limits the number of pieces; the last one is the rest of the input.
-
-## Name the groups
-
-A group can have a name, which `Groups[...]` and `${...}` take in place of its number:
+In a long pattern, names are easier to read than numbers. Write `(?<year>...)`, and then use the name
+where you would use the number:
 
 <!-- sample: samples/Patterns.cs named -->
 ```csharp
@@ -173,16 +141,91 @@ string? swappedNamed = stamp.Replace(arena, "2026-11", "${month}/${year}");
 
 `swappedNamed` is `"11/2026"`.
 
-- Named groups are numbered as .NET numbers them: after all the unnamed ones, in the order their
-  names first appear. In `(?<y>\d)(\d)` the unnamed group is 1 and `y` is 2.
-- Two groups with the same name are one group, which holds what the last of them to match
-  captured.
-- `GroupNumberFromName` and `GroupNameFromNumber` go from one to the other. The second gives
-  null for a group without a name, where .NET gives its number as text.
+Named groups have numbers too, as in .NET. They come after all groups without a name. In
+`(?<y>\d)(\d)` the second group, which has no name, is number 1, and `y` is number 2. If two groups
+have the same name, they count as one group, which holds what was matched last.
+`GroupNumberFromName` and `GroupNameFromNumber` translate between names and numbers.
 
-## Options
+## Replace what was found
 
-Options go in a `RegexOptions` argument:
+`Replace` creates a new string in the arena you pass, with every match replaced. In the replacement
+text, `$1` stands for the first group, so this turns the dates around. `date` is the pattern from the
+first example:
+
+<!-- sample: samples/Patterns.cs replace -->
+```csharp
+string? swapped = date.Replace(arena,
+    "on 2026-11-25 and 2025-01-02", "$3/$2/$1");
+// "on 25/11/2026 and 02/01/2025"
+```
+
+These are all the special forms, which are .NET's:
+
+| In the replacement | Stands for |
+|---|---|
+| `$1`, `${1}` | group 1; empty if the group wasn't part of the match |
+| `${name}` | the group with that name |
+| `$&` | the whole match |
+| `` $` `` | the text before the match |
+| `$'` | the text after the match |
+| `$+` | the last group |
+| `$_` | the whole input |
+| `$$` | a single `$` |
+
+Anything else after a `$`, such as `$x` or a group that doesn't exist, stays in the text as it is.
+
+You can limit the number of replacements with a last argument. `Replace` can also add its result to a
+builder instead of making a string: a [`StrBuilder`](build-strings.html#append-to-a-builder-strbuilder.append),
+or a `ScratchText` for text you need only briefly
+([Build a draft](build-strings.html#build-a-draft-and-keep-only-the-result)).
+
+### Calculate the replacement
+
+Sometimes the new text depends on the match, for example when you want to double every number. Then
+write a function that takes the match and adds the new text to a builder:
+
+<!-- sample: samples/Patterns.cs evaluator -->
+```csharp
+// A MatchEvaluator: appends what replaces each match.
+static void Doubled(RegexMatch match, StrBuilder output)
+{
+    Str.TryParse(match.Value, out long number);
+    output.Append(2 * number);
+}
+```
+
+Pass it with `&` in front of its name:
+
+<!-- sample: samples/Patterns.cs evaluator-use -->
+```csharp
+string? doubled = R(@"\d+").Replace(arena, "3 apples, 12 pears", &Doubled);
+```
+
+`doubled` is `"6 apples, 24 pears"`. In .NET this function is a `MatchEvaluator` and returns a string
+for each match. Here it writes directly into the result, so no string is created for each match.
+
+## Split a text
+
+`Split` gives you the pieces between the matches. This pattern matches a comma and any spaces around
+it:
+
+<!-- sample: samples/Patterns.cs split -->
+```csharp
+int fields = 0;
+foreach (ReadOnlySpan<char> field in R(@"\s*,\s*").Split("a , b,c,,d"))
+    fields++;           // "a", "b", "c", "", "d"
+```
+
+The pieces are views of the input, so this creates no strings either. Two details are the same as in
+.NET:
+
+- If the pattern has groups, their text appears between the pieces. Splitting `1-2+3` with `(-)|(\+)`
+  gives `1`, `-`, `2`, `+`, `3`.
+- A count above 0 limits the number of pieces. The last piece is then the rest of the input.
+
+## Ignore case, and other options
+
+Pass a `RegexOptions` value after the pattern:
 
 <!-- sample: samples/Patterns.cs options -->
 ```csharp
@@ -192,28 +235,45 @@ Check("IgnoreCase", hello.Match("Say HeLLo").Index == 4);
 
 | Option | Effect |
 |---|---|
-| `IgnoreCase` | ASCII letters match either case |
-| `Multiline` | `^` and `$` match at every line |
-| `Singleline` | `.` matches `\n` too |
+| `IgnoreCase` | the letters a to z match in upper and lower case |
+| `Multiline` | `^` and `$` match at the start and end of every line |
+| `Singleline` | `.` also matches the line ending `\n` |
+
+## What a pattern can contain
+
+| Supported | Not supported |
+|---|---|
+| Characters that stand for themselves; escapes `\t \n \r \f \v \e \0 \xHH \uHHHH`, and `\` before punctuation | Backreferences (`\1`) |
+| `.` (anything but `\n`); classes `[abc]`, `[a-z]`, `[^...]` | Lookahead and lookbehind: `(?=...)`, `(?<=...)`, and their negations |
+| `\d \w \s` and `\D \W \S`, for ASCII only: `\d` is `[0-9]`, `\w` is `[A-Za-z0-9_]` | `\d`, `\w`, `\s` for other scripts |
+| Positions: `^`, `$` (also before a final `\n`), `\A`, `\z`, `\Z`, `\b`, `\B` | Atomic groups `(?>...)` |
+| Groups `(...)`, at most 15; `(?:...)` for a part you don't want to read | Groups named by a number: `(?<2>...)` |
+| `(?<name>...)` and `(?'name'...)`, with names of ASCII letters, digits and `_` | Options inside the pattern, such as `(?i)` |
+| Alternatives, with a vertical bar between them | |
+| `*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}`, each with a `?` after it to match as little as possible | |
+| Options `IgnoreCase` (for ASCII letters), `Multiline`, `Singleline` | `IgnoreCase` for letters outside ASCII |
+
+A `{` that doesn't start a count means the character `{`, as in .NET. When several matches could
+start at the same place, you get the one .NET would find: `a|ab` matches `a`.
+
+Take care with the ASCII limits, because they give no error. `\d` simply doesn't match an Arabic
+digit, and with `IgnoreCase`, `é` doesn't match `É`. Everything else in the right-hand column is
+refused when you create the `Regex`.
 
 <a id="what-they-cant"></a>
 
-## Invalid patterns
+## When a pattern is wrong
 
-`Regex.Create` throws when it can't use a pattern:
+`Regex.Create` throws an exception when it can't use the pattern. If you don't catch it with
+[`Catch.Run`](../../concepts/glossary.html#catch.run), the program ends with the message.
 
-| Pattern | `Regex.Create` throws |
-|---|---|
-| a construct it doesn't have: a backreference, lookaround, an atomic group, a group named by a number, an inline option | `ArgumentException` |
-| a syntax error, such as `(abc` | `System.Text.RegularExpressions.RegexParseException` |
+| Problem | Exception | Message, for example |
+|---|---|---|
+| a mistake in the pattern, such as `(abc` | `System.Text.RegularExpressions.RegexParseException` | `Invalid pattern '(abc' at offset 4. Not enough )'s.` |
+| a form that isn't supported, such as `(a)\1` | `ArgumentException` | `Regex: backreferences aren't supported at 3 in the pattern` |
 
-A throw ends the program unless a [`Catch.Run`](../../concepts/glossary.html#catch.run), this
-library's replacement for `try`/`catch`, is waiting for it (see
-[Recover from errors](../errors/recover-from-errors.html)). The exception's `Offset` is where the
-parser detected the error: for `(abc` that's 4, the end of the pattern.
-
-For a pattern from a user, `TryCreate` returns false and the reason instead. Its position points
-back to the problem, here the opening parenthesis at 0:
+If the pattern comes from a user, use `TryCreate`. It throws nothing, returns false, and tells you what
+is wrong and where:
 
 <!-- sample: samples/Patterns.cs errors -->
 ```csharp
@@ -223,12 +283,36 @@ Check("TryCreate gives the reason",
     !valid && error == "missing )" && position == 0);
 ```
 
-## Why it can't hang
+The two positions differ on purpose. The exception's `Offset`, 4, is where the pattern ended without
+the missing `)`. `TryCreate`'s position, 0, points to the `(` that was never closed, which is more
+useful to show to a user.
 
-.NET's engine backtracks: when one way of matching fails it tries the next, and some patterns
-have exponentially many ways. This one runs every way at once, one character at a time (a Pike
-VM). A match takes time proportional to the text's length times the pattern's size, whatever
-the pattern, so no `matchTimeout` is needed:
+## Differences from .NET
+
+| .NET | Here |
+|---|---|
+| `new Regex(pattern)`, `Regex.IsMatch(text, pattern)` | `Regex.Create(arena, pattern)`, which you keep and use again |
+| `Match` is a class, and `m.Value` is a new string | `RegexMatch` is a `ref struct`, and `m.Value` is a view of your text |
+| `\d`, `\w`, `\s` and `IgnoreCase` know every script | ASCII only |
+| backreferences, lookaround, atomic groups, `(?i)` | not supported ([messages](#what-they-cant)) |
+| `matchTimeout` stops a match that takes too long | not needed ([why](#why-it-cant-hang)) |
+| `GroupNameFromNumber` of a group without a name gives its number as text | gives null |
+| many threads can share a `Regex` | each thread needs its own |
+
+**One thread at a time.** A match works in memory that belongs to the `Regex`. Give each thread its own
+`Regex`, from its own arena.
+
+**Very deep nesting.** A pattern with very many parentheses inside each other can use up the
+[scratch memory](../../concepts/glossary.html#scratch-memory), which is a limited area for short-lived
+data. Three levels of `(?:` need about 56 bytes. When scratch memory runs out, the program ends.
+
+<a id="why-it-cant-hang"></a>
+
+## Why a match never takes forever
+
+.NET tries one way to match, and if it fails, it goes back and tries the next. For some patterns, the
+number of ways doubles with every character. This one has 40 letters `a` and no `b`, and a method like
+.NET's would try about 2^40 ways before it gives up:
 
 <!-- sample: samples/Patterns.cs linear -->
 ```csharp
@@ -239,31 +323,11 @@ Check("no catastrophic backtracking",
     !Regex.Create(arena, "(a+)+b").IsMatch(aaa));
 ```
 
-That's also why backreferences and lookaround are missing: they need backtracking.
+Here `Regex` follows all possible ways at the same time, one character after another. The time
+depends on the length of the text times the size of the pattern, whatever the pattern is. So a pattern
+or a text from a stranger can't make your program hang. (This method is known as a Pike VM.)
 
-## Differences from .NET
-
-| .NET | Here |
-|---|---|
-| `new Regex(pattern)`, `Regex.IsMatch(text, pattern)` | `Regex.Create(arena, pattern)`, kept and reused; there are no static shortcuts |
-| `Match`, a class; `m.Value` a new string | `RegexMatch`, a `ref struct`; `m.Value` a span of your text |
-| `\d`, `\w`, `\s` and `IgnoreCase` know every script | ASCII only: `\d` is `[0-9]` |
-| backreferences, lookaround, atomic groups, `(?i)` | refused with a reason ([above](#what-they-cant)) |
-| backtracking, `matchTimeout` | linear time, so no timeout is needed ([why](#why-it-cant-hang)) |
-| an invalid pattern throws `RegexParseException` | `Regex.Create` throws it too; `TryCreate` returns the reason |
-| `GroupNameFromNumber` of an unnamed group gives its number as text | it gives null |
-| a `Regex` used from many threads | one thread at a time: give each thread its own |
-
-## Limits
-
-- **One thread at a time.** The memory a match works in is part of the compiled `Regex`. Give
-  each thread its own `Regex`, from its own arena.
-- **15 capturing groups** at most.
-- **Deep nesting.** The compiler keeps open groups in scratch memory, not on the stack, so deep
-  nesting doesn't overflow even a [fiber](../../concepts/glossary.html#fiber)'s small stack, as
-  in .NET. Nesting is limited by scratch memory instead (about 56 bytes per three levels of
-  `(?:`): a pattern too big for it still ends the program, as running out of scratch memory does
-  anywhere.
+It is also the reason why backreferences and lookaround are missing: they need the other method.
 
 See also: the [`Regex` reference](../../reference/regex.html).
 
@@ -271,5 +335,6 @@ See also: the [`Regex` reference](../../reference/regex.html).
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-- The engine is `lib/Regex.cs`.
-- `samples/Patterns.cs` runs every example on this page; run it with `./run.sh Patterns`.
+- The code is `lib/Regex.cs`.
+- `samples/Patterns.cs` runs the examples on this page, except the first program. Run it with
+  `./run.sh Patterns`.
