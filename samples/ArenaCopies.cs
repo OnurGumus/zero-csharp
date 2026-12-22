@@ -9,6 +9,7 @@
 // the live one is emptied, garbage and all.
 
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
@@ -130,6 +131,7 @@ public static class Program
         Closure();
         Model();
         Edges();
+        CopiedPool();
         TemporaryResults();
         BorrowedRounds();
         LazyFailure();
@@ -514,6 +516,31 @@ public static class Program
         Exception? second = Catch.Run(read);
         if (!ReferenceEquals(first, second) || second is not ArgumentOutOfRangeException)
             Environment.FailFast("Lazy cached an expired temporary exception");
+    }
+
+    // A pool notes each long loan where it was made: after a copy, in the
+    // copy's memory, not in the arena's.
+    static void CopiedPool()
+    {
+        var arena = Arena.Create(4096);
+        ArrayPool<byte> pool;
+        // SAFETY: only the copy is used after the arena is gone.
+        unsafe
+        {
+            ArrayPool<byte> source;
+            using (arena.AllocateObjectsHere())
+                source = ArrayPool<byte>.Create(16, 1);
+            pool = arena.CopyOut(source)!;
+            arena.Destroy();
+        }
+        for (int i = 0; i < 3; i++)
+        {
+            byte[] first = pool.Rent(100), second = pool.Rent(200);
+            if (first.Length < 100 || second.Length < 200)
+                Environment.FailFast("copied pool lent a short array");
+            pool.Return(first);
+            pool.Return(second);
+        }
     }
 
     static void Edges()

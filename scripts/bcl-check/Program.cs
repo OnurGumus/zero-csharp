@@ -886,6 +886,17 @@ foreach (var encoding in new Encoding[] { Encoding.UTF8, Encoding.Unicode, Encod
                     string expected = Read(a.ReadString, a.ReadChar), actual = Read(b.ReadString, b.ReadChar);
                     Check(expected == actual, $"{encoding.WebName} text of {length} in pieces of {piece}: [{expected}] vs [{actual}]");
                 }
+// A float from a large integer is rounded once: near the middle of two
+// floats, and at the largest one.
+for (int i = 0; i < 20 * iterations; i++)
+{
+    int shift = random.Next(0, 105);
+    BigInteger a = ((BigInteger)random.Next(1 << 23, 1 << 24) * 2 + random.Next(2)) << shift;
+    a += random.Next(4) switch { 0 => 0, 1 => 1, 2 => -1, _ => BigInteger.One << random.Next(shift + 1) };
+    if (random.Next(2) == 0) a = -a;
+    var b = ZeroInt.Parse(a.ToString());
+    Check((float)a == (float)b && float.CreateChecked(a) == ConvertNumber.Single(b) && (double)a == (double)b, $"float of {a}: {(float)a:R} vs {(float)b:R}");
+}
 // A strict encoding says where in the block the bad character starts.
 string Failure(Func<string> run)
 {

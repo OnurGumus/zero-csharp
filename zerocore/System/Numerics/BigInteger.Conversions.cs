@@ -9,7 +9,7 @@ public readonly partial struct BigInteger
     public static explicit operator BigInteger(float value) => new(value);
     public static explicit operator BigInteger(double value) => new(value);
     public static explicit operator BigInteger(decimal value) => new(value);
-    public static explicit operator float(BigInteger value) => (float)value.AsDouble();
+    public static explicit operator float(BigInteger value) => value.AsSingle();
     public static explicit operator double(BigInteger value) => value.AsDouble();
     public static explicit operator decimal(BigInteger value) => value.AsDecimal(Conversion.Checked);
     public static explicit operator ulong(BigInteger value) => value.IntegerBits(0, ulong.MaxValue, Conversion.Checked);
@@ -61,7 +61,11 @@ public readonly partial struct BigInteger
         return Sign < 0 ? decimal.MinValue : decimal.MaxValue;
     }
 
-    internal double AsDouble()
+    // One rounding, not two: the double only carries the leading bits and,
+    // in its last one, whether any bit below them was set.
+    internal float AsSingle() => (float)AsDouble(sticky: true);
+
+    internal double AsDouble(bool sticky = false)
     {
         if (IsZero) return 0;
         if (_length > 35) return Sign < 0 ? double.NegativeInfinity : double.PositiveInfinity;
@@ -70,7 +74,7 @@ public readonly partial struct BigInteger
         int top = _length - 1;
         while (words[top] == 0) top--;
         int exponent = 32 * top + BitOperations.Log2(words[top]);
-        if (exponent < 64)
+        if (exponent < (sticky ? 53 : 64))
         {
             double small = ((ulong)words[1] << 32) | words[0];
             return Sign < 0 ? -small : small;
@@ -85,12 +89,14 @@ public readonly partial struct BigInteger
         if (shift != 0) significand |= (ulong)words[word + 2] << (64 - shift);
         int guard = discarded - 1;
         uint mask = 1u << (guard & 31);
-        if ((words[guard / 32] & mask) != 0)
+        bool half = (words[guard / 32] & mask) != 0;
+        uint below = words[guard / 32] & (mask - 1);
+        for (int i = 0; i < guard / 32; i++) below |= words[i];
+        if (sticky)
         {
-            uint sticky = words[guard / 32] & (mask - 1);
-            for (int i = 0; i < guard / 32; i++) sticky |= words[i];
-            if (sticky != 0 || (significand & 1) != 0) significand++;
+            if (half || below != 0) significand |= 1;
         }
+        else if (half && (below != 0 || (significand & 1) != 0)) significand++;
         // Addition carries a rounded-up significand into the exponent.
         ulong bits = ((ulong)(exponent + 1022) << 52) + significand;
         double result = BitConverter.Int64BitsToDouble((long)bits);

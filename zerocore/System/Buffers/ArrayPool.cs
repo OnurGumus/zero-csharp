@@ -15,7 +15,7 @@ public abstract class ArrayPool<T>
 
     // Each slot owns a single buffer. Remembering its identity lets Return
     // reject foreign storage without ever saving a scoped array in Shared.
-    private sealed class Pool : ArrayPool<T>
+    private sealed class Pool : ArrayPool<T>, IHasCollectionHome
     {
         private struct Slot
         {
@@ -33,7 +33,8 @@ public abstract class ArrayPool<T>
             internal T[]? Array;
             internal Loan? Next;
         }
-        private readonly CollectionHome _home = CollectionHome.Here();
+        private CollectionHome _home = CollectionHome.Here();
+        void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
         private Loan? _loans;
         private int _busy;
 

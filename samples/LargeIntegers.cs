@@ -104,6 +104,14 @@ public static class Program
             BigInteger.TrailingZeroCount(BigInteger.One << 65) != 65) return 19;
         if (!SignedRange(high) || BigInteger.CopySign(-n, 0) != n ||
             BigInteger.IsNegative(BigInteger.CopySign(0, -n))) return 20;
+        // Just above the middle of two floats: rounding to a double first
+        // would land on it, and then on the lower one.
+        var middle = BigInteger.Parse("18014399583223809");
+        if ((float)middle != 18014400656965632f ||
+            float.CreateChecked(-middle) != -18014400656965632f ||
+            float.CreateSaturating(middle) != 18014400656965632f ||
+            float.CreateTruncating(middle) != 18014400656965632f ||
+            (float)(middle - 1) != 18014398509481984f) return 21;
         Console.WriteLine("PASS large integers");
         return 0;
     }

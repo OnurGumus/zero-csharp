@@ -92,6 +92,7 @@ internal static class NumberConversion
         if (typeof(T) == typeof(nint)) return Unsafe.As<T, nint>(ref value);
         if (typeof(T) == typeof(nuint)) return Unsafe.As<T, nuint>(ref value);
         if (typeof(T) == typeof(decimal)) return (float)Unsafe.As<T, decimal>(ref value);
+        if (typeof(T) == typeof(BigInteger)) return Unsafe.As<T, BigInteger>(ref value).AsSingle();
         return (float)Double(value);
     }
 
