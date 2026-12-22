@@ -411,6 +411,7 @@ void CheckFloating<T>(ZeroTest.FloatingBits format, T x, T y, T z, int n,
     Func<T, ulong> bits, Func<ulong, T> number) where T : IFloatingPointIeee754<T>
 {
     ulong raw = bits(x);
+    Func<ulong, T> toNumber = number;
     void Same(T expected, ulong actual, string op)
     {
         Check(bits(expected) == actual || (T.IsNaN(expected) && T.IsNaN(number(actual))),
@@ -421,7 +422,8 @@ void CheckFloating<T>(ZeroTest.FloatingBits format, T x, T y, T z, int n,
         ulong actual = typeof(T) == typeof(Half)
             ? ZeroTest.FloatingBits.HalfMagnitude((ushort)raw, (ushort)bits(y), max, number)
             : format.PreferMagnitude(raw, bits(y), max, number) ? raw : bits(y);
-        Check(bits(expected) == actual,
+        // Which of two NaNs .NET gives depends on the processor.
+        Check(bits(expected) == actual || (T.IsNaN(x) && T.IsNaN(y) && T.IsNaN(expected) && T.IsNaN(toNumber(actual))),
             $"{typeof(T)} magnitude {raw:X} {bits(y):X} {max} {number}: {bits(expected):X} vs {actual:X}");
     }
     Magnitude(T.MaxMagnitude(x, y), true, false);
