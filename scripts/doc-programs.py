@@ -50,9 +50,9 @@ PACKAGES = {
 }
 PROPERTIES = {
     'Zero.Reflection': '<ZeroReflection>Automatic</ZeroReflection>',
-    'Hardware': '<ZeroTarget>pico2-arm</ZeroTarget>',
-    'Rp2350': '<ZeroTarget>pico2-arm</ZeroTarget>',
-    'System.Device.Gpio': '<ZeroTarget>pico2-arm</ZeroTarget>',
+    'Hardware': '<ZeroTarget>pico2</ZeroTarget>',
+    'Rp2350': '<ZeroTarget>pico2</ZeroTarget>',
+    'System.Device.Gpio': '<ZeroTarget>pico2</ZeroTarget>',
 }
 
 
