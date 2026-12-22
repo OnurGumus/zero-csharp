@@ -220,7 +220,7 @@ public static class Program
 
 #if !ZERO_DOTNET_BCL // there the keys are inside ZeroCompat.dll
     static nuint s_key;
-    static readonly int[] s_keyDestroyed = new int[KeyThreads + 2]; // by the key's value
+    static readonly int[] s_keyDestroyed = new int[KeyThreads + 3]; // by the key's value
 
     [UnmanagedCallersOnly]
     static void KeyDestroyed(void* value) => Interlocked.Increment(ref s_keyDestroyed[(int)value]);
@@ -259,12 +259,20 @@ public static class Program
         GC.WaitForPendingFinalizers();
     }
 
+    static void UseScratch(int value)
+        => Arena.Scratch(value, static (scratch, v) => scratch.AllocSpan<int>(256).Fill(v));
+
     // lib/'s own use of a key: each thread gets a scratch arena, which goes
-    // with it.
+    // with it. Making one isn't a heap allocation of the program's.
     static void UseScratchOnThreads()
     {
+        UseScratch(0); // warmed up
+        using (Arena.GuardHeapAllocations()) { }
         RunThreads(KeyThreads, static value =>
-            Arena.Scratch(value, static (scratch, v) => scratch.AllocSpan<int>(256).Fill(v)));
+        {
+            using (Arena.GuardHeapAllocations())
+                UseScratch(value);
+        });
         for (int round = 0; round < 5; round++)
             Collect();
     }
@@ -308,7 +316,18 @@ public static class Program
             System.Threading.Thread.Sleep(10);
         }
         Collect();
-        bool once = true;
+        // Parallel.For's workers free theirs before it returns.
+        var use = TestData(static () => new KeyUse());
+        Parallel.For(0, 2000, use, static (u, i) =>
+        {
+            SlowSquare(i);
+            if (GetKey() == 0)
+            {
+                SetKey(KeyThreads + 2);
+                Interlocked.Increment(ref u.Set);
+            }
+        });
+        bool once = s_keyDestroyed[KeyThreads + 2] == use.Set;
         for (int i = 1; i <= KeyThreads; i++)
             once &= s_keyDestroyed[i] == 1;
         bool kept = s_fiberKept && GetKey() == Live && s_keyDestroyed[Live] == 0;

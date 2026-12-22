@@ -380,14 +380,17 @@ namespace System.Runtime
         {
             internal readonly nint[] Values = new nint[MaxKeys];
 
-            // What a thread's scratch arena holds at least, or the collector
+            // The native memory behind the values (Holds), or the collector
             // would see a few hundred bytes and let ended threads pile up.
-            const int NativeBytes = 32 * 1024;
-            internal KeyValues() => GC.AddMemoryPressure(NativeBytes);
+            internal long NativeBytes;
 
-            ~KeyValues()
+            ~KeyValues() => Release();
+
+            internal void Release()
             {
-                GC.RemoveMemoryPressure(NativeBytes);
+                if (NativeBytes != 0)
+                    GC.RemoveMemoryPressure(NativeBytes);
+                NativeBytes = 0;
                 for (int i = 0; i < Values.Length; i++)
                 {
                     nint value = Values[i];
@@ -395,13 +398,41 @@ namespace System.Runtime
                     unsafe
                     {
                         // SAFETY: the key's own destructor, given its value
-                        // once; the thread it belonged to has ended.
+                        // once; the thread it belonged to has ended, or is
+                        // about to and uses it no more (EndThread).
                         if (value != 0 && s_destructors[i] != 0)
                             ((delegate* unmanaged<void*, void>)s_destructors[i])((void*)value);
                     }
                 }
             }
         }
+
+        // Makes this thread's object now. Arena.GuardHeapAllocations and
+        // AssertNoGrowth call it before they look at what the thread has
+        // allocated: made later, by the first Scratch inside one, the object
+        // would count as the program's.
+        internal static void PrepareThread() => t_keyValues ??= new KeyValues();
+
+        // The value this thread just set holds this much native memory.
+        internal static void Holds(nuint bytes)
+        {
+            if (t_keyValues is not { } values || bytes == 0)
+                return;
+            GC.AddMemoryPressure((long)bytes);
+            values.NativeBytes += (long)bytes;
+        }
+
+        // A thread lib/ made is about to end: its values go now, not when the
+        // collector next runs.
+        internal static void EndThread()
+        {
+            if (t_keyValues is not { } values)
+                return;
+            t_keyValues = null;
+            GC.SuppressFinalize(values);
+            values.Release();
+        }
+
         static readonly nint[] s_destructors = new nint[MaxKeys];
         // Each thread's own: Fibers.cs moves the values, not this object
         // (sdk/ZeroCSharp.ThreadStatics leaves it out).

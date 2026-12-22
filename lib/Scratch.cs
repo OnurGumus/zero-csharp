@@ -866,6 +866,9 @@ public partial struct Arena
             if (Platform.pthread_setspecific(s_scratchKey, thread) != 0)
                 Environment.FailFast("Arena.Scratch: can't keep the thread's scratch arena");
         }
+#if ZERO_DOTNET
+        Platform.Holds(ScratchBlockSize);
+#endif
         return thread;
     }
 
