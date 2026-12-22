@@ -266,6 +266,21 @@ namespace System.Runtime.CompilerServices
         public ValueTaskAwaiter<TResult> GetAwaiter() => new ValueTaskAwaiter<TResult>(_value);
     }
 
+    internal static partial class AsyncMethods
+    {
+        // The caller can fail to join an already suspended stream method.
+        // Record its backing task before registering its first continuation.
+        // A ValueTask that completes synchronously still needs no allocation.
+        internal static T TrackValueTask<T>(T task) where T : Task
+        {
+#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+            if (Arena.ReserveRequestWork() is { } work)
+                work.Task = task;
+#endif
+            return task;
+        }
+    }
+
     /// <summary>Runs `async ValueTask` methods (the C# compiler calls it). One that doesn't wait allocates nothing.</summary>
     public struct AsyncValueTaskMethodBuilder
     {
@@ -292,11 +307,11 @@ namespace System.Runtime.CompilerServices
 
         public void AwaitOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
             where TAwaiter : INotifyCompletion where TStateMachine : IAsyncStateMachine
-            => AsyncMethods.Suspend(_task ??= new Task(), ref awaiter, ref stateMachine);
+            => AsyncMethods.Suspend(_task ??= AsyncMethods.TrackValueTask(new Task()), ref awaiter, ref stateMachine);
 
         public void AwaitUnsafeOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
             where TAwaiter : ICriticalNotifyCompletion where TStateMachine : IAsyncStateMachine
-            => AsyncMethods.Suspend(_task ??= new Task(), ref awaiter, ref stateMachine);
+            => AsyncMethods.Suspend(_task ??= AsyncMethods.TrackValueTask(new Task()), ref awaiter, ref stateMachine);
     }
 
     /// <summary>Runs `async ValueTask&lt;T&gt;` methods (the C# compiler calls it). One that doesn't wait allocates nothing.</summary>
@@ -333,11 +348,11 @@ namespace System.Runtime.CompilerServices
 
         public void AwaitOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
             where TAwaiter : INotifyCompletion where TStateMachine : IAsyncStateMachine
-            => AsyncMethods.Suspend(_task ??= new Task<TResult>(), ref awaiter, ref stateMachine);
+            => AsyncMethods.Suspend(_task ??= AsyncMethods.TrackValueTask(new Task<TResult>()), ref awaiter, ref stateMachine);
 
         public void AwaitUnsafeOnCompleted<TAwaiter, TStateMachine>(ref TAwaiter awaiter, ref TStateMachine stateMachine)
             where TAwaiter : ICriticalNotifyCompletion where TStateMachine : IAsyncStateMachine
-            => AsyncMethods.Suspend(_task ??= new Task<TResult>(), ref awaiter, ref stateMachine);
+            => AsyncMethods.Suspend(_task ??= AsyncMethods.TrackValueTask(new Task<TResult>()), ref awaiter, ref stateMachine);
     }
 }
 

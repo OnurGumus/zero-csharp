@@ -1605,9 +1605,15 @@ namespace System.Runtime.CompilerServices
         public void Start<TStateMachine>(ref TStateMachine stateMachine) where TStateMachine : IAsyncStateMachine
         {
             // The first step, on the caller's stack: a throw faults the task.
+#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+            var work = Arena.ReserveRequestWork();
+#endif
             Exception? thrown = Catch.StartStep(ref stateMachine);
             if (thrown != null)
                 SetException(thrown);
+#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+            work?.Publish(_task);
+#endif
         }
 
         public void SetStateMachine(IAsyncStateMachine stateMachine) { }

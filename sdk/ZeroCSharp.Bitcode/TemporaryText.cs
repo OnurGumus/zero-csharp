@@ -17,6 +17,15 @@ static partial class TemporaryCheck
               GenericArguments: [{ MetadataType: MetadataType.Char }],
               Parameters: [{ ParameterType.FullName: "System.RuntimeFieldHandle" }] } };
 
+    static bool IsTextOutputOrCharData(MethodReference call, Mono.Cecil.Cil.Instruction? previous) =>
+        IsConsoleWrite(call) || IsOutputAppend(call) ||
+        (previous?.OpCode.Code == Code.Ldtoken && IsCharData(previous));
+
+    static bool IsStringView(MethodReference call) =>
+        call is { HasThis: false, DeclaringType.Scope.Name: "BflatLib",
+            DeclaringType.FullName: "System.MemoryExtensions", Name: "AsSpan",
+            Parameters: [{ ParameterType.MetadataType: MetadataType.String }], ReturnType.FullName: CharSpanName };
+
     // These zerocore overloads only read their inputs. Match signatures so
     // adding a new overload doesn't silently grant it the same contract.
     static bool IsTextTransform(MethodReference call)

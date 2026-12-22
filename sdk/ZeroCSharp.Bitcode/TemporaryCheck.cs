@@ -633,8 +633,7 @@ static partial class TemporaryCheck
                         // Even a no-op can return its temporary receiver. Split's
                         // array carries the same lifetime to each element.
                         result = Fresh();
-                    else if (IsConsoleWrite(call) || IsOutputAppend(call) ||
-                        (op.Previous?.OpCode.Code == Code.Ldtoken && IsCharData(op.Previous)))
+                    else if (IsTextOutputOrCharData(call, op.Previous))
                         result = default;
                     else if (type == "Microsoft.FSharp.Collections.ArrayModule" &&
                              call.DeclaringType.Scope.Name == "FSharp.Core" && call.Name == "ZeroCreate")

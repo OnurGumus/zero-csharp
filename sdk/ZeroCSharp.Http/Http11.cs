@@ -186,7 +186,8 @@ internal sealed class HttpConnection
     }
 
     internal HttpResponseMessage Exchange(Endpoint endpoint, string method, string headers,
-        byte[] body, int limit, StreamLease lease, int remaining, out bool reusable)
+        byte[] body, int limit, StreamLease lease, int remaining,
+        IDecompression decoding, CancellationToken token, out bool reusable)
     {
         string length = body != null || method == "POST" || method == "PUT" || method == "PATCH"
             ? "Content-Length: " + (body?.Length ?? 0) + "\r\n" : "";
@@ -216,7 +217,7 @@ internal sealed class HttpConnection
         }
         Flush();
         var parser = new ResponseReader(_input, limit, _line);
-        HttpResponseMessage response = parser.Read(method, lease, this, endpoint, remaining);
+        HttpResponseMessage response = parser.Read(method, lease, this, endpoint, remaining, decoding, token);
         if (_network.Error != SocketError.Success) throw new HttpRequestException("HTTP read failed.");
         reusable = parser.CanReuse;
         return response;
@@ -323,10 +324,16 @@ internal sealed class ResponseReader(PipeReader input, int limit, byte[] lineBuf
 
     long _remaining;
     bool _chunked;
-    internal bool Complete => _chunked ? Finished : _remaining == 0;
+    IDecodedBody _decoder;
+    bool WireComplete => _chunked ? Finished : _remaining == 0;
+    internal bool Complete => _decoder?.Finished ?? WireComplete;
 
-    internal int ReadBody(Span<byte> destination)
+    internal int ReadBody(Span<byte> destination, CancellationToken token) =>
+        _decoder == null ? ReadWire(destination) : _decoder.Decode(destination, token);
+
+    internal int ReadWire(Span<byte> destination)
     {
+        if (WireComplete) return 0;
         if (_chunked) return ReadChunk(destination);
         int size = ChunkSize.ReadSize(_remaining, destination.Length);
         int count = Data(destination.Slice(0, size), allowEof: _remaining < 0);
@@ -336,7 +343,8 @@ internal sealed class ResponseReader(PipeReader input, int limit, byte[] lineBuf
     }
 
     internal HttpResponseMessage Read(string method, StreamLease lease = null,
-        HttpConnection connection = null, Endpoint origin = null, int remaining = 0)
+        HttpConnection connection = null, Endpoint origin = null, int remaining = 0,
+        IDecompression decoding = null, CancellationToken token = default)
     {
         bool keep = method != "CONNECT";
         for (;;)
@@ -396,11 +404,16 @@ internal sealed class ResponseReader(PipeReader input, int limit, byte[] lineBuf
             {
                 result.Redirect = next;
                 CanReuse &= noBody || length == 0;
+                return result;
             }
-            else if (lease != null && !noBody && length != 0)
+
+            bool empty = noBody || length == 0;
+            _remaining = length;
+            _chunked = chunked;
+            _decoder = decoding?.Open(this, contentHeaders, empty);
+            Decoding = _decoder != null;
+            if (lease != null && !empty)
             {
-                _remaining = length;
-                _chunked = chunked;
                 Streaming = true;
                 lease.Attach(connection, this);
                 lease.Headers = contentHeaders;
@@ -408,7 +421,8 @@ internal sealed class ResponseReader(PipeReader input, int limit, byte[] lineBuf
             }
             else
             {
-                byte[] body = noBody ? Array.Empty<byte>() : Body(length, chunked);
+                byte[] body = empty ? Array.Empty<byte>() :
+                    _decoder != null ? _decoder.Buffer(Budget, token) : Body(length, chunked);
                 result.Content = new ByteArrayContent(body) { Headers = contentHeaders };
             }
             return result;
@@ -428,14 +442,13 @@ internal sealed class ResponseReader(PipeReader input, int limit, byte[] lineBuf
 
         if (chunked) return ReadChunks();
 
-        using var body = new MemoryStream();
-        var buffer = new byte[4096];
+        var body = new BodyBlocks();
         while (true)
         {
-            int n = Data(buffer, allowEof: true);
+            int n = Data(body.ReadSpan(Budget), allowEof: true);
             if (n == 0) break;
             if (n > Budget - body.Length) throw TooLarge();
-            body.Write(buffer, 0, n);
+            body.Advance(n);
         }
         return body.ToArray();
     }

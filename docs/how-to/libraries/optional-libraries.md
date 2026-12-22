@@ -224,10 +224,51 @@ On Linux, macOS, Windows and Android the client uses TCP with
   its request scope.
 - On a web page, an already canceled token skips Fetch. Once Fetch starts, the module
   stays suspended until the browser finishes the request or the timeout expires.
-- The native client leaves decompression to the caller.
 - The client accepts HTTP/1.1 responses framed by length, chunks or connection close.
-- The HTTP package brings in `ZeroCSharp.Pipelines`. The client and server share a chunk
-  decoder that checks the framing and discards trailers.
+- The HTTP package brings in `ZeroCSharp.Pipelines` and `ZeroCSharp.Compression`.
+  The client and server share a chunk decoder that checks the framing and discards trailers.
+
+### Decode compressed responses
+
+A server can send a much smaller response over the network by compressing it. Native clients
+leave the bytes untouched by default. To read the original data, import `System.Net` and
+configure the handler before the first request.
+
+<!-- sample: sdk/test/fixtures/http/Decompression.cs decompression -->
+```csharp no-check reason="Built by the optional_libraries SDK test with the NuGet packages"
+using var client = new HttpClient(new SocketsHttpHandler
+{
+    AutomaticDecompression =
+        DecompressionMethods.GZip | DecompressionMethods.Deflate
+});
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/optionalfs/Program.fs decompression -->
+```fsharp no-check reason="Built by the optional_libraries SDK test with the NuGet packages"
+let handler = new SocketsHttpHandler()
+handler.AutomaticDecompression <-
+    DecompressionMethods.GZip ||| DecompressionMethods.Deflate
+use http = new HttpClient(handler)
+```
+
+The handler adds missing codings to `Accept-Encoding` and preserves any quality values you
+supplied. It decodes only the last coding in `Content-Encoding`. For example, with
+`br, gzip` it removes gzip and leaves `br` for the caller. With `gzip, br` it leaves the
+body and both codings intact. Zero supports gzip and both zlib-wrapped and raw deflate.
+`DecompressionMethods.All` enables the two supported methods.
+
+Zero checks both bytes of the zlib header before choosing a decoder. This lets it read raw
+deflate blocks whose padding resembles the first byte of a zlib header. The .NET 11 HTTP
+client can reject these blocks. When both formats match the header, Zero prefers zlib.
+
+After decoding, the client removes the compressed `Content-Length`. The buffer limit counts
+decoded bytes. For large responses, read the stream in blocks and set your own limit on
+the output. Read to the end to verify the checksum when present.
+
+On a WebAssembly page, Fetch handles negotiation and decoding. Leave the setting at its
+default there.
 
 ### Follow redirects
 

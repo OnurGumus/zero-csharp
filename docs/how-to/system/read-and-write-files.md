@@ -382,6 +382,12 @@ Keep the input buffer alive until the write finishes. A synchronous
 a new array. For repeated reads into the same space, use `FileStream.ReadAsync`
 with a buffer you keep until each read completes.
 
+If you process a whole file on each pass, a
+[temporary async handler](../memory/temporary-async.html#save-an-order-and-print-the-ticket)
+can reclaim the file contents and the strings you create from them
+after each pass. This needs a native SDK build with checked async file
+calls. Await each operation directly inside the handler.
+
 Handing a job to the I/O thread and back costs some microseconds, more than reading a few cached
 KB. So the async calls pay off for big reads and writes, slow disks and network drives, and the
 blocking calls stay faster for small files on a local disk. A `FileStream`'s buffer still gathers
