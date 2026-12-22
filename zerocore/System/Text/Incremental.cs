@@ -61,6 +61,8 @@ public sealed class Encoder
             }
             // Where the scalar starts in this block: negative if in an earlier one.
             int at = pending == 0 ? charsUsed : charsUsed - 1;
+            // A strict encoding may throw: .NET's UTF-8 forgets the old half then.
+            if (!countOnly && _encoding.CodePage == 65001) _pending = default;
             if (countOnly)
                 bytesUsed = checked(bytesUsed + _encoding.GetByteCount(pair.Slice(0, length), at));
             else if (_encoding.TryGetBytes(pair.Slice(0, length), bytes.Slice(bytesUsed), at, out int written))
@@ -152,7 +154,8 @@ public sealed class Decoder
             bytes.Slice(bytesUsed, take).CopyTo(data.Slice(pending));
             int available = pending + take;
             int width = Width(data.Slice(0, available));
-            if (width > available)
+            bool cut = width > available;
+            if (cut)
             {
                 if (!flush)
                 {
@@ -160,19 +163,27 @@ public sealed class Decoder
                     bytesUsed += take;
                     break;
                 }
-                width = available;
+                // Half a unit after a high surrogate is a second error.
+                width = available == 3 && _encoding.CodePage is (1200 or 1201) ? 2 : available;
             }
             // Where the scalar starts in this block: negative if in an earlier one.
             // For a lone high surrogate, .NET gives the place after it.
             int at = bytesUsed - pending;
-            if (width == 2 && available == 4 && _encoding.CodePage is (1200 or 1201) &&
-                (data[_encoding.CodePage == 1200 ? 1 : 0] & 0xfc) == 0xd8) at += 2;
+            if (width == 2 && available > 2 && _encoding.CodePage is (1200 or 1201) &&
+                (data[_encoding.CodePage == 1200 ? 1 : 0] & 0xfc) == 0xd8) at += available - 2;
+            // A strict encoding may throw. .NET's UTF-8 has forgotten the bytes from
+            // earlier blocks then if this one completed their character, or the
+            // text ended in it, but not if a byte that can't follow them came.
+            if (!countOnly && width > pending && _encoding.CodePage == 65001 &&
+                (cut || width == (data[0] < 0xe0 ? 2 : data[0] < 0xf0 ? 3 : 4))) _length = 0;
             if (countOnly)
                 charsUsed = checked(charsUsed + _encoding.GetCharCount(data.Slice(0, width), at));
             else if (_encoding.TryGetChars(data.Slice(0, width), chars.Slice(charsUsed), at, out int written))
                 charsUsed += written;
             else
             {
+                // Too small a buffer isn't an error in the text.
+                if (!countOnly && charsUsed == 0) _length = pending;
                 if (charsUsed == 0) throw new ArgumentException("The output char buffer is too small.");
                 break;
             }

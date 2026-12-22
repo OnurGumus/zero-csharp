@@ -4,6 +4,8 @@ using System.Threading;
 
 namespace System.Buffers;
 
+// Unlike .NET's, Return ignores an array of a size that no pool lends, and an
+// array rented in an arena, or longer than 1 MB, is as long as was asked for.
 public abstract class ArrayPool<T>
 {
     public static ArrayPool<T> Shared { get; } = new Pool(1048576, 8);
@@ -117,8 +119,10 @@ public abstract class ArrayPool<T>
         public override void Return(T[] array, bool clearArray = false)
         {
             if (array == null) throw new ArgumentNullException(nameof(array));
+            // References are always cleared, unlike in .NET: they may point into
+            // an arena that is gone when the array is rented again.
             if (clearArray || RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-                new Span<T>(array).Clear();
+                Array.Clear(array);
             int start = Bucket(array.Length, out _);
             if (start == _slots.Length)
             {

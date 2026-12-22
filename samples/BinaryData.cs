@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -43,6 +44,8 @@ public static class Program
         if (!LongStrings()) return 10;
         if (!Places()) return 11;
         if (!Segments()) return 12;
+        if (!Strict()) return 13;
+        if (!BigEndian()) return 14;
         Console.WriteLine("PASS binary and incremental text");
         return 0;
     }
@@ -69,6 +72,53 @@ public static class Program
                 [0x61, 0, 0, 0xdc], []) == 2 &&
             Place(new UnicodeEncoding(false, false, true),
                 [0x61, 0, 0, 0xd8, 0x61, 0], []) == 4;
+    }
+
+    // A refused character leaves neither bytes in the stream nor half a
+    // character in the encoder or decoder.
+    static bool Strict()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write("a\ud800".AsSpan());
+        if (!stream.ToArray().AsSpan().SequenceEqual("a\ufffd"u8)) return false;
+        var utf8 = new UTF8Encoding(false, true);
+        using var strict = new BinaryWriter(stream, utf8, true);
+        string bad = new string('a', 100) + "\ud800";
+        if (Catch.Run(() => strict.Write(bad.AsSpan())) is not EncoderFallbackException ||
+            stream.Length != 4) return false;
+        var encoder = utf8.GetEncoder();
+        var decoder = utf8.GetDecoder();
+        var bytes = new byte[8];
+        var chars = new char[8];
+        encoder.GetBytes(['\ud83d'], 0, 1, bytes, 0, false);
+        decoder.GetChars([0xe2], 0, 1, chars, 0, false);
+        return Catch.Run(() => encoder.GetBytes(['x'], 0, 1, bytes, 0, false))
+                is EncoderFallbackException &&
+            encoder.GetBytes(['y'], 0, 1, bytes, 0, true) == 1 && bytes[0] == 'y' &&
+            Catch.Run(() => decoder.GetChars([0x82, 0xac, 0xff], 0, 3, chars, 0, false))
+                is DecoderFallbackException &&
+            decoder.GetChars([0x62], 0, 1, chars, 0, true) == 1 && chars[0] == 'b';
+    }
+
+    // A decimal's bytes don't go through an override of Write(int).
+    sealed class BigEndianWriter(Stream stream) : BinaryWriter(stream)
+    {
+        public override void Write(int value) =>
+            base.Write(BinaryPrimitives.ReverseEndianness(value));
+    }
+
+    static bool BigEndian()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BigEndianWriter(stream);
+        writer.Write(1);
+        writer.Write(1.5m);
+        stream.Position = 3;
+        using var reader = new BinaryReader(stream);
+        // Clearing a string[] rented as an object[] is no type error.
+        ArrayPool<object>.Shared.Return(new string[16], true);
+        return reader.ReadByte() == 1 && reader.ReadDecimal() == 1.5m;
     }
 
     static bool Segments()

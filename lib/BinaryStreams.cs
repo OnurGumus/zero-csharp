@@ -15,7 +15,7 @@ public class BinaryWriter : IDisposable
     private readonly bool _leaveOpen;
     private bool _disposed;
 
-    public BinaryWriter(Stream output) : this(output, new UTF8Encoding(false, true)) { }
+    public BinaryWriter(Stream output) : this(output, new UTF8Encoding(false)) { }
     public BinaryWriter(Stream output, Encoding encoding, bool leaveOpen = false)
     {
         _stream = output ?? throw new ArgumentNullException(nameof(output));
@@ -38,8 +38,12 @@ public class BinaryWriter : IDisposable
 
     public virtual void Write(bool value) => _stream.WriteByte(value ? (byte)1 : (byte)0);
     public virtual void Write(byte value) => _stream.WriteByte(value);
-    public virtual void Write(sbyte value) => Write(unchecked((byte)value));
-    public virtual void Write(byte[] buffer) => Write(buffer, 0, buffer?.Length ?? 0);
+    public virtual void Write(sbyte value) => _stream.WriteByte(unchecked((byte)value));
+    public virtual void Write(byte[] buffer)
+    {
+        ArgumentNullException.ThrowIfNull(buffer);
+        _stream.Write(buffer, 0, buffer.Length);
+    }
     public virtual void Write(byte[] buffer, int index, int count) => _stream.Write(buffer, index, count);
     public virtual void Write(ReadOnlySpan<byte> buffer) => _stream.Write(buffer);
 
@@ -108,9 +112,12 @@ public class BinaryWriter : IDisposable
 
     public virtual void Write(decimal value)
     {
+        // Not through Write(int): a class may have made that big-endian.
         Span<int> bits = stackalloc int[4];
         decimal.GetBits(value, bits);
-        foreach (int part in bits) Write(part);
+        Span<byte> bytes = stackalloc byte[16];
+        for (int i = 0; i < 4; i++) BinaryPrimitives.WriteInt32LittleEndian(bytes.Slice(i * 4), bits[i]);
+        _stream.Write(bytes);
     }
 
     public void Write7BitEncodedInt(int value) => WriteEncoded(unchecked((uint)value));
@@ -130,12 +137,22 @@ public class BinaryWriter : IDisposable
         if (char.IsSurrogate(value)) throw new ArgumentException("A single surrogate is not valid.");
         Span<char> chars = stackalloc char[1];
         chars[0] = value;
-        Write(chars);
+        WriteText(chars);
     }
-    public virtual void Write(char[] chars) => Write(chars, 0, chars?.Length ?? 0);
+    public virtual void Write(char[] chars)
+    {
+        ArgumentNullException.ThrowIfNull(chars);
+        Write(new ReadOnlySpan<char>(chars));
+    }
     public virtual void Write(char[] chars, int index, int count) =>
         Write(new ReadOnlySpan<char>(chars ?? throw new ArgumentNullException(nameof(chars)), index, count));
     public virtual void Write(ReadOnlySpan<char> chars)
+    {
+        // An encoding that throws does it before any of the text is written.
+        if (chars.Length > 64) _encoding.GetByteCount(chars);
+        WriteText(chars);
+    }
+    private void WriteText(ReadOnlySpan<char> chars)
     {
         Span<byte> buffer = stackalloc byte[256];
         while (!chars.IsEmpty)
@@ -151,7 +168,7 @@ public class BinaryWriter : IDisposable
     {
         ArgumentNullException.ThrowIfNull(value);
         Write7BitEncodedInt(_encoding.GetByteCount(value));
-        Write(value.AsSpan());
+        WriteText(value.AsSpan());
     }
 }
 
@@ -320,7 +337,14 @@ public class BinaryReader : IDisposable
         return written;
     }
 
-    public virtual int Read(byte[] buffer, int index, int count) => Input.Read(buffer, index, count);
+    public virtual int Read(byte[] buffer, int index, int count)
+    {
+        ArgumentNullException.ThrowIfNull(buffer);
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        if (index > buffer.Length - count) throw new ArgumentException("Invalid offset or count.");
+        return Input.Read(buffer, index, count);
+    }
     public virtual int Read(Span<byte> buffer) => Input.Read(buffer);
     public virtual byte[] ReadBytes(int count)
     {
@@ -329,13 +353,14 @@ public class BinaryReader : IDisposable
         int read = Input.ReadAtLeast(data, count, false);
         return read == count ? data : data.AsSpan(0, read).ToArray();
     }
-    public virtual byte ReadByte()
+    public virtual byte ReadByte() => NextByte();
+    private byte NextByte()
     {
         int value = Input.ReadByte();
         return value < 0 ? throw new EndOfStreamException() : (byte)value;
     }
-    public virtual sbyte ReadSByte() => unchecked((sbyte)ReadByte());
-    public virtual bool ReadBoolean() => ReadByte() != 0;
+    public virtual sbyte ReadSByte() => unchecked((sbyte)NextByte());
+    public virtual bool ReadBoolean() => NextByte() != 0;
 
     public virtual short ReadInt16()
     {
@@ -402,8 +427,10 @@ public class BinaryReader : IDisposable
 
     public virtual decimal ReadDecimal()
     {
+        Span<byte> bytes = stackalloc byte[16];
+        Input.ReadExactly(bytes);
         Span<int> bits = stackalloc int[4];
-        for (int i = 0; i < 4; i++) bits[i] = ReadInt32();
+        for (int i = 0; i < 4; i++) bits[i] = BinaryPrimitives.ReadInt32LittleEndian(bytes.Slice(i * 4));
         if ((bits[3] & 0x7f00ffff) != 0 || ((bits[3] >> 16) & 255) > 28)
             throw new IOException("Decimal byte array constructor requires valid decimal bytes.");
         return new decimal(bits);

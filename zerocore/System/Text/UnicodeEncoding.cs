@@ -49,7 +49,9 @@ namespace System.Text
         internal override int Encode(char* chars, int charCount, byte* bytes, int capacity, int at)
         {
             // Counting stops where an int does (see Encoding.Counted).
-            if ((capacity < 0 ? int.MaxValue : capacity) / 2 < charCount)
+            // A strict encoding throws for a character before it needs its room.
+            int room = (capacity < 0 ? int.MaxValue : capacity) / 2;
+            if (capacity < 0 && charCount > room)
                 return -1;
             for (int i = 0; i < charCount; i++)
             {
@@ -58,6 +60,8 @@ namespace System.Text
                 {
                     if (c <= 0xDBFF && i + 1 < charCount && chars[i + 1] >= 0xDC00 && chars[i + 1] <= 0xDFFF)
                     {
+                        if (i + 1 >= room)
+                            return -1;
                         if (capacity >= 0)
                             Put(bytes + i * 2, c);
                         i++;
@@ -69,6 +73,8 @@ namespace System.Text
                         c = (char)0xFFFD;
                     }
                 }
+                if (i >= room)
+                    return -1;
                 if (capacity >= 0)
                     Put(bytes + i * 2, c);
             }
@@ -80,8 +86,7 @@ namespace System.Text
         {
             int units = byteCount / 2;
             int length = units + (byteCount & 1);
-            if (capacity >= 0 && capacity < length)
-                return -1;
+            int room = capacity < 0 ? int.MaxValue : capacity;
             for (int i = 0; i < units; i++)
             {
                 char c = Get(bytes + i * 2);
@@ -90,6 +95,8 @@ namespace System.Text
                     char next = i + 1 < units ? Get(bytes + i * 2 + 2) : '\0';
                     if (c <= 0xDBFF && next >= 0xDC00 && next <= 0xDFFF)
                     {
+                        if (i + 1 >= room)
+                            return -1;
                         if (capacity >= 0)
                         {
                             chars[i] = c;
@@ -107,12 +114,16 @@ namespace System.Text
                     InvalidBytes(bytes + i * 2, at + index, 2);
                     c = (char)0xFFFD;
                 }
+                if (i >= room)
+                    return -1;
                 if (capacity >= 0)
                     chars[i] = c;
             }
             if ((byteCount & 1) != 0)
             {
                 InvalidBytes(bytes + units * 2, at + units * 2, 1);
+                if (units >= room)
+                    return -1;
                 if (capacity >= 0)
                     chars[units] = (char)0xFFFD;
             }
