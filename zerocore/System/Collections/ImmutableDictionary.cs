@@ -288,8 +288,16 @@ public sealed class ImmutableDictionary<TKey, TValue> :
     public struct Enumerator : IEnumerator<KeyValuePair<TKey, TValue>>
     {
         private readonly ImmutableTree<TKey, TValue>? _root;
+        private readonly Builder? _builder;
+        private readonly int _version;
         private int _index;
-        internal Enumerator(ImmutableTree<TKey, TValue>? root) { _root = root; _index = -1; }
+        internal Enumerator(ImmutableTree<TKey, TValue>? root, Builder? builder = null)
+        {
+            _root = root;
+            _builder = builder;
+            _version = builder?._version ?? 0;
+            _index = -1;
+        }
         public KeyValuePair<TKey, TValue> Current
         {
             get
@@ -302,11 +310,13 @@ public sealed class ImmutableDictionary<TKey, TValue> :
         object? IEnumerator.Current => Current;
         public bool MoveNext()
         {
+            if (_builder != null && _builder._version != _version)
+                throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
             if (_root == null) return false;
             if (_index < _root.Count) _index++;
             return _index < _root.Count;
         }
-        public void Reset() => _index = -1;
+        public void Reset() => this = _builder == null ? new Enumerator(_root) : _builder.GetEnumerator();
         public void Dispose() { }
     }
 
@@ -320,14 +330,20 @@ public sealed class ImmutableDictionary<TKey, TValue> :
         internal Builder(ImmutableDictionary<TKey, TValue> value) => _value = value;
         public ImmutableDictionary<TKey, TValue> ToImmutable() => _value.Freeze();
         public int Count => _value.Count;
-        public Enumerator GetEnumerator() => ToImmutable().GetEnumerator();
+        internal int _version;
+        private void Update(ImmutableDictionary<TKey, TValue> next)
+        {
+            _value = next;
+            _version++;
+        }
+        public Enumerator GetEnumerator() => new(ToImmutable()._root, this);
         IEnumerator<KeyValuePair<TKey, TValue>> IEnumerable<KeyValuePair<TKey, TValue>>.GetEnumerator() => GetEnumerator();
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
         bool ICollection<KeyValuePair<TKey, TValue>>.IsReadOnly => false;
         void ICollection<KeyValuePair<TKey, TValue>>.CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex) =>
             ((ICollection<KeyValuePair<TKey, TValue>>)ToImmutable()).CopyTo(array, arrayIndex);
 
-        public void Clear() { using (_home.Enter()) _value = ToImmutable().Clear(); }
+        public void Clear() { using (_home.Enter()) Update(ToImmutable().Clear()); }
 
         public IEqualityComparer<TKey> KeyComparer
         {
@@ -335,7 +351,8 @@ public sealed class ImmutableDictionary<TKey, TValue> :
             set
             {
                 ArgumentNullException.ThrowIfNull(value);
-                using (_home.Enter()) _value = ToImmutable().WithComparers(value);
+                if (value == KeyComparer) return;
+                using (_home.Enter()) Update(ToImmutable().WithComparers(value));
             }
         }
         public IEqualityComparer<TValue> ValueComparer
@@ -344,17 +361,19 @@ public sealed class ImmutableDictionary<TKey, TValue> :
             set
             {
                 ArgumentNullException.ThrowIfNull(value);
-                using (_home.Enter()) _value = ToImmutable().WithComparers(KeyComparer, value);
+                if (value == ValueComparer) return;
+                using (_home.Enter()) Update(ToImmutable().WithComparers(KeyComparer, value));
             }
         }
-        public IEnumerable<TKey> Keys => ToImmutable().Keys;
-        public IEnumerable<TValue> Values => ToImmutable().Values;
+        // Read as the loop goes on, as in .NET: an edit stops the loop.
+        public IEnumerable<TKey> Keys { get { foreach (var pair in this) yield return pair.Key; } }
+        public IEnumerable<TValue> Values { get { foreach (var pair in this) yield return pair.Value; } }
         ICollection<TKey> IDictionary<TKey, TValue>.Keys => ToImmutable().CopyKeys();
         ICollection<TValue> IDictionary<TKey, TValue>.Values => ToImmutable().CopyValues();
         public TValue this[TKey key]
         {
             get => _value[key];
-            set { using (_home.Enter()) _value = _value.Put(key, value, true, edit: true); }
+            set { using (_home.Enter()) Update(_value.Put(key, value, true, edit: true)); }
         }
         public bool ContainsKey(TKey key) => _value.ContainsKey(key);
         public bool ContainsValue(TValue value) => ToImmutable().ContainsValue(value);
@@ -366,20 +385,24 @@ public sealed class ImmutableDictionary<TKey, TValue> :
 
         public void Add(TKey key, TValue value)
         {
-            using (_home.Enter()) _value = _value.Put(key, value, false, edit: true);
+            using (_home.Enter()) Update(_value.Put(key, value, false, edit: true));
         }
         public void Add(KeyValuePair<TKey, TValue> item) => Add(item.Key, item.Value);
         public bool Remove(TKey key)
         {
             int before = Count;
-            using (_home.Enter()) _value = ToImmutable().Remove(key);
+            using (_home.Enter()) Update(ToImmutable().Remove(key));
             return Count != before;
         }
         public bool Remove(KeyValuePair<TKey, TValue> item) => Contains(item) && Remove(item.Key);
         public void AddRange(IEnumerable<KeyValuePair<TKey, TValue>> items)
         {
             ArgumentNullException.ThrowIfNull(items);
-            foreach (var pair in items) Add(pair);
+            // All or nothing. The items may come from this builder.
+            var next = ToImmutable();
+            foreach (var pair in items)
+                using (_home.Enter()) next = next.Put(pair.Key, pair.Value, false, edit: true);
+            Update(next);
         }
         public void RemoveRange(IEnumerable<TKey> keys)
         {

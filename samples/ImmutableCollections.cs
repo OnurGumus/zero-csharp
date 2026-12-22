@@ -58,6 +58,52 @@ public static class Program
                 is NotSupportedException;
     }
 
+    // An edit stops a loop over the builder, even one that changes nothing.
+    static bool BuilderEdits()
+    {
+        var map = ImmutableDictionary.CreateBuilder<int, int>();
+        map[1] = 1;
+        map[2] = 2;
+        bool Stops(Action edit)
+        {
+            var loop = map.GetEnumerator();
+            loop.MoveNext();
+            int key = loop.Current.Key;
+            edit();
+            if (loop.Current.Key != key ||
+                Catch.Run(() => loop.MoveNext()) is not InvalidOperationException)
+                return false;
+            loop.Reset();
+            return loop.MoveNext();
+        }
+        if (!Stops(() => map[1] = 1) || !Stops(() => map.Remove(9)) ||
+            !Stops(() => map.AddRange(map)) || map.Count != 2) return false;
+        var keys = map.Keys.GetEnumerator();
+        map.KeyComparer = map.KeyComparer;
+        if (!keys.MoveNext()) return false;
+        map[3] = 3;
+        if (Catch.Run(() => keys.MoveNext()) is not InvalidOperationException)
+            return false;
+        // All or nothing.
+        KeyValuePair<int, int>[] bad = [new(5, 5), new(1, 9)];
+        if (Catch.Run(() => map.AddRange(bad)) is not ArgumentException ||
+            map.Count != 3) return false;
+
+        var set = ImmutableHashSet.CreateBuilder<int>();
+        set.Add(1);
+        set.Add(2);
+        var items = set.GetEnumerator();
+        set.UnionWith(set);
+        if (set.Count != 2 ||
+            Catch.Run(() => items.MoveNext()) is not InvalidOperationException)
+            return false;
+        items = set.GetEnumerator();
+        set.ToImmutable();
+        if (!items.MoveNext()) return false;
+        set.Clear();
+        return Catch.Run(() => items.MoveNext()) is InvalidOperationException;
+    }
+
     sealed class Collision : IEqualityComparer<int>
     {
         public bool Equals(int a, int b) => a == b;
@@ -184,6 +230,7 @@ public static class Program
         if (!Arrays()) return 2;
         if (!Maps()) return 3;
         if (!Sets()) return 4;
+        if (!BuilderEdits()) return 7;
         if (!CopyKeys()) return 5;
         Console.WriteLine("PASS immutable collections");
         return 0;

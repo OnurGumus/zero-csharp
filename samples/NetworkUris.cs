@@ -222,8 +222,20 @@ public static class Program
                 "mailto:Jane@example.org?subject=Hello%20World";
     }
 
+    static bool PortsAndNulls()
+    {
+        var there = new Uri("ldap://host/a");
+        return there.Port == 389 && there == new Uri("ldap://host:389/a") &&
+            new Uri("net.tcp://host:808/a").AbsoluteUri == "net.tcp://host/a" &&
+            new Uri("ssh://host/a").Port == -1 &&
+            new Uri(there, (string?)null) == there &&
+            Catch.Run(() => new Uri(there, (Uri)null!)) is ArgumentNullException &&
+            Catch.Run(() => new Uri(null!, there)) is ArgumentNullException;
+    }
+
     static bool Builder()
     {
+        if (!PortsAndNulls()) return false;
         if (new UriBuilder("example.com/path?next=https://other.test").Uri.AbsoluteUri !=
             "http://example.com/path?next=https://other.test" ||
             new UriBuilder("example.com/#https://other.test").Host != "example.com" ||

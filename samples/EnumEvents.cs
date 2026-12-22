@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 
 namespace EnumEventsSample;
@@ -177,6 +178,20 @@ public static class Program
     union Holds<T>(T, Held);
     union Row(Holds<List<List<int[][][]>>>, int);
 
+    // Text is parsed the same way in every culture.
+    static bool Cultures()
+    {
+        var before = CultureInfo.CurrentCulture;
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.NegativeSign = "~";
+        CultureInfo.CurrentCulture = culture;
+        bool same = Enum.TryParse("-1", out DayOfWeek day) &&
+            day == (DayOfWeek)(-1) && day.ToString() == "~1" &&
+            !Enum.TryParse("~1", out DayOfWeek _);
+        CultureInfo.CurrentCulture = before;
+        return same;
+    }
+
     static bool Deeper()
     {
         if (Unwrap(new Row(new Holds<List<List<int[][][]>>>(Held.Value))) != "Value") return false;
@@ -319,6 +334,7 @@ public static class Program
         if (!Deeper()) return 16;
         if (!Unnamed()) return 14;
         if (!ParseErrors()) return 10;
+        if (!Cultures()) return 17;
         if (!GenericCombine()) return 11;
         Console.WriteLine($"{Printed.Value}");
         var mask = Enum.Parse<Access>("read, Write", true);

@@ -189,12 +189,12 @@ public abstract unsafe partial class Enum : ISpanFormattable
         result = default;
         if (value.IsEmpty) return false;
         ulong bits = 0;
-        if (EnumValue.IsSigned<TEnum>() && long.TryParse(value, out long n))
+        if (EnumValue.IsSigned<TEnum>() && long.TryParse(value, Globalization.NumberFormatInfo.InvariantInfo, out long n))
         {
             if (EnumValue.SignExtend<TEnum>((ulong)n) != n) return false;
             bits = (ulong)n;
         }
-        else if (!EnumValue.IsSigned<TEnum>() && ulong.TryParse(value, out ulong u))
+        else if (!EnumValue.IsSigned<TEnum>() && ulong.TryParse(value, Globalization.NumberFormatInfo.InvariantInfo, out ulong u))
         {
             TEnum temp = FromBits<TEnum>(u);
             if (EnumValue.Bits(ref temp) != u) return false;

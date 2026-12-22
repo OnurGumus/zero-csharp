@@ -79,7 +79,8 @@ public partial class Uri : IEquatable<Uri>
     }
     private Uri(string text, bool _) => OriginalString = text;
     public Uri(Uri baseUri, string? relativeUri) : this(Resolve(baseUri, relativeUri ?? "")) { }
-    public Uri(Uri baseUri, Uri relativeUri) : this(baseUri, relativeUri?.OriginalString) { }
+    public Uri(Uri baseUri, Uri relativeUri) : this(baseUri ?? throw new ArgumentNullException(nameof(baseUri)),
+        (relativeUri ?? throw new ArgumentNullException(nameof(relativeUri))).OriginalString) { }
     public static bool TryCreate(string? uriString, UriKind uriKind, [NotNullWhen(true)] out Uri? result)
     {
         result = null;
@@ -101,7 +102,8 @@ public partial class Uri : IEquatable<Uri>
 
     private static int DefaultPort(string scheme) => scheme switch
     {
-        "http" or "ws" => 80, "https" or "wss" => 443, "ftp" => 21, "mailto" => 25, _ => -1
+        "http" or "ws" => 80, "https" or "wss" => 443, "ftp" => 21, "mailto" => 25,
+        "gopher" => 70, "nntp" => 119, "telnet" => 23, "ldap" => 389, "net.tcp" => 808, _ => -1
     };
     public static bool CheckSchemeName(string? schemeName)
     {
@@ -275,7 +277,7 @@ public partial class Uri : IEquatable<Uri>
         int at = authority.LastIndexOf('@');
         if (at >= 0)
         {
-            if (IsFile || authority.IndexOf('@') != at) return false;
+            if (IsFile || _scheme is "net.pipe" or "net.tcp" || authority.IndexOf('@') != at) return false;
             _hasUser = true;
             _user = Escape(Unescape(authority.Substring(0, at), mode), ":[]");
             authority = authority.Substring(at + 1);
@@ -290,7 +292,7 @@ public partial class Uri : IEquatable<Uri>
         else if (authority.IndexOf(':') != port) return false;
         if (port >= 0)
         {
-            if (IsFile) return false;
+            if (IsFile || _scheme == "net.pipe") return false;
             if (port + 1 < authority.Length)
             {
                 _port = 0;

@@ -381,6 +381,7 @@ public sealed class ImmutableSortedDictionary<TKey, TValue> :
             set
             {
                 ArgumentNullException.ThrowIfNull(value);
+                if (value == KeyComparer) return;
                 using (_home.Enter()) Update(ToImmutable().WithComparers(value));
             }
         }
@@ -390,6 +391,7 @@ public sealed class ImmutableSortedDictionary<TKey, TValue> :
             set
             {
                 ArgumentNullException.ThrowIfNull(value);
+                if (value == ValueComparer) return;
                 using (_home.Enter()) Update(ToImmutable().WithComparers(KeyComparer, value));
             }
         }

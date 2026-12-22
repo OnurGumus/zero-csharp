@@ -897,9 +897,8 @@ sample_sources() {
     else
         echo "samples/$1.cs"
     fi
-    # A syntax match may be a comment or a type the generator cannot use.
     # zero-generate deletes the output when no generator emitted code.
-    if needs_generators "samples/$1.cs" && [ -f "bin/gen/$1.g.cs" ]; then
+    if [ -f "bin/gen/$1.g.cs" ]; then
         echo "bin/gen/$1.g.cs"
     fi
     if [ "$1" = Llama ]; then
@@ -1338,8 +1337,10 @@ zero_bitcode() {
 # contexts; sdk/ZeroCSharp.Xml, for `new XmlSerializer(typeof(T))`;
 # sdk/ZeroCSharp.Shapes, for [Shape(typeof(T))]), which
 # bflat can't run: zero-generate (sdk/ZeroCSharp.Generate) runs them on the
-# host before the build, for the samples that need them, and writes what they
-# generate to bin/gen/<sample>.g.cs (sample_sources).
+# host before the build, over every sample, and writes what they generate to
+# bin/gen/<sample>.g.cs (sample_sources). It needs the .NET SDK. Without it,
+# only the samples that surely need a generator can't be built: no text match
+# finds them all (an enum can print its name without being named).
 needs_generators() {
     grep -Eq '\[JsonSerializable|new XmlSerializer\(|\[Shape\(|Enum\.|Delegate\.|event[[:space:]]|enum[[:space:]]' "$1" ||
         { grep -Eq 'Action|Func<|delegate ' "$1" && grep -Eq '[+-]=' "$1"; }
@@ -1396,14 +1397,17 @@ generate_sources() {
     generate_layouts "$@"
     local wanted=() name
     for name in "$@"; do
-        if [ -f "samples/$name.cs" ] && needs_generators "samples/$name.cs"; then
-            wanted+=("samples/$name.cs")
-        fi
+        if [ -f "samples/$name.cs" ]; then wanted+=("samples/$name.cs"); fi
     done
     [ ${#wanted[@]} -gt 0 ] || return 0
     if ! command -v dotnet >/dev/null 2>&1; then
-        echo "Error: the .NET SDK (10 or newer) is needed to run the source generators of ${wanted[*]} (sdk/ZeroCSharp.Generate)" >&2
-        exit 1
+        for name in "${wanted[@]}"; do
+            if needs_generators "$name"; then
+                echo "Error: the .NET SDK (10 or newer) is needed to run the source generators of $name (sdk/ZeroCSharp.Generate)" >&2
+                exit 1
+            fi
+        done
+        return 0
     fi
     mkdir -p bin/tools
     if ! dotnet build sdk/ZeroCSharp.Generate -c Release -o bin/tools/zero-generate -v q -nologo > bin/tools/zero-generate.log 2>&1; then

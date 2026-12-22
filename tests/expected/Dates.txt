@@ -1,4 +1,4 @@
-PASS DateTime (18 checks)
+PASS DateTime (19 checks)
 PASS formats (25 checks)
 PASS DateTimeOffset (12 checks)
 PASS DateOnly and TimeOnly (12 checks)

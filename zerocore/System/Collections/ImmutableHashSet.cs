@@ -276,8 +276,16 @@ public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySe
     public struct Enumerator : IEnumerator<T>
     {
         private readonly ImmutableTree<T, byte>? _root;
+        private readonly Builder? _builder;
+        private readonly int _version;
         private int _index;
-        internal Enumerator(ImmutableTree<T, byte>? root) { _root = root; _index = -1; }
+        internal Enumerator(ImmutableTree<T, byte>? root, Builder? builder = null)
+        {
+            _root = root;
+            _builder = builder;
+            _version = builder?._version ?? 0;
+            _index = -1;
+        }
         public T Current
         {
             get
@@ -290,11 +298,13 @@ public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySe
         object? IEnumerator.Current => Current;
         public bool MoveNext()
         {
+            if (_builder != null && _builder._version != _version)
+                throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
             if (_root == null) return false;
             if (_index < _root.Count) _index++;
             return _index < _root.Count;
         }
-        public void Reset() => _index = -1;
+        public void Reset() => this = _builder == null ? new Enumerator(_root) : _builder.GetEnumerator();
         public void Dispose() { }
     }
 
@@ -308,14 +318,20 @@ public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySe
         internal Builder(ImmutableHashSet<T> value) => _value = value;
         public ImmutableHashSet<T> ToImmutable() => _value.Freeze();
         public int Count => _value.Count;
-        public Enumerator GetEnumerator() => ToImmutable().GetEnumerator();
+        internal int _version;
+        private void Update(ImmutableHashSet<T> next)
+        {
+            _value = next;
+            _version++;
+        }
+        public Enumerator GetEnumerator() => new(ToImmutable()._root, this);
         IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
         bool ICollection<T>.IsReadOnly => false;
         void ICollection<T>.CopyTo(T[] array, int arrayIndex) =>
             ((ICollection<T>)ToImmutable()).CopyTo(array, arrayIndex);
 
-        public void Clear() { using (_home.Enter()) _value = ToImmutable().Clear(); }
+        public void Clear() { using (_home.Enter()) Update(ToImmutable().Clear()); }
 
         public IEqualityComparer<T> KeyComparer
         {
@@ -323,7 +339,8 @@ public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySe
             set
             {
                 ArgumentNullException.ThrowIfNull(value);
-                using (_home.Enter()) _value = ToImmutable().WithComparer(value);
+                if (value == KeyComparer) return;
+                using (_home.Enter()) Update(ToImmutable().WithComparer(value));
             }
         }
         public bool Contains(T item) => _value.Contains(item);
@@ -332,13 +349,13 @@ public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySe
         public bool Add(T item)
         {
             int before = Count;
-            using (_home.Enter()) _value = _value.Add(item, edit: true);
+            using (_home.Enter()) Update(_value.Add(item, edit: true));
             return Count != before;
         }
         public bool Remove(T item)
         {
             int before = Count;
-            using (_home.Enter()) _value = ToImmutable().Remove(item);
+            using (_home.Enter()) Update(ToImmutable().Remove(item));
             return Count != before;
         }
         public bool IsSubsetOf(IEnumerable<T> other) => ToImmutable().IsSubsetOf(other);
@@ -349,19 +366,19 @@ public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySe
         public bool SetEquals(IEnumerable<T> other) => ToImmutable().SetEquals(other);
         public void UnionWith(IEnumerable<T> other)
         {
-            using (_home.Enter()) _value = ToImmutable().Union(other);
+            using (_home.Enter()) Update(ToImmutable().Union(other));
         }
         public void ExceptWith(IEnumerable<T> other)
         {
-            using (_home.Enter()) _value = ToImmutable().Except(other);
+            using (_home.Enter()) Update(ToImmutable().Except(other));
         }
         public void SymmetricExceptWith(IEnumerable<T> other)
         {
-            using (_home.Enter()) _value = ToImmutable().SymmetricExcept(other);
+            using (_home.Enter()) Update(ToImmutable().SymmetricExcept(other));
         }
         public void IntersectWith(IEnumerable<T> other)
         {
-            using (_home.Enter()) _value = ToImmutable().Intersect(other);
+            using (_home.Enter()) Update(ToImmutable().Intersect(other));
         }
     }
 }

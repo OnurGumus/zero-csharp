@@ -108,6 +108,21 @@ foreach (string text in new[] {
             $"builder {text}: {expected} vs {actual}");
     }
 }
+// A scheme's own port is left out of the text, and doesn't change equality.
+// (hh: because .NET takes the h: of custom://h:/a for a drive.)
+foreach (string scheme in new[] { "http", "https", "ws", "wss", "ftp", "gopher", "nntp", "news", "telnet", "ldap",
+    "net.tcp", "net.pipe", "ssh", "custom" })
+    foreach (string port in new[] { "h:21", "h:23", "h:70", "h:80", "h:119", "h:389", "h:443", "h:808", "h:1234", "hh:",
+        "h:0", "[::1]:80", "u@h", "u:p@h", "u@h:80" })
+    {
+        string text = scheme + "://h/a", ported = scheme + "://" + port + "/a";
+        bool valid = Uri.TryCreate(ported, UriKind.Absolute, out var a);
+        Check(valid == ZeroTest.Uri.TryCreate(ported, ZeroTest.UriKind.Absolute, out var b), $"port {ported} valid: {valid}");
+        if (a == null || b == null) continue;
+        Check(new Uri(text).Port == new ZeroTest.Uri(text).Port && a.Port == b.Port &&
+            a.AbsoluteUri == b.AbsoluteUri && a.Authority == b.Authority && a.IsDefaultPort == b.IsDefaultPort &&
+            a.Equals(new Uri(text)) == b.Equals(new ZeroTest.Uri(text)), $"port {ported}: {a.AbsoluteUri} vs {b.AbsoluteUri}");
+    }
 foreach (string text in new[] { "file:///tmp/a%20b?q#f", "file:///C:/a", "file://host/share/a",
     "data:text/plain,a%20b?x#f", "urn:example:id", "mailto:user@example.org?subject=Hello" })
     CompareComponents(text);

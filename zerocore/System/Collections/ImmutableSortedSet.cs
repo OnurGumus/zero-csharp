@@ -315,6 +315,7 @@ public sealed class ImmutableSortedSet<T> :
             set
             {
                 ArgumentNullException.ThrowIfNull(value);
+                if (value == KeyComparer) return;
                 using (_home.Enter()) Update(ToImmutable().WithComparer(value));
             }
         }
