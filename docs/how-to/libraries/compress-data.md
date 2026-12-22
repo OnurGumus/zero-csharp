@@ -101,30 +101,30 @@ next file uses the same memory:
 ```csharp no-sample
 Arena work = Arena.Create(64 * 1024);   // made once
 foreach (string log in new[] { "monday.txt", "tuesday.txt" })
-    PackAndFree(work, log, log + ".gz");
+    PackAndFree(work, log);
 
-static void PackAndFree(Arena work, string source, string target)
+static void PackAndFree(Arena work, string source)
 {
     Arena.ObjectScope scope;
     // SAFETY: Pack returns nothing and keeps nothing.
     unsafe { scope = work.OpenObjectScope(); }
     using (scope)
-        Pack(source, target);
-}   // the streams and their buffers are freed here
+        Pack(source, source + ".gz");
+}   // the new name, the streams and their buffers are freed here
 ```
 
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
 [<Safety "pack returns nothing and keeps nothing">]
-let packAndFree (work: Arena) (source: string) (target: string) =
+let packAndFree (work: Arena) (source: string) =
     arena work {
-        pack source target
-    }   // the streams and their buffers are freed here
+        pack source (source + ".gz")
+    }   // the new name, the streams and their buffers are freed here
 
 let work = Arena.Create(64un * 1024un)   // made once
 for log in [ "monday.txt"; "tuesday.txt" ] do
-    packAndFree work log (log + ".gz")
+    packAndFree work log
 ```
 
 We called it 100 times, and the heap grew 0 bytes. A [temporary scope](../memory/temporary-scopes.html) would be

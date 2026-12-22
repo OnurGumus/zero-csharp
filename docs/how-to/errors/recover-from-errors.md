@@ -282,18 +282,18 @@ A program that copies files all day should free that. So call `Copy` from a func
 scope closes, they are all freed:
 
 ```csharp no-sample
-static bool TryCopy(Arena work, string from, string to)
+static bool TryBackUp(Arena work, string name)
 {
     Arena.ObjectScope scope;
     // SAFETY: only true or false leaves the block.
     unsafe { scope = work.OpenObjectScope(); }
     using (scope)
     {
-        Exception error = Copy(from, to);
+        Exception error = Copy(name, name + ".bak");
         if (error != null)
-            Console.WriteLine($"skipped {from}: {error.Message}");
+            Console.WriteLine($"skipped {name}: {error.Message}");
         return error == null;
-    }   // the streams and the exception are freed here
+    }   // the new name, the streams and the exception are freed here
 }
 ```
 
@@ -301,14 +301,14 @@ static bool TryCopy(Arena work, string from, string to)
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
 [<Safety "only true or false leaves the scope">]
-let tryCopy (work: Arena) (from: string) (``to``: string) =
+let tryBackUp (work: Arena) (name: string) =
     arena work {
-        match copy from ``to`` with
+        match copy name (name + ".bak") with
         | Ok () -> return true
         | Error e ->
-            printfn "skipped %s: %s" from e.Message
+            printfn "skipped %s: %s" name e.Message
             return false
-    }   // the streams and the exception are freed here
+    }   // the new name, the streams and the exception are freed here
 ```
 
 Make the arena once, before the loop. Here `names` is the array or list with the three file names:
@@ -316,7 +316,7 @@ Make the arena once, before the loop. Here `names` is the array or list with the
 ```csharp no-sample
 Arena work = Arena.Create(16 * 1024);   // made once, before the loop
 foreach (string name in names)
-    if (TryCopy(work, name, name + ".bak"))
+    if (TryBackUp(work, name))
         Console.WriteLine($"copied {name}");
 ```
 
@@ -325,11 +325,14 @@ foreach (string name in names)
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
 let work = Arena.Create(16un * 1024un)   // made once, before the loop
 for name in names do
-    if tryCopy work name (name + ".bak") then
-        printfn "copied %s" name
+    if tryBackUp work name then
+        Console.Write("copied ")   // printfn would leave an object behind
+        Console.WriteLine(name)
 ```
 
-The output is the same as before, and a call now leaves nothing behind, whether the copy works or not.
+The output is the same as before, and a call now leaves nothing behind, whether the copy works or not. The
+new file name is made inside the scope too. If the loop passed `name + ".bak"`, each round would leave that
+string behind.
 
 The message is printed inside the scope, because the exception is gone when the scope has closed. Only
 `true` or `false` leaves the function. <span class="lang-text" data-lang="csharp">You promise that with

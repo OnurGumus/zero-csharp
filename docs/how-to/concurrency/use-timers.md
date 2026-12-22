@@ -194,7 +194,7 @@ static void RemindIn(int milliseconds)
 
 ```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 let reminder =
-    new Timer((fun _ -> printfn "done"), null,
+    new Timer((fun _ -> Console.WriteLine("done")), null,
               Timeout.Infinite, Timeout.Infinite)
 
 let remindIn (milliseconds: int) =

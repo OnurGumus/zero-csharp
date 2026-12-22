@@ -368,7 +368,7 @@ If you forget this, a Release build crashes, and a Debug build stops with `a sta
   [copy it out](../how-to/memory/run-dotnet-code-in-an-arena.html#free-the-objects-of-every-round).
 - **Calls that use the same arena must run one after another.** Give each thread, and each task that can wait in the
   middle, [an arena of its own](../how-to/concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
-- **An exception must not leave the scope.** If the work can fail, call `Catch.Run` ([step 3](#step-3-recover-with-catchrun))
+- **An exception must not leave the scope.** If the work can fail, call `Catch.Run` ([step 3](#step-3-recover-with-catch.run))
   inside the scope, as below. If it is around the scope, what the failed report made stays in the arena.
 
 ```csharp no-sample
