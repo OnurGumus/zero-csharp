@@ -356,7 +356,12 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
         public void AddRange(T[] items, int length) => AddRange(new ReadOnlySpan<T>(items, 0, length));
         public void AddRange(ImmutableArray<T> items, int length) => AddRange(items.AsSpan(0, length));
         public void Insert(int index, T item) => _list.Insert(index, item);
-        public void InsertRange(int index, IEnumerable<T> items) => _list.InsertRange(index, items);
+        public void InsertRange(int index, IEnumerable<T> items) =>
+            // List knows how to insert itself.
+            _list.InsertRange(index, items is Builder builder ? builder._list : Settled(items));
+        // A query over this builder would meet the edits made while it is read.
+        private static IEnumerable<T> Settled(IEnumerable<T> items) =>
+            items is null or ICollection<T> ? items! : new List<T>(items);
         public void InsertRange(int index, ImmutableArray<T> items) => _list.InsertRange(index, items.AsSpan());
         public int IndexOf(T item) => _list.IndexOf(item);
         public int IndexOf(T item, int startIndex, IEqualityComparer<T>? equalityComparer = null) =>
@@ -385,7 +390,7 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
         {
             ArgumentNullException.ThrowIfNull(items);
             if (ReferenceEquals(items, this)) { Clear(); return; }
-            foreach (var item in items) Remove(item, equalityComparer);
+            foreach (var item in Settled(items)) Remove(item, equalityComparer);
         }
         public void Replace(T oldValue, T newValue, IEqualityComparer<T>? equalityComparer = null)
         {
@@ -397,7 +402,12 @@ public readonly partial struct ImmutableArray<T> : IImmutableList<T>
         public void Sort(IComparer<T>? comparer) => _list.Sort(comparer);
         public void Sort(int index, int count, IComparer<T>? comparer) => _list.Sort(index, count, comparer);
         public void Sort(Comparison<T> comparison) => _list.Sort(comparison);
-        public IEnumerator<T> GetEnumerator() => _list.GetEnumerator();
+        // Sees every edit of the builder, as in .NET: it isn't List's, which
+        // stops after one.
+        public IEnumerator<T> GetEnumerator()
+        {
+            for (int i = 0; i < _list.Count; i++) yield return _list[i];
+        }
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 }

@@ -198,8 +198,9 @@ public sealed class ImmutableSortedSet<T> :
     bool IList.IsFixedSize => true;
     bool IList.IsReadOnly => true;
     object? IList.this[int index] { get => this[index]; set => throw new NotSupportedException(); }
-    bool IList.Contains(object? value) => Contains((T)value!);
-    int IList.IndexOf(object? value) => IndexOf((T)value!);
+    private static bool Compatible(object? value) => value is T || (value == null && default(T) is null);
+    bool IList.Contains(object? value) => Compatible(value) && Contains((T)value!);
+    int IList.IndexOf(object? value) => Compatible(value) ? IndexOf((T)value!) : -1;
     int IList.Add(object? value) => throw new NotSupportedException();
     void IList.Insert(int index, object? value) => throw new NotSupportedException();
     void IList.RemoveAt(int index) => throw new NotSupportedException();

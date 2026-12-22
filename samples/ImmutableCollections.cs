@@ -132,6 +132,40 @@ public static class Program
             set.Contains(5) && !remaining.Contains(5);
     }
 
+    // A loop over an array's builder sees each edit, and doesn't fail.
+    static bool LiveArray()
+    {
+        var array = ImmutableArray.CreateBuilder<int>();
+        array.Add(1);
+        array.Add(2);
+        int total = 0;
+        foreach (int item in array)
+        {
+            if (item == 1) array.Add(3);
+            total = total * 10 + item;
+        }
+        if (total != 123) return false;
+        // A query over the builder is read before the builder changes.
+        array.InsertRange(1, Odd(array));
+        if (array.Count != 5 || array[1] != 1 || array[2] != 3 || array[3] != 2) return false;
+        array.RemoveRange(Odd(array));
+        if (array.Count != 1 || array[0] != 2) return false;
+#if !ZERO_DOTNET
+        // .NET adds its own new items for ever, and mixes them up in InsertRange.
+        array.Add(5);
+        array.AddRange((IEnumerable<int>)array);
+        array.InsertRange(1, (IEnumerable<int>)array);
+        if (array.Count != 8 || array[1] != 2 || array[4] != 5 || array[5] != 5 || array[6] != 2) return false;
+#endif
+        foreach (int item in array) array.Clear();
+        return array.Count == 0;
+    }
+
+    static IEnumerable<int> Odd(IEnumerable<int> items)
+    {
+        foreach (int item in items) if (item % 2 != 0) yield return item;
+    }
+
     static bool Lifetime()
     {
         var map = ImmutableDictionary.CreateBuilder<int, int>();
@@ -233,6 +267,7 @@ public static class Program
         if (!Sets()) return 4;
         if (!BuilderEdits()) return 7;
         if (!CopyKeys()) return 5;
+        if (!LiveArray()) return 8;
         Console.WriteLine("PASS immutable collections");
         return 0;
     }

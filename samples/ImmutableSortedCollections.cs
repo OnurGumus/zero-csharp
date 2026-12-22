@@ -30,6 +30,9 @@ public static class Program
             descending.IndexOf(4) != ~1) return false;
         IImmutableSet<int> set = descending;
         var changed = set.SymmetricExcept(new[] { 3, 5, 5 });
+        System.Collections.IList untyped = tickets;
+        if (untyped.Contains("1") || untyped.IndexOf("1") != -1 ||
+            untyped.Contains(null) || untyped.IndexOf(1) != 0) return false;
         return changed.SetEquals(new[] { 1, 5, 7 }) &&
             tickets.IsProperSubsetOf(new[] { 1, 3, 3, 5, 7 }) &&
             Catch.Run(() => ((IList<int>)tickets).RemoveAt(1))

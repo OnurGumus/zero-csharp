@@ -119,8 +119,9 @@ public partial class Uri : IEquatable<Uri>
         int colon = text.IndexOf(':');
         return colon > 0 && CheckSchemeName(text.Substring(0, colon)) ? colon : -1;
     }
+    // A backslash counts as a slash here (http:\\host), but doesn't end the host.
     internal static bool HasAuthority(string text, int colon) =>
-        colon >= 0 && colon <= text.Length - 3 && text[colon + 1] == '/' && text[colon + 2] == '/';
+        colon >= 0 && colon <= text.Length - 3 && Separator(text[colon + 1]) && Separator(text[colon + 2]);
 
     internal static bool RequiresAuthority(string scheme) => scheme is
         "http" or "https" or "ws" or "wss" or "ftp" or "gopher" or "telnet" or
@@ -128,7 +129,9 @@ public partial class Uri : IEquatable<Uri>
 
     // These schemes have no query: a '?' is part of the path.
     private static bool HasQuery(string scheme) => scheme is not
-        ("ftp" or "gopher" or "telnet" or "nntp" or "news");
+        ("ftp" or "gopher" or "telnet" or "nntp" or "news" or "uuid");
+    // These have no host, whatever follows the colon.
+    internal static bool Opaque(string scheme) => scheme is "news" or "uuid" or "mailto";
     // These paths stay as written, with their backslashes and dot segments.
     private static bool RawPath(string scheme) => scheme is "gopher" or "telnet" or "nntp" or "ldap";
 
@@ -145,6 +148,7 @@ public partial class Uri : IEquatable<Uri>
         if (relative.StartsWith(@"\\", StringComparison.Ordinal) ||
             (DrivePrefix(relative, 0) && relative.Length > 2 && Separator(relative[2])))
             return relative;
+        bool raw = RawPath(baseUri._scheme) || Opaque(baseUri._scheme);
         int colon = SchemeEnd(relative);
         if (colon >= 0)
         {
@@ -157,7 +161,10 @@ public partial class Uri : IEquatable<Uri>
         }
         else
         {
-            if (relative.StartsWith("//", StringComparison.Ordinal)) return baseUri.Scheme + ":" + relative;
+            if (relative.StartsWith("//", StringComparison.Ordinal) ||
+                (!raw && relative.StartsWith(@"\/", StringComparison.Ordinal)) ||
+                (baseUri.IsFile && relative.StartsWith(@"/\", StringComparison.Ordinal)))
+                return baseUri.Scheme + ":" + relative;
             if (baseUri._implicitFile)
             {
                 relative = relative.Replace("%", "%25").Replace("?", "%3F").Replace("#", "%23");
@@ -168,7 +175,6 @@ public partial class Uri : IEquatable<Uri>
         }
         if (relative.Length == 0) return baseUri.AbsoluteUri;
         string path = baseUri._path;
-        bool raw = RawPath(baseUri._scheme) || baseUri._scheme is UriSchemeNews or UriSchemeMailto;
         if (relative[0] == '/' || (relative[0] == '\\' && !raw))
         {
             // A rooted reference starts at the volume or share root.
@@ -221,7 +227,7 @@ public partial class Uri : IEquatable<Uri>
         string scheme = _implicitFile ? UriSchemeFile : text.Substring(0, colon).ToLowerInvariant();
         bool file = scheme == UriSchemeFile;
         bool mail = scheme == UriSchemeMailto;
-        _hasAuthority = file || (!mail && scheme != UriSchemeNews && HasAuthority(text, colon));
+        _hasAuthority = file || (!Opaque(scheme) && HasAuthority(text, colon));
         if (!_hasAuthority && RequiresAuthority(scheme)) return kind != UriKind.Absolute;
         int start = _implicitFile ? 0 : colon + 1;
         if (file)
@@ -247,7 +253,19 @@ public partial class Uri : IEquatable<Uri>
                 start = separators >= 4 && first < text.Length ? first : start + 2;
             }
         }
-        else if (_hasAuthority) start += 2;
+        else if (_hasAuthority)
+        {
+            start += 2;
+            // An unknown scheme can have a drive's path too: app://c:/data.
+            int first = start < text.Length && Separator(text[start]) ? start + 1 : start;
+            _drive = !RequiresAuthority(scheme) && DrivePrefix(text, first) &&
+                first + 2 < text.Length && Separator(text[first + 2]);
+            if (_drive)
+            {
+                text = "/" + text[first] + ":" + text.Substring(first + 2);
+                start = 0;
+            }
+        }
         if (kind == UriKind.Relative) return false;
         _scheme = scheme;
         EscapeMode mode = CanonicalMode(text);
@@ -280,11 +298,15 @@ public partial class Uri : IEquatable<Uri>
         _port = DefaultPort(_scheme);
         if (authority.Length == 0)
         {
-            if (RequiresAuthority(_scheme)) return false;
+            // ldap:///dc=example leaves the choice of the server to the client.
+            if (RequiresAuthority(_scheme) && _scheme != "ldap") return false;
             _hostType = UriHostNameType.Basic;
             _loopback = _canonicalHost = true;
             return true;
         }
+        // Browsers end the host at a backslash: in http://a\@b it would be a
+        // for one reader and b for another.
+        if (authority.IndexOf('\\') >= 0) return false;
         int at = authority.LastIndexOf('@');
         if (at >= 0)
         {
@@ -416,9 +438,9 @@ public partial class Uri : IEquatable<Uri>
     private static bool DisplaySafe(int value) => value >= 32 && value < 127 &&
         ":/?#[]@!$&'()*+,;=%\\".IndexOf((char)value) < 0;
 
-    private static int EscapedByte(byte[] data, int i) =>
-        i <= data.Length - 3 && data[i] == '%' && char.IsAsciiHexDigit((char)data[i + 1]) &&
-        char.IsAsciiHexDigit((char)data[i + 2]) ? Hex(data[i + 1]) * 16 + Hex(data[i + 2]) : -1;
+    private static int EscapedByte(string text, int i) =>
+        i <= text.Length - 3 && text[i] == '%' && char.IsAsciiHexDigit(text[i + 1]) &&
+        char.IsAsciiHexDigit(text[i + 2]) ? Hex((byte)text[i + 1]) * 16 + Hex((byte)text[i + 2]) : -1;
 
     // RFC 3987 ucschar. Private-use characters are also allowed in a query.
     private static bool DisplayScalar(int scalar, bool query)
@@ -450,20 +472,32 @@ public partial class Uri : IEquatable<Uri>
 
     // Leave a malformed sequence escaped, including the original hex case.
     // Decode one complete scalar at a time so a bad prefix can't swallow the next one.
+    // Other characters stay as they are, also half of a surrogate pair. But in
+    // a URI, a '%' that starts no escape becomes one, and an escape that starts
+    // in the two characters after it isn't decoded: %2%46 has no slash in it.
     private static string Unescape(string text, EscapeMode mode, bool query = false)
     {
         if (text.IndexOf('%') < 0) return text;
-        byte[] data = Encoding.UTF8.GetBytes(text);
-        int written = 0;
-        for (int i = 0; i < data.Length; i++)
+        int stray = 0;
+        if (mode != EscapeMode.Data)
+            for (int i = 0; i < text.Length; i++)
+                if (text[i] == '%' && EscapedByte(text, i) < 0) stray++;
+        char[] data = new char[text.Length + 2 * stray];
+        int written = 0, kept = -1;
+        for (int i = 0; i < text.Length; i++)
         {
-            int first = EscapedByte(data, i);
+            int first = EscapedByte(text, i);
+            if (i <= kept && first >= 0)
+            {
+                data[written++] = '%';
+                continue;
+            }
             if (first >= 0 && first < 128)
             {
                 if (mode == EscapeMode.Data || Unreserved((char)first) ||
                     (mode == EscapeMode.Display && DisplaySafe(first)))
                 {
-                    data[written++] = (byte)first;
+                    data[written++] = (char)first;
                     i += 2;
                     continue;
                 }
@@ -471,13 +505,13 @@ public partial class Uri : IEquatable<Uri>
             else if (first >= 0xc2 && first <= 0xf4)
             {
                 int width = first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4;
-                if (i <= data.Length - 3 * width)
+                if (i <= text.Length - 3 * width)
                 {
                     int scalar = first & (0x7f >> width);
                     int j = 1;
                     for (; j < width; j++)
                     {
-                        int next = EscapedByte(data, i + 3 * j);
+                        int next = EscapedByte(text, i + 3 * j);
                         if (next < 0x80 || next > 0xbf) break;
                         scalar = (scalar << 6) | (next & 63);
                     }
@@ -485,16 +519,26 @@ public partial class Uri : IEquatable<Uri>
                     if (j == width && scalar >= minimum && Rune.IsValid(scalar) &&
                         (mode == EscapeMode.Data || DisplayScalar(scalar, query)))
                     {
-                        for (j = 0; j < width; j++)
-                            data[written++] = (byte)EscapedByte(data, i + 3 * j);
+                        if (scalar >= 0x10000)
+                        {
+                            data[written++] = (char)(0xd7c0 + (scalar >> 10));
+                            scalar = 0xdc00 | (scalar & 0x3ff);
+                        }
+                        data[written++] = (char)scalar;
                         i += 3 * width - 1;
                         continue;
                     }
                 }
             }
-            data[written++] = data[i];
+            data[written++] = text[i];
+            if (stray != 0 && text[i] == '%' && first < 0)
+            {
+                data[written++] = '2';
+                data[written++] = '5';
+                kept = i + 2;
+            }
         }
-        return Encoding.UTF8.GetString(data, 0, written);
+        return new string(data, 0, written);
     }
 
     private static int Hex(byte c) => c <= '9' ? c - '0' : (c | 32) - 'a' + 10;
@@ -679,7 +723,7 @@ public class UriBuilder : IHasCollectionHome
         string user = UserName.Length == 0 ? "" : EscapeUser(UserName) +
             (Password.Length == 0 ? "" : ":" + EscapeUser(Password)) + "@";
         bool authority = Uri.RequiresAuthority(Scheme) || Scheme == Uri.UriSchemeFile ||
-            (Host.Length > 0 && Scheme != Uri.UriSchemeMailto && Scheme != Uri.UriSchemeNews);
+            (Host.Length > 0 && !Uri.Opaque(Scheme));
         return (Scheme.Length == 0 ? "" : Scheme + (authority ? "://" : ":")) + user + Host +
             (Port < 0 || Host.Length == 0 ? "" : ":" + Port.ToString()) +
             (Host.Length == 0 || Path.Length == 0 || Path[0] == '/' ? "" : "/") + Path + Query + Fragment;

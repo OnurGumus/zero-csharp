@@ -66,7 +66,17 @@ public static class Program
         if (new Uri(origin, " %2e%2E/%41%7e%2F ").AbsoluteUri != "https://example.com/A~%2F" ||
             new Uri(origin, "a\\b").AbsolutePath != "/a/a/b") return 7;
         if (new Uri(origin, "%CE%BB").ToString() != "https://example.com/a/λ" ||
-            Uri.UnescapeDataString("%FF%20%E2%82%AC%e2%82") != "%FF €%e2%82") return 8;
+            Uri.UnescapeDataString("%FF%20%E2%82%AC%e2%82") != "%FF €%e2%82" ||
+            Uri.UnescapeDataString("\ud800%41") != "\ud800A") return 8;
+        // Two backslashes start a host, but one can't be part of it: a browser
+        // would go to a, not to b.
+        if (new Uri(@"http:\\host").AbsoluteUri != "http://host/" ||
+            Uri.TryCreate(@"http://a\@b", UriKind.Absolute, out _) ||
+            new Uri(origin, @"\/other/x").Host != "other" ||
+            new Uri("http://h/a%2%46b").AbsoluteUri != "http://h/a%252%46b" ||
+            new Uri(@"app:\\C:\x").AbsoluteUri != "app:///C:/x" ||
+            new Uri("ldap:///dc=example").AbsolutePath != "/dc=example" ||
+            new Uri("uuid://a").Host != "") return 8;
         if (Uri.TryCreate("http://a@b@host", UriKind.Absolute, out _) ||
             Uri.TryCreate("http://[abc]", UriKind.Absolute, out _) ||
             Uri.TryCreate("http://a..b", UriKind.Absolute, out _)) return 9;

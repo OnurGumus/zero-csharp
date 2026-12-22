@@ -161,6 +161,70 @@ foreach (string scheme in schemes)
                 $"{u.AbsoluteUri} {u.Host} {u.HostNameType} {u.AbsolutePath} {u.Query} {u.Fragment} {u.LocalPath}"; });
             Check(expected == actual, $"URI {text}: [{expected}] vs [{actual}]");
         }
+// Backslashes count as slashes in front of a host, but not after it.
+foreach (string scheme in new[] { "http", "HTTPS", "ws", "wss", "ftp", "file", "gopher", "telnet", "nntp", "news", "ldap",
+    "net.tcp", "net.pipe", "mailto", "uuid", "custom", "urn" })
+    foreach (string slashes in new[] { "", "/", "\\", "//", "\\\\", "/\\", "\\/", "///", "\\\\\\", "/\\/", "\\//", "//\\", "\\\\/", "////",
+        "\\\\\\\\" })
+        foreach (string rest in new[] { "", "h", "H/a", "h\\a", "h/a\\b", "h:81", "h:81\\x", "h?q\\r", "h#f\\g", "u@h/a", "u\\v@h", "c:", "c:/", "c:/a", "c:\\a\\..\\..\\b", "C|/a?q#f", "c:80/a",
+            "[::1]", "h/../a", "a%5Cb", "h/\ud800%41", "h/%41?\udc00#\ud800" })
+        {
+            string text = scheme + ":" + slashes + rest;
+            // .NET takes four backslashes after an unknown scheme for a path.
+            if (slashes.StartsWith("\\\\\\\\") && scheme is "custom" or "urn") continue;
+            // And for a file name after three separators, every backslash for a slash.
+            if (scheme == "file" && slashes.Length > 2 && text.Contains('\\')) continue;
+            if (scheme == "file" && slashes == "//" && rest.StartsWith('\\')) continue;
+            // And a drive in a path without a host.
+            if (slashes.Length < 2 && scheme is "custom" or "urn" && rest.Length > 2 && rest[1] is ':' or '|' && rest[2] is '/' or '\\') continue;
+            // ToString: .NET shows a backslash of a path, a query or a fragment as it is.
+            bool display = !text.Contains('\\');
+            string expected = Parts(() => { var u = new Uri(text, UriKind.RelativeOrAbsolute); return !u.IsAbsoluteUri ? "relative" :
+                $"{u.AbsoluteUri} {u.Host} {u.HostNameType} {u.AbsolutePath} {u.Query} {u.Fragment} {u.LocalPath} {(display ? u.ToString() : "")}"; });
+            string actual = Parts(() => { var u = new ZeroTest.Uri(text, ZeroTest.UriKind.RelativeOrAbsolute); return !u.IsAbsoluteUri ? "relative" :
+                $"{u.AbsoluteUri} {u.Host} {u.HostNameType} {u.AbsolutePath} {u.Query} {u.Fragment} {u.LocalPath} {(display ? u.ToString() : "")}"; });
+            Check(expected == actual, $"URI {text}: [{expected}] vs [{actual}]");
+            foreach (string start in new[] { "http://a/b/c", "file:///t/a", "custom:a/b" })
+                // .NET refuses file:x after a base without a drive.
+                if (start[0] != 'f' || scheme != "file" || slashes.Length > 1) Check(Parts(() => new Uri(new Uri(start), text).AbsoluteUri) ==
+                    Parts(() => new ZeroTest.Uri(new ZeroTest.Uri(start), text).AbsoluteUri), $"Resolve {start} + {text}");
+        }
+foreach (string start in new[] { "http://a/b/c", "wss://a/b/c", "file:///C:/d/a", "file:///t/a", "file://h/s/a", "gopher://a/b/c", "ldap://a/b/c", "net.tcp://a/b/c", "custom://a/b/c",
+    "custom://c:/b/d", "custom:a/b", "news:a/b" })
+    foreach (string slashes in new[] { "/", "\\", "//", "/\\", "\\/", "///", "\\//", "/\\/", "\\/\\" })
+        foreach (string rest in new[] { "", "h", "h/a", "h\\a", "c:/a", "?q", "#f", "../x" })
+        {
+            string text = slashes + rest;
+            // .NET finds no drive in its own custom://c:/b/d here.
+            if (start == "custom://c:/b/d" && slashes.Length > 1) continue;
+            // A backslash can be part of a file's name here. And .NET takes .. for a host.
+            if (start[0] == 'f' && (rest == "h\\a" || start == "file://h/s/a" && slashes == "\\")) continue;
+            if (start[0] == 'c' && slashes.Length == 2 && rest == "../x") continue;
+            string expected = Parts(() => new Uri(new Uri(start), text).AbsoluteUri);
+            string actual = Parts(() => new ZeroTest.Uri(new ZeroTest.Uri(start), text).AbsoluteUri);
+            Check(expected == actual, $"Resolve {start} + {text}: [{expected}] vs [{actual}]");
+        }
+// A '%' that starts no escape can't become the start of one.
+string[] percents = { "%", "%2", "%46", "%2F", "%25", "F", "..", "/", "%C3", "%a9", "\u00e9" };
+foreach (string scheme in new[] { "http://h/", "http://h/?", "http://h/#", "net.tcp://h/", "file:///t/", "ftp://h/", "gopher://h/", "custom://h/", "custom:",
+    "mailto:u@h?", "news:" })
+    foreach (string x in percents) foreach (string y in percents) foreach (string z in percents)
+    {
+        string text = scheme + "a" + x + y + z + "b";
+        // .NET makes %2F of the end of %%2%46.
+        if (System.Text.RegularExpressions.Regex.IsMatch(text, "%(?![0-9a-fA-F]{2}).?%(?![0-9a-fA-F]{2})")) continue;
+        string expected = Parts(() => new Uri(text).AbsoluteUri), actual = Parts(() => new ZeroTest.Uri(text).AbsoluteUri);
+        Check(expected == actual, $"URI {text}: [{expected}] vs [{actual}]");
+    }
+// UnescapeDataString decodes the escapes, and keeps every other character.
+string[] pieces = { "a", "\ud800", "\udc00", "\ud83d\ude00", "\u00e9", "%41", "%C3", "%A9", "%c3%a9", "%F0%9F", "%98%80", "%ED%A0%80", "%", "%4", "+",
+    "%2B", "%00", "%F4%90%80%80", "%EF%BF%BF" };
+foreach (string x in pieces) foreach (string y in pieces) foreach (string z in pieces)
+{
+    string text = x + y + z, expected = Uri.UnescapeDataString(text), actual = ZeroTest.Uri.UnescapeDataString(text);
+    Check(expected == actual, $"unescape {string.Join(' ', text.Select(c => ((int)c).ToString("x")))}: " +
+        $"[{string.Join(' ', expected.Select(c => ((int)c).ToString("x")))}] vs [{string.Join(' ', actual.Select(c => ((int)c).ToString("x")))}]");
+}
 foreach (string start in new[] { "http://h/a/b?q", "https://h/a/b", "ftp://h/a/b", "gopher://h/a/b", "ldap://h/a/b",
     "net.tcp://h/a/b", "custom://h/a/b", "custom:a/b", "custom:/a/b", "urn:e:f", "urn:e/f", "file:///t/a",
     "file://h/s/a", "file:///C:/d/a", "mailto:u@h.t", "news:a.b", "\\\\h\\s\\a" })
