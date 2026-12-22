@@ -336,8 +336,9 @@ A program that works with NativeAOT can still fail in zero mode. Test these case
   blocks](port-a-dotnet-program.html#step-3-handle-errors-without-catch)).
 - **Memory.** Objects stay until the program ends, unless they are in a scope ([Free memory where it
   matters](port-a-dotnet-program.html#step-4-stop-the-leaks-where-they-matter)).
-- **Some casts.** Using a `List<string>` as an `IEnumerable<object>` can stop the program, unless you turn on [variant
-  dispatch](../concepts/what-works.html#casts-and-variance).
+- **Some casts.** If the program finds out only while it runs that an object is a `List<string>`, casting it to
+  `IEnumerable<object>`, or testing for that with `is`, stops the program. Use the exact type, `IEnumerable<string>`
+  ([Casts](what-behaves-differently.html#casts)).
 - **Names of types.** A `Type` has no name that you can print. You can only compare it with another one.
 - **Fields with `[ThreadStatic]`.** In zero mode the [fibers](../concepts/glossary.html#fiber) of a thread share such a field. In the
   .NET version, each fiber has its own.

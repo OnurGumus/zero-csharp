@@ -28,8 +28,10 @@ forgiving.
 - **The size limit of an arena doesn't count objects.** `maxCapacity` limits only the memory that you take from the arena
   itself. A request that builds a huge list therefore never [runs out of its budget](../errors/handle-out-of-memory.html).
   .NET can only limit the whole program, with `GCHeapHardLimit`.
-- **Use after free isn't caught.** In a native Debug build, `Arena.PageProtection` stops a program that reads freed arena memory.
-  On .NET it is always `None`, and setting it does nothing.
+- **Fewer mistakes with arenas are found.** A Debug build for .NET still stops when you use an `ArenaList` or another arena
+  collection after its memory was freed. But it doesn't notice a span or a pointer to freed memory. A native Debug build for
+  Linux, macOS, Windows or the iOS simulator does, with [page protection](../memory/catch-arena-mistakes.html#sdk-defaults). On .NET,
+  `Arena.PageProtection` is always `None`, and setting it does nothing.
 
 ## Errors
 
