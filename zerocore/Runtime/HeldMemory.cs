@@ -16,8 +16,7 @@ namespace System.Runtime
         internal static void* Alloc(int count, int size)
         {
             Header* block = (Header*)NativeMemory.Alloc(checked((nuint)count * (nuint)size + (nuint)sizeof(Header)));
-            block->Held.Object = 0;
-            block->Owner = CatchFrames.Own(block);
+            block->Owner = CatchFrames.Own(&block->Held);
             return block + 1;
         }
 

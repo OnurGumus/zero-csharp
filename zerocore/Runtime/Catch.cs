@@ -220,18 +220,19 @@ namespace System.Runtime
             public nint Object;         // an object from the heap to free with it, or 0
         }
 
-        // A native block that starts with a Held, its Object set: held by the
+        // A native block that starts with a Held: held by the
         // innermost mark until Disown, so a throw past its owner doesn't leak
         // it. Returns the mark (null if none: then a throw ends the program).
         // Called directly by the code that owns such blocks (TextBuffer), so
         // a program that catches but owns none has none of this.
-        internal static CatchFrame* Own(void* block)
+        internal static CatchFrame* Own(Held* block)
         {
+            block->Object = 0;
             CatchFrame* frame = t_innermost;
             if (frame != null)
             {
                 s_freeOwned = &FreeOwned;
-                *(void**)block = frame->Natives;
+                block->Next = frame->Natives;
                 frame->Natives = block;
             }
             return frame;

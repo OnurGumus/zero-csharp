@@ -879,16 +879,15 @@ namespace System
             if (block == null)
             {
                 if (_native != null)
-                    _owner = CatchFrames.Own(_native);
+                    _owner = CatchFrames.Own((CatchFrames.Held*)_native);
                 RuntimeExports.OutOfMemory();
             }
             Span<char> chars = new Span<char>((byte*)block + sizeof(CatchFrames.Held), capacity);
             if (_native == null)
                 _chars.Slice(0, _length).CopyTo(chars);
-            ((CatchFrames.Held*)block)->Object = 0;
             _native = block;
             _chars = chars;
-            _owner = CatchFrames.Own(block);
+            _owner = CatchFrames.Own((CatchFrames.Held*)block);
         }
 
         internal string ToStringAndFree()
