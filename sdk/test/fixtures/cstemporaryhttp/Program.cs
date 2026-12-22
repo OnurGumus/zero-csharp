@@ -9,7 +9,11 @@ static class Program
 {
     static readonly TcpListener Listener = new(IPAddress.Loopback, 0);
     static readonly string Url = Listen();
-    static readonly HttpClient Client = new(new SocketsHttpHandler { UseCookies = true });
+    static readonly HttpClient Client = new(new SocketsHttpHandler
+    {
+        UseCookies = true,
+        AutomaticDecompression = DecompressionMethods.GZip
+    });
 
     static string Listen()
     {
@@ -86,7 +90,11 @@ static class Program
             else if (i == 3)
                 stream.Write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"u8);
             else
-                stream.Write("HTTP/1.1 200 OK\r\nSet-Cookie: item=42; Path=/\r\nContent-Length: 2\r\n\r\nok"u8);
+            {
+                stream.Write("HTTP/1.1 200 OK\r\nSet-Cookie: item=42; Path=/\r\nContent-Encoding: gzip\r\nContent-Length: 22\r\n\r\n"u8);
+                // gzip member containing "ok".
+                stream.Write([31,139,8,0,0,0,0,0,2,255,203,207,6,0,71,221,220,121,2,0,0,0]);
+            }
         }
     }
 

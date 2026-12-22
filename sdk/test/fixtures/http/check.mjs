@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { gzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 
 // Exercise the page loader, WASM imports and Fetch over loopback.
@@ -35,6 +36,9 @@ const server = createServer(async (req, res) => {
   if (req.url === '/hold') {
     if (++requests === 1) pause(res);
     else res.end('next');
+  } else if (req.url === '/gzip') {
+    res.writeHead(200, { 'content-encoding': 'gzip' });
+    res.end(gzipSync('hello'));
   } else if (req.url === '/move' || req.url === '/manual') {
     res.writeHead(302, { location: './get?q=1' });
     res.end('ignored');

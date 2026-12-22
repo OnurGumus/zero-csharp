@@ -3,6 +3,7 @@ module Program
 open System
 open System.IO
 open System.IO.Compression
+open System.Net
 open System.Net.Http
 open Microsoft.Extensions.Caching.Memory
 
@@ -33,7 +34,12 @@ let main (args: string[]) =
     File.Delete("copy.txt") |> ignore
     File.Delete("test.zip") |> ignore
     File.Delete("item.txt") |> ignore
-    use http = new HttpClient()
+    // docs:decompression
+    let handler = new SocketsHttpHandler()
+    handler.AutomaticDecompression <-
+        DecompressionMethods.GZip ||| DecompressionMethods.Deflate
+    use http = new HttpClient(handler)
+    // docs:end
     let canceled = System.Threading.CancellationToken(true)
     if not (http.GetAsync("http://localhost/", canceled).IsCanceled) then
         failwith "canceled HTTP request"

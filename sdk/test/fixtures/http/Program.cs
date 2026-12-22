@@ -761,11 +761,15 @@ static partial class Program
         await Concurrent(listener, url);
         await Deadlines(listener, url);
         await Redirects(listener, url);
+        await Decompression(listener, url);
         listener.Stop();
         using var offline = new HttpRequestMessage(HttpMethod.Get, url);
         Check(!client.TrySend(offline, out var failed, out string error) &&
             failed == null && error != null, "offline");
 #else
+        using var compressed = await client.GetAsync("/gzip");
+        Check(compressed.Content.ReadAsString() == "hello" &&
+            !compressed.Content.Headers.Contains("Content-Encoding"), "Fetch decodes gzip once");
         Check(await client.GetStringAsync("/move") == "hello", "Fetch follows redirect");
         using var replay = await client.PostAsync("/replay", new StringContent("héllo"));
         Check(replay.StatusCode == HttpStatusCode.Created && replay.Content.ReadAsString() == "pong",

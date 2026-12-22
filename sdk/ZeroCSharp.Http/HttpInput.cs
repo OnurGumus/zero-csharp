@@ -17,6 +17,9 @@ internal abstract class HttpInput(PipeReader reader, int limit, byte[] lineBuffe
     // A streamed response budgets each chunk independently. Request bodies
     // and buffered responses still charge the sum of the decoded sizes.
     protected bool Streaming { get; set; }
+    // Compressed bodies are charged after inflation. Keep the metadata
+    // budget for chunk extensions on buffered responses.
+    protected bool Decoding { get; set; }
     internal bool Finished => _pending == ChunkSize.Done;
     protected abstract Exception Invalid();
     protected abstract Exception Incomplete();
@@ -109,7 +112,7 @@ internal abstract class HttpInput(PipeReader reader, int limit, byte[] lineBuffe
             int digit = c >= '0' && c <= '9' ? c - '0' :
                 (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1;
             if (digit < 0) break;
-            n = ChunkSize.AppendChunkDigit(n, digit, Streaming ? int.MaxValue : Budget);
+            n = ChunkSize.AppendChunkDigit(n, digit, Streaming || Decoding ? int.MaxValue : Budget);
             if (n < 0) throw TooLarge();
             at++;
         }
@@ -163,7 +166,7 @@ internal abstract class HttpInput(PipeReader reader, int limit, byte[] lineBuffe
                 _pending = ChunkSize.Done;
                 return false;
             }
-            if (!Streaming) Budget = ChunkSize.Reserve(Budget, size);
+            if (!Streaming && !Decoding) Budget = ChunkSize.Reserve(Budget, size);
             if (Budget < 0) throw TooLarge();
             _pending = size;
         }
@@ -184,33 +187,65 @@ internal abstract class HttpInput(PipeReader reader, int limit, byte[] lineBuffe
     // while reading, and never retain a slice of connection-owned storage.
     internal byte[] ReadChunks()
     {
-        List<byte[]> full = null;
-        byte[] block = Array.Empty<byte>();
-        int used = 0, total = 0;
+        var body = new BodyBlocks();
         while (HasChunk())
-        {
-            if (used == block.Length)
-            {
-                if (used != 0) (full ??= new List<byte[]>()).Add(block);
-                block = new byte[ChunkSize.BlockCapacity(_pending, Budget, block.Length)];
-                used = 0;
-            }
-            int count = Payload(block.AsSpan(used));
-            used += count;
-            total += count;
-        }
+            body.Advance(Payload(body.ChunkSpan(_pending, Budget)));
+        return body.ToArray();
+    }
+}
 
-        if (full == null && used == block.Length) return block;
-        // The public byte[] must have the exact decoded length.
-        var bytes = new byte[total];
+// Fill each block across short reads. Only the final, exact-sized array
+// needs to hold the entire body, even beyond 1 GiB in a non-collecting heap.
+internal struct BodyBlocks
+{
+    List<byte[]> _full;
+    byte[] _block;
+    int _used;
+    internal int Length { get; private set; }
+
+    void StartBlock(int size)
+    {
+        if (_block != null) (_full ??= new List<byte[]>()).Add(_block);
+        _block = new byte[size];
+        _used = 0;
+    }
+
+    // Chunk framing has already reserved the pending bytes.
+    internal Span<byte> ChunkSpan(int pending, int budget)
+    {
+        if (_block == null || _used == _block.Length)
+            StartBlock(ChunkSize.BlockCapacity(pending, budget, _used));
+        return _block.AsSpan(_used);
+    }
+
+    // For an unknown length, leave room for one over-limit byte. The
+    // caller must reject it before advancing the cumulative length.
+    internal Span<byte> ReadSpan(int limit)
+    {
+        if (_block == null || _used == _block.Length)
+            StartBlock(DecompressionBounds.DecodeSize(limit - Length, 4096));
+        return _block.AsSpan(_used);
+    }
+
+    internal void Advance(int count)
+    {
+        _used += count;
+        Length += count;
+    }
+
+    internal byte[] ToArray()
+    {
+        if (Length == 0) return Array.Empty<byte>();
+        if (_full == null && _used == _block.Length) return _block;
+        var bytes = new byte[Length];
         int offset = 0;
-        if (full != null)
-            foreach (var part in full)
+        if (_full != null)
+            foreach (var part in _full)
             {
                 part.AsSpan().CopyTo(bytes.AsSpan(offset));
                 offset += part.Length;
             }
-        block.AsSpan(0, used).CopyTo(bytes.AsSpan(offset));
+        _block.AsSpan(0, _used).CopyTo(bytes.AsSpan(offset));
         return bytes;
     }
 }
