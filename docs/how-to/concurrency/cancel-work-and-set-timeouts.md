@@ -54,6 +54,13 @@ true`.
   task that may be canceled.
 - `pause.IsCanceled` then tells you what happened.
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The source and the task stay in memory, although `using`
+disposes the source. Run it in a function with an [object scope](#free-what-a-timeout-leaves-behind).
+
+</div>
+
 If you write a plain `await pause` instead, the cancellation is thrown as an exception, and
 because nothing can catch it, the whole program ends:
 
@@ -127,6 +134,14 @@ The conversion to `Task` is needed because `SuppressThrowing` can't be used on a
 operation takes a token of its own, as `Task.Delay` and many methods in this library do, pass the
 token there, so that the operation stops too.
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again**, about 700 bytes per call in C#. You can't free that memory
+at once either, because `Load` still uses it in the background. Pass the token to the operation, as
+[below](#free-what-a-timeout-leaves-behind).
+
+</div>
+
 .NET also has `WaitAsync(timeout)` without a token. That form is not there yet. A token source
 with a time does the same, as above. So does `Task.WhenAny`, which returns the task that is done
 first:
@@ -145,6 +160,99 @@ let! first = Task.WhenAny(page, Task.Delay(20))
 if obj.ReferenceEquals(first, page) then printfn "%s" page.Result
 else printfn "gave up"
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks too if it runs again and again.** Here nothing stops the loser, so prefer a token that the
+operation itself gets, as in the next section.
+
+</div>
+
+<a id="free-what-a-timeout-leaves-behind"></a>
+
+### Free what a timeout leaves behind
+
+Zero has no garbage collector. So the source, the tasks and the page of every request stay in memory
+until the program ends. A program that asks a server every few seconds should free them.
+
+To do that, open an [object scope](../../concepts/glossary.html#object-scope) in
+an ordinary function. While it is open, all new objects go into an
+[arena](../../concepts/glossary.html#arena), a block of memory that the caller made before.
+When it closes, they are freed. By then the work must have **ended**, not only the waiting. So `Load`
+now takes the token and stops when it is canceled:
+
+```csharp no-sample
+static void PrintNews(Arena work, int limit)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: the token ends the wait, so the task ends in the block.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        using var source = new CancellationTokenSource(limit);
+        Task<string> page = Load("news", 50, source.Token);
+        ((Task)page).ConfigureAwait(
+                ConfigureAwaitOptions.SuppressThrowing)
+            .GetAwaiter().GetResult();
+        Console.WriteLine(page.IsCanceled ? "gave up" : page.Result);
+    }   // the source, the task and the page are freed here
+}
+
+static async Task<string> Load(
+    string name, int milliseconds, CancellationToken token)
+{
+    await Task.Delay(milliseconds, token);
+    return $"{name} page";
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+let load (name: string) (milliseconds: int) (token: CancellationToken) =
+    task {
+        do! Task.Delay(milliseconds, token)
+        return name + " page"
+    }
+
+[<Safety "the token ends the wait, so the task ends in the scope">]
+let printNews (work: Arena) (limit: int) =
+    arena work {
+        use source = new CancellationTokenSource(limit)
+        let page = load "news" 50 source.Token
+        (page :> Task).ConfigureAwait(
+            ConfigureAwaitOptions.SuppressThrowing)
+            .GetAwaiter().GetResult()
+        printfn "%s" (if page.IsCanceled then "gave up" else page.Result)
+    }   // the source, the task and the page are freed here
+```
+
+```csharp no-sample
+Arena work = Arena.Create(16 * 1024);     // once, before any loop
+PrintNews(work, 20);      // gave up
+PrintNews(work, 200);     // news page
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+let work = Arena.Create(16un * 1024un)     // once, before any loop
+printNews work 20      // gave up
+printNews work 200     // news page
+```
+
+A hundred calls leave nothing on the heap.
+
+- `GetAwaiter().GetResult()` waits like `await`, but in an ordinary function. A scope can't stay open
+  across an `await`.
+- Don't use `WaitAsync` or `WhenAny` for a timeout inside the scope. They give up while the work goes
+  on, and it would then use freed memory.
+- Calls that use the same arena must run one after another, or the program crashes. Give each task,
+  fiber or thread that calls the function
+  [an arena of its own](async-memory.html#wait-inside-an-object-scope).
+
+SDK 0.27.0 doesn't accept `Task.Delay` in a [temporary scope](../memory/temporary-async.html)
+(`ZERO036`), so this example uses an arena.
 
 ## Stop a loop
 
@@ -198,6 +306,15 @@ use stop = new CancellationTokenSource(30)
 let! steps = work stop.Token
 printfn "%d steps" steps
 ```
+
+<div class="leak-note">
+
+⚠️ **The loop leaks a little in every round**, because each `Task.Delay` is a new task. If it runs for a
+long time, wait with a [`PeriodicTimer`](async-memory.html#what-waiting-costs), which allocates nothing
+per round. If you start such a loop again and again, run it in an
+[object scope](#free-what-a-timeout-leaves-behind).
+
+</div>
 
 To stop it at another moment, for example when the user presses a key, make the source without a
 time and call `stop.Cancel()` there.

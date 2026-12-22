@@ -143,6 +143,82 @@ forms of `WhenAll`, and stops with error `FS0041`.
 
 </div>
 
+<a id="free-what-the-tasks-leave-behind"></a>
+
+### Free what the tasks leave behind
+
+The programs above load two pages and end, so they need nothing more. A program that does this again
+and again grows, because Zero has no garbage collector. Each task, the variables of each method that
+waits, and each page stay in memory until the program ends. Loading these two pages once leaves about
+900 bytes in C#, and about 1,600 in F#.
+
+So load them in an ordinary function that opens an
+[object scope](../../concepts/glossary.html#object-scope). While it is open, all new objects go into an
+[arena](../../concepts/glossary.html#arena), a block of memory that the caller made before. When it
+closes, they are freed, and the next call uses the same memory:
+
+```csharp no-sample
+static string LoadBoth(Arena work)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: both tasks end in the block; only a copy leaves it.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        Task<string> news = Load("news", 30);
+        Task<string> weather = Load("weather", 10);
+        Task.WhenAll(news, weather).Wait();
+        return scope.CopyOut($"{news.Result}, {weather.Result}");
+    }   // the tasks and the pages are freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+[<Safety "both tasks end in the scope; only a copy leaves it">]
+let loadBoth (work: Arena) =
+    arena work {
+        let news = load "news" 30
+        let weather = load "weather" 10
+        Task.WhenAll(news, weather).Wait()
+        return news.Result + ", " + weather.Result
+    }   // the tasks and the pages are freed here
+```
+
+Make the arena once, and call the function as often as you like:
+
+```csharp no-sample
+Arena work = Arena.Create(16 * 1024);
+for (int i = 0; i < 3; i++)
+    Console.WriteLine(LoadBoth(work));     // news page, weather page
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+let work = Arena.Create(16un * 1024un)
+for i in 1 .. 3 do
+    printfn "%s" (loadBoth work)     // news page, weather page
+```
+
+Now only the copied text stays, 68 bytes per call. If you print it inside the scope instead of
+returning it, nothing stays.
+
+- **It waits with `Wait()`, not with `await`**, because a scope can't stay open across an `await`. The
+  other async methods still run in the meantime.
+- **Both tasks must be done before the scope closes.** `WhenAll` makes sure of that, even if one of
+  them fails.
+- **Calls that use the same arena must run one after another.** If two calls overlap, the first to end
+  frees memory that the other still needs, and the program crashes. Give each task, fiber or thread
+  that calls the function [an arena of its own](async-memory.html#wait-inside-an-object-scope).
+
+A [temporary scope](../memory/temporary-async.html) would check these rules during the build, but SDK
+0.27.0 refuses `Task.Delay` in it (`ZERO036`). The other examples on this page are only parts of such a
+function. A ⚠️ below an example says so.
+
+### Other parts of the task API
+
 `Task.WhenAny` returns as soon as one of the tasks is done. The others keep running. It is one way
 to [set a timeout](cancel-work-and-set-timeouts.html#give-up-after-some-time).
 
@@ -208,6 +284,16 @@ main.Wait()
 
 It prints `failed: no reply`, and the program goes on.
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The task and the exception stay in memory. Run it in a
+function with an [object scope](#free-what-the-tasks-leave-behind), and use the error's message
+inside. In C#, keep the function you pass in a `static readonly` field, because the compiler
+[keeps such a lambda](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope)
+for the whole program.
+
+</div>
+
 An exception travels as it does in .NET. When an async method throws, its task becomes
 **faulted**, which means that it holds the exception instead of a result. Awaiting that task
 throws the exception again, and so do `Wait()` and `.Result`. So the exception moves up from
@@ -271,6 +357,15 @@ Console.WriteLine(Load("news", 10).Result);     // news page
 ```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
 printfn "%s" (load "news" 10).Result     // news page
 ```
+
+<div class="leak-note">
+
+⚠️ **`Task.Run` and `Load` leak if they run again and again**, because each call makes new tasks. Start
+them in a function with an [object scope](#free-what-the-tasks-leave-behind), and wait for them there. In
+C#, keep a lambda that uses no variables, such as `() => 6 * 7`, in a `static readonly` field, as in the
+warning above.
+
+</div>
 
 One case still waits for ever, as in .NET: a method that holds a semaphore and waits for a task
 that needs the same semaphore.

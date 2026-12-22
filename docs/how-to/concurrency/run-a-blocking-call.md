@@ -112,6 +112,80 @@ let primes = Task.Run(fun () -> countPrimes 3_000_000)
 The calculation then runs on your own thread. The first `Task.Delay` lets it start, and it doesn't
 stop until it is finished, so the first line appears only after the calculation is over.
 
+<a id="free-what-a-call-leaves-behind"></a>
+
+### Free what a call leaves behind
+
+Each call of `Task.RunOnThread` makes a task and an object for the function. In the program above that
+happens once. In a loop it adds up, because Zero has no garbage collector: about 170 bytes per call.
+
+So make the call in an ordinary function that opens an
+[object scope](../../concepts/glossary.html#object-scope). While it is open, all new objects of your
+thread go into an [arena](../../concepts/glossary.html#arena), a block of memory that
+the caller made before. When it closes, they are freed:
+
+```csharp no-sample
+static int PrimesBelow(Arena work, int limit)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: the call ends in the block; only a number leaves it.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        int n = limit;     // for the lambda, see below
+        Task<int> primes = Task.RunOnThread(() => CountPrimes(n));
+        return primes.Result;
+    }   // the task and the lambda are freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+[<Safety "the call ends in the scope; only a number leaves it">]
+let primesBelow (work: Arena) limit =
+    arena work {
+        let primes = Task.RunOnThread(fun () -> countPrimes limit)
+        return primes.Result
+    }   // the task and the function object are freed here
+```
+
+```csharp no-sample
+Arena work = Arena.Create(16 * 1024);     // once, before any loop
+Console.WriteLine(PrimesBelow(work, 3_000_000));     // 216816
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+let work = Arena.Create(16un * 1024un)     // once, before any loop
+printfn "%d" (primesBelow work 3_000_000)     // 216816
+```
+
+A hundred calls leave nothing on the heap. Your other async methods and fibers go on while `.Result`
+waits.
+
+<div class="lang-text" data-lang="csharp">
+
+The variable `n` matters. The compiler makes an object for the variables that a lambda uses, at the
+place where they are declared. For the parameter `limit` that is before the scope opens, and the
+object would stay on the heap, 24 bytes per call.
+
+</div>
+
+- **The scope covers only your own thread.** Objects that the function makes on the other thread go to
+  the heap and stay there. Return a number from it, or give the function
+  [an arena of its own](protect-shared-data.html#give-each-thread-its-own-arena).
+- **Get the result inside the scope.** If the scope closes earlier, the other thread still uses freed
+  memory.
+- **Calls that use the same arena must run one after another**, or the program crashes. For two calls
+  at the same time, use [two arenas](async-memory.html#wait-inside-an-object-scope).
+
+SDK 0.27.0 doesn't accept `Task.RunOnThread` in a [temporary
+scope](../memory/temporary-scopes.html) (`ZERO036`), so this example uses an arena.
+
+### Errors in the call
+
 If the call throws, awaiting its task throws the same exception on your thread, as with any other
 task. [Catch.RunAsync](use-async-and-await.html#errors-in-tasks) receives it.
 
@@ -156,6 +230,15 @@ Task.RunOnThread(fun () -> source.SetResult(42)) |> ignore
 let! answer = source.Task
 printfn "%d" answer     // 42
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again**, about 290 bytes per call. Do it in a function with an
+[object scope](#free-what-a-call-leaves-behind), and wait there for the source's task **and** the task of
+`RunOnThread`. If a C library completes the source, make the source outside the scope: you can't know
+when the library's thread has finished with it.
+
+</div>
 
 The code after the `await` runs on your own thread, not on the thread that called `SetResult`.
 
