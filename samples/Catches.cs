@@ -102,6 +102,8 @@ public static class Program
     [MethodImpl(MethodImplOptions.NoInlining)]
     static object[] Objects() => Words;
     static readonly object[] Things = [null!];
+    static readonly string[] NullText = [null!];
+    static readonly byte[][] NullBytes = [null!];
     [MethodImpl(MethodImplOptions.NoInlining)]
     static object[] RealObjects() => Things;
     static readonly string[][] WordRows = [null!];
@@ -616,6 +618,48 @@ public static class Program
         e = Catch.Run(() => utf32.GetByteCount("a\uDC00"));
         Check(e is EncoderFallbackException low && low.Index == 1 && low.CharUnknown == '\uDC00',
             "strict UTF-32 counting rejects a lone low surrogate");
+
+        // Wrong arguments: a server must be able to go on after a null text.
+        e = Catch.Run(static () => { Numbers[0] = Encoding.UTF8.GetBytes(NullText[Opaque(0)]).Length; });
+        Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 's')",
+            "Encoding.GetBytes of a null string throws ArgumentNullException");
+        e = Catch.Run(static () => { Words[0] = Encoding.UTF8.GetString(NullBytes[Opaque(0)]); });
+        Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 'bytes')",
+            "and GetString of a null array");
+        e = Catch.Run(static () => { Words[0] = Encoding.UTF8.GetString(new byte[2], Opaque(1), 2); });
+        Check(e is ArgumentOutOfRangeException && e.Message
+            == "Index and count must refer to a location within the buffer. (Parameter 'bytes')",
+            "a range past the end of the bytes throws ArgumentOutOfRangeException");
+        e = Catch.Run(static () => { Numbers[0] = Encoding.UTF8.GetBytes("abc", 0, 3, new byte[Opaque(1)], 0); });
+        Check(e is ArgumentException && e is not ArgumentOutOfRangeException,
+            "a destination that is too small throws ArgumentException");
+
+        // The same for char's members that read from a string.
+        e = Catch.Run(static () => { Numbers[0] = char.IsDigit(NullText[Opaque(0)], 0) ? 1 : 0; });
+        Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 's')",
+            "char.IsDigit of a null string throws ArgumentNullException");
+        e = Catch.Run(static () => { Numbers[0] = char.IsDigit("ab", Opaque(2)) ? 1 : 0; });
+        Check(e is ArgumentOutOfRangeException, "and an index past the end ArgumentOutOfRangeException");
+        e = Catch.Run(static () => { Numbers[0] = char.Parse("ab".Substring(Opaque(0))); });
+        Check(e is FormatException && e.Message == "String must be exactly one character long.",
+            "char.Parse of two characters throws FormatException");
+        e = Catch.Run(static () => { Numbers[0] = char.ConvertToUtf32("a\uD800b", Opaque(1)); });
+        Check(e is ArgumentException && e.Message == "Found a high surrogate char without a following low surrogate at index: 1."
+            + " The input may not be in this encoding, or may not contain valid Unicode (UTF-16) characters. (Parameter 's')",
+            "char.ConvertToUtf32 of a lone surrogate throws ArgumentException");
+        e = Catch.Run(static () => { Numbers[0] = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(new byte[Opaque(2)]); });
+        Check(e is ArgumentOutOfRangeException, "reading a number from too few bytes throws ArgumentOutOfRangeException");
+
+        // Checked conversions and multiplication, where the compiler calls
+        // a helper instead of testing a flag.
+        e = Catch.Run(static () => { Numbers[0] = checked((int)(Opaque(3) * 1e9)); });
+        Check(e is OverflowException, "a checked conversion of a double that is too big throws OverflowException");
+        e = Catch.Run(static () => { Numbers[0] = checked((int)(double.NaN * Opaque(1))); });
+        Check(e is OverflowException, "and of NaN");
+        e = Catch.Run(static () => { Numbers[0] = (int)checked((ulong)(Opaque(-3) * 1.0)); });
+        Check(e is OverflowException, "and of a negative one to ulong");
+        e = Catch.Run(static () => { Numbers[0] = (int)checked(long.MaxValue * (long)Opaque(2)); });
+        Check(e is OverflowException, "a checked multiplication of longs throws it too");
 
         // What .NET throws for encodings it has no data for, without an
         // encoding provider.

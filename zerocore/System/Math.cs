@@ -23,7 +23,7 @@ namespace System
         private static ulong MultiplyChecked(ulong i, ulong j)
         {
             if (i != 0 && j > 0xFFFFFFFFFFFFFFFF / i)
-                Environment.FailFast("OverflowException");
+                Internal.Runtime.CompilerHelpers.ThrowHelpers.ThrowOverflowException();
             return unchecked(i * j);
         }
 
@@ -35,7 +35,7 @@ namespace System
         {
             if (value > -2147483649.0 && value < 2147483648.0)
                 return (int)value;
-            Environment.FailFast("OverflowException");
+            Internal.Runtime.CompilerHelpers.ThrowHelpers.ThrowOverflowException();
             return 0;
         }
 
@@ -43,7 +43,7 @@ namespace System
         {
             if (value > -1.0 && value < 4294967296.0)
                 return (uint)value;
-            Environment.FailFast("OverflowException");
+            Internal.Runtime.CompilerHelpers.ThrowHelpers.ThrowOverflowException();
             return 0;
         }
 
@@ -51,7 +51,7 @@ namespace System
         {
             if (value > -9223372036854777856.0 && value < 9223372036854775808.0)
                 return (long)value;
-            Environment.FailFast("OverflowException");
+            Internal.Runtime.CompilerHelpers.ThrowHelpers.ThrowOverflowException();
             return 0;
         }
 
@@ -59,7 +59,7 @@ namespace System
         {
             if (value > -1.0 && value < 18446744073709551616.0)
                 return (ulong)value;
-            Environment.FailFast("OverflowException");
+            Internal.Runtime.CompilerHelpers.ThrowHelpers.ThrowOverflowException();
             return 0;
         }
 
@@ -70,7 +70,7 @@ namespace System
             ulong b = j < 0 ? unchecked(0 - (ulong)j) : (ulong)j;
             ulong limit = negative ? 0x8000000000000000 : 0x7FFFFFFFFFFFFFFF;
             if (a != 0 && b > limit / a)
-                Environment.FailFast("OverflowException");
+                Internal.Runtime.CompilerHelpers.ThrowHelpers.ThrowOverflowException();
             ulong product = unchecked(a * b);
             return negative ? unchecked((long)(0 - product)) : (long)product;
         }

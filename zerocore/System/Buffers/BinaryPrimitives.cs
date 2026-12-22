@@ -726,6 +726,10 @@ namespace System.Buffers.Binary
         private static void Store<T>(Span<byte> destination, T value) where T : unmanaged
             => Unsafe.WriteUnaligned(ref MemoryMarshal.GetReference(destination), value);
 
-        private static void TooShort() => Environment.FailFast("BinaryPrimitives: the span is too short for the value");
+        // Straight to ThrowHelpers.Fail, not ArgumentFailure: the prover
+        // (scripts/prove) can't follow the static that one reads.
+        private static void TooShort()
+            => Internal.Runtime.CompilerHelpers.ThrowHelpers.Fail(Internal.Runtime.CompilerHelpers.RuntimeFailure.ArgumentOutOfRange,
+                "Specified argument was out of the range of valid values. (Parameter 'length')");
     }
 }

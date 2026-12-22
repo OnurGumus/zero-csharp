@@ -1,4 +1,5 @@
 #nullable enable annotations
+using Internal.Runtime.CompilerHelpers;
 using System.Globalization;
 
 namespace System
@@ -35,8 +36,14 @@ namespace System
         // The only char in a one-char string.
         public static char Parse(string s)
         {
-            if (s == null || s.Length != 1)
-                Environment.FailFast("char.Parse: the string must be exactly one character long");
+            if (s == null)
+                ArgumentFailure.Null(nameof(s));
+            if (s.Length != 1)
+            {
+                if (System.Runtime.CatchFrames.s_throw != null && ArgumentFailure.MayAllocate)
+                    throw new FormatException("String must be exactly one character long.");
+                ArgumentFailure.Stop(RuntimeFailure.Format, "char.Parse: the string must be exactly one character long");
+            }
             return s[0];
         }
 
@@ -166,9 +173,9 @@ namespace System
         private static char CharAt(string s, int index)
         {
             if (s == null)
-                Environment.FailFast("ArgumentNullException: s");
+                ArgumentFailure.Null(nameof(s));
             if ((uint)index >= (uint)s.Length)
-                Environment.FailFast("ArgumentOutOfRangeException: index");
+                ArgumentFailure.OutOfRange(nameof(index));
             return s[index];
         }
 
@@ -216,7 +223,12 @@ namespace System
         public static string ConvertFromUtf32(int utf32)
         {
             if ((uint)utf32 > 0x10FFFF || IsBetween((char)utf32, (char)0xD800, (char)0xDFFF) && utf32 <= 0xFFFF)
-                Environment.FailFast("char.ConvertFromUtf32: not a valid code point");
+            {
+                if (System.Runtime.CatchFrames.s_throw != null && ArgumentFailure.MayAllocate)
+                    throw new ArgumentOutOfRangeException(nameof(utf32), "A valid UTF32 value is between 0x000000 and 0x10ffff,"
+                        + " inclusive, and should not include surrogate codepoint values (0x00d800 ~ 0x00dfff).");
+                ArgumentFailure.Stop(RuntimeFailure.ArgumentOutOfRange, "char.ConvertFromUtf32: not a valid code point");
+            }
             if (utf32 <= 0xFFFF)
                 return ToString((char)utf32);
             char* pair = stackalloc char[2];
@@ -228,19 +240,35 @@ namespace System
         public static int ConvertToUtf32(char highSurrogate, char lowSurrogate)
         {
             if (!IsHighSurrogate(highSurrogate) || !IsLowSurrogate(lowSurrogate))
-                Environment.FailFast("char.ConvertToUtf32: not a surrogate pair");
+            {
+                if (System.Runtime.CatchFrames.s_throw != null && ArgumentFailure.MayAllocate)
+                    throw IsHighSurrogate(highSurrogate)
+                        ? new ArgumentOutOfRangeException(nameof(lowSurrogate),
+                            "A valid low surrogate character is between 0xdc00 and 0xdfff, inclusive.")
+                        : new ArgumentOutOfRangeException(nameof(highSurrogate),
+                            "A valid high surrogate character is between 0xd800 and 0xdbff, inclusive.");
+                ArgumentFailure.Stop(RuntimeFailure.ArgumentOutOfRange, "char.ConvertToUtf32: not a surrogate pair");
+            }
             return ((highSurrogate - 0xD800) << 10) + (lowSurrogate - 0xDC00) + 0x10000;
         }
 
         // The code point at index: a surrogate pair's, or the char's own. A
-        // lone surrogate ends the program, as .NET throws for it.
+        // lone surrogate throws, as in .NET.
         public static int ConvertToUtf32(string s, int index)
         {
             char c = CharAt(s, index);
             if (!IsSurrogate(c))
                 return c;
             if (!IsHighSurrogate(c) || index + 1 >= s.Length || !IsLowSurrogate(s[index + 1]))
-                Environment.FailFast("char.ConvertToUtf32: lone surrogate");
+            {
+                if (System.Runtime.CatchFrames.s_throw != null && ArgumentFailure.MayAllocate)
+                    throw new ArgumentException((IsHighSurrogate(c)
+                        ? "Found a high surrogate char without a following low surrogate at index: "
+                        : "Found a low surrogate char without a preceding high surrogate at index: ") + index.ToString()
+                        + ". The input may not be in this encoding, or may not contain valid Unicode (UTF-16) characters.",
+                        nameof(s));
+                ArgumentFailure.Stop(RuntimeFailure.Argument, "char.ConvertToUtf32: lone surrogate");
+            }
             return ConvertToUtf32(c, s[index + 1]);
         }
     }

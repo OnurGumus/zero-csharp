@@ -1,4 +1,6 @@
 #nullable enable annotations
+using System.Diagnostics.CodeAnalysis;
+using Internal.Runtime.CompilerHelpers;
 using System.Runtime.CompilerServices;
 
 namespace System.Text
@@ -17,7 +19,7 @@ namespace System.Text
     // byte[], char[] or string allocate it, and in zero mode it is never
     // freed: in a loop, encode into a span (stackalloc or an arena's).
     //
-    // A destination too small ends the program, as .NET throws; TryGetBytes
+    // A destination too small throws, as in .NET; TryGetBytes
     // and TryGetChars return false instead.
     //
     // There are no Encoder, Decoder or fallback objects, and no code pages
@@ -196,8 +198,8 @@ namespace System.Text
 
         public int GetByteCount(char* chars, int count)
         {
-            if (chars == null && count != 0 || count < 0)
-                Environment.FailFast("Encoding.GetByteCount: invalid pointer or count");
+            CheckPointer(chars, nameof(chars), count);
+            CheckCount(count, nameof(count));
             return Counted(Encode(chars, count, null, -1));
         }
 
@@ -208,13 +210,12 @@ namespace System.Text
         }
 
         // More bytes than an int holds (from 0x40000000 UTF-16 characters, or
-        // 0x2AAAAAAB that UTF-8 makes 3 bytes each): .NET throws
-        // ArgumentException for UTF-8 and ArgumentOutOfRangeException for
-        // UTF-16 (for UTF-32 its count wraps).
-        private static int Counted(int count)
+        // 0x2AAAAAAB that UTF-8 makes 3 bytes each). .NET has a different
+        // exception for UTF-8, and its count wraps for UTF-32.
+        private int Counted(int count)
         {
             if (count < 0)
-                Environment.FailFast("Encoding.GetByteCount: the number of bytes doesn't fit in an int");
+                Fail(CodePage == 65001 ? Failure.Overflow : Failure.TooManyChars, nameof(count));
             return count;
         }
 
@@ -224,25 +225,26 @@ namespace System.Text
 
         public int GetByteCount(char[] chars)
         {
-            if (chars == null)
-                Environment.FailFast("ArgumentNullException: chars");
+            CheckNull(chars, nameof(chars));
             return GetByteCount(new ReadOnlySpan<char>(chars));
         }
 
-        public int GetByteCount(char[] chars, int index, int count) => GetByteCount(Slice(chars, index, count));
+        public int GetByteCount(char[] chars, int index, int count) => GetByteCount(Slice(chars, nameof(chars), index, count));
 
         public int GetBytes(char* chars, int charCount, byte* bytes, int byteCount)
         {
-            if (chars == null && charCount != 0 || bytes == null && byteCount != 0 || charCount < 0 || byteCount < 0)
-                Environment.FailFast("Encoding.GetBytes: invalid pointer or count");
-            return Written(Encode(chars, charCount, bytes, byteCount), "Encoding.GetBytes");
+            CheckPointer(chars, nameof(chars), charCount);
+            CheckPointer(bytes, nameof(bytes), byteCount);
+            CheckCount(charCount, nameof(charCount));
+            CheckCount(byteCount, nameof(byteCount));
+            return Written(Encode(chars, charCount, bytes, byteCount), "bytes");
         }
 
         public int GetBytes(ReadOnlySpan<char> chars, Span<byte> bytes)
         {
             fixed (char* c = chars)
             fixed (byte* b = bytes)
-                return Written(Encode(c, chars.Length, b, bytes.Length), "Encoding.GetBytes");
+                return Written(Encode(c, chars.Length, b, bytes.Length), "bytes");
         }
 
         public bool TryGetBytes(ReadOnlySpan<char> chars, Span<byte> bytes, out int bytesWritten)
@@ -262,18 +264,31 @@ namespace System.Text
 
         public byte[] GetBytes(char[] chars)
         {
-            if (chars == null)
-                Environment.FailFast("ArgumentNullException: chars");
+            CheckNull(chars, nameof(chars));
             return GetBytes(new ReadOnlySpan<char>(chars));
         }
 
-        public byte[] GetBytes(char[] chars, int index, int count) => GetBytes(Slice(chars, index, count));
+        public byte[] GetBytes(char[] chars, int index, int count) => GetBytes(Slice(chars, nameof(chars), index, count));
 
         public int GetBytes(string s, int charIndex, int charCount, byte[] bytes, int byteIndex)
-            => GetBytes(Slice(s, charIndex, charCount), SliceToEnd(bytes, byteIndex));
+        {
+            CheckNull(s, nameof(s));
+            CheckNull(bytes, nameof(bytes));
+            CheckRange(s.Length, nameof(s), charIndex, nameof(charIndex), charCount, nameof(charCount));
+            CheckIndex(byteIndex, nameof(byteIndex), bytes.Length);
+            return GetBytes(new ReadOnlySpan<char>(ref Unsafe.Add(ref s.FirstChar, charIndex), charCount),
+                new Span<byte>(bytes, byteIndex, bytes.Length - byteIndex));
+        }
 
         public int GetBytes(char[] chars, int charIndex, int charCount, byte[] bytes, int byteIndex)
-            => GetBytes(Slice(chars, charIndex, charCount), SliceToEnd(bytes, byteIndex));
+        {
+            CheckNull(chars, nameof(chars));
+            CheckNull(bytes, nameof(bytes));
+            CheckRange(chars.Length, nameof(chars), charIndex, nameof(charIndex), charCount, nameof(charCount));
+            CheckIndex(byteIndex, nameof(byteIndex), bytes.Length);
+            return GetBytes(new ReadOnlySpan<char>(chars, charIndex, charCount),
+                new Span<byte>(bytes, byteIndex, bytes.Length - byteIndex));
+        }
 
         private byte[] GetBytes(ReadOnlySpan<char> chars)
         {
@@ -286,8 +301,8 @@ namespace System.Text
 
         public int GetCharCount(byte* bytes, int count)
         {
-            if (bytes == null && count != 0 || count < 0)
-                Environment.FailFast("Encoding.GetCharCount: invalid pointer or count");
+            CheckPointer(bytes, nameof(bytes), count);
+            CheckCount(count, nameof(count));
             return Decode(bytes, count, null, -1);
         }
 
@@ -299,25 +314,26 @@ namespace System.Text
 
         public int GetCharCount(byte[] bytes)
         {
-            if (bytes == null)
-                Environment.FailFast("ArgumentNullException: bytes");
+            CheckNull(bytes, nameof(bytes));
             return GetCharCount(new ReadOnlySpan<byte>(bytes));
         }
 
-        public int GetCharCount(byte[] bytes, int index, int count) => GetCharCount(Slice(bytes, index, count));
+        public int GetCharCount(byte[] bytes, int index, int count) => GetCharCount(Slice(bytes, nameof(bytes), index, count));
 
         public int GetChars(byte* bytes, int byteCount, char* chars, int charCount)
         {
-            if (bytes == null && byteCount != 0 || chars == null && charCount != 0 || byteCount < 0 || charCount < 0)
-                Environment.FailFast("Encoding.GetChars: invalid pointer or count");
-            return Written(Decode(bytes, byteCount, chars, charCount), "Encoding.GetChars");
+            CheckPointer(bytes, nameof(bytes), byteCount);
+            CheckPointer(chars, nameof(chars), charCount);
+            CheckCount(byteCount, nameof(byteCount));
+            CheckCount(charCount, nameof(charCount));
+            return Written(Decode(bytes, byteCount, chars, charCount), "chars");
         }
 
         public int GetChars(ReadOnlySpan<byte> bytes, Span<char> chars)
         {
             fixed (byte* b = bytes)
             fixed (char* c = chars)
-                return Written(Decode(b, bytes.Length, c, chars.Length), "Encoding.GetChars");
+                return Written(Decode(b, bytes.Length, c, chars.Length), "chars");
         }
 
         public bool TryGetChars(ReadOnlySpan<byte> bytes, Span<char> chars, out int charsWritten)
@@ -333,18 +349,20 @@ namespace System.Text
 
         public char[] GetChars(byte[] bytes)
         {
-            if (bytes == null)
-                Environment.FailFast("ArgumentNullException: bytes");
+            CheckNull(bytes, nameof(bytes));
             return GetChars(new ReadOnlySpan<byte>(bytes));
         }
 
-        public char[] GetChars(byte[] bytes, int index, int count) => GetChars(Slice(bytes, index, count));
+        public char[] GetChars(byte[] bytes, int index, int count) => GetChars(Slice(bytes, nameof(bytes), index, count));
 
         public int GetChars(byte[] bytes, int byteIndex, int byteCount, char[] chars, int charIndex)
         {
-            if (chars == null || (uint)charIndex > (uint)chars.Length)
-                Environment.FailFast("Encoding.GetChars: charIndex out of range");
-            return GetChars(Slice(bytes, byteIndex, byteCount), new Span<char>(chars, charIndex, chars.Length - charIndex));
+            CheckNull(bytes, nameof(bytes));
+            CheckNull(chars, nameof(chars));
+            CheckRange(bytes.Length, nameof(bytes), byteIndex, nameof(byteIndex), byteCount, nameof(byteCount));
+            CheckIndex(charIndex, nameof(charIndex), chars.Length);
+            return GetChars(new ReadOnlySpan<byte>(bytes, byteIndex, byteCount),
+                new Span<char>(chars, charIndex, chars.Length - charIndex));
         }
 
         private char[] GetChars(ReadOnlySpan<byte> bytes)
@@ -364,8 +382,8 @@ namespace System.Text
 
         public string GetString(byte* bytes, int byteCount)
         {
-            if (bytes == null && byteCount != 0 || byteCount < 0)
-                Environment.FailFast("Encoding.GetString: invalid pointer or count");
+            CheckPointer(bytes, nameof(bytes), byteCount);
+            CheckCount(byteCount, nameof(byteCount));
             int length = Decode(bytes, byteCount, null, -1);
             if (length == 0)
                 return "";
@@ -377,25 +395,23 @@ namespace System.Text
 
         public string GetString(byte[] bytes)
         {
-            if (bytes == null)
-                Environment.FailFast("ArgumentNullException: bytes");
+            CheckNull(bytes, nameof(bytes));
             return GetString(new ReadOnlySpan<byte>(bytes));
         }
 
-        public string GetString(byte[] bytes, int index, int count) => GetString(Slice(bytes, index, count));
+        public string GetString(byte[] bytes, int index, int count) => GetString(Slice(bytes, nameof(bytes), index, count));
 
         // Bytes in one encoding as bytes in another.
         public static byte[] Convert(Encoding srcEncoding, Encoding dstEncoding, byte[] bytes)
         {
-            if (bytes == null)
-                Environment.FailFast("ArgumentNullException: bytes");
+            CheckNull(bytes, nameof(bytes));
             return Convert(srcEncoding, dstEncoding, bytes, 0, bytes.Length);
         }
 
         public static byte[] Convert(Encoding srcEncoding, Encoding dstEncoding, byte[] bytes, int index, int count)
         {
-            if (srcEncoding == null || dstEncoding == null)
-                Environment.FailFast("ArgumentNullException: encoding");
+            CheckNull(srcEncoding, nameof(srcEncoding));
+            CheckNull(dstEncoding, nameof(dstEncoding));
             return dstEncoding.GetBytes(srcEncoding.GetChars(bytes, index, count));
         }
 
@@ -436,12 +452,10 @@ namespace System.Text
             throw new DecoderFallbackException(invalid, index);
         }
 
-        private static int Written(int written, string method)
+        private static int Written(int written, string name)
         {
             if (written < 0)
-                Environment.FailFast(method == "Encoding.GetBytes"
-                    ? "ArgumentException: the output byte buffer is too small for the encoded data"
-                    : "ArgumentException: the output char buffer is too small for the decoded data");
+                Fail(Failure.TooSmall, name);
             return written;
         }
 
@@ -452,31 +466,104 @@ namespace System.Text
             return result;
         }
 
+        // Wrong arguments throw as in .NET, with its parameter names, so that
+        // Catch.Run can go on after them. .NET words some of the messages
+        // differently from one encoding to another: these are UTF-8's.
+        private protected enum Failure { Null, Negative, Range, Index, TooManyChars, TooManyBytes, Overflow, TooSmall }
+
+        // The exceptions are only in programs with a Catch.Run
+        // (ArgumentFailure).
+        [DoesNotReturn]
+        private protected static void Fail(Failure failure, string name)
+        {
+            if (System.Runtime.CatchFrames.s_throw != null && ArgumentFailure.MayAllocate)
+                throw Exception(failure, name);
+            switch (failure)
+            {
+                case Failure.Null: ArgumentFailure.Stop(RuntimeFailure.ArgumentNull, "Encoding: an argument is null"); break;
+                case Failure.TooSmall: ArgumentFailure.Stop(RuntimeFailure.Argument, "Encoding: the destination is too small"); break;
+                case Failure.TooManyChars:
+                case Failure.TooManyBytes:
+                    ArgumentFailure.Stop(RuntimeFailure.ArgumentOutOfRange, "Encoding: the number of bytes doesn't fit in an int"); break;
+                case Failure.Overflow: ArgumentFailure.Stop(RuntimeFailure.Argument, "Encoding: the number of bytes doesn't fit in an int"); break;
+                default: ArgumentFailure.Stop(RuntimeFailure.ArgumentOutOfRange, "Encoding: an index or count is out of range"); break;
+            }
+        }
+
+        private static Exception Exception(Failure failure, string name) => failure switch
+        {
+            Failure.Null => new ArgumentNullException(name),
+            Failure.Negative => new ArgumentOutOfRangeException(name, "Non-negative number required."),
+            Failure.Range => new ArgumentOutOfRangeException(name, "Index and count must refer to a location within the buffer."),
+            Failure.Index => new ArgumentOutOfRangeException(name,
+                "Index was out of range. Must be non-negative and less than or equal to the size of the collection."),
+            Failure.TooManyChars => new ArgumentOutOfRangeException(name,
+                "Too many characters. The resulting number of bytes is larger than what can be returned as an int."),
+            Failure.TooManyBytes => new ArgumentOutOfRangeException(name,
+                "Too many bytes. The resulting number of chars is larger than what can be returned as an int."),
+            Failure.Overflow => new ArgumentException("Conversion buffer overflow."),
+            _ => new ArgumentException(name == "bytes"
+                ? "The output byte buffer is too small to contain the encoded data."
+                : "The output char buffer is too small to contain the decoded characters.", name),
+        };
+
+        // For the encodings' GetMaxByteCount and GetMaxCharCount.
+        private protected static void CheckMax(int count, int limit, Failure failure, string name)
+        {
+            if (count < 0)
+                Fail(Failure.Negative, name);
+            if (count >= limit)
+                Fail(failure, name);
+        }
+
+        private static void CheckNull(object value, string name)
+        {
+            if (value == null)
+                Fail(Failure.Null, name);
+        }
+
         private static ReadOnlySpan<char> Slice(string s, int index, int count)
         {
-            if (s == null)
-                Environment.FailFast("ArgumentNullException: s");
-            if (index < 0 || count < 0 || index > s.Length - count)
-                Environment.FailFast("ArgumentOutOfRangeException: index or count");
+            CheckNull(s, nameof(s));
+            CheckRange(s.Length, nameof(index), index, nameof(index), count, nameof(count));
             return new ReadOnlySpan<char>(ref Unsafe.Add(ref s.FirstChar, index), count);
         }
 
-        private static ReadOnlySpan<T> Slice<T>(T[] array, int index, int count)
+        private static ReadOnlySpan<T> Slice<T>(T[] array, string name, int index, int count)
         {
-            if (array == null)
-                Environment.FailFast("ArgumentNullException: array");
-            if (index < 0 || count < 0 || index > array.Length - count)
-                Environment.FailFast("ArgumentOutOfRangeException: index or count");
+            CheckNull(array, name);
+            CheckRange(array.Length, name, index, nameof(index), count, nameof(count));
             return new ReadOnlySpan<T>(array, index, count);
         }
 
-        private static Span<byte> SliceToEnd(byte[] bytes, int index)
+        // A null pointer with a count of 0 is an empty span's: allowed here.
+        // Pointers are checked before counts, as in .NET.
+        private static void CheckPointer(void* pointer, string name, int count)
         {
-            if (bytes == null)
-                Environment.FailFast("ArgumentNullException: bytes");
-            if ((uint)index > (uint)bytes.Length)
-                Environment.FailFast("ArgumentOutOfRangeException: byteIndex");
-            return new Span<byte>(bytes, index, bytes.Length - index);
+            if (pointer == null && count != 0)
+                Fail(Failure.Null, name);
+        }
+
+        private static void CheckCount(int count, string name)
+        {
+            if (count < 0)
+                Fail(Failure.Negative, name);
+        }
+
+        private static void CheckRange(int length, string name, int index, string indexName, int count, string countName)
+        {
+            if (index < 0)
+                Fail(Failure.Negative, indexName);
+            if (count < 0)
+                Fail(Failure.Negative, countName);
+            if (index > length - count)
+                Fail(Failure.Range, name);
+        }
+
+        private static void CheckIndex(int index, string name, int length)
+        {
+            if ((uint)index > (uint)length)
+                Fail(Failure.Index, name);
         }
     }
 }
