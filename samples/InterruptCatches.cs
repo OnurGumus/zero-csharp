@@ -43,6 +43,8 @@ public static class Program
     static readonly Action ThrowNull = () => throw null!;
     static readonly Action Register = () => RegisterIndex.Offset(s_index, 0, 3, 4);
     static readonly Action Overflow = () => s_values[0] = checked(int.MaxValue + s_index);
+    static readonly Action Convert = () => s_values[0] = checked((int)(s_index * 1e9));
+    static readonly Action NotANumber = () => s_values[0] = checked((int)(s_index * double.NaN));
     static readonly Action Divide = () => s_values[0] /= s_index - 3;
     static readonly Action Store = () => s_strings[0] = s_object;
     static readonly Action Cast = () => s_values[0] = ((string)s_object).Length;
@@ -69,6 +71,8 @@ public static class Program
         if (Catch.Run(Register) is not ArgumentOutOfRangeException
             { Message: "ArgumentOutOfRangeException" }) return "register";
         if (Catch.Run(Overflow) is not OverflowException) return "overflow";
+        if (Catch.Run(Convert) is not OverflowException) return "checked double";
+        if (Catch.Run(NotANumber) is not OverflowException) return "checked NaN";
         if (Catch.Run(Divide) is not DivideByZeroException) return "division";
         if (Catch.Run(Store) is not ArrayTypeMismatchException) return "store";
         if (Catch.Run(Cast) is not InvalidCastException) return "cast";

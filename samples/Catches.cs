@@ -650,6 +650,17 @@ public static class Program
         e = Catch.Run(static () => { Numbers[0] = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(new byte[Opaque(2)]); });
         Check(e is ArgumentOutOfRangeException, "reading a number from too few bytes throws ArgumentOutOfRangeException");
 
+        // Checked conversions and multiplication, where the compiler calls
+        // a helper instead of testing a flag.
+        e = Catch.Run(static () => { Numbers[0] = checked((int)(Opaque(3) * 1e9)); });
+        Check(e is OverflowException, "a checked conversion of a double that is too big throws OverflowException");
+        e = Catch.Run(static () => { Numbers[0] = checked((int)(double.NaN * Opaque(1))); });
+        Check(e is OverflowException, "and of NaN");
+        e = Catch.Run(static () => { Numbers[0] = (int)checked((ulong)(Opaque(-3) * 1.0)); });
+        Check(e is OverflowException, "and of a negative one to ulong");
+        e = Catch.Run(static () => { Numbers[0] = (int)checked(long.MaxValue * (long)Opaque(2)); });
+        Check(e is OverflowException, "a checked multiplication of longs throws it too");
+
         // What .NET throws for encodings it has no data for, without an
         // encoding provider.
         e = Catch.Run(static () => { Words[0] = Encoding.GetEncoding(Words[0] + "windows-1252").WebName; });
