@@ -237,16 +237,17 @@ public static class Program
         // under it: refused, as OpenSSL (.NET on Linux) refuses exponents over
         // 64 bits above 3072-bit moduli. A key from a peer can't make each
         // check cost a squaring per exponent bit.
-        using (RSA large = RSA.Create(new RSAParameters
+        // (.NET on Windows doesn't even read it.)
+        RSA? large = null;
+        Catch.Run(() => large = RSA.Create(new RSAParameters
         {
             Modulus = FromHex(LargeExponentModulus),
             Exponent = FromHex(LargeExponent),
-        }))
-        {
-            Check("4096-bit key, 72-bit exponent: read", large.KeySize == 4096);
-            Check("4096-bit key, 72-bit exponent: refused", !large.VerifyData("large exponent"u8,
-                FromHex(LargeExponentSignature), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
-        }
+        }));
+        Check("4096-bit key, 72-bit exponent: read", large?.KeySize == 4096);
+        Check("4096-bit key, 72-bit exponent: refused", large?.VerifyData("large exponent"u8,
+            FromHex(LargeExponentSignature), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1) != true);
+        large?.Dispose();
 
 #if !ZERO_DOTNET
         byte[] modulus = FromHex(BoundedExponentModulus);

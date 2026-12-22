@@ -21,6 +21,10 @@
 #   "Sample|(sample)|reason" is a sample that doesn't run on .NET at all,
 #   "(sample:macos)" one that doesn't on macOS, and "@macos <check>" a check
 #   that fails on macOS only (.NET's cryptography is each system's own).
+#   The same with linux and windows.
+#
+# On Windows it runs in Git Bash, with dotnet/out/win-*/libzerocompat.dll there
+# already (dotnet/native/build.sh), on x64 or arm64.
 #
 # Exit code: the number of samples that didn't do as the lists say.
 #
@@ -62,10 +66,14 @@ if [ $# -gt 0 ]; then SAMPLES=("$@"); else SAMPLES=($(mapfile_samples)); fi
 TIMED=" Simd Kernels Fibers Tasks "
 HEAP_MEASURED=" Arena Collections TensorTypes FirstPort "
 
-# The checks a run reported as failed, one per line, sorted ("  failed: x").
+# The checks a run reported as failed, one per line ("  failed: x"); failed_checks
+# sorts them and leaves out repeats.
 # The samples print "  failed: <check>", "  FAIL: <check>" (Core) or "FAIL <check>"
 # (Catches); a "FAIL <section> (n checks)" line isn't a check.
-failed_checks() { grep -vE '^FAIL .* \([0-9]+ checks\)$' | sed -nE -e 's/^ *failed: (.*)$/\1/p' -e 's/^ *FAIL: (.*)$/\1/p' -e 's/^FAIL (.*)$/\1/p' | sort -u; }
+failed_lines() { grep -vE '^FAIL .* \([0-9]+ checks\)$' | sed -nE -e 's/^ *failed: (.*)$/\1/p' -e 's/^ *FAIL: (.*)$/\1/p' -e 's/^FAIL (.*)$/\1/p'; }
+failed_checks() { failed_lines | sort -u; }
+# What .NET says stopped the run, if anything did (its message comes before the stack).
+uncaught() { grep -m1 -E '^(Unhandled exception|Process terminated)' || true; }
 # Compares the failed checks (standard input) with a sample's entries ($1) and
 # prints what doesn't agree; nothing if all is as listed. An entry ending in
 # "*" stands for every check that starts so (for names with a number in
@@ -90,14 +98,23 @@ compare_known() {
     ' "$1"
 }
 # The checks the list expects to fail for sample $1.
-# ("@macos <check>" or "@linux <check>": on that system only.)
+# ("@macos <check>", "@linux <check>", "@windows <check>": on that system only.)
 known_checks() {
     awk -F'|' -v s="$1" -v here="@$SYSTEM " '
         $1 != s || $2 ~ /^\(sample/ { next }
         $2 ~ /^@/ { if (index($2, here) == 1) print substr($2, length(here) + 1); next }
         { print $2 }' "$KNOWN" | sort -u
 }
-case "$(uname)" in Darwin) SYSTEM=macos ;; *) SYSTEM=linux ;; esac
+case "$(uname)" in Darwin) SYSTEM=macos ;; MINGW* | MSYS* | CYGWIN*) SYSTEM=windows ;; *) SYSTEM=linux ;; esac
+# run_limited command...: stops it after $TIMEOUT seconds (exit code 142).
+# Git Bash's perl can't time a Windows program it became; its timeout can.
+run_limited() {
+    if [ "$SYSTEM" != windows ]; then perl -e 'alarm shift; exec @ARGV' "$TIMEOUT" "$@"; return; fi
+    local status=0
+    timeout -k 5 "$TIMEOUT" "$@" || status=$?
+    if [ "$status" = 124 ] || [ "$status" = 137 ]; then status=142; fi
+    return "$status"
+}
 TIMEOUT=${ZERO_TEST_TIMEOUT:-120}
 OUT=dotnet/out
 mkdir -p "$OUT"
@@ -150,33 +167,44 @@ printf '%s\n' "${SAMPLES[@]}" | xargs -P "${JOBS:-6}" -I{} bash -c 'build_one {}
 # if it passed, 1 if checks failed or its output differs, 2 if it didn't
 # build, 3 if it stopped (an exception nothing caught, a crash, the time limit).
 judge() {
-    local name=$1 input status=0 out expected known verdict
+    local name=$1 input status=0 out expected known verdict count
     if [ ! -f "$OUT/$name.built" ]; then
         echo "BUILD $name: $(grep -cE ' error ' "$OUT/$name.build.txt" | tr -d ' ') errors"
         grep -E " error " "$OUT/$name.build.txt" | sed -E 's#.*/([A-Za-z0-9]+\.cs)\(([0-9]+),[0-9]+\).*error (CS[0-9]+): (.*) \[.*#       \1:\2 \3 \4#' | sort -u | head -4
         return 2
     fi
     input=tests/input/$name.txt; [ -f "$input" ] || input=/dev/null
-    out=$(perl -e 'alarm shift; exec @ARGV' "$TIMEOUT" dotnet "$BIN/$name/Release/net11.0/$name.dll" < "$input" 2>&1) || status=$?
+    out=$(run_limited dotnet "$BIN/$name/Release/net11.0/$name.dll" < "$input" 2>&1) || status=$?
+    # .NET's own Console ends lines with "\r\n" on Windows.
+    [ "$SYSTEM" != windows ] || out=${out//$'\r'/}
     echo "$out" > "$OUT/$name.out.txt"
     expected=tests/expected/$name.txt
     known=$(known_checks "$name")
-    if [ "$status" = 142 ]; then echo "FAIL $name: timed out"; return 3
+    if [ "$status" = 142 ]; then echo "FAIL $name: timed out, after:"; echo "$out" | tail -3 | sed 's/^/       /'; return 3
     elif [ -n "$known" ]; then
         # Exactly the listed checks must fail (and nothing may crash: a
         # sample's exit code is its number of failed checks).
         verdict=$(echo "$out" | failed_checks | compare_known "$known")
+        # Any other code is a crash, also one that .NET says nothing about or
+        # whose code looks like a count: Git Bash keeps only the low byte of a
+        # Windows code (FailFast's 0x80131623 is 35).
+        count=$(echo "$out" | failed_lines | wc -l | tr -d ' ')
+        if [ "$status" != "$count" ]; then
+            verdict="exit code $status, but $count failed checks printed${verdict:+
+$verdict}"
+            status=134
+        fi
         if [ -z "$verdict" ] && [ "$status" -lt 100 ]; then
             echo "ok   $name ($(echo "$known" | grep -vc '^?') known differences)"; return 0
         fi
         echo "FAIL $name: exit code $status; failed checks aren't the ones in $KNOWN"
         echo "$verdict" | head -8 | sed 's/^/       /'
-        echo "$out" | tail -2 | sed 's/^/       /'
+        { echo "$out" | uncaught; echo "$out" | tail -2; } | sed 's/^/       /'
         [ "$status" -ge 100 ] && return 3
         return 1
     elif [ "$status" != 0 ]; then
         echo "FAIL $name: exit code $status"
-        { echo "$out" | grep -E '^ *(failed:|FAIL:? )' | head -5; echo "$out" | tail -3; } | sed 's/^/       /'
+        { echo "$out" | grep -E '^ *(failed:|FAIL:? )' | head -5; echo "$out" | uncaught; echo "$out" | tail -3; } | sed 's/^/       /'
         [ "$status" -ge 100 ] && return 3
         return 1
     elif [[ "$TIMED$HEAP_MEASURED" == *" $name "* ]]; then echo "ok   $name (exit code only)"; return 0

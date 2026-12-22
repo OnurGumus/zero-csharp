@@ -39,7 +39,7 @@ public static class Program
     static string? Thrown(Action body)
     {
         Exception? e = Catch.Run(body);
-        return e?.Message;
+        return e?.Message.Replace(Environment.NewLine, "\n"); // "\r\n" on .NET on Windows
     }
 
 
@@ -199,7 +199,8 @@ public static class Program
         Check("its type", caught is CultureNotFoundException notFound && notFound.InvalidCultureName == "@@"
             && notFound.InvalidCultureId == null && caught is ArgumentException);
         Check("its own constructors", new CultureNotFoundException().Message == "Culture is not supported."
-            && new CultureNotFoundException("p", "nm", "msg").Message == "msg (Parameter 'p')\nnm is an invalid culture identifier.");
+            && new CultureNotFoundException("p", "nm", "msg").Message
+                == "msg (Parameter 'p')" + Environment.NewLine + "nm is an invalid culture identifier.");
         Check("one object for a name", ReferenceEquals(CultureInfo.GetCultureInfo("tr-TR"), CultureInfo.GetCultureInfo("TR-tr"))
             && CultureInfo.GetCultureInfo("tr-TR").IsReadOnly && !new CultureInfo("tr-TR").IsReadOnly);
         Check("parents", CultureInfo.GetCultureInfo("zh-CN").Parent.Name == "zh-Hans"

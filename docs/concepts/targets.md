@@ -47,7 +47,7 @@ at once.
 | RISC-V (the Pico 2's Hazard3 cores) | none: repository only | a program that runs in QEMU | Linux, macOS | yes |
 | GPU kernels, Metal | `osx-arm64` with `ZeroGpu=Metal` | a macOS program that runs its kernels on the GPU | an Apple Silicon Mac with Xcode | yes |
 | GPU kernels, CUDA (experimental) | `linux-x64`, `linux-arm64` with `ZeroGpu=Cuda` | a Linux program that runs its kernels on an NVIDIA GPU | any SDK host | no |
-| .NET | `dotnet` | an ordinary .NET program | Linux, macOS (.NET SDK 11) | no |
+| .NET | `dotnet` | an ordinary .NET program | Linux, macOS, Windows x64 and arm64 (.NET SDK 11) | no |
 
 - **The SDK hosts** are Linux x64 and arm64, Windows x64, and Apple Silicon Macs. Windows on
   arm64 runs programs but can't build them yet.

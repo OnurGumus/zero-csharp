@@ -1423,9 +1423,9 @@ static class SocketNative
 #if ZERO_DOTNET
     // Real .NET on Linux: fcntl itself, whose third argument travels as any
     // other there. macOS's goes on the stack, which only C can do
-    // (dotnet/native's ZeroFcntl).
+    // (dotnet/native's ZeroFcntl). Not "*": NativeAOT would link that name in.
     [DllImport("libc", EntryPoint = "fcntl")] static unsafe extern int LinuxFcntl(int fd, int command, int argument);
-    [DllImport("*", EntryPoint = "ZeroFcntl")] static unsafe extern int NativeFcntl(int fd, int command, int argument);
+    [DllImport("libc", EntryPoint = "ZeroFcntl")] static unsafe extern int NativeFcntl(int fd, int command, int argument);
 
     static unsafe int ZeroFcntl(int fd, int command, int argument)
     {

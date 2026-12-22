@@ -33,6 +33,7 @@
     <!-- lib/ArenaGuard.cs passes signals on through it, as Faults.cs does. -->
     <Compile Include="../../zerocore/Runtime/SignalChain.cs" />
     <Compile Include="../Sample/ZeroStartup.cs" />
+    <Compile Include="../ZeroLib/ProgramStartup.cs" />
     <PackageReference Include="System.Numerics.Tensors" Version="11.0.0" />
   </ItemGroup>
 </Project>

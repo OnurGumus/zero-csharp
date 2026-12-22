@@ -428,6 +428,15 @@ jobs:
         env:
           ZERO_NO_PACK: '1'
         run: dotnet --version && sdk/test/run.sh
+      # ZeroTarget=dotnet needs the .NET SDK 11: its tests, after the rest
+      # ran on the SDK 10.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+      - name: Test ZeroTarget=dotnet
+        env:
+          ZERO_NO_PACK: '1'
+        run: dotnet --version && sdk/test/run.sh dotnet_target dotnet_publish dotnet_net_types dotnet_fsharp dotnet_target_errors
       - uses: actions/upload-artifact@v4
         with:
           name: windows-built-linux
@@ -438,6 +447,32 @@ jobs:
           name: mac-built-win-x64
           path: sdk/test/work/mac-built/win-x64
           if-no-files-found: error
+
+  # ZeroTarget=dotnet on Windows arm64. The SDK has no compiler for this
+  # host, so nothing native is built: C# and F# for .NET only.
+  windows-arm64-dotnet:
+    needs: pack
+    runs-on: windows-11-arm
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: payload
+          path: sdk/ZeroCSharp.Sdk/payload
+      - uses: actions/download-artifact@v4
+        with:
+          name: feed
+          path: sdk/feed
+      - name: Test ZeroTarget=dotnet
+        env:
+          ZERO_NO_PACK: '1'
+        run: dotnet --info && sdk/test/run.sh dotnet_publish
 
   # The Linux programs and native library the Windows job built, run on Linux.
   windows-built-linux:
@@ -526,7 +561,7 @@ jobs:
       - name: Test ZeroTarget=dotnet
         env:
           ZERO_NO_PACK: '1'
-        run: dotnet --version && sdk/test/run.sh dotnet_target dotnet_net_types dotnet_fsharp
+        run: dotnet --version && sdk/test/run.sh dotnet_target dotnet_publish dotnet_net_types dotnet_fsharp
       - uses: actions/upload-artifact@v4
         with:
           name: macos-built
@@ -574,7 +609,7 @@ jobs:
   # nuget.org user name (a repository variable, not a secret).
   publish:
     if: startsWith(github.ref, 'refs/tags/sdk-v')
-    needs: [database, test, windows, windows-built-linux, mac-programs, macos, macos-built]
+    needs: [database, test, windows, windows-arm64-dotnet, windows-built-linux, mac-programs, macos, macos-built]
     runs-on: ubuntu-24.04
     permissions:
       id-token: write

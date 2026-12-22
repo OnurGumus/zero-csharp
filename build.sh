@@ -59,6 +59,7 @@
 #         ./build.sh --cuda [Sample ...]     experimental: Linux programs that run them through CUDA;
 #                                            not yet run on an NVIDIA GPU (see "CUDA (experimental)")
 #         ./build.sh --sdk-payload <dir>     what the ZeroCSharp.Sdk package carries (sdk/)
+#         ./build.sh --dotnet-compat         libzerocompat.dll, which dotnet/test.sh needs on Windows (dotnet/out/win-*)
 #         ./build.sh --must-not-compile      check that tests/must-not-compile/*.cs are refused
 #         ./build.sh --c64-must-not-build    check that zero-bitcode refuses tests/c64-must-not-build/*.cs for the C64
 #         ./build.sh --il                    zerocore for each kind of target and lib/, as IL only
@@ -1893,6 +1894,38 @@ build_win_objects() {
     "$clang" "${WIN_TARGET[@]}" -c "zerocore/native/win-$WIN_ARCH.S" -o "$WIN_OBJ/zerocore.obj"
 }
 
+# libzerocompat.dll (dotnet/native/compat-win.c): win/runtime.c for .NET to load,
+# which ZeroTarget=dotnet and dotnet/test.sh use on Windows. clang compiles on
+# the host, bflat's linker links (link_dotnet_compat, in the container on
+# macOS): there is no Windows linker on a Mac.
+# $1: clang, $2: the directory that gets win-x64/ and win-arm64/
+build_dotnet_compat() {
+    local clang=$1 dir=$2 arch
+    for arch in x64 arm64; do
+        WIN_ARCH=$arch
+        win_dirs
+        mkdir -p "$dir/win-$arch" "$WIN_OBJ"
+        echo "[clang] dotnet/native/compat-win.c, win/runtime.c -> $dir/win-$arch/libzerocompat.dll"
+        "$clang" "${WIN_TARGET[@]}" -O2 -ffreestanding -fno-builtin -funwind-tables -ffunction-sections -fdata-sections -Wall -Wextra -DZERO_DOTNET_COMPAT -c win/runtime.c -o "$WIN_OBJ/compat-runtime.obj"
+        "$clang" "${WIN_TARGET[@]}" -O2 -ffreestanding -fno-builtin -Wall -Wextra -c dotnet/native/compat-win.c -o "$WIN_OBJ/compat-win.obj"
+        run dotnet-compat "$arch" "$dir/win-$arch/libzerocompat.dll"
+    done
+    WIN_ARCH=x64
+    win_dirs
+}
+
+# $1: x64 or arm64, $2: the DLL. /noentry: nothing to set up when it loads.
+link_dotnet_compat() {
+    local arch=$1 dll=$2 lib=$BFLAT_DIR/lib/windows/$1
+    check_bflat
+    WIN_ARCH=$arch
+    win_dirs
+    "$BFLAT_DIR/bin/lld" -flavor link /dll /noentry /nologo /nodefaultlib /opt:ref /brepro "/machine:$arch" \
+        /def:dotnet/native/libzerocompat.def "/out:$dll" "/implib:$WIN_OBJ/libzerocompat.lib" \
+        "$WIN_OBJ/compat-runtime.obj" "$WIN_OBJ/compat-win.obj" \
+        "$lib"/api-ms-win-crt-*.lib "$lib/kernel32.lib" "$lib/ntdll.lib" "$lib/shcrt.lib"
+}
+
 build_win_arm64() {
     WIN_ARCH=arm64
     win_dirs
@@ -2534,6 +2567,11 @@ if [ "${1:-}" = "--native-uefi-lib" ]; then
     build_uefi_lib "$@"
     exit 0
 fi
+if [ "${1:-}" = "--native-dotnet-compat" ]; then
+    shift
+    link_dotnet_compat "$@"
+    exit 0
+fi
 if [ "${1:-}" = "--native-sdk-payload" ]; then
     shift
     build_sdk_payload "$@"
@@ -2576,6 +2614,7 @@ case "${1:-}" in
     --must-not-compile) TARGET=must-not-compile; shift ;;
     --c64-must-not-build) TARGET=c64-must-not-build; shift ;;
     --il) TARGET=il; shift ;;
+    --dotnet-compat) TARGET=dotnet-compat; shift ;;
     --sdk-payload)
         TARGET=sdk-payload
         PAYLOAD_DIR=${2:?--sdk-payload needs a directory, inside this one}
@@ -2604,6 +2643,8 @@ if [ $# -eq 0 ]; then
         set -- "${UEFI_SAMPLES[@]}"
     elif [[ " gpu gpu-air cuda cuda-ptx " == *" $TARGET "* ]]; then
         set -- "${GPU_SAMPLES[@]}"
+    elif [ "$TARGET" = dotnet-compat ]; then
+        set -- # no samples
     elif [ "$TARGET" = wasm ]; then
         set --
         for name in "${ALL_SAMPLES[@]}"; do
@@ -2718,7 +2759,12 @@ elif [ "$(uname -s)" = Darwin ]; then
     ensure_image
     run() { in_container "--native-$1" "${@:2}"; }
 else
-    run() { "build_${1//-/_}" "${@:2}"; }
+    run() {
+        case "$1" in
+            dotnet-compat) link_dotnet_compat "${@:2}" ;;
+            *) "build_${1//-/_}" "${@:2}" ;;
+        esac
+    }
 fi
 
 case "$TARGET" in
@@ -2792,7 +2838,7 @@ case "$TARGET" in
         # package, and a C# program compiles only compat-net/'s startup.
         cp dotnet/ZeroCompat/Shims.cs dotnet/ZeroCompat/Fibers.cs dotnet/ZeroCompat/Additions.cs zerocore/Runtime/SignalChain.cs "$PAYLOAD_DIR/dotnet/compat/"
         cp dotnet/Faithful/CryptoBridge.cs dotnet/Faithful/TlsBridge.cs dotnet/Faithful/ZeroStartup.cs "$PAYLOAD_DIR/dotnet/compat-zero/"
-        cp dotnet/Sample/ZeroStartup.cs "$PAYLOAD_DIR/dotnet/compat-net/"
+        cp dotnet/Sample/ZeroStartup.cs dotnet/ZeroLib/ZeroLib.program.xml dotnet/ZeroLib/ZeroLib.Net.program.xml "$PAYLOAD_DIR/dotnet/compat-net/"
         # The warnings these files give are theirs to answer, not the
         # project's that compiles them in: off for this folder only.
         cp dotnet/payload.editorconfig "$PAYLOAD_DIR/dotnet/zero.editorconfig"
@@ -2807,6 +2853,8 @@ case "$TARGET" in
             # for ZeroTarget=dotnet on a Mac.
             echo "Warning: no libzerocompat.dylib in the payload (not on a Mac): ZeroTarget=dotnet won't build on macOS with it." >&2
         fi
+        # Windows: win/runtime.c again, as a DLL.
+        build_dotnet_compat "$WIN_CLANG" "$PAYLOAD_DIR/dotnet/native"
         # Android (arm64): bflat links as for Linux, against the layout's
         # Bionic (--libc bionic), with the Linux arm64 zerocore and
         # android/runtime.c, the glibc names lib/ uses that Bionic lacks.
@@ -2873,6 +2921,13 @@ case "$TARGET" in
         } > "$PAYLOAD_DIR/VERSIONS.txt"
         exit 0
         ;;
+    dotnet-compat)
+        if ! WIN_CLANG=$(find_dos_clang); then
+            echo "Error: no clang that can compile for x86 Windows. Install clang (Xcode's works)." >&2
+            exit 1
+        fi
+        build_dotnet_compat "$WIN_CLANG" dotnet/out
+        exit 0 ;;
     il)
         if [ "$(uname -s)" = Darwin ]; then in_container --native-il; else build_il; fi
         exit 0 ;;

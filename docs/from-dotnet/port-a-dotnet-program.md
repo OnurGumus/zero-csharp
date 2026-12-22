@@ -449,7 +449,7 @@ scope still counts for `[NoAlloc]`.
 | CS9389 | An `extern` declaration doesn't say whether calling it is safe. | Mark it `safe extern` or `unsafe extern` according to its contract. |
 | CS9377 | `unsafe` on a type has no effect under these rules. | Remove it. Put `unsafe { }` around the lines that use pointers. |
 | F# ZERO007 | A call to an unsafe member with no stated guarantee. | Explain the guarantee on the calling function with `[<Safety "why">]`, or pass the obligation to its caller with `[<RequiresUnsafe>]`. |
-| ZERO016 | The .NET build can't go ahead: projects built in different `ZeroDotnetTypes` modes, a C# library without `ZeroDotnetTypes=Net`, a .NET SDK older than 11.0.100, or a build on Windows. The message says which. | Use `ZeroDotnetTypes=Net` in every project. Build the .NET half on macOS or Linux with the .NET 11 SDK. |
+| ZERO016 | The .NET build can't go ahead: projects built in different `ZeroDotnetTypes` modes, a C# library without `ZeroDotnetTypes=Net`, a .NET SDK older than 11.0.100, or 32-bit Windows. The message says which. As a warning: a `STARTUP_HOOKS` of the project's own, which an F# program can't have here. | Use `ZeroDotnetTypes=Net` in every project. Build the .NET half with the .NET 11 SDK. Name the hook in the `DOTNET_STARTUP_HOOKS` environment variable. |
 | ZERO030 | `-r` or `RuntimeIdentifier` was given. | Pick the target with `-p:ZeroTarget=linux-x64` and so on. |
 
 The CS93xx errors come from C#'s updated memory safety rules, which the SDK turns on.
@@ -487,8 +487,7 @@ with a C# library or an F# application with an F# library. You can mix languages
 reference always names the project file of the **library**.
 
 This recipe needs .NET 11 or later. The application loads the `net11.0` half of each library,
-and building that half needs the .NET SDK 11.0.100 or newer. Build both halves on macOS or
-Linux. Windows is a native target, but the SDK can't yet build the .NET half there (ZERO016).
+and building that half needs the .NET SDK 11.0.100 or newer.
 
 ### Publish with NativeAOT first
 
