@@ -1,5 +1,7 @@
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Collections.Generic;
 
@@ -437,18 +439,54 @@ public class BinaryReader : IDisposable
         Span<byte> bytes = stackalloc byte[BinaryReadBounds.BufferSize];
         int read = stream.Read(bytes.Slice(0, Math.Min(length, bytes.Length)));
         if (read == length) return _encoding.GetString(bytes.Slice(0, read));
-        Decoder decoder = CharacterDecoder;
-        // More than one per byte only with a long replacement text.
-        int most = _encoding.GetMaxCharCount(bytes.Length);
-        Span<char> chars = most <= 2 * BinaryReadBounds.BufferSize ? stackalloc char[most] : new char[most];
-        var text = new StringBuilder(Math.Min(length, 360));
-        while (read != 0)
+        // Native throws skip finally. Keep the loan outside the recovery
+        // boundary so a short read or a failed decode also releases it.
+        var pool = ArrayPool<char>.Shared;
+        var state = new StringRead { Reader = this, Length = length, Read = read };
+        bytes.CopyTo(state.Bytes);
+        state.Text = pool.Rent(_encoding.GetMaxCharCount(bytes.Length));
+        Exception? error = Catch.Run(ref state, StringRead.Decode);
+        string? text = error == null ? new string(state.Text, 0, state.Count) : null;
+        pool.Return(state.Text);
+        if (error != null) throw error;
+        return text!;
+    }
+
+    [InlineArray(BinaryReadBounds.BufferSize)]
+    private struct Block { private byte _first; }
+
+    private struct StringRead
+    {
+        internal BinaryReader Reader;
+        internal int Length;            // bytes still to decode
+        internal int Read;              // the bytes in Bytes
+        internal Block Bytes;
+        internal char[] Text;           // on loan, Count of them used
+        internal int Count;
+
+        internal static readonly CatchAction<StringRead> Decode = static (ref StringRead state) =>
         {
-            text.Append(chars.Slice(0, decoder.GetChars(bytes.Slice(0, read), chars, false)));
-            length -= read;
-            if (length == 0) return text.ToString();
-            read = stream.Read(bytes.Slice(0, Math.Min(length, bytes.Length)));
+            Decoder decoder = state.Reader.CharacterDecoder;
+            Span<byte> bytes = state.Bytes;
+            int most = state.Reader._encoding.GetMaxCharCount(bytes.Length);
+            while (state.Read != 0)
+            {
+                if (state.Text.Length - state.Count < most) state.Grow();
+                state.Count += decoder.GetChars(bytes.Slice(0, state.Read),
+                    state.Text.AsSpan(state.Count), false);
+                state.Length -= state.Read;
+                if (state.Length == 0) return;
+                state.Read = state.Reader._stream.Read(bytes.Slice(0, Math.Min(state.Length, bytes.Length)));
+            }
+            throw new EndOfStreamException();
+        };
+
+        private void Grow()
+        {
+            char[] larger = ArrayPool<char>.Shared.Rent(checked(Text.Length * 2));
+            Text.AsSpan(0, Count).CopyTo(larger);
+            ArrayPool<char>.Shared.Return(Text);
+            Text = larger;
         }
-        throw new EndOfStreamException();
     }
 }

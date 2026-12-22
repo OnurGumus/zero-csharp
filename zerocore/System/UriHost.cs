@@ -52,7 +52,7 @@ internal static class UriHost
                 if (length == 0) kind = UriHostNameType.Basic;
             }
             else if (char.IsAscii(c) ? !char.IsAsciiLetterOrDigit(c) :
-                char.IsWhiteSpace(c) || char.IsControl(c)) return UriHostNameType.Unknown;
+                char.IsControl(c)) return UriHostNameType.Unknown;
             if (++length > 63) kind = UriHostNameType.Basic;
         }
         return kind;

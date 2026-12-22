@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.IO;
 using System.Text;
 
@@ -39,12 +40,56 @@ public static class Program
         if (!CharacterErrors()) return 8;
         if (!ShortReads()) return 9;
         if (!LongStrings()) return 10;
+        if (!Places()) return 11;
         Console.WriteLine("PASS binary and incremental text");
         return 0;
     }
 
+    // Where a strict encoding found the bad bytes: counted from the start of
+    // the block they came in, and below zero if in an earlier one.
+    static bool Places()
+    {
+        var utf8 = new UTF8Encoding(false, true);
+        foreach (var (bad, index) in new[] { (10, 10), (127, 127), (140, 12) })
+        {
+            var bytes = new byte[302];
+            bytes[0] = 0xac;
+            bytes[1] = 2;
+            bytes[2 + bad] = 0xff;
+            using var reader = new BinaryReader(new MemoryStream(bytes), utf8);
+            if (Catch.Run(() => reader.ReadString()) is not
+                DecoderFallbackException e || e.Index != index) return false;
+        }
+        return Place(utf8, [0xe2], [0x82, 0x61]) == -1 &&
+            Place(new UTF32Encoding(false, false, true),
+                [0x61, 0, 0, 0, 0, 0], [0x11, 0]) == -2 &&
+            Place(new UnicodeEncoding(false, false, true),
+                [0x61, 0, 0, 0xdc], []) == 2 &&
+            Place(new UnicodeEncoding(false, false, true),
+                [0x61, 0, 0, 0xd8, 0x61, 0], []) == 4;
+    }
+
+    static int Place(Encoding encoding, byte[] first, byte[] second)
+    {
+        var decoder = encoding.GetDecoder();
+        var output = new char[8];
+        var error = Catch.Run(() =>
+        {
+            decoder.GetChars(first, 0, first.Length, output, 0, false);
+            decoder.GetChars(second, 0, second.Length, output, 0, true);
+        });
+        return error is DecoderFallbackException e ? e.Index : 100;
+    }
+
     static bool LongStrings()
     {
+#if !ZERO_DOTNET
+        // Zero rents the first free slot. The host pool makes no such promise.
+        var pool = ArrayPool<char>.Shared;
+        char[] first = pool.Rent(130), second = pool.Rent(500);
+        pool.Return(first);
+        pool.Return(second);
+#endif
         // Longer than one read of the stream.
         var bytes = new byte[259];
         bytes[0] = 0x81;
@@ -79,6 +124,14 @@ public static class Program
         byte[] split = [2, 0xe2, 0x82, 0xac];
         using var late = new BinaryReader(new OneByteStream(split));
         if (late.ReadString() != "" || late.ReadChar() != '€') return false;
+#if !ZERO_DOTNET
+        // Every read above gave its buffers back, failed or not.
+        char[] small = pool.Rent(130), large = pool.Rent(500);
+        pool.Return(small);
+        pool.Return(large);
+        if (!ReferenceEquals(first, small) || !ReferenceEquals(second, large))
+            return false;
+#endif
         return text.Length == 257 && text[0] == 'a';
     }
 

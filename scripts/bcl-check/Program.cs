@@ -862,7 +862,9 @@ for (int i = 0; i < iterations; i++)
         encoding.GetString(encoding.GetBytes(text)), "binary read");
 }
 // Text that comes in pieces, is cut short, or ends inside a character.
-foreach (var encoding in new Encoding[] { Encoding.UTF8, Encoding.Unicode, Encoding.BigEndianUnicode, Encoding.UTF32 })
+var strict = new Encoding[] { new UTF8Encoding(false, true), new UnicodeEncoding(false, false, true),
+    new UnicodeEncoding(true, false, true), new UTF32Encoding(false, false, true) };
+foreach (var encoding in new Encoding[] { Encoding.UTF8, Encoding.Unicode, Encoding.BigEndianUnicode, Encoding.UTF32 }.Concat(strict))
     foreach (int pad in new[] { 0, 1, 10, 62, 63, 64, 125, 126, 127, 128, 129, 254, 1000 })
         foreach (int piece in new[] { 1, 3, 7, 100, 5000 })
             foreach (int cut in new[] { 0, 1, 2, 3 })
@@ -877,13 +879,62 @@ foreach (var encoding in new Encoding[] { Encoding.UTF8, Encoding.Unicode, Encod
                     string Read(Func<string> text, Func<char> next)
                     {
                         try { return text() + "|" + (int)next() + "|" + (int)next(); }
-                        catch (Exception e) { return e.GetType().Name; }
+                        catch (Exception e) { return e.GetType().Name + (e is DecoderFallbackException ? e.Message : ""); }
                     }
                     var a = new BinaryReader(new Pieces(wire.ToArray(), piece), encoding);
                     var b = new ZeroTest.BinaryReader(new Pieces(wire.ToArray(), piece), encoding);
                     string expected = Read(a.ReadString, a.ReadChar), actual = Read(b.ReadString, b.ReadChar);
                     Check(expected == actual, $"{encoding.WebName} text of {length} in pieces of {piece}: [{expected}] vs [{actual}]");
                 }
+// A strict encoding says where in the block the bad character starts.
+string Failure(Func<string> run)
+{
+    try { return run(); }
+    catch (DecoderFallbackException e) { return $"{e.Index} {Convert.ToHexString(e.BytesUnknown!)} {e.Message}"; }
+    catch (EncoderFallbackException e) { return $"{e.Index} {(int)e.CharUnknown:x}"; }
+    catch (LoneSurrogate e) { return e.ToString(); }
+}
+for (int i = 0; i < 40 * iterations; i++)
+{
+    var encoding = strict[random.Next(strict.Length)];
+    // Mostly text, with a few bad bytes or lone surrogates.
+    var letters = new char[random.Next(1, 9)];
+    for (int j = 0; j < letters.Length; j++)
+        letters[j] = "aé€\ud83d\ude00"[random.Next(5)];
+    byte[] bytes = Encoding.GetEncoding(encoding.CodePage).GetBytes(letters);
+    if (random.Next(2) == 0) bytes[random.Next(bytes.Length)] = (byte)random.Next(256);
+    bytes = bytes[..random.Next(bytes.Length + 1)];
+    int cut = random.Next(bytes.Length + 1), later = random.Next(cut, bytes.Length + 1), half = random.Next(letters.Length + 1);
+    // .NET's UTF-16 decoder counts odd bytes in ways of its own.
+    bool odd = encoding is UnicodeEncoding && ((cut | later | bytes.Length) & 1) != 0;
+    var a = encoding.GetDecoder();
+    var b = new ZeroTest.Decoder(encoding);
+    var room = new char[40];
+    string expected = Failure(() => $"{a.GetChars(bytes.AsSpan(0, cut), room, false)} {a.GetChars(bytes.AsSpan(cut..later), room, false)} {a.GetChars(bytes.AsSpan(later), room, true)}");
+    string actual = Failure(() => $"{b.GetChars(bytes.AsSpan(0, cut), room, false)} {b.GetChars(bytes.AsSpan(cut..later), room, false)} {b.GetChars(bytes.AsSpan(later), room, true)}");
+    Check(odd || expected == actual, $"{encoding.WebName} {Convert.ToHexString(bytes)} cut at {cut}, {later}: [{expected}] vs [{actual}]");
+    var c = encoding.GetEncoder();
+    var d = new ZeroTest.Encoder(encoding);
+    var space = new byte[80];
+    expected = Failure(() => $"{c.GetBytes(letters.AsSpan(0, half), space, false)} {c.GetBytes(letters.AsSpan(half), space, true)}");
+    actual = Failure(() => $"{d.GetBytes(letters.AsSpan(0, half), space, false)} {d.GetBytes(letters.AsSpan(half), space, true)}");
+    Check(expected == actual, $"{encoding.WebName} encoder {string.Join(" ", letters.Select(x => ((int)x).ToString("x")))} cut at {half}: [{expected}] vs [{actual}]");
+}
+// White space in a host.
+foreach (char c in " \t\v\0\u0085\u00a0\u1680\u2003\u200b\u2028\u202f\u3000\ufeff")
+    foreach (string text in new[] { "https://h" + c, "https://h" + c + "/a", "https://" + c + "h", "https://a" + c + "b/", "mailto:a@b" + c,
+        "file://h" + c + "/a", "custom://h" + c + "/" })
+    {
+        bool valid = Uri.TryCreate(text, UriKind.Absolute, out var a);
+        Check(valid == ZeroTest.Uri.TryCreate(text, ZeroTest.UriKind.Absolute, out var b) && a?.AbsoluteUri == b?.AbsoluteUri &&
+            a?.Host == b?.Host && (int?)a?.HostNameType == (int?)b?.HostNameType, $"white space {(int)c:x} in host {text}: {a} vs {b}");
+        if (text.StartsWith("https"))
+        {
+            string build = text.Substring(8);
+            Check(Parts(() => new UriBuilder(build).Uri.AbsoluteUri) == Parts(() => new ZeroTest.UriBuilder(build).Uri.AbsoluteUri),
+                $"white space {(int)c:x} in builder {build}");
+        }
+    }
 // White space around an address.
 foreach (char c in " \t\r\n\v\f\0\u0085\u00a0\u2003\u3000\u2028")
     foreach (string text in new[] { c + "https://h/a", "https://h/a" + c, c + "x" + c, "" + c, "https://h/a?" + c, "https://h/#" + c })
@@ -901,6 +952,49 @@ foreach (char c in " \t\r\n\v\f\0\u0085\u00a0\u2003\u3000\u2028")
         Check(expected == actual, $"white space {(int)c} in relative {text}: {expected} vs {actual}");
     }
 Console.WriteLine($"{checks} checks passed");
+
+// zerocore's encodings take the place of a piece in its block.
+static class PlacedText
+{
+    static T At<T>(int at, Func<T> run)
+    {
+        try { return run(); }
+        catch (DecoderFallbackException e)
+        {
+            throw new DecoderFallbackException(e.Message.Replace($"index {e.Index} ", $"index {e.Index + at} "), e.BytesUnknown, e.Index + at);
+        }
+        catch (EncoderFallbackException e) { throw new LoneSurrogate(e.CharUnknown, e.Index + at); }
+    }
+    public static int GetCharCount(this Encoding encoding, ReadOnlySpan<byte> bytes, int at)
+    {
+        byte[] copy = bytes.ToArray();
+        return At(at, () => encoding.GetCharCount(copy));
+    }
+    public static int GetByteCount(this Encoding encoding, ReadOnlySpan<char> chars, int at)
+    {
+        char[] copy = chars.ToArray();
+        return At(at, () => encoding.GetByteCount(copy));
+    }
+    public static bool TryGetChars(this Encoding encoding, ReadOnlySpan<byte> bytes, Span<char> chars, int at, out int written)
+    {
+        written = 0;
+        if (GetCharCount(encoding, bytes, at) > chars.Length) return false;
+        written = encoding.GetChars(bytes, chars);
+        return true;
+    }
+    public static bool TryGetBytes(this Encoding encoding, ReadOnlySpan<char> chars, Span<byte> bytes, int at, out int written)
+    {
+        written = 0;
+        if (GetByteCount(encoding, chars, at) > bytes.Length) return false;
+        written = encoding.GetBytes(chars, bytes);
+        return true;
+    }
+}
+// EncoderFallbackException's own constructor isn't public.
+sealed class LoneSurrogate(char character, int index) : Exception
+{
+    public override string ToString() => $"{index} {(int)character:x}";
+}
 
 // Gives at most `piece` bytes at a time, and can't seek.
 sealed class Pieces(byte[] data, int piece) : MemoryStream(data)

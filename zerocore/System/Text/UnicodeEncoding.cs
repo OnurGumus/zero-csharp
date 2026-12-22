@@ -46,7 +46,7 @@ namespace System.Text
         }
 
         // A surrogate pair stays a pair; a lone surrogate becomes U+FFFD.
-        internal override int Encode(char* chars, int charCount, byte* bytes, int capacity)
+        internal override int Encode(char* chars, int charCount, byte* bytes, int capacity, int at)
         {
             // Counting stops where an int does (see Encoding.Counted).
             if ((capacity < 0 ? int.MaxValue : capacity) / 2 < charCount)
@@ -65,7 +65,7 @@ namespace System.Text
                     }
                     else
                     {
-                        InvalidChar(c, i);
+                        InvalidChar(c, at + i);
                         c = (char)0xFFFD;
                     }
                 }
@@ -76,7 +76,7 @@ namespace System.Text
         }
 
         // A lone surrogate, and an odd byte at the end, become U+FFFD.
-        internal override int Decode(byte* bytes, int byteCount, char* chars, int capacity)
+        internal override int Decode(byte* bytes, int byteCount, char* chars, int capacity, int at)
         {
             int units = byteCount / 2;
             int length = units + (byteCount & 1);
@@ -104,7 +104,7 @@ namespace System.Text
                     int index = i * 2;
                     if (c <= 0xDBFF)
                         index = i + 1 < units ? index + 2 : byteCount - 2;
-                    InvalidBytes(bytes + i * 2, index, 2);
+                    InvalidBytes(bytes + i * 2, at + index, 2);
                     c = (char)0xFFFD;
                 }
                 if (capacity >= 0)
@@ -112,7 +112,7 @@ namespace System.Text
             }
             if ((byteCount & 1) != 0)
             {
-                InvalidBytes(bytes + units * 2, units * 2, 1);
+                InvalidBytes(bytes + units * 2, at + units * 2, 1);
                 if (capacity >= 0)
                     chars[units] = (char)0xFFFD;
             }

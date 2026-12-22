@@ -59,9 +59,11 @@ public sealed class Encoder
                     length++;
                 }
             }
+            // Where the scalar starts in this block: negative if in an earlier one.
+            int at = pending == 0 ? charsUsed : charsUsed - 1;
             if (countOnly)
-                bytesUsed = checked(bytesUsed + _encoding.GetByteCount(pair.Slice(0, length)));
-            else if (_encoding.TryGetBytes(pair.Slice(0, length), bytes.Slice(bytesUsed), out int written))
+                bytesUsed = checked(bytesUsed + _encoding.GetByteCount(pair.Slice(0, length), at));
+            else if (_encoding.TryGetBytes(pair.Slice(0, length), bytes.Slice(bytesUsed), at, out int written))
                 bytesUsed += written;
             else
             {
@@ -160,9 +162,14 @@ public sealed class Decoder
                 }
                 width = available;
             }
+            // Where the scalar starts in this block: negative if in an earlier one.
+            // For a lone high surrogate, .NET gives the place after it.
+            int at = bytesUsed - pending;
+            if (width == 2 && available == 4 && _encoding.CodePage is (1200 or 1201) &&
+                (data[_encoding.CodePage == 1200 ? 1 : 0] & 0xfc) == 0xd8) at += 2;
             if (countOnly)
-                charsUsed = checked(charsUsed + _encoding.GetCharCount(data.Slice(0, width)));
-            else if (_encoding.TryGetChars(data.Slice(0, width), chars.Slice(charsUsed), out int written))
+                charsUsed = checked(charsUsed + _encoding.GetCharCount(data.Slice(0, width), at));
+            else if (_encoding.TryGetChars(data.Slice(0, width), chars.Slice(charsUsed), at, out int written))
                 charsUsed += written;
             else
             {
