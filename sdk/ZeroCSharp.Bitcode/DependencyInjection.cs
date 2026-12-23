@@ -109,7 +109,7 @@ sealed partial class Reflection
     {
         var arguments = (helper as GenericInstanceMethod)?.GenericArguments.AsEnumerable() ?? [];
         if (helper.DeclaringType is GenericInstanceType type) arguments = arguments.Concat(type.GenericArguments);
-        var items = arguments.Select(ItemsOf).OfType<TypeReference>().Where(i => !i.IsValueType).ToArray();
+        var items = arguments.Select(ItemsOf).OfType<TypeReference>().Where(CanBeService).ToArray();
         if (items.Length == 0) return items;
         // Making a delegate runs nothing, and belongs to the ldftn before it.
         if (helper.Name == ".ctor" && helper.DeclaringType.Resolve()?.BaseType?.FullName == "System.MulticastDelegate")
@@ -168,6 +168,10 @@ sealed partial class Reflection
         ArrayType a => DotnetName(a.ElementType) + a.FullName[a.ElementType.FullName.Length..],
         _ => type.FullName.Replace('/', '+')
     };
+
+    // Not a span, nor a type parameter that allows one (0x20: allows ref struct).
+    static bool CanBeService(TypeReference type) =>
+        type is GenericParameter parameter ? ((int)parameter.Attributes & 0x20) == 0 : Supported(type);
 
     // T of an IEnumerable<T>.
     static TypeReference? ItemsOf(TypeReference type) =>

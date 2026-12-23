@@ -429,7 +429,7 @@ static class Program
         if (kind == "shared") EachInArena(arena, rounds / 80, ShareOne);
         else if (kind == "race") EachInArena(arena, rounds / 8, Race);
         else if (kind == "home") EachInArena(arena, rounds / 8, Home);
-        else if (kind == "writer") Writer(arena, rounds * 4);
+        else if (kind == "writer") Writer(arena, rounds);
         else return false;
         return true;
     }
@@ -448,7 +448,9 @@ static class Program
         });
     }
 
-    sealed class Latest { public object Value; }
+    // In the scope's memory, and long: copying it takes a while.
+    sealed class LongText { public readonly string Text = new string('x', 20000); }
+    sealed class Latest { public object Value; public string Text; public int Turn; }
     sealed class Reports(Latest latest, string message) : Exception(message) { public Latest Latest => latest; }
 
     // An exception that leaves a scope points at an object on the heap, which
@@ -456,12 +458,20 @@ static class Program
     static void Writer(Arena arena, int rounds)
     {
         var latest = new Latest();
-        int stop = 0, lost = 0;
+        int stop = 0, lost = 0, turns = 0;
         var writer = Task.RunOnThread(() =>
         {
             object[] values = [new(), new()];
             for (int i = 0; System.Threading.Volatile.Read(ref stop) == 0; i ^= 1)
             {
+                // The field has the scope's text, which is about to be
+                // replaced with a copy: this one comes at any moment then.
+                if (System.Threading.Volatile.Read(ref latest.Turn) == 1)
+                {
+                    for (int k = ++turns * 37 % 20000; k > 0; k--) System.Threading.Volatile.Read(ref stop);
+                    System.Threading.Volatile.Write(ref latest.Text, "the writer's");
+                    System.Threading.Volatile.Write(ref latest.Turn, 2);
+                }
                 System.Threading.Volatile.Write(ref latest.Value, values[i]);
                 for (int k = 0; k < 20; k++)
                     if (!ReferenceEquals(System.Threading.Volatile.Read(ref latest.Value), values[i])) lost++;
@@ -471,7 +481,10 @@ static class Program
         Action report = () =>
         {
             using var scope = s_provider.CreateScope();
-            throw new Reports(latest, "total " + scope.ServiceProvider.GetRequiredService<Orders>().Total);
+            string total = "total " + scope.ServiceProvider.GetRequiredService<Orders>().Total;
+            System.Threading.Volatile.Write(ref latest.Text, scope.ServiceProvider.GetRequiredService<LongText>().Text);
+            System.Threading.Volatile.Write(ref latest.Turn, 1);
+            throw new Reports(latest, total);
         };
         for (int i = 0; i < rounds; i++)
         {
@@ -481,6 +494,8 @@ static class Program
             {
                 var error = Catch.Run(report);
                 if (error?.Message != "total 89") Environment.FailFast("wrong error");
+                while (System.Threading.Volatile.Read(ref latest.Turn) != 2) { }
+                if (latest.Text != "the writer's") Environment.FailFast("another thread's text was replaced");
             }
         }
         System.Threading.Volatile.Write(ref stop, 1);
@@ -536,6 +551,7 @@ static class Program
         services.AddScoped<IDb, Db>();
         services.AddTransient<Audit>();
         services.AddScoped<Orders>();
+        services.AddScoped<LongText>();
         services.AddScoped<Fails>();
         services.AddScoped<BadClose>();
         services.AddScoped<NeedsMissing>();

@@ -224,7 +224,10 @@ namespace Microsoft.Extensions.DependencyInjection
                     // An object scope open here frees it sooner than this
                     // scope would, unless Close has to find it.
                     if (!service.Disposes && !Same(Arena.CurrentAllocator(), default))
-                        return Make(service);
+                    {
+                        object? here = MakeGuarded(service, false, out Exception? failed);
+                        return failed == null ? here : throw failed;
+                    }
                     // Two threads may share the scope, but not its memory.
                     if (_serial) _gate.Enter();
                     object? made = MakeAtHome(service, false, out Exception? error);
@@ -321,23 +324,24 @@ namespace Microsoft.Extensions.DependencyInjection
         // outer Catch.Run gets to the lock.
         object? MakeAtHome(Service service, bool keep, out Exception? error)
         {
-            error = null;
-            object? made;
             Arena.AllocatorSetting outer = Arena.CurrentAllocator();
             bool away = !Same(outer, _home);
             if (away) Arena.SetAllocator(_home);
-            if (HasRecovery())
-            {
-                var making = new Making { Scope = this, Service = service, Keep = keep || service.Disposes };
-                error = Catch.Run(ref making, s_make);
-                made = making.Made;
-            }
-            else made = Make(service);
+            object? made = MakeGuarded(service, keep || service.Disposes, out error);
             if (!away) return made;
             Arena.SetAllocator(outer);
             // Whoever catches it may close the scope first.
             if (error != null && !_isRoot) error = Catch.PromoteFromScope(_memory, error);
             return made;
+        }
+
+        object? MakeGuarded(Service service, bool keep, out Exception? error)
+        {
+            error = null;
+            if (!HasRecovery()) return Make(service);
+            var making = new Making { Scope = this, Service = service, Keep = keep };
+            error = Catch.Run(ref making, s_make);
+            return making.Made;
         }
 
         internal static bool HasRecovery()

@@ -119,6 +119,14 @@ namespace Shop
         public string Now => ask();
         public static string Twice(Func<string, string> of) => of(" once, ") + of(" twice");
     }
+#if ZERO && !ZERO_DOTNET
+    public sealed class Defers
+    {
+        public static int Ran;
+        public Defers() => Catch.Defer(Count);
+        void Count() => Ran++;
+    }
+#endif
     public sealed class Work : IDisposable
     {
         bool _closed;
@@ -788,6 +796,21 @@ static partial class Program
             refused = error != null && error.Message.Contains("left a Catch.Defer callback") ? "refused, " : "not refused, ";
         }
         refused += ran + " ran, " + cancelled + " cancelled";
+        // Made in the object scope open here, not in the container's memory.
+        Arena work = Arena.Create();
+        using var direct = new ServiceCollection().AddTransient<Shop.Defers>().BuildServiceProvider();
+        for (int i = 0; i < 2; i++)
+        {
+            Exception error = Catch.Run(() =>
+            {
+                Arena.ObjectScope objects;
+                unsafe { objects = work.OpenObjectScope(); } // SAFETY: nothing in it is kept
+                using (objects) direct.GetRequiredService<Shop.Defers>();
+            });
+            if (error == null || !error.Message.Contains("'Shop.Defers' left a Catch.Defer callback")) refused = "a transient's was kept";
+        }
+        if (Shop.Defers.Ran != 2) refused = "a transient's ran " + Shop.Defers.Ran + " times";
+        unsafe { work.Destroy(); } // SAFETY: the scopes are closed
 #endif
         Console.WriteLine("a service's callback: " + refused);
     }
@@ -994,6 +1017,27 @@ static partial class Program
 
     class Asker<T> { public virtual T For(IServiceProvider provider) => provider.GetRequiredService<T>(); }
 
+    // Nothing to do with services, whose items can't be spans.
+    sealed class Lines : IEnumerable<ReadOnlySpan<char>>, IEnumerator<ReadOnlySpan<char>>
+    {
+        int _line;
+        public ReadOnlySpan<char> Current => "ab".AsSpan(0, _line);
+        object System.Collections.IEnumerator.Current => null;
+        public bool MoveNext() => ++_line < 3;
+        public void Reset() => _line = 0;
+        public void Dispose() { }
+        public IEnumerator<ReadOnlySpan<char>> GetEnumerator() => this;
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => this;
+    }
+    static int Characters<T>(T lines)
+    {
+        int count = 0;
+        foreach (var line in (IEnumerable<ReadOnlySpan<char>>)(object)lines) count += line.Length;
+        return count;
+    }
+    static int Count<T>(T lines) => lines is null ? 0 : 1;
+    static int Through<T>(IEnumerable<T> lines) where T : allows ref struct => Count<IEnumerable<T>>(lines);
+
     static void Helpers()
     {
         using var provider = Common().BuildServiceProvider();
@@ -1010,6 +1054,10 @@ static partial class Program
         Ask<IEnumerable<Shop.IC>> through = asker.For;
         foreach (var item in through(provider)) count++;
         Console.WriteLine("both: " + Both<IEnumerable<Shop.INobody>, IEnumerable<Shop.INobodyElse>>(provider));
+        int none = 0;
+        foreach (int item in Resolve<IEnumerable<int>>(provider)) none++;
+        Console.WriteLine("no numbers: " + none);
+        Console.WriteLine("lines: " + Characters<IEnumerable<ReadOnlySpan<char>>>(new Lines()) + " " + Through<ReadOnlySpan<char>>(new Lines()));
         Console.WriteLine("helpers: " + count + " " + Resolve<Shop.IClock>(provider).Hour);
     }
 
