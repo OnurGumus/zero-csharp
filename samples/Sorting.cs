@@ -67,6 +67,50 @@ public static class Program
         return joined;
     }
 
+    // Texts of more characters than the comparisons keep on the stack: the
+    // same answers, and nothing left behind.
+    static void LongTexts(CultureInfo turkish, CultureInfo french, CultureInfo american, CompareInfo japanese)
+    {
+        string many = new string('a', 300), same = new string('a', 300), accents = "";
+        for (int i = 0; i < 40; i++)
+            accents = accents + "résumé ";
+        string digits = new string('0', 100) + "12", upper = accents.ToUpperInvariant();
+        string kana = new string('ア', 70), hiragana = new string('あ', 70);
+        var loose = CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreCase;
+        for (int round = 0; round < 2; round++)
+        {
+            long before = GC.GetTotalAllocatedBytes();
+            bool compared = true, found = true, hashed = true;
+            for (int i = 0; i < 10; i++)
+            {
+                compared &= string.Compare(many, same, turkish, CompareOptions.None) == 0
+                    && turkish.CompareInfo.Compare(many.AsSpan(0, 299), many) < 0
+                    && turkish.CompareInfo.Compare(many, "b") < 0
+                    && french.CompareInfo.Compare(accents, upper, loose) == 0
+                    && french.CompareInfo.Compare(accents, upper) < 0
+                    && american.CompareInfo.Compare(digits, "12", CompareOptions.NumericOrdering) == 0
+                    && japanese.Compare(kana, hiragana, CompareOptions.IgnoreKanaType) == 0;
+                found &= french.CompareInfo.IndexOf(accents, "RESUME", loose) == 0
+                    && french.CompareInfo.LastIndexOf(accents, "RESUME", loose) == accents.Length - 7
+                    && french.CompareInfo.IndexOf("Un résumé", "RESUME", loose) == 3
+                    && french.CompareInfo.IndexOf(accents, upper, loose) == 0
+                    && french.CompareInfo.IndexOf(accents, "x", loose) == -1
+                    && french.CompareInfo.IsPrefix(accents, upper, loose)
+                    && french.CompareInfo.IsSuffix(accents, "RESUME ", loose)
+                    && french.CompareInfo.IsPrefix(accents, accents.AsSpan(0, 100));
+                hashed &= french.CompareInfo.GetHashCode(accents, loose) == french.CompareInfo.GetHashCode(upper, loose);
+            }
+            // (The first round loads the tables, which stay.)
+            if (round == 0)
+                continue;
+            Check("long texts compared", compared);
+            Check("long texts searched", found);
+            Check("long texts hashed", hashed);
+            Check("nothing left behind", GC.GetTotalAllocatedBytes() == before);
+        }
+        Section("long texts");
+    }
+
     public static int Main()
     {
         var turkish = CultureInfo.GetCultureInfo("tr-TR");
@@ -170,6 +214,8 @@ public static class Program
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         Check("back to ordinal", string.Compare("a", "B") > 0);
         Section("current culture");
+
+        LongTexts(turkish, french, american, japanese);
 
         Console.WriteLine(s_failures == 0 ? "\nAll checks passed." : $"\n{s_failures} checks failed.");
         return s_failures;

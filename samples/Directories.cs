@@ -103,6 +103,91 @@ public static class Program
         return true;
     }
 
+    // On .NET a plain try/catch, with no Catch.Run to clean up: 64 KB left
+    // behind by each of 4000 calls would make the program 250 MB larger.
+    // (Leaks.cs has zero mode's.)
+    static bool RefusedTargets()
+    {
+#if ZERO_DOTNET
+        string source = new string('x', 32000);
+        long before = 0;
+        for (int i = 0; i < 4100; i++)
+        {
+            if (i == 100)
+                before = System.Environment.WorkingSet;
+            try
+            {
+                File.Copy(source, "a\0b");
+                return false;
+            }
+            catch (ArgumentException) { }
+        }
+        return System.Environment.WorkingSet - before < 100L * 1024 * 1024;
+#else
+        return true;
+#endif
+    }
+
+    static string? Message(Action operation) => Catch.Run(operation)?.Message;
+
+    // A path too long for File's buffer on the stack, though the full path
+    // it stands for is short; and what the calls with either leave behind.
+    static void LongPaths()
+    {
+        string far = "dirs.tmp/";
+        for (int i = 0; i < 40; i++)
+            far = far + "none/../";
+        Check("long", far.Length > 260);
+        File.WriteAllText(far + "long.txt", "a");
+        File.AppendAllText(far + "long.txt", "b");
+        Check("written", Holds("dirs.tmp/long.txt", "ab") && File.ReadAllText(far + "long.txt") == "ab");
+        File.Copy(far + "long.txt", far + "long2.txt");
+        File.Move(far + "long2.txt", far + "long3.txt");
+        Check("copied and moved", !File.Exists("dirs.tmp/long2.txt") && Holds("dirs.tmp/long3.txt", "ab"));
+        Check("full path", Path.GetFullPath(far + "long.txt") == Path.GetFullPath("dirs.tmp/long.txt")
+            && Path.GetFullPath(far) == Path.GetFullPath("dirs.tmp/"));
+
+        // The messages have the full path.
+        string none = Path.GetFullPath("dirs.tmp/no/x"), three = Path.GetFullPath("dirs.tmp/long3.txt");
+        string part = "Could not find a part of the path '" + none + "'.";
+        Check("message of a write", Message(() => File.WriteAllText(far + "no/x", "")) == part);
+        Check("message of a delete", Message(() => File.Delete(far + "no/x")) == part);
+        Check("messages of a copy", Message(() => File.Copy(far + "long.txt", far + "no/x")) == part
+            && Message(() => File.Copy(far + "long.txt", far + "long3.txt")) == "The file '" + three + "' already exists.");
+        Check("message of a move", Message(() => File.Move(far + "no/x", "dirs.tmp/y")) == "Could not find file '" + none + "'.");
+        Directory.CreateDirectory(far + "long");
+        Directory.Move(far + "long", far + "long4");
+        Check("moved a directory", !Directory.Exists("dirs.tmp/long") && Directory.Exists("dirs.tmp/long4"));
+        Check("messages of a directory's move", Message(() => Directory.Move(far + "no/x", "dirs.tmp/y")) == part
+            && Message(() => Directory.Move(far + "long4", far + "no/x")) == part);
+        Check("the second path's checks", Throws<ArgumentException>(() => File.Copy(far + "long.txt", "a\0b"))
+            && Throws<ArgumentNullException>(() => File.WriteAllBytes("dirs.tmp/y", null!))
+            && Throws<ArgumentException>(() => File.WriteAllBytes("a\0b", null!)));
+
+        Check("a refused target leaves no memory behind", RefusedTargets());
+
+        Action all = () =>
+        {
+            File.Copy("dirs.tmp/long.txt", "dirs.tmp/long3.txt", overwrite: true);
+            File.Move("dirs.tmp/long3.txt", "dirs.tmp/long4.txt");
+            File.Move("dirs.tmp/long4.txt", "dirs.tmp/long3.txt", overwrite: true);
+            File.WriteAllText("dirs.tmp/long4.txt", "");
+            File.Delete("dirs.tmp/long4.txt");
+            Directory.Move("dirs.tmp/long4", "dirs.tmp/long");
+            Directory.Move("dirs.tmp/long", "dirs.tmp/long4");
+        };
+        all();
+        long before = GC.GetTotalAllocatedBytes();
+        for (int i = 0; i < 5; i++)
+            all();
+        Check("nothing left on the heap", GC.GetTotalAllocatedBytes() == before);
+        File.Delete(far + "long.txt");
+        File.Delete(far + "long3.txt");
+        Directory.Delete(far + "long4");
+        Check("deleted", !File.Exists("dirs.tmp/long.txt") && !File.Exists("dirs.tmp/long3.txt"));
+        Section("Long paths");
+    }
+
     public static int Main()
     {
         Directory.Delete("dirs.tmp".AsSpan(), recursive: true); // left by an earlier run
@@ -216,6 +301,8 @@ public static class Program
             && Directory.GetFiles("dirs.tmp/LOWER").Length == 1);
         Directory.Delete("dirs.tmp/LOWER", true);
         Section("Copy and move");
+
+        LongPaths();
 
         // docs:errors
         // OpenRead, Create and OpenAppend can say why they failed.

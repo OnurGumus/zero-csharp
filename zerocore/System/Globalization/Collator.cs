@@ -1,4 +1,7 @@
 #nullable enable annotations
+using System.Runtime;
+using System.Runtime.InteropServices;
+
 namespace System.Globalization
 {
     // How a named culture sorts text: the Unicode Collation Algorithm over
@@ -158,22 +161,37 @@ namespace System.Globalization
             => ((ulong)(uint)Read4(b, at) << 32) | ((ulong)(uint)(b[at + 4] | (b[at + 5] << 8)) << 16)
                 | ((ulong)b[at + 6] << 8) | b[at + 7];
 
-        // ---- growing lists: on the stack, moving to the heap when full ----
+        // ---- growing lists: on the stack, moving to native memory when full ----
+
+        // Whoever makes a list calls Free when done with it. Not arrays: a
+        // comparison leaves nothing behind, and nothing in an object scope. If
+        // one runs out of memory, Catch.Run frees them (Runtime/HeldMemory.cs).
 
         private ref struct Buffer
         {
             public Span<int> Items;
             public int Count;
+            private void* _memory;
 
             public void Add(int value)
             {
                 if (Count == Items.Length)
                 {
-                    int[] bigger = new int[Items.Length * 2];
+                    int length = Items.Length * 2;
+                    void* memory = HeldMemory.Alloc(length, sizeof(int));
+                    Span<int> bigger = new Span<int>(memory, length);
                     Items.CopyTo(bigger);
+                    HeldMemory.Free(_memory);
+                    _memory = memory;
                     Items = bigger;
                 }
                 Items[Count++] = value;
+            }
+
+            public void Free()
+            {
+                HeldMemory.Free(_memory);
+                _memory = null;
             }
 
             public void RemoveAt(int i)
@@ -188,16 +206,27 @@ namespace System.Globalization
         {
             public Span<ulong> Items;
             public int Count;
+            private void* _memory;
 
             public void Add(ulong value)
             {
                 if (Count == Items.Length)
                 {
-                    ulong[] bigger = new ulong[Items.Length * 2];
+                    int length = Items.Length * 2;
+                    void* memory = HeldMemory.Alloc(length, sizeof(ulong));
+                    Span<ulong> bigger = new Span<ulong>(memory, length);
                     Items.CopyTo(bigger);
+                    HeldMemory.Free(_memory);
+                    _memory = memory;
                     Items = bigger;
                 }
                 Items[Count++] = value;
+            }
+
+            public void Free()
+            {
+                HeldMemory.Free(_memory);
+                _memory = null;
             }
         }
 
@@ -427,6 +456,7 @@ namespace System.Globalization
                         Single(jamo.Items[k], ref into);
                     ulong head = into.Items[first];
                     into.Items[first] = (head & ~(0xFFFFUL << 16)) | ((ulong)(uint)(0x1000 + step) << 16);
+                    jamo.Free();
                     return;
                 }
                 into.Add(AnchorElement());
@@ -594,6 +624,9 @@ namespace System.Globalization
                 }
                 i += n;
             }
+            cps.Free();
+            starts.Free();
+            ends.Free();
         }
 
         // ---- IgnoreKanaType and IgnoreWidth ----
@@ -728,12 +761,13 @@ namespace System.Globalization
         // contractions, sorted.
         private int[] LaterInContraction()
         {
-            Buffer later = default;
-            later.Items = new int[64];
+            scoped Buffer later = default;
+            later.Items = stackalloc int[64];
             AddLater(Table(1), ref later);
             if (_tailoringFirst != null)
                 AddLater(Table(0), ref later);
             int[] sorted = later.Items.Slice(0, later.Count).ToArray();
+            later.Free();
             for (int i = 1; i < sorted.Length; i++)
             {
                 int v = sorted[i], j = i;
@@ -786,7 +820,9 @@ namespace System.Globalization
             scoped Elements zero = default;
             zero.Items = stackalloc ulong[4];
             Single('0', ref zero);
-            return ((ulong)(Primary(zero.Items[0]) - 1) << 32) | (4UL << 16) | (4UL << 8);
+            uint primary = Primary(zero.Items[0]);
+            zero.Free();
+            return ((ulong)(primary - 1) << 32) | (4UL << 16) | (4UL << 8);
         }
 
         // ---- Han ideographs ----
@@ -980,7 +1016,10 @@ namespace System.Globalization
             Span<ulong> xs = x.Items.Slice(0, x.Count), ys = y.Items.Slice(0, y.Count);
             Filter(xs, ignoreSymbols);
             Filter(ys, ignoreSymbols);
-            return Compare(xs, ys, options);
+            int order = Compare(xs, ys, options);
+            x.Free();
+            y.Free();
+            return order;
         }
 
         private int Compare(Span<ulong> x, Span<ulong> y, CompareOptions options)
@@ -1087,6 +1126,7 @@ namespace System.Globalization
                 hash = Hash(xs, 2, hash);
             if ((options & CompareOptions.IgnoreCase) == 0)
                 hash = Hash(xs, ignoreNonSpace ? 4 : 3, hash);
+            x.Free();
             return (int)hash;
         }
 
@@ -1156,8 +1196,23 @@ namespace System.Globalization
             highs.Items = stackalloc int[64];
             Collate(value, ref v, options);
             Collate(source, ref s, ref lows, ref highs, true, options);
-            Span<ulong> vs = v.Items.Slice(0, v.Count), ss = s.Items.Slice(0, s.Count);
-            Span<int> low = lows.Items.Slice(0, lows.Count), high = highs.Items.Slice(0, highs.Count);
+            void* room = null;
+            int found = Find(source, value, options, search, v.Items.Slice(0, v.Count), s.Items.Slice(0, s.Count),
+                lows.Items.Slice(0, lows.Count), highs.Items.Slice(0, highs.Count), ref room, out matchLength);
+            HeldMemory.Free(room);
+            v.Free();
+            s.Free();
+            lows.Free();
+            highs.Free();
+            return found;
+        }
+
+        // Find with the elements of the value (vs) and the text (ss), and
+        // where the text's are (low, high). room: the memory it took, for
+        // the caller to free.
+        private int Find(ReadOnlySpan<char> source, ReadOnlySpan<char> value, CompareOptions options, Search search,
+            Span<ulong> vs, Span<ulong> ss, Span<int> low, Span<int> high, ref void* room, out int matchLength)
+        {
             matchLength = 0;
             if (value.Length == 0)
                 return search == Search.Last ? source.Length : search == Search.Suffix ? source.Length : 0;
@@ -1190,7 +1245,15 @@ namespace System.Globalization
             // accents with IgnoreSymbols.
             bool ignoreSymbols = (options & CompareOptions.IgnoreSymbols) != 0;
             bool shifted = false, empty2 = true;
-            Span<ulong> pv = new ulong[vs.Length * 2];
+            // One block for them and the text's below: up to two for each
+            // element, and for the text's an int each for low and high.
+            int most = ss.Length * 2;
+            room = HeldMemory.Alloc((nuint)vs.Length * 2 + (nuint)most * 2, sizeof(ulong));
+            ulong* all = (ulong*)room;
+            Span<ulong> ps = new Span<ulong>(all, most);
+            int* places = (int*)(all + most);
+            Span<int> pl = new Span<int>(places, most), ph = new Span<int>(places + most, most);
+            Span<ulong> pv = new Span<ulong>(places + (nint)most * 2, vs.Length * 2);
             int count = 0;
             for (int i = 0; i < vs.Length; i++)
             {
@@ -1210,8 +1273,6 @@ namespace System.Globalization
             // And the text's, keeping where each is (the second element of a
             // char's, where it ends).
             shifted = false;
-            ulong[] ps = new ulong[ss.Length * 2];
-            int[] pl = new int[ss.Length * 2], ph = new int[ss.Length * 2];
             int m = 0;
             for (int i = 0; i < ss.Length; i++)
             {
@@ -1233,9 +1294,9 @@ namespace System.Globalization
                     m++;
                 }
             }
-            ss = new Span<ulong>(ps, 0, m);
-            low = new Span<int>(pl, 0, m);
-            high = new Span<int>(ph, 0, m);
+            ss = ps.Slice(0, m);
+            low = pl.Slice(0, m);
+            high = ph.Slice(0, m);
 
             int index, length = 0;
             bool last = search == Search.Last || search == Search.Suffix;
@@ -1295,12 +1356,11 @@ namespace System.Globalization
             scoped Elements e = default;
             e.Items = stackalloc ulong[32];
             Collate(text, ref e);
-            for (int i = 0; i < e.Count; i++)
-            {
-                if (e.Items[i] != 0)
-                    return false;
-            }
-            return true;
+            bool ignorable = true;
+            for (int i = 0; i < e.Count && ignorable; i++)
+                ignorable = e.Items[i] == 0;
+            e.Free();
+            return ignorable;
         }
 
         // ICU's usearch: the value's elements at element at, then the match
