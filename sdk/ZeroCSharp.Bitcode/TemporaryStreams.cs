@@ -101,8 +101,9 @@ static partial class TemporaryCheck
         if (reader && type.FullName is ReaderType or "System.IO.TextReader" && Takes(call))
         {
             if (call.Name == "Dispose") return nothing;
-            // callvirt may name the base slot. The concrete reader is known.
-            if (call.ReturnType.MetadataType == MetadataType.String &&
+            // A nonvirtual call to the base method bypasses the override.
+            if ((type.FullName == ReaderType || op.OpCode.Code == Code.Callvirt) &&
+                call.ReturnType.MetadataType == MetadataType.String &&
                 contracts.Value.Contains($"System.String {ReaderType}::{call.Name}()"))
                 return inputs[0].Read();
         }

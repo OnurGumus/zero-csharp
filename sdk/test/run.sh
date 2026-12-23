@@ -4647,7 +4647,7 @@ test_temporary_streams() {
     LOG=$WORK/streams-contracts.log
     if ! dotnet fsi --reference:"$payload/tools/zero-bitcode/Mono.Cecil.dll" \
         --exec sdk/test/fixtures/temporarystreams/RetainReader.fsx \
-        "$payload/ref/BflatLib.dll" "$lib" "$copy/dispose.dll" > "$LOG" 2>&1; then
+        "$payload/ref/BflatLib.dll" "$lib" "$copy/dispose.dll" "$copy" > "$LOG" 2>&1; then
         fail "$name" "could not build retaining readers"; return
     fi
     for altered in "$lib" "$copy/dispose.dll"; do
@@ -4655,6 +4655,16 @@ test_temporary_streams() {
            ! grep -q 'ZERO035: .*saved' "$LOG"; then
             fail "$name" "generated contracts for $altered"; return
         fi
+    done
+    local owner method
+    for owner in TextReader StreamReader; do
+        for method in ReadLine ReadToEnd; do
+            altered=$copy/$owner-$method.dll
+            if dotnet "$tool" temporary-contracts "$altered" "$copy/new.txt" > "$LOG" 2>&1 ||
+               ! grep -Fq "Cannot verify StreamReader.$method dispatch" "$LOG"; then
+                fail "$name" "missed altered dispatch for $owner.$method"; return
+            fi
+        done
     done
     if dotnet "$tool" temporary-loops "$WORK/streams-fs/bin/Debug/$TFM/fstemporary.dll" \
         --diagnose-only "$payload/ref/FSharp.Control.dll" "$lib" > "$LOG" 2>&1 ||

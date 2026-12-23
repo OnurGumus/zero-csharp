@@ -25,3 +25,20 @@ let alter (target: string) dispose =
 
 alter fsi.CommandLineArgs.[2] false
 if fsi.CommandLineArgs.Length > 3 then alter fsi.CommandLineArgs.[3] true
+
+// A call through TextReader must reach the verified StreamReader override.
+let changeSlot directory owner name =
+    use lib = ModuleDefinition.ReadModule(fsi.CommandLineArgs.[1])
+    let reader = lib.GetType("System.IO." + owner)
+    let method = reader.Methods |> Seq.find (fun m -> m.Name = name && m.Parameters.Count = 0)
+    if owner = "StreamReader" then method.IsNewSlot <- true
+    else
+        method.IsVirtual <- false
+        method.IsNewSlot <- false
+    lib.Write(System.IO.Path.Combine(directory, owner + "-" + name + ".dll"))
+
+if fsi.CommandLineArgs.Length > 4 then
+    let directory = fsi.CommandLineArgs.[4]
+    for name in [ "ReadLine"; "ReadToEnd" ] do
+        changeSlot directory "StreamReader" name
+        changeSlot directory "TextReader" name

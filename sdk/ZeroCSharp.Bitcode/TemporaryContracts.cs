@@ -76,17 +76,28 @@ static partial class TemporaryCheck
                 m.Parameters.All(PlainArgument))
                 Verify(m, m.Parameters.Select(p => CollectionScalar(p.ParameterType)
                     ? default : new Value(TemporaryOrigin.Alias, p.Name)).ToArray(), factory: true);
-        foreach (var m in module.GetType(ReaderType).Methods.Where(m => m.IsPublic && m.HasThis))
-        {
-            if (m.IsConstructor && (Takes(m, StreamType) || Takes(m, StreamType, "System.Boolean")))
-                Verify(m, Takes(m, StreamType) ? [reader, stream] : [reader, stream, default]);
-            if (m.Name is "ReadLine" or "ReadToEnd" && Takes(m))
-                Verify(m, [reader]);
-        }
-        // Both the public call and IDisposable.Dispose enter TextReader.
-        // Only grant the virtual call below for this exact dispatch chain.
         var text = module.GetType("System.IO.TextReader");
         var concrete = module.GetType(ReaderType);
+        foreach (var m in concrete.Methods.Where(m => m.IsPublic && m.HasThis && m.IsConstructor))
+            if (Takes(m, StreamType) || Takes(m, StreamType, "System.Boolean"))
+                Verify(m, Takes(m, StreamType) ? [reader, stream] : [reader, stream, default]);
+
+        // StreamCall uses the same summary for a virtual call through
+        // TextReader. A hidden method would leave the base body unchecked.
+        foreach (string name in new[] { "ReadLine", "ReadToEnd" })
+        {
+            var baseRead = text.Methods.SingleOrDefault(m =>
+                m.FullName == $"System.String System.IO.TextReader::{name}()");
+            var read = concrete.Methods.SingleOrDefault(m =>
+                m.FullName == $"System.String {ReaderType}::{name}()");
+            if (baseRead is not { IsPublic: true, HasThis: true, IsVirtual: true, IsNewSlot: true, IsFinal: false } ||
+                read is not { IsPublic: true, HasThis: true, IsVirtual: true, IsNewSlot: false })
+                throw new ToolFailure("temporary-contracts", $"Cannot verify StreamReader.{name} dispatch.");
+            Verify(read, [reader]);
+        }
+
+        // Both the public call and IDisposable.Dispose enter TextReader.
+        // Only grant the virtual call below for this exact dispatch chain.
         var entry = text.Methods.Single(m => m.FullName == ReaderDispose);
         var slot = text.Methods.Single(m => m.FullName == ReaderDisposeSlot);
         var implementation = concrete.Methods.Single(m => m.FullName == ReaderDisposeOverride);
