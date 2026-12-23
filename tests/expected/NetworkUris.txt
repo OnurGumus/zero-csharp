@@ -1,1 +1,2 @@
+http://u@h:8080/λ x?q=%2BA#f|http://u@h:8080/λ x?q=%2BA#f  |   |a%20b
 PASS network URIs

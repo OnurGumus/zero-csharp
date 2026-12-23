@@ -265,22 +265,22 @@ public static class Out
 
         // Any number with a format, {x:X4} or {x,8:F2}, and double, float,
         // Half and decimal with or without one: .NET's format strings.
-        public void AppendFormatted<T>(T value) where T : ISpanFormattable => Formatted(value, 0, null);
+        public void AppendFormatted<T>(T value) where T : ISpanFormattable? => Formatted(value, 0, null);
 
-        public void AppendFormatted<T>(T value, int alignment) where T : ISpanFormattable => Formatted(value, alignment, null);
+        public void AppendFormatted<T>(T value, int alignment) where T : ISpanFormattable? => Formatted(value, alignment, null);
 
-        public void AppendFormatted<T>(T value, string format) where T : ISpanFormattable => Formatted(value, 0, format);
+        public void AppendFormatted<T>(T value, string format) where T : ISpanFormattable? => Formatted(value, 0, format);
 
-        public void AppendFormatted<T>(T value, int alignment, string format) where T : ISpanFormattable => Formatted(value, alignment, format);
+        public void AppendFormatted<T>(T value, int alignment, string format) where T : ISpanFormattable? => Formatted(value, alignment, format);
 
-        static void Formatted<T>(T value, int alignment, string? format) where T : ISpanFormattable
+        static void Formatted<T>(T value, int alignment, string? format) where T : ISpanFormattable?
         {
             Span<char> buffer = stackalloc char[Fmt.MaxChars];
             int length = Fmt.Format(value, format, buffer);
             if (length >= 0)
                 Aligned(buffer.Slice(0, length), alignment);
             else
-                Aligned(value.ToString(format, null), alignment); // longer than the buffer: a string, never freed
+                Aligned(value!.ToString(format, null), alignment); // longer than the buffer: a string, never freed
         }
 
         // A caller with several numbers should share one formatting

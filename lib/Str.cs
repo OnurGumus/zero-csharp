@@ -716,10 +716,10 @@ static class Fmt
     /// <summary>
     /// value.TryFormat with the format ("X4", "F2", ... or null), or -1 if the
     /// text needs more than dest. A format .NET doesn't know, such as a
-    /// custom "0.00", throws FormatException.
+    /// custom "0.00", throws FormatException. A null has no text.
     /// </summary>
-    public static int Format<T>(T value, string? format, Span<char> dest) where T : ISpanFormattable
-        => value.TryFormat(dest, out int written, format.AsSpan(), null) ? written : -1;
+    public static int Format<T>(T value, string? format, Span<char> dest) where T : ISpanFormattable?
+        => value is null ? 0 : value.TryFormat(dest, out int written, format.AsSpan(), null) ? written : -1;
 
     public static ReadOnlySpan<char> Bool(bool value) => value ? "True" : "False";
 }

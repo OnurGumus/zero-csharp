@@ -45,6 +45,8 @@ public static class Program
             if (!ok) return 16;
             using (scratch.OpenObjectScope()) ok = Opaque();
             if (!ok) return 17;
+            using (scratch.OpenObjectScope()) ok = Text();
+            if (!ok) return 19;
             return 0;
         }
     }
@@ -239,6 +241,22 @@ public static class Program
             mail != new Uri("mailto:Joe@example.org?subject=Hello%20World") &&
             new UriBuilder(mail).Uri.AbsoluteUri ==
                 "mailto:Jane@example.org?subject=Hello%20World";
+    }
+
+    static bool Text()
+    {
+        var uri = new Uri("HTTP://u@H:8080/%CE%BB%20x?q=%2B%41#f");
+        Uri? none = null;
+        Console.WriteLine($"{uri}|{uri,-30}|{none,3}|{new Uri("a%20b", UriKind.Relative)}");
+        string text = uri.ToString();
+        Span<char> room = stackalloc char[text.Length];
+        if (!uri.TryFormat(room, out int n) || n != text.Length ||
+            !room.SequenceEqual(text) || uri.TryFormat(room.Slice(1), out n) || n != 0)
+            return false;
+        // Longer than the buffers on the stack.
+        string path = "/" + new string('p', 150);
+        return new Uri("http://h" + path + "%20").ToString() == "http://h" + path + " " &&
+            $"{new Uri("http://h" + path)}" == "http://h" + path;
     }
 
     static bool PortsAndNulls()

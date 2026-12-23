@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Text;
 
@@ -14,7 +15,7 @@ public class UriFormatException : FormatException
 }
 
 /// <summary>Network and file URIs, opaque schemes and relative references.</summary>
-public partial class Uri : IEquatable<Uri>
+public partial class Uri : IEquatable<Uri>, ISpanFormattable
 {
     public const string UriSchemeHttp = "http", UriSchemeHttps = "https", UriSchemeWs = "ws",
         UriSchemeWss = "wss", UriSchemeFtp = "ftp", UriSchemeFile = "file",
@@ -77,9 +78,67 @@ public partial class Uri : IEquatable<Uri>
     private string Delimiter => _hasAuthority ? "://" : ":";
     private string Origin => Scheme + Delimiter + (_hasUser ? UserInfo + "@" : "") + Authority;
     public string AbsoluteUri => Origin + _path + Query + Fragment;
-    public override string ToString() => !IsAbsoluteUri ? OriginalString :
-        Unescape(Origin + _path, EscapeMode.Display) + Unescape(Query, EscapeMode.Display, query: true) +
-        Unescape(Fragment, EscapeMode.Display);
+    public override unsafe string ToString()
+    {
+        if (!IsAbsoluteUri) return OriginalString;
+        char* stack = stackalloc char[128];
+        int length = Format(stack, 128);
+        if (length <= 128) return Number.FromChars(stack, length);
+        char* heap = (char*)HeldMemory.Alloc(length, sizeof(char));
+        try
+        {
+            Format(heap, length);
+            return Number.FromChars(heap, length);
+        }
+        finally { HeldMemory.Free(heap); }
+    }
+    // A URI has only one text: as in .NET, the format and the provider don't matter.
+    string IFormattable.ToString(string? format, IFormatProvider? provider) => ToString();
+    bool ISpanFormattable.TryFormat(Span<char> destination, out int charsWritten,
+        ReadOnlySpan<char> format, IFormatProvider? provider) => TryFormat(destination, out charsWritten);
+
+    /// <summary>Writes the text of ToString, without making a string. False if it doesn't fit.</summary>
+    public unsafe bool TryFormat(Span<char> destination, out int charsWritten)
+    {
+        fixed (char* chars = destination)
+        {
+            int length = Format(chars, destination.Length);
+            charsWritten = length <= destination.Length ? length : 0;
+            return length <= destination.Length;
+        }
+    }
+
+    // Writes what fits and returns the length of the whole text. It makes no
+    // strings on the way: nothing would free them after a $"{uri}". The parts
+    // can be unescaped one by one, because no escape reaches into the next part.
+    private unsafe int Format(char* chars, int capacity)
+    {
+        var sink = new Number.Sink(chars, capacity);
+        if (!IsAbsoluteUri)
+        {
+            sink.Add(OriginalString);
+            return sink.Length;
+        }
+        sink.Add(_scheme);
+        sink.Add(Delimiter);
+        if (_hasUser)
+        {
+            Unescape(ref sink, _user, EscapeMode.Display);
+            sink.Add('@');
+        }
+        sink.Add(_host);
+        if (!IsDefaultPort)
+        {
+            sink.Add(':');
+            int place = 1;
+            while (_port / place >= 10) place *= 10;
+            for (; place != 0; place /= 10) sink.Add((char)('0' + _port / place % 10));
+        }
+        Unescape(ref sink, _path, EscapeMode.Display);
+        Unescape(ref sink, _query, EscapeMode.Display, query: true);
+        Unescape(ref sink, _fragment, EscapeMode.Display);
+        return sink.Length;
+    }
 
     public Uri(string uriString) : this(uriString, UriKind.Absolute) { }
     public Uri(string uriString, UriKind uriKind)
@@ -519,26 +578,33 @@ public partial class Uri : IEquatable<Uri>
     // stand for ordinary characters, and takes every other '%' for itself.
     private static string FileName(string text, EscapeMode mode) => Unescape(text, mode, query: false, name: true);
 
-    private static string Unescape(string text, EscapeMode mode, bool query, bool name)
+    private static unsafe string Unescape(string text, EscapeMode mode, bool query, bool name)
     {
         if (text.IndexOf('%') < 0) return text;
-        int stray = 0;
+        // Only a '%' that becomes %25 makes the text longer.
+        int size = text.Length;
         if (mode != EscapeMode.Data)
             for (int i = 0; i < text.Length; i++)
-                if (text[i] == '%' && (name || EscapedByte(text, i) < 0)) stray++;
-        char[] data = new char[text.Length + 2 * stray];
-        int written = 0, kept = -1;
+                if (text[i] == '%' && (name || EscapedByte(text, i) < 0)) size = checked(size + 2);
+        char* data = (char*)HeldMemory.Alloc(size, sizeof(char));
+        try
+        {
+            var sink = new Number.Sink(data, size);
+            Unescape(ref sink, text, mode, query, name);
+            return Number.FromChars(data, sink.Length);
+        }
+        finally { HeldMemory.Free(data); }
+    }
+
+    private static void Unescape(ref Number.Sink sink, string text, EscapeMode mode, bool query = false, bool name = false)
+    {
+        int kept = -1;
         for (int i = 0; i < text.Length; i++)
         {
             int first = EscapedByte(text, i);
             if (i <= kept && first >= 0 && (name || first != '.'))
             {
-                data[written++] = '%';
-                if (name)
-                {
-                    data[written++] = '2';
-                    data[written++] = '5';
-                }
+                sink.Add(name ? "%25" : "%");
                 continue;
             }
             if (first >= 0 && first < 128)
@@ -546,7 +612,7 @@ public partial class Uri : IEquatable<Uri>
                 if (mode == EscapeMode.Data || Unreserved((char)first) ||
                     (mode == EscapeMode.Display && DisplaySafe(first)))
                 {
-                    data[written++] = (char)first;
+                    sink.Add((char)first);
                     i += 2;
                     continue;
                 }
@@ -570,24 +636,22 @@ public partial class Uri : IEquatable<Uri>
                     {
                         if (scalar >= 0x10000)
                         {
-                            data[written++] = (char)(0xd7c0 + (scalar >> 10));
+                            sink.Add((char)(0xd7c0 + (scalar >> 10)));
                             scalar = 0xdc00 | (scalar & 0x3ff);
                         }
-                        data[written++] = (char)scalar;
+                        sink.Add((char)scalar);
                         i += 3 * width - 1;
                         continue;
                     }
                 }
             }
-            data[written++] = text[i];
-            if (stray != 0 && text[i] == '%' && (first < 0 || name))
+            sink.Add(text[i]);
+            if (mode != EscapeMode.Data && text[i] == '%' && (first < 0 || name))
             {
-                data[written++] = '2';
-                data[written++] = '5';
+                sink.Add("25");
                 if (first < 0) kept = i + 2;
             }
         }
-        return new string(data, 0, written);
     }
 
     private static int Hex(byte c) => c <= '9' ? c - '0' : (c | 32) - 'a' + 10;
