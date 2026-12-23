@@ -314,21 +314,23 @@ static bool HandleNext(
     }   // the strings of this event are freed here
 }
 
-// Does the ID fit in lastId, and may an HTTP header contain it?
+// Does the ID fit in lastId, and can an HTTP header carry it unchanged?
+// Servers drop spaces at both ends of a header.
 static bool CanSend(string id, int longest)
 {
     foreach (char c in id)
         if (c < ' ' || c > '~') return false;
-    return id.Length <= longest;
+    return id.Length <= longest && id == id.Trim();
 }
 ```
 
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-// Does the ID fit in lastId, and may an HTTP header contain it?
+// Does the ID fit in lastId, and can an HTTP header carry it unchanged?
+// Servers drop spaces at both ends of a header.
 let canSend (id: string) (longest: int) =
-    let mutable good = id.Length <= longest
+    let mutable good = id.Length <= longest && id = id.Trim()
     for c in id do
         if c < ' ' || c > '~' then good <- false
     good

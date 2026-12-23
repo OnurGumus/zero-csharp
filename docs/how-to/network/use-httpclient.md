@@ -626,7 +626,7 @@ let addItem (work: Arena) (client: HttpClient) (url: string) (json: string) =
         match client.TrySend(request) with
         | true, reply, _ -> return int reply.StatusCode
         | false, _, error ->
-            printfn "%s" error
+            Console.WriteLine(error)
             return 0
     }   // the request and the answer are freed here
 ```

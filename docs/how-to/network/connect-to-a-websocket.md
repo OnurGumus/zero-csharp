@@ -182,17 +182,23 @@ static void Talk(string url, string text)
         socket.SendAsync(Encoding.UTF8.GetBytes(text),
             WebSocketMessageType.Text, true, limit.Token)
             .GetAwaiter().GetResult();
-        var buffer = new byte[128];
+        var buffer = new byte[129];   // one more than the longest reply
         int count = 0;
         bool more = true;
         while (more)   // a reply can arrive in parts
         {
-            if (count == buffer.Length) throw new Exception("Reply too long.");
             var part = socket.ReceiveAsync(
                 buffer.AsMemory(count), limit.Token).Result;
-            if (part.MessageType != WebSocketMessageType.Text)
+            if (part.MessageType == WebSocketMessageType.Close)
+            {
+                socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure,
+                    null, limit.Token).Wait();
                 throw new Exception("The server closed the connection.");
+            }
+            if (part.MessageType != WebSocketMessageType.Text)
+                throw new Exception("Expected a text reply.");
             count += part.Count;
+            if (count == buffer.Length) throw new Exception("Reply too long.");
             more = !part.EndOfMessage;
         }
         Console.WriteLine(Encoding.UTF8.GetString(buffer, 0, count));
@@ -219,16 +225,21 @@ let talk (url: string) (text: string) =
         socket.SendAsync(ReadOnlyMemory<byte>(message),
                          WebSocketMessageType.Text, true, limit.Token)
             .GetAwaiter().GetResult()
-        let buffer: byte[] = Array.zeroCreate 128
+        // One byte more than the longest reply.
+        let buffer: byte[] = Array.zeroCreate 129
         let mutable count = 0
         let mutable more = true
         while more do   // a reply can arrive in parts
-            if count = buffer.Length then failwith "Reply too long."
             let part =
                 socket.ReceiveAsync(buffer.AsMemory(count), limit.Token).Result
-            if part.MessageType <> WebSocketMessageType.Text then
+            if part.MessageType = WebSocketMessageType.Close then
+                socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure,
+                                        null, limit.Token).Wait()
                 failwith "The server closed the connection."
+            if part.MessageType <> WebSocketMessageType.Text then
+                failwith "Expected a text reply."
             count <- count + part.Count
+            if count = buffer.Length then failwith "Reply too long."
             more <- not part.EndOfMessage
         Console.WriteLine(Encoding.UTF8.GetString(buffer, 0, count))
         socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye",

@@ -105,21 +105,21 @@ app.MapGet("/ws", async ctx =>
     Arena arena = Arena.Create(16 * 1024);
     // SAFETY: Reply lets nothing out of the arena, not even an exception.
     var cleanup = Catch.Defer(() => { unsafe { arena.Destroy(); } });
-    var input = new byte[1023];
-    var output = new byte[1023];
+    var input = new byte[1024];   // one more than the longest message
+    var output = new byte[1024];
     int length = 0;   // the bytes of this message so far
     while (true)
     {
         var part = await socket.ReceiveAsync(input.AsMemory(length));
         if (part.MessageType == WebSocketMessageType.Close) break;
         length += part.Count;
-        if (!part.EndOfMessage && length < input.Length) continue;
-        if (!part.EndOfMessage)   // longer than input
+        if (length == input.Length)
         {
             await socket.CloseAsync(
                 WebSocketCloseStatus.MessageTooBig, "Too long.");
             break;
         }
+        if (!part.EndOfMessage) continue;
         int count = Reply(arena, input.AsMemory(0, length), output);
         length = 0;
         await socket.SendAsync(output.AsMemory(0, count),
@@ -177,8 +177,9 @@ let reply (workspace: Arena) (input: ReadOnlyMemory<byte>) (output: byte[]) =
 let talk (socket: WebSocket) =
     let workspace = Arena.Create(16un * 1024un)
     let cleanup = Catch.Defer(fun () -> workspace.Destroy())
-    let input: byte[] = Array.zeroCreate 1023
-    let output: byte[] = Array.zeroCreate 1023
+    // One byte more than the longest message.
+    let input: byte[] = Array.zeroCreate 1024
+    let output: byte[] = Array.zeroCreate 1024
     let mutable length = 0   // the bytes of this message so far
     let mutable reading = true
     while reading do
@@ -186,7 +187,7 @@ let talk (socket: WebSocket) =
         length <- length + part.Count
         if part.MessageType = WebSocketMessageType.Close then
             reading <- false
-        elif not part.EndOfMessage && length = input.Length then
+        elif length = input.Length then
             socket.CloseAsync(WebSocketCloseStatus.MessageTooBig,
                               "Too long.").Wait()
             reading <- false

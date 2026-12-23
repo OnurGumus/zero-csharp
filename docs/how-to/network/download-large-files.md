@@ -104,24 +104,32 @@ static long Save(Arena pieces, HttpClient client, string name)
 {
     TimeSpan limit = TimeSpan.FromSeconds(30);
     using var stop = new CancellationTokenSource();
+    string unfinished = name + ".part";
     Stream stream = null;
     long total = 0;
     Exception error = Catch.Run(() =>
     {
         stream = client.GetStream("http://127.0.0.1:5080/" + name);
-        using var file = File.Create(name);
-        var buffer = new byte[16384];
-        while (true)
+        using (var file = File.Create(unfinished))
         {
-            stop.CancelAfter(limit);   // start again for each piece
-            int count = ReadPiece(pieces, stream, buffer, stop.Token);
-            if (count == 0) break;
-            file.Write(buffer, 0, count);
-            total += count;
+            var buffer = new byte[16384];
+            while (true)
+            {
+                stop.CancelAfter(limit);   // start again for each piece
+                int count = ReadPiece(pieces, stream, buffer, stop.Token);
+                if (count == 0) break;
+                file.Write(buffer, 0, count);
+                total += count;
+            }
         }
+        File.Move(unfinished, name, overwrite: true);
     });
     stream?.Dispose();   // after an error too
-    if (error != null) Console.WriteLine(error.Message);
+    if (error != null)
+    {
+        Console.WriteLine(error.Message);
+        if (File.Exists(unfinished)) File.Delete(unfinished);
+    }
     // SAFETY: nobody uses the exception after this.
     unsafe { pieces.Reset(); }
     return error == null ? total : -1;
@@ -152,10 +160,11 @@ let readPiece (pieces: Arena) (stream: Stream) (buffer: byte[])
 let save (pieces: Arena) (client: HttpClient) (name: string) =
     let limit = TimeSpan.FromSeconds(30.0)
     use stop = new CancellationTokenSource()
+    let unfinished = name + ".part"
     let stream: Stream ref = ref null
-    let work () =
+    let copy () =
         stream.Value <- client.GetStream("http://127.0.0.1:5080/" + name)
-        use file = File.Create(name)
+        use file = File.Create(unfinished)
         let buffer: byte[] = Array.zeroCreate 16384
         let read () =
             stop.CancelAfter(limit)   // start again for each piece
@@ -167,6 +176,10 @@ let save (pieces: Arena) (client: HttpClient) (name: string) =
             total <- total + int64 count
             count <- read ()
         total
+    let work () =
+        let total = copy ()
+        File.Move(unfinished, name, true)
+        total
     let saved = Catch.result work
     if not (isNull stream.Value) then
         stream.Value.Dispose()   // after an error too
@@ -175,6 +188,7 @@ let save (pieces: Arena) (client: HttpClient) (name: string) =
         | Ok total -> total
         | Error e ->
             Console.WriteLine(e.Message)
+            if File.Exists(unfinished) then File.Delete(unfinished)
             -1L
     pieces.Reset()
     total
@@ -215,6 +229,12 @@ A download now leaves nothing in memory. Two downloads at the same time need the
 throw skips `using`, so it wouldn't close `stream`. That is why `stream` is declared outside, and closed after `Catch.Run`
 in every case. `Catch.Run` closes the file by itself. Keep the `Catch.Run` in a function of its own, called in the scope, so
 that everything it makes is freed too.
+
+The content goes to a file that ends in `.part`, which gets its real name only when it's complete. If a download fails in the
+middle, the last good copy is still there.
+
+The names here contain only letters, digits, `.`, `-` and `_`. In the address, write any other character escaped, for example `%20`
+for a space and `%23` for `#`. In a build newer than SDK 0.27.0, `Uri.EscapeDataString(name)` does that.
 
 `stop`, a `CancellationTokenSource` from `System.Threading`, ends the download if no new piece arrives for 30 seconds.
 Without it, a server that stops in the middle of a file would let the program wait for ever. It's declared outside `Catch.Run`
