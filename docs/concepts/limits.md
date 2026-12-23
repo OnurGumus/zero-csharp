@@ -158,9 +158,11 @@ which.
 
 | In .NET you write | What happens here | Write instead |
 |---|---|---|
+| `SortedList`, `OrderedDictionary`, `ReadOnlyCollection`, `ObservableCollection`, `BlockingCollection` | Compile error | `SortedDictionary`, an [immutable collection](../how-to/memory/choose-a-collection.html#keep-a-collection-that-nobody-can-change), or a [`ConcurrentQueue`](../how-to/concurrency/protect-shared-data.html#use-a-concurrent-collection) in place of `BlockingCollection` |
 | A NuGet package made for .NET | The restore refuses it | A [library made for zero mode](../how-to/libraries/create-a-library.html), or a [C library](../how-to/platforms/call-c-libraries.html) |
 
-`List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>` and `Stack<T>` work as in .NET.
+`List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>` and `Stack<T>` work as in .NET. In a newer build than
+SDK 0.27.0, so do the [immutable, frozen and concurrent collections](what-works.html#same-types).
 
 <a id="known-issues-and-workarounds"></a>
 

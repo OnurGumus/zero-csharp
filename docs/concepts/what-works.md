@@ -23,16 +23,17 @@ when a number or a struct is stored in a variable of type `object`.
 
 | Area | What works |
 |---|---|
-| Language | classes, structs, generics, [records](#records), [unions](#unions), [extension members](#extension-members), delegates and lambdas, `async` and `await`, [indices and ranges](#indices-and-ranges), [casts](#casts-and-variance) |
+| Language | classes, structs, generics, [records](#records), [unions](#unions), [extension members](#extension-members), delegates and lambdas, `async` and `await`, [indices and ranges](#indices-and-ranges), [casts](#casts-and-variance), [enum names and events](#same-types) |
 | Methods called through a type | virtual methods, interfaces, default interface methods, [static abstract members](#interfaces-and-static-abstract-members) |
 | Static fields | every type of field, and static constructors, which run once even when several threads reach them together |
 | Text | `string`, `StringBuilder`, format strings and parsing, `char`'s Unicode methods, `Encoding`, about 80 cultures with their sorting and upper and lower case ([Strings without a GC](strings.html)) |
-| Numbers | `Math`, `MathF`, `decimal`, `Half`, `BitOperations`, `BitArray` ([Bits and binary formats](bits-and-bytes.html)) |
+| Numbers | `Math`, `MathF`, `decimal`, `Half`, `BitOperations`, `BitArray` ([Bits and binary formats](bits-and-bytes.html)), [`BigInteger` and generic math](#same-types) |
 | Many numbers at once | `System.Numerics` and `TensorPrimitives` ([Vectors, matrices and tensor math](vectors-and-tensors.html)), `Vector128<T>` ([Use SIMD](../how-to/speed/use-simd.html)), `Tensor<T>` ([Work with tensors and matrices](../how-to/speed/use-tensors.html)) |
 | Bytes | `BinaryPrimitives`, hexadecimal and Base64 text ([Bits and binary formats](bits-and-bytes.html#binary-formats-hex-and-base64)) |
 | Comparing and hashing | `IEquatable<T>`, `IComparable<T>`, `HashCode`, [`EqualityComparer<T>.Default` and `Comparer<T>.Default`](#comparers) |
-| Collections | `List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>`, `Stack<T>` ([Choose a collection](../how-to/memory/choose-a-collection.html)) |
+| Collections | `List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>`, `Stack<T>`, `PriorityQueue`, `LinkedList<T>`, `SortedDictionary`, `SortedSet<T>` ([Choose a collection](../how-to/memory/choose-a-collection.html)), and the [immutable, frozen and concurrent collections](#same-types) |
 | Dates and times | `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`, `TimeZoneInfo.Local`, `Stopwatch`, and also `Guid` ([Work with dates and times](../how-to/system/work-with-dates-and-times.html)) |
+| Web addresses | [`Uri` and `UriBuilder`](#same-types) |
 | The system | files, paths, directories, streams, `Process`, sockets, `SslStream`, `Environment`, [`OperatingSystem` and `CLong`](#operatingsystem-and-clong) |
 | Threads and tasks | `Parallel.For`, `lock`, `Interlocked`, `Volatile`, `[ThreadStatic]`, `Task`, `ValueTask`, `CancellationToken`, `TimeProvider`, the timers |
 | JSON and XML | `Utf8JsonReader`, `Utf8JsonWriter`, `JsonSerializer` with a source-generated context, `XmlReader`, `XmlWriter`, `XmlDocument`, `XDocument`, `XmlSerializer` |
@@ -45,6 +46,28 @@ Files, sockets and threads aren't on every machine you can build for:
 The examples below come from the project's sample programs. Two small helpers appear in many of
 them. `Check` prints whether a condition is true. `Opaque(5)` returns 5 in a way that the
 compiler can't see through, so it can't calculate the example's result while it builds.
+
+<a id="same-types"></a>
+
+## Types that .NET's documentation describes
+
+These types have the same names and results as in .NET, so this site doesn't explain them again. The
+links go to .NET's documentation. The second column lists what is different here.
+
+**All of them need a newer build than SDK 0.27.0.**
+
+| Type | What is different here |
+|---|---|
+| [Immutable](https://learn.microsoft.com/en-us/dotnet/api/system.collections.immutable) and [frozen](https://learn.microsoft.com/en-us/dotnet/api/system.collections.frozen) collections | Old versions stay in memory until you free them ([Keep a collection that nobody can change](../how-to/memory/choose-a-collection.html#keep-a-collection-that-nobody-can-change)) |
+| [`ConcurrentDictionary`, `ConcurrentQueue`, `ConcurrentStack` and `ConcurrentBag`](https://learn.microsoft.com/en-us/dotnet/api/system.collections.concurrent) | Each collection has one lock, so its threads take turns. A `foreach` over a `ConcurrentDictionary` doesn't show changes made after the loop started. There is no `BlockingCollection` |
+| [`Uri`](https://learn.microsoft.com/en-us/dotnet/api/system.uri) and [`UriBuilder`](https://learn.microsoft.com/en-us/dotnet/api/system.uribuilder) | There is no `Uri.IdnHost` |
+| [`BigInteger`](https://learn.microsoft.com/en-us/dotnet/api/system.numerics.biginteger), which is `bigint` in F# | Each calculation makes a new array, which isn't freed by itself ([Calculate with large numbers](../how-to/memory/temporary-scopes-newer.html#count-the-digits-of-a-large-number)) |
+| [Generic math](https://learn.microsoft.com/en-us/dotnet/standard/generics/math), such as `INumber<T>` | The last digits of functions such as `Sin` and `Log` can differ |
+| [`Enum`](https://learn.microsoft.com/en-us/dotnet/api/system.enum): names, values, `Parse` and flags | Some targets print the number and not the name ([Limits](limits.html#the-language)) |
+| [Events](https://learn.microsoft.com/en-us/dotnet/csharp/programming-guide/events/) and delegates with several handlers | Some targets allow only one handler ([Limits](limits.html#the-language)) |
+
+These collections aren't there, so using one is a compile error: `SortedList`, `OrderedDictionary`,
+`ReadOnlyCollection`, `ReadOnlyDictionary` and `ObservableCollection`.
 
 ## Records
 
