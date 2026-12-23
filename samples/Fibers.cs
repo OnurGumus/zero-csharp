@@ -241,6 +241,60 @@ public static class Program
         }
     }
 
+#if !ZERO_DOTNET // only zerocore has arenas for objects
+    static class SlowConstructor
+    {
+        public static readonly int Value = Compute();
+        static int Compute()
+        {
+            Fiber.Yield();
+            Fiber.Yield();
+            return 7;
+        }
+        public static int Read() => Value;
+    }
+
+    // Not inlined: the compiler would put an object nobody else sees on the stack.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static object Made(int length) => new int[length];
+
+    // Allocates in an arena of its own, before and after the others' turns.
+    // Asks for the heap first if it's the one that waits for the constructor,
+    // as the code of a lambda that is made for the first time does.
+    static void AllocateBetween(bool waits)
+    {
+        Arena own = Arena.Create(1024);
+        Arena.ObjectScope objects;
+        unsafe { objects = own.OpenObjectScope(); } // SAFETY: nothing made inside is kept.
+        using (objects)
+        {
+            if (waits)
+            {
+                System.Runtime.CompilerCache.NextObject();
+                int value = SlowConstructor.Read();
+                nuint before = own.Used;
+                object first = Made(4);
+                nuint between = own.Used;
+                object second = Made(4);
+                Check("the object asked for goes to the heap after a wait", value == 7 && between == before && own.Used > between && first != second);
+            }
+            else
+            {
+                bool inArena = true;
+                for (int i = 0; i < 4; i++)
+                {
+                    nuint before = own.Used;
+                    object made = Made(4);
+                    inArena &= own.Used > before && made != null;
+                    Fiber.Yield();
+                }
+                Check("another fiber's objects stay in its arena", inArena);
+            }
+        }
+        unsafe { own.Destroy(); } // SAFETY: as above.
+    }
+#endif
+
     static void CheckInitialization()
     {
         int runs = 0;
@@ -263,6 +317,12 @@ public static class Program
         Fiber.Spawn(0, static _ => Check("constructor fiber", SuspendedConstructor.Read() == 42));
         Fiber.Spawn(0, static _ => Check("waiting fiber sees completed statics", SuspendedConstructor.Read() == 42));
         Fiber.Run();
+#if !ZERO_DOTNET
+        Fiber.Spawn(0, static _ => Check("slow constructor", SlowConstructor.Read() == 7));
+        Fiber.Spawn(true, AllocateBetween);
+        Fiber.Spawn(false, AllocateBetween);
+        Fiber.Run();
+#endif
 
         Check("a constructor's own fibers go on", PumpedConstructor.Read() == 42 && PumpedConstructor.SeenByFiber == 1);
 

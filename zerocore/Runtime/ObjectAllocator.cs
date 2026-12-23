@@ -259,6 +259,15 @@ namespace System.Runtime
             return true;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool TakeNextOnHeap()
+        {
+            if (!CompilerCache.s_asked)
+                return false;
+            void* setting = CurrentSetting();
+            return setting != null && TakeNextOnHeap(setting);
+        }
+
         /// <summary>
         /// Makes objects that last for the whole program, even inside an object
         /// scope: until the returned scope is disposed, this thread's
