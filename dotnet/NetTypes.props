@@ -8,7 +8,7 @@
 -->
 <Project>
   <ItemGroup>
-    <ZeroLibOwnTypes Include="Cancellation;Console;Random;Monitor;ConcurrentCollections;Net;SemaphoreSlim;Sockets;SocketsAsync;Streams;BinaryStreams;ThreadTasks;TimeProvider;Timers;ValueTasks;Tasks;Json;JsonReader;JsonWriter;JsonDocument;JsonMarshal;JsonSerializer;JsonNode;XmlWriter;XmlReader;XmlReaderImpl;XDocument;XmlDocument;XmlSerializer" />
+    <ZeroLibOwnTypes Include="Cancellation;Console;Random;Monitor;ConcurrentCollections;Net;SemaphoreSlim;Sockets;SocketsAsync;SocketProgress;Streams;BinaryStreams;ThreadTasks;TimeProvider;Timers;ValueTasks;Tasks;Json;JsonReader;JsonWriter;JsonDocument;JsonMarshal;JsonSerializer;JsonNode;XmlWriter;XmlReader;XmlReaderImpl;XDocument;XmlDocument;XmlSerializer" />
     <!-- Built on lib/Tasks.cs's continuations. -->
     <ZeroLibOwnTypes Include="ChannelAsync;ThreadCompletion;FileAsync" />
     <!-- Process and what it's made of (.NET's SafeFileHandle, StreamReader, PosixSignal...). -->

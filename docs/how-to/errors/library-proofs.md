@@ -61,6 +61,9 @@ Each name is a [spec](prove-a-property.html), a small method that the tool check
 | `RequestDeadlineShrinks` | Later reads have no more time left than earlier ones. Once the timeout elapses the remaining time stays at zero. |
 | `RequestBoundary` | Two reads, the first limited by destination space, leave every buffered byte beyond Content-Length for the next request. |
 | `BufferedRequestFits` | The first body copy uses exactly the smaller of the available bytes and the declared length. Its end fits in the input buffer. |
+| `SocketSend`, `SocketReceive` | Given a syscall failure or a count within the offered length, each send advances or stops, and received bytes stay in range. A nonempty send that returns zero fails. |
+| `SocketWrite` | Both write paths use one rule. A partial write blocks later writes. Success requires the full length. |
+| `ChunkSplit` | A model of one chunk with a one-digit size and one or two payload bytes gives the same size, bytes and decision for every split. It uses the decoder’s scan, digit, budget and payload steps. It excludes pipe I/O, extensions and nonempty trailers. |
 | `ChunkLengthFits` | Appending two hexadecimal digits to a nonnegative HTTP chunk length gives the exact value or rejects it if it exceeds the remaining budget. |
 | `ChunkProgress` | Reading chunk data reduces the bytes remaining or requires a separator. Neither case completes the message. |
 | `ChunkBudget` | Two chunks fit exactly when their combined length fits the body budget. Accepted lengths and remaining space sum to the original limit. |

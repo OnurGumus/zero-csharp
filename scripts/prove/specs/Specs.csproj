@@ -38,6 +38,8 @@
     <Compile Include="../../../lib/TemporaryOutcome.cs" Link="TemporaryOutcome.cs" />
     <Compile Include="../../../lib/WorkBounds.cs" Link="WorkBounds.cs" />
     <Compile Include="../../../lib/DictStorage.cs" Link="DictStorage.cs" />
+    <Compile Include="Sockets.cs" />
+    <Compile Include="../../../lib/SocketProgress.cs" Link="SocketProgress.cs" />
     <Compile Include="OptionalLibraries.cs" />
     <Compile Include="TodoMvc.cs" />
     <Compile Include="../../../web/TodoMvc/Rules.cs" Link="TodoRules.cs" />

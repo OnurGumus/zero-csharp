@@ -60,6 +60,9 @@ public static class SocketTestHooks
         }
     }
 
+    public static bool RejectZeroSend() =>
+        SocketProgress.Stalled(1, 0) && !SocketProgress.Stalled(0, 0);
+
     // What a test may ask of lib/'s internals.
     public static void WakeAll() => Wakes.All();
     public static int WakeFd() => Wakes.Fd();

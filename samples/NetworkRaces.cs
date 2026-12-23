@@ -588,7 +588,8 @@ public static class Program
             Check("deadline survives failed poll", SocketTestHooks.RetryFailedPoll(true));
         });
         Fiber.Run();
-        Section("Failed poll");
+        Check("only an empty send may return zero", SocketTestHooks.RejectZeroSend());
+        Section("Socket progress");
         TakenWhileACallFinishes();
         RenewWhileTaken();
         RenewWhileClosing();
