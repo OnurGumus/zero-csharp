@@ -131,8 +131,9 @@ let ask (client: HttpClient) = task {
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** The answer and its headers stay in memory. Make the request in one of the functions of
-[Requests that you repeat](use-httpclient.html#requests-that-you-repeat), and look at the header there.
+⚠️ **This leaks if it runs again and again.** The answer and its headers stay in memory. Make the request in a function with an arena, as in
+[Use an arena](use-httpclient.html#use-an-arena), and look at the header there. In a temporary scope, the build refuses to read
+the headers of an answer (`ZERO036`).
 
 </div>
 
