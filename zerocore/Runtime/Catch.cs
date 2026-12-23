@@ -48,6 +48,7 @@ namespace System.Runtime
         public void* Natives;        // native blocks code under this mark holds (TextBuffer's): freed when Run ends
         public void* Locks;          // lib/Catch.cs's: the locks taken under it and not yet left (Lock, Monitor)
         public void* Leaving;        // lib/Catch.cs's: exceptions kept while cleanup under this mark runs
+        public void* Around;         // the one of them this mark was made for: still there if its cleanup throws
         public int LocksBefore;      // an inner mark's: how many of its Locks (the Catch.Run's around) were taken before it
         public int Claims;           // lib/Arena.cs's DebugChecks claims this thread held when the mark was made
     }
@@ -196,6 +197,7 @@ namespace System.Runtime
             frame->Exception = null;
             frame->Natives = null;
             frame->Leaving = null;
+            frame->Around = null;
             // Claims exist only with 64-bit pointers (lib's ThreadsChecked):
             // elsewhere this is left out while compiling (240 bytes on the C64).
             if (sizeof(nuint) == 8)

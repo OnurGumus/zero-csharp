@@ -410,7 +410,7 @@ public static partial class Catch
             {
                 // SAFETY: RunCleanup's local, which outlives this mark.
                 Cleanup* cleanup = (Cleanup*)frame;
-                CatchFrames.Innermost->Leaving = &cleanup->Leaving;
+                CatchFrames.Innermost->Leaving = CatchFrames.Innermost->Around = &cleanup->Leaving;
                 cleanup->Action();
             }
         }
@@ -452,6 +452,9 @@ public static partial class Catch
             cleanup.Action = action;
             cleanup.Leaving.Error = mark->Exception;
             cleanup.Leaving.Home = Arena.CurrentAllocator();
+            // mark was a cleanup's, which failed: the exception it cleaned
+            // up after is on its way out, too.
+            cleanup.Leaving.Next = (Leaving*)mark->Around;
             Invoke(CleanupInvoker.Instance, &cleanup);
             mark->Exception = cleanup.Leaving.Error;
         }
