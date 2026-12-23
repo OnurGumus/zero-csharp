@@ -128,7 +128,7 @@ static long Save(Arena pieces, HttpClient client, string name)
     if (error != null)
     {
         Console.WriteLine(error.Message);
-        if (File.Exists(unfinished)) File.Delete(unfinished);
+        File.Remove(unfinished);   // unlike Delete, this never throws
     }
     // SAFETY: nobody uses the exception after this.
     unsafe { pieces.Reset(); }
@@ -188,7 +188,8 @@ let save (pieces: Arena) (client: HttpClient) (name: string) =
         | Ok total -> total
         | Error e ->
             Console.WriteLine(e.Message)
-            if File.Exists(unfinished) then File.Delete(unfinished)
+            // Unlike Delete, this never throws.
+            File.Remove(unfinished) |> ignore
             -1L
     pieces.Reset()
     total
