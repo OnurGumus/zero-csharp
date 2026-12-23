@@ -24,6 +24,10 @@ namespace System.Runtime
         // object scopes, so ILC drops the calls there.
         private static bool s_scopes;
 
+        // False until MakeNextOnHeap is called, so that a program without
+        // such objects doesn't look for its mark.
+        internal static bool s_asked;
+
         /// <summary>From here on, objects may go to an arena that is freed (lib/Arena.cs calls it).</summary>
         public static void ScopeOpened() => s_scopes = true;
 

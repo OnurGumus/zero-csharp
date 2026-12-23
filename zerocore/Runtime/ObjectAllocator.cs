@@ -29,8 +29,7 @@ namespace System.Runtime
             public void* Context;
             public nint WaitingFor;
             public void* Claims;     // lib/Arena.cs's, under DebugChecks: the claims this thread holds
-            public delegate*<void*, nuint, void*> PausedAllocate; // Allocate and Context, while
-            public void* PausedContext;                           // MakeNextOnHeap waits for its object
+            public bool NextOnHeap;  // MakeNextOnHeap waits for its object
         }
 
         private static nuint s_key;      // pthread_key_t, once s_keyState is Ready
@@ -238,27 +237,26 @@ namespace System.Runtime
 
         // The next object this thread makes goes to the heap, whatever
         // allocator is set, and the one after it to that allocator again.
-        // See CompilerCache.
+        // See CompilerCache. A static constructor in between keeps its own
+        // objects on the heap anyway and doesn't use this up.
         internal static void MakeNextOnHeap()
         {
-            Setting* setting = (Setting*)CurrentSetting();
-            if (setting == null || setting->Allocate == null || setting->Allocate == (delegate*<void*, nuint, void*>)&AllocatePausedOnHeap)
+            void* setting = CurrentSetting();
+            if (!HasAllocate(setting))
                 return;
-            setting->PausedAllocate = setting->Allocate;
-            setting->PausedContext = setting->Context;
-            setting->Allocate = &AllocatePausedOnHeap;
-            setting->Context = setting;
+            ((Setting*)setting)->NextOnHeap = true;
+            CompilerCache.s_asked = true;
         }
 
-        private static void* AllocatePausedOnHeap(void* context, nuint size)
+        // Whether MakeNextOnHeap was meant for the object that is being made
+        // now, for a thread with an allocator.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool TakeNextOnHeap(void* setting)
         {
-            Setting* setting = (Setting*)context;
-            setting->Allocate = setting->PausedAllocate;
-            setting->Context = setting->PausedContext;
-            // Without HeapGuard's check: this is one object for each place in
-            // the program, not what a loop would leave behind.
-            System.Threading.Interlocked.Add(ref RuntimeExports.s_allocatedBytes, (long)size);
-            return AllocationReport.Enabled ? AllocationReport.Allocate(size) : Platform.calloc(1, size);
+            if (!CompilerCache.s_asked || !((Setting*)setting)->NextOnHeap)
+                return false;
+            ((Setting*)setting)->NextOnHeap = false;
+            return true;
         }
 
         /// <summary>
