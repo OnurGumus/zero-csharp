@@ -703,6 +703,14 @@ namespace System.Threading
         }
 #endif
 
+        public static T Read<T>(ref T location) where T : class?
+        {
+            nint value = Read(ref Unsafe.As<T, nint>(ref location));
+            return Unsafe.As<nint, T>(ref value);
+        }
+        public static void Write<T>(ref T location, T value) where T : class?
+            => Write(ref Unsafe.As<T, nint>(ref location), Unsafe.As<T, nint>(ref value));
+
         public static ulong Read(ref ulong location) => (ulong)Read(ref Unsafe.As<ulong, long>(ref location));
         public static void Write(ref ulong location, ulong value) => Write(ref Unsafe.As<ulong, long>(ref location), (long)value);
     }
