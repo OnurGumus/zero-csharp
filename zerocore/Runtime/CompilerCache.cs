@@ -28,6 +28,15 @@ namespace System.Runtime
         // such objects doesn't look for its mark.
         internal static bool s_asked;
 
+        // Whether a thread can have a mark. s_asked is enough for the answer,
+        // but not for the size: ILC sees its write in MakeNextOnHeap before
+        // it drops the calls to that. s_scopes makes it drop this, too.
+        internal static bool Asked
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => s_scopes && s_asked;
+        }
+
         /// <summary>From here on, objects may go to an arena that is freed (lib/Arena.cs calls it).</summary>
         public static void ScopeOpened() => s_scopes = true;
 

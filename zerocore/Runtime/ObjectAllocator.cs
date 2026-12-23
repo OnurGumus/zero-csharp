@@ -254,7 +254,7 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool TakeNextOnHeap(void* setting)
         {
-            if (!CompilerCache.s_asked || !((Setting*)setting)->NextOnHeap)
+            if (!CompilerCache.Asked || !((Setting*)setting)->NextOnHeap)
                 return false;
             ((Setting*)setting)->NextOnHeap = false;
             return true;
@@ -263,10 +263,20 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool TakeNextOnHeap()
         {
-            if (!CompilerCache.s_asked)
+            if (!CompilerCache.Asked)
                 return false;
             void* setting = CurrentSetting();
             return setting != null && TakeNextOnHeap(setting);
+        }
+
+        // After TakeNextOnHeap gave true. Doesn't set s_asked, which is set
+        // already: a write here would keep the marks in programs that open
+        // scopes but never call MakeNextOnHeap.
+        internal static void PutBackNextOnHeap()
+        {
+            void* setting = CurrentSetting();
+            if (HasAllocate(setting))
+                ((Setting*)setting)->NextOnHeap = true;
         }
 
         /// <summary>
