@@ -166,7 +166,7 @@ public partial struct Arena
         public nuint CollectionCount, CollectionCapacity;
         public nint* Later;   // when mending: outside objects one step further away
         public nuint LaterCount, LaterCapacity;
-        public unsafe delegate*<ref GraphCopy, nint, nint, void> Mend; // CopyOutError's: told of each reference and its copy
+        public unsafe delegate*<ref GraphCopy, nint*, void> Mend; // CopyOutError's: translates a field, and says what to follow
         public nint Outside;  // when mending: the outside object being translated, or the collection or exception it is part of; 0 for a copy
         public bool Changed;  // that collection knows
         public nint Current;  // the object being translated
@@ -419,23 +419,38 @@ public partial struct Arena
         static bool IsCollection(nint address) =>
             Unsafe.As<nint, object>(ref address) is System.Collections.Generic.IHasCollectionHome;
 
-        // A field pointed at address, and has its copy now. If there was
-        // none to make, the object is outside: CopyOutError says when to
-        // mend it too.
-        static void Mended(ref GraphCopy graph, nint address, nint copy)
+        // Points the field at the copy. If there was none to make, the
+        // object is outside: CopyOutError says when to mend it too.
+        static unsafe void Mended(ref GraphCopy graph, nint* field)
         {
             unsafe
             {
                 // SAFETY: a field of an exception, or of what it reaches in
                 // the source, points at a live object.
                 Tables* t = graph._t;
+                nint address, copy;
+                // Another thread may be writing to an object outside: what it
+                // stored meanwhile stays, and is looked at instead.
+                do
+                {
+                    address = *field;
+                    copy = graph.Translate(address);
+                }
+                while (copy != address && System.Threading.Interlocked.CompareExchange(ref *field, copy, address) != address);
+                if (address == 0)
+                    return;
                 if (copy != address)
                 {
                     // Maybe a dictionary's key. Collections that didn't
                     // change keep the buckets they have, which may be in
                     // use on other threads.
-                    if (!t->Changed && t->Outside != 0 && IsCollection(t->Outside))
+                    // Once for all of a tree's nodes: noted in the table under
+                    // an address that no object has.
+                    if (!t->Changed && t->Outside != 0 && IsCollection(t->Outside) && !graph.Seen(t->Outside | 1))
+                    {
+                        graph.Remember(t->Outside | 1, 1);
                         Append(&t->Collections, &t->CollectionCount, &t->CollectionCapacity, t->Outside);
+                    }
                     t->Changed = true;
                     return;
                 }
@@ -517,14 +532,10 @@ public partial struct Arena
                 // SAFETY: field is a reference field of a whole live object.
                 if (translate)
                 {
-                    nint old = *field;
-                    nint copy = Translate(old);
-                    // Another thread may be writing to an object outside:
-                    // storing what was there would undo that.
-                    if (copy != old)
-                        *field = copy;
-                    if (_t->Mend != null && old != 0)
-                        _t->Mend(ref this, old, copy);
+                    if (_t->Mend != null)
+                        _t->Mend(ref this, field);
+                    else
+                        *field = Translate(*field);
                     return false;
                 }
                 nint value = *field;
