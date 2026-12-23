@@ -1470,8 +1470,13 @@ public partial struct Arena
                         Environment.FailFast("Arena.AllocateObjectsHere: out of memory");
                 }
                 record->Next = null;
+#if ZERO_DOTNET
                 record->Ticket = Catch.Opened((nint)record, &Abandoned);
-#if !ZERO_DOTNET
+#else
+#if ZERO_CHECKED_TEMPORARY
+                Catch.EnsureScopeTracker();
+#endif
+                record->Ticket = Catch.Tracker.s_instance?.TrackScope((nint)record, &Abandoned) ?? default;
                 if (System.Runtime.LeakReport.Enabled && frames > 0)
                     System.Runtime.LeakReport.Add(record, System.Runtime.LeakReport.Scope, 0, null, frames);
 #endif

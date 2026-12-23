@@ -163,8 +163,10 @@ checks are experimental and require a separate DotNetProve run.
 You can use generics, records, spans, LINQ, F# unions and pattern matching.
 On targets with fibers, you also get `async` and `task`.
 
-In native Zero, a throw skips ordinary `catch` and `finally` blocks.
-Use [`Catch.Run`](https://onurgumus.github.io/zero-csharp/how-to/errors/recover-from-errors.html) to recover.
+Native SDK executables and their Zero libraries run ordinary `catch` and
+`finally` blocks by default. [Native exception handling](docs/how-to/errors/recover-from-errors.md#use-ordinary-handlers)
+is experimental and can be disabled with `ZeroExceptionHandling=false`.
+Use [`Catch.Run`](https://onurgumus.github.io/zero-csharp/how-to/errors/recover-from-errors.html) to return an exception as a value with either setting.
 [Reflection](https://onurgumus.github.io/zero-csharp/how-to/libraries/use-reflection.html)
 is experimental and limited to types you select at build time.
 

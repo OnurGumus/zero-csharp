@@ -202,8 +202,19 @@ namespace System.Runtime
             Exception? e = exception as Exception;
             if (e == null)
                 Environment.FailFast("Unhandled exception: NullReferenceException");
+            Environment.FailFast(UnhandledMessage(e));
+        }
+
+        internal static string UnhandledMessage(Exception e)
+        {
+#if WASM && INTERRUPTS
+            // An unmatched SDK catch or a finally can resume into an
+            // interrupt with no outer mark. Never concatenate a message here.
+            if (CatchFrames.InInterrupt)
+                Environment.FailFast("Unhandled exception in interrupt");
+#endif
             string message = e.Message;
-            Environment.FailFast(message == null ? "Unhandled exception" : "Unhandled exception: " + message);
+            return message == null ? "Unhandled exception" : "Unhandled exception: " + message;
         }
 
 #if !WASM

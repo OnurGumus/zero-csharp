@@ -123,6 +123,36 @@ static partial class TemporaryCheck
         return 0;
     }
 
+    // Adjacent nested handlers can start at the same instruction. Only
+    // the finally disposing the local returned by Open owns its storage.
+    internal static bool IsScopeCleanup(ExceptionHandler block)
+    {
+        var store = block.TryStart.Previous;
+        return block.HandlerType == ExceptionHandlerType.Finally &&
+            block.HandlerStart == block.TryEnd && block.HandlerEnd != null &&
+            store?.Previous?.Operand is MethodReference
+            {
+                Name: "Open", DeclaringType.FullName: "Temporary",
+                DeclaringType.Scope.Name: "BflatLib", ReturnType.FullName: "Temporary/Scope"
+            } && store.OpCode.Name.StartsWith("stloc") && Disposes(block, Local(store));
+    }
+
+    static bool Disposes(ExceptionHandler block, int slot)
+    {
+        var cleanup = Range(block.HandlerStart, block.HandlerEnd)
+            .Where(i => i.OpCode.Code != Code.Nop).ToArray();
+        // F# use emits constrained IDisposable.Dispose.
+        bool direct = cleanup.Length == 3 && cleanup[1].OpCode.Code == Code.Call &&
+            cleanup[1].Operand is MethodReference { Name: "Dispose", DeclaringType.FullName: "Temporary/Scope" };
+        bool constrained = cleanup.Length == 4 && cleanup[1].OpCode.Code == Code.Constrained &&
+            cleanup[1].Operand is TypeReference { FullName: "Temporary/Scope" } &&
+            cleanup[2].OpCode.Code == Code.Callvirt &&
+            cleanup[2].Operand is MethodReference { Name: "Dispose", DeclaringType.FullName: "System.IDisposable" };
+        return (direct || constrained) && slot >= 0 && Local(cleanup[0]) == slot &&
+            cleanup[0].OpCode.Code is Code.Ldloca or Code.Ldloca_S &&
+            cleanup[^1].OpCode.Code == Code.Endfinally;
+    }
+
     // C# using and the optimized F# builder. Match the exact finally and
     // local, so another Dispose or a call without a using cannot pass.
     static void CheckUsing(MethodDefinition method, Op open)
@@ -135,18 +165,7 @@ static partial class TemporaryCheck
         if (slot < 0 || !store.OpCode.Name.StartsWith("stloc") || block == null
             || block.HandlerStart != block.TryEnd || block.HandlerEnd == null)
             throw Unknown(method, open, "an unpaired Open");
-        var cleanup = Range(block.HandlerStart, block.HandlerEnd)
-            .Where(i => i.OpCode.Code != Code.Nop).ToArray();
-        // F# use emits constrained IDisposable.Dispose.
-        bool direct = cleanup.Length == 3 && cleanup[1].OpCode.Code == Code.Call &&
-            cleanup[1].Operand is MethodReference { Name: "Dispose", DeclaringType.FullName: "Temporary/Scope" };
-        bool constrained = cleanup.Length == 4 && cleanup[1].OpCode.Code == Code.Constrained &&
-            cleanup[1].Operand is TypeReference { FullName: "Temporary/Scope" } &&
-            cleanup[2].OpCode.Code == Code.Callvirt &&
-            cleanup[2].Operand is MethodReference { Name: "Dispose", DeclaringType.FullName: "System.IDisposable" };
-        if (!(direct || constrained) || Local(cleanup[0]) != slot ||
-            cleanup[0].OpCode.Code is not (Code.Ldloca or Code.Ldloca_S) ||
-            cleanup[^1].OpCode.Code != Code.Endfinally)
+        if (!Disposes(block, slot))
             throw Unknown(method, open, "a nonstandard Dispose");
         // A using inside the scope is a finally that lies within its try.
         // Anything else can leave the scope in a way this check can't follow.

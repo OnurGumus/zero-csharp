@@ -548,14 +548,12 @@ namespace System
 
 #endif
 
-        // Zero mode has no exceptions: anything that would throw ends the
-        // process here, after printing the reason to stderr. What the program
+        // Print a fatal error before stopping the process. What the program
         // printed before it (Out.Write without a newline holds it back)
         // comes first: that is often where it got to. The message is encoded
         // before that call, so no object reference is live across it, which
         // would also make FailFast take the shadow stack (see s_outBuffer).
-        [DoesNotReturn]
-        public static void FailFast(string? message)
+        private static void WriteFailureMessage(string? message)
         {
             byte* buffer = stackalloc byte[256];
             int length = 0;
@@ -571,9 +569,28 @@ namespace System
             WritePendingOutput();
             if (length > 0)
                 Platform.write(2, buffer, (nuint)length);
+        }
+
+#if !WASM
+        // Only programs that resume a throw need to print a saved trace.
+        [DoesNotReturn]
+        internal static void FailFastResumed(string message, Exception error)
+        {
+            WriteFailureMessage(message);
+            if (!ExceptionTrace.Write(error))
+                WriteTrace(true);
+            Platform.abort();
+            while (true) { }
+        }
+#endif
+
+        [DoesNotReturn]
+        public static void FailFast(string? message)
+        {
+            WriteFailureMessage(message);
 #if !WASM
             if (StackTraceSupported)
-                WriteTrace(length > 0);
+                WriteTrace(message != null);
 #endif
             Platform.abort();
             while (true) { }

@@ -1,0 +1,490 @@
+// Translate synchronous handlers before native compilation. A try becomes
+// a private static method called under one internal recovery point. Its
+// caller still has the locals, so it can run the original handler IL on
+// both paths. No delegates, heap closures or target-specific unwind tables.
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using Mono.Cecil.Rocks;
+using Op = Mono.Cecil.Cil.Instruction;
+using static Mono.Cecil.Cil.OpCodes;
+
+namespace ZeroBitcode;
+
+sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, ModuleDefinition lib, bool fsharp)
+{
+    internal static ToolFailure Error(string reason) => new("exceptions", "error ZERO039: " + reason);
+
+    // The executable owns the choice. Never change an assembly in another
+    // project's bin directory or in the shared NuGet cache. Include transitive
+    // references too: a callback can throw across any number of assemblies.
+    public static void RewriteLibraries(string corePath, string directory, string[] references)
+    {
+        Directory.CreateDirectory(directory);
+        using var resolver = new DefaultAssemblyResolver();
+        resolver.AddSearchDirectory(Path.GetDirectoryName(Path.GetFullPath(corePath))!);
+        foreach (string path in references)
+            resolver.AddSearchDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        var options = new ReaderParameters { AssemblyResolver = resolver };
+        using var system = ModuleDefinition.ReadModule(corePath, options);
+        var outputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string path in references)
+        {
+            string output = Path.Combine(directory, Path.GetFileName(path));
+            if (!outputs.Add(output) || Path.GetFullPath(path) == Path.GetFullPath(output))
+                throw Error($"cannot create a separate native copy of {path}");
+            using var library = ModuleDefinition.ReadModule(path, options);
+            if (!NeedsRewrite(library))
+            {
+                // Preserve signatures, resources and metadata for untouched libraries.
+                File.WriteAllBytes(output, File.ReadAllBytes(path));
+                continue;
+            }
+            if (library.Assembly.Name.HasPublicKey)
+                throw Error($"cannot rewrite signed library {path}");
+            bool fsharp = library.AssemblyReferences.Any(r => r.Name == "FSharp.Core");
+            Rewrite(library, system, fsharp);
+            library.Write(output);
+        }
+    }
+
+    internal static bool NeedsRewrite(ModuleDefinition program) =>
+        program.GetTypes().SelectMany(t => t.Methods).Any(NeedsRewrite);
+
+    static bool IsAsync(MethodDefinition method) => method.DeclaringType.Interfaces.Any(i =>
+        i.InterfaceType.FullName == "System.Runtime.CompilerServices.IAsyncStateMachine");
+
+    static bool IsBuilderCatch(MethodDefinition method, ExceptionHandler handler)
+    {
+        if (method.Name != "MoveNext" || handler.HandlerType != ExceptionHandlerType.Catch ||
+            handler.CatchType.FullName != "System.Exception") return false;
+        for (var op = handler.HandlerStart; op != handler.HandlerEnd; op = op.Next)
+            if (op.Operand is MethodReference { Name: "SetException" } m &&
+                m.DeclaringType.Namespace == "System.Runtime.CompilerServices" &&
+                m.DeclaringType.Scope.Name == "BflatLib") return true;
+        return false;
+    }
+
+    // A plain async method already has Catch.RunStep. Temporary.Open's
+    // own cleanup ticket also requires no generated recovery point.
+    static bool NeedsRewrite(MethodDefinition method)
+    {
+        if (!method.HasBody || !method.Body.HasExceptionHandlers) return false;
+        var handlers = method.Body.ExceptionHandlers;
+        return !handlers.All(TemporaryCheck.IsScopeCleanup) &&
+            !(handlers.Count == 1 && IsAsync(method) && IsBuilderCatch(method, handlers[0]));
+    }
+
+    public static void Rewrite(ModuleDefinition program, ModuleDefinition system, bool fsharp)
+    {
+        // Recovery shares the allocator and scratch snapshots in BflatLib.
+        using var lib = ModuleDefinition.ReadModule(Path.Combine(Path.GetDirectoryName(system.FileName)!, "BflatLib.dll"));
+        var pass = new ExceptionRegions(program, system, lib, fsharp);
+        foreach (var method in program.GetTypes().SelectMany(t => t.Methods)
+                     .Where(NeedsRewrite).ToArray())
+            new RewriteMethod(pass, method).Run();
+    }
+
+    readonly bool allowTypeFilter = fsharp;
+    readonly MethodReference protect = Helper(module, lib, "Protect");
+    readonly MethodReference protectGeneric = Helper(module, lib, "ProtectGeneric");
+    readonly MethodReference resume = Helper(module, lib, "Resume");
+    readonly MethodReference byRefLike = module.ImportReference(core.GetType(
+        "System.Runtime.CompilerServices.IsByRefLikeAttribute").Methods.Single(m => m.IsConstructor));
+
+    static MethodReference Helper(ModuleDefinition module, ModuleDefinition lib, string name) =>
+        module.ImportReference(lib.GetType("System.Runtime.CompilerServices.ExceptionRegion")
+            .Methods.Single(m => m.Name == name));
+
+    // Adjacent catches share one try. C# emits try/catch/finally as a
+    // try/catch nested in another try with a finally. Keep that nesting:
+    // an exception from the catch must still run the outer finally.
+    sealed record Region(int Begin, int End, ExceptionHandler[] Handlers);
+
+    sealed class RewriteMethod(ExceptionRegions pass, MethodDefinition method)
+    {
+        readonly ModuleDefinition module = method.Module;
+        ExceptionRegions Runtime => pass;
+        MethodDefinition Original => method;
+        readonly MethodBody source = method.Body;
+        readonly Dictionary<object, FieldDefinition> slots = new();
+        readonly List<Region> regions = [];
+        readonly TypeDefinition frame = new("", $"<ExceptionState{method.MetadataToken.RID}>",
+            TypeAttributes.NestedPrivate | TypeAttributes.Sealed | TypeAttributes.SequentialLayout,
+            new TypeReference("System", "ValueType", method.Module, method.Module.TypeSystem.CoreLibrary));
+        readonly Dictionary<Op, int> indexes = method.Body.Instructions
+            .Select((op, index) => (op, index)).ToDictionary(pair => pair.op, pair => pair.index);
+        ExceptionHandler? step;
+        int nextRegion;
+        int nextHelper;
+
+        ToolFailure Unsupported(string what) => Error($"{method.FullName}: ZeroExceptionHandling does not support {what}.");
+
+        // A nested state type has its own type parameters. Class arguments
+        // precede method arguments in the closed state used by each helper.
+        GenericInstanceType? stateType;
+        readonly Dictionary<FieldDefinition, TypeReference> originalTypes = new();
+
+        TypeReference InState(TypeReference type)
+        {
+            if (stateType == null || !type.ContainsGenericParameter) return type;
+            if (type is GenericParameter p)
+                return frame.GenericParameters[p.Position + (p.Type == GenericParameterType.Method
+                    ? method.DeclaringType.GenericParameters.Count : 0)];
+            if (type is GenericInstanceType instance)
+                return instance.ElementType.MakeGenericInstanceType(instance.GenericArguments.Select(InState).ToArray());
+            if (type is ByReferenceType byref) return new ByReferenceType(InState(byref.ElementType));
+            if (type is PointerType pointer) return new PointerType(InState(pointer.ElementType));
+            if (type is ArrayType array) return new ArrayType(InState(array.ElementType), array.Rank);
+            throw Unsupported($"generic local of type {type.FullName}");
+        }
+
+        FieldReference Bind(FieldDefinition field) => stateType == null ? field :
+            new FieldReference(field.Name, field.FieldType, stateType);
+
+        MethodReference Bind(MethodDefinition helper)
+        {
+            MethodReference target = helper;
+            if (method.DeclaringType.HasGenericParameters)
+            {
+                var host = method.DeclaringType.MakeGenericInstanceType(method.DeclaringType.GenericParameters.ToArray());
+                target = new MethodReference(helper.Name, helper.ReturnType, host);
+                target.Parameters.Add(new ParameterDefinition(helper.Parameters[0].ParameterType));
+                foreach (var param in helper.GenericParameters)
+                    target.GenericParameters.Add(new GenericParameter(param.Name, target));
+            }
+            if (!method.HasGenericParameters) return target;
+            var bound = new GenericInstanceMethod(target);
+            foreach (var param in method.GenericParameters) bound.GenericArguments.Add(param);
+            return bound;
+        }
+
+        FieldDefinition Field(TypeReference type)
+        {
+            var field = new FieldDefinition("v" + frame.Fields.Count, FieldAttributes.Public, InState(type));
+            originalTypes.Add(field, type);
+            frame.Fields.Add(field);
+            return field;
+        }
+
+        int Index(Op? op) => op == null ? source.Instructions.Count : indexes[op];
+
+        public void Run()
+        {
+            if (method.DeclaringType.Interfaces.Any(i => i.InterfaceType.FullName == "System.Collections.IEnumerator"))
+                throw Unsupported("iterator state machines");
+            if (IsAsync(method))
+            {
+                // The task builder already runs MoveNext under Catch.RunStep.
+                // Keep its failure path in charge of faulting the task and
+                // releasing suspended resources. Only lower handlers inside it.
+                step = source.ExceptionHandlers.Last();
+                if (!IsBuilderCatch(method, step))
+                    throw Unsupported("a nonstandard async state machine");
+            }
+            if (method.HasGenericParameters || method.DeclaringType.HasGenericParameters)
+            {
+                stateType = new GenericInstanceType(frame);
+                foreach (var p in method.DeclaringType.GenericParameters.Concat(method.GenericParameters))
+                {
+                    frame.GenericParameters.Add(new GenericParameter(p.Name, frame) { Attributes = p.Attributes });
+                    stateType.GenericArguments.Add(p);
+                }
+            }
+            if (source.Variables.Any(v => v.IsPinned || v.VariableType.FullName is
+                    "Arena/ObjectScope" or "Arena/Scope" or "ScratchScope"))
+                throw Unsupported("pinned locals or arena scopes in a method with handlers");
+            if (source.Instructions.Any(i => i.OpCode.Code is Code.Localloc or Code.Jmp or Code.Tail or Code.Arglist))
+                throw Unsupported("stackalloc, explicit tail calls or variable arguments in a method with handlers");
+
+            source.SimplifyMacros();
+            foreach (var group in source.ExceptionHandlers.Where(h => h != step).GroupBy(h => (h.TryStart, h.TryEnd)))
+            {
+                var handlers = group.ToArray();
+                foreach (var h in handlers)
+                {
+                    if (h.HandlerType == ExceptionHandlerType.Filter)
+                        TypeFilter(h);
+                    else if (h.HandlerType is not (ExceptionHandlerType.Catch or ExceptionHandlerType.Finally))
+                        throw Unsupported("fault handlers");
+                }
+                regions.Add(new(Index(group.Key.TryStart), Index(group.Key.TryEnd), handlers));
+            }
+            regions.Sort((a, b) => a.Begin != b.Begin ? a.Begin.CompareTo(b.Begin) : b.End.CompareTo(a.End));
+
+            // This value lives in the original activation, including across
+            // a jump out of an outlined method. Ref arguments remain aliases.
+            frame.CustomAttributes.Add(new CustomAttribute(pass.byRefLike));
+            method.DeclaringType.NestedTypes.Add(frame);
+            foreach (var v in source.Variables)
+                slots.Add(v, Field(v.VariableType));
+            method.Body = new MethodBody(method) { InitLocals = true };
+            var state = new VariableDefinition((TypeReference?)stateType ?? frame);
+            method.Body.Variables.Add(state);
+            var outer = new Emitter(this, method.Body, state, 0, source.Instructions.Count);
+            if (method.HasThis) Capture(source.ThisParameter);
+            foreach (var p in method.Parameters) Capture(p);
+            outer.Range(0, source.Instructions.Count, null, null);
+            outer.Finish();
+            if (nextRegion != regions.Count) throw Unsupported("overlapping handler regions");
+
+            void Capture(ParameterDefinition p)
+            {
+                var field = Field(p.ParameterType);
+                slots.Add(p, field);
+                outer.Address();
+                outer.Emit(Op.Create(Ldarg, p));
+                outer.Emit(Op.Create(Stfld, Bind(field)));
+            }
+        }
+
+        // fsc emits a filter even for "with :? T -> ...". Only fold this
+        // pure type test. User filters execute before unwinding on .NET.
+        void TypeFilter(ExceptionHandler h)
+        {
+            var ops = source.Instructions.Skip(Index(h.FilterStart))
+                .TakeWhile(i => i != h.HandlerStart).Where(i => i.OpCode != Nop).ToArray();
+            if (!pass.allowTypeFilter || !ops.Select(i => i.OpCode).SequenceEqual(new[] { Castclass, Stloc, Ldloc, Isinst,
+                    Stloc, Ldloc, Brfalse, Ldc_I4, Br, Ldc_I4, Endfilter }) ||
+                ((TypeReference)ops[0].Operand).FullName != "System.Exception" ||
+                ops[1].Operand != ops[2].Operand || ops[4].Operand != ops[5].Operand ||
+                ops[6].Operand != ops[9] || ops[8].Operand != ops[10] ||
+                (int)ops[7].Operand != 1 || (int)ops[9].Operand != 0)
+                throw Unsupported("exception filters with conditions");
+            h.CatchType = (TypeReference)ops[3].Operand;
+        }
+
+        bool MultipleExits(int begin, int end)
+        {
+            Op? first = null;
+            for (int i = begin; i < end; i++)
+            {
+                var op = source.Instructions[i];
+                if (op.OpCode != Leave) continue;
+                var target = (Op)op.Operand;
+                int index = Index(target);
+                if (index >= begin && index < end) continue;
+                first ??= target;
+                if (first != target) return true;
+            }
+            return false;
+        }
+
+        sealed class Emitter(RewriteMethod owner, MethodBody output, VariableDefinition? state, int begin, int end)
+        {
+            readonly Dictionary<Op, int> exits = new();
+            readonly Dictionary<FieldDefinition, VariableDefinition> scratch = new();
+            readonly Dictionary<Op, int> positions = new();
+            // A single destination (including the usual return) needs no
+            // selector. For break/continue, save which path left the try.
+            readonly FieldDefinition? destination = state == null && owner.MultipleExits(begin, end)
+                ? owner.Field(owner.module.TypeSystem.Int32) : null;
+
+            public void Emit(Op op) => output.Instructions.Add(op);
+            public void Address() => Emit(state == null ? Op.Create(Ldarg_0) : Op.Create(Ldloca, state));
+            void Read(FieldDefinition field)
+            {
+                Address();
+                Emit(Op.Create(Ldfld, owner.Bind(field)));
+            }
+
+            // A label is needed only at branch targets. Inserting a nop
+            // between a prefix (e.g. constrained.) and its call is invalid.
+            readonly List<Op> branches = new();
+
+            void Branch(Op op)
+            {
+                branches.Add(op);
+                Emit(op);
+            }
+
+            public void Finish()
+            {
+                foreach (var branch in branches)
+                    branch.Operand = branch.Operand is Op target ? Resolve(target)
+                        : ((Op[])branch.Operand).Select(Resolve).ToArray();
+
+                Op Resolve(Op target)
+                {
+                    if (!positions.TryGetValue(target, out int index) || index >= output.Instructions.Count)
+                        throw owner.Unsupported("a branch across protected regions");
+                    return output.Instructions[index];
+                }
+            }
+
+            public void Range(int first, int limit, FieldDefinition? caught, Op? done)
+            {
+                for (int k = first; k < limit;)
+                {
+                    var op = owner.source.Instructions[k];
+                    if (op == owner.step?.HandlerStart)
+                    {
+                        k = owner.Index(owner.step.HandlerEnd);
+                        continue;
+                    }
+                    positions.Add(op, output.Instructions.Count);
+                    if (owner.nextRegion < owner.regions.Count && owner.regions[owner.nextRegion].Begin == k)
+                    {
+                        var region = owner.regions[owner.nextRegion++];
+                        k = Protected(region, caught, done);
+                        if (k > limit) throw owner.Unsupported("overlapping handlers");
+                        continue;
+                    }
+                    k++;
+                    switch (op.OpCode.Code)
+                    {
+                        case Code.Leave:
+                            Leave((Op)op.Operand);
+                            break;
+                        case Code.Endfinally:
+                            Emit(Op.Create(Br, done ?? throw owner.Unsupported("an unpaired endfinally")));
+                            break;
+                        case Code.Rethrow:
+                            Resume(caught ?? throw owner.Unsupported("an unpaired rethrow"));
+                            break;
+                        case Code.Ldloc: case Code.Ldarg:
+                            Read(owner.slots[op.Operand]);
+                            break;
+                        case Code.Ldloca: case Code.Ldarga:
+                            Address();
+                            Emit(Op.Create(Ldflda, owner.Bind(owner.slots[op.Operand])));
+                            break;
+                        case Code.Stloc: case Code.Starg:
+                            var field = owner.slots[op.Operand];
+                            if (!scratch.TryGetValue(field, out var value))
+                            {
+                                value = new VariableDefinition(owner.originalTypes[field]);
+                                output.Variables.Add(value);
+                                scratch.Add(field, value);
+                            }
+                            Emit(Op.Create(Stloc, value));
+                            Address();
+                            Emit(Op.Create(Ldloc, value));
+                            Emit(Op.Create(Stfld, owner.Bind(field)));
+                            break;
+                        default:
+                            var copy = Op.Create(Nop);
+                            copy.OpCode = op.OpCode;
+                            copy.Operand = op.Operand;
+                            if (op.Operand is Op or Op[]) Branch(copy);
+                            else Emit(copy);
+                            break;
+                    }
+                }
+            }
+
+            void Resume(FieldDefinition error)
+            {
+                Read(error);
+                Emit(Op.Create(Call, owner.Runtime.resume));
+                Emit(Op.Create(Throw));
+            }
+
+            // A leave can cross several finally blocks. Each helper returns
+            // its destination to its immediate caller. Only that caller can
+            // tell whether another finally lies on the way.
+            void Leave(Op target)
+            {
+                int index = owner.Index(target);
+                if (index >= begin && index < end)
+                {
+                    Branch(Op.Create(Br, target));
+                    return;
+                }
+                if (state != null) throw owner.Unsupported("a leave outside the method");
+                if (!exits.TryGetValue(target, out int number))
+                    exits.Add(target, number = exits.Count);
+                if (destination != null)
+                {
+                    Address();
+                    Emit(Op.Create(Ldc_I4, number));
+                    Emit(Op.Create(Stfld, owner.Bind(destination)));
+                }
+                Emit(Op.Create(Ret));
+            }
+
+            int Protected(Region region, FieldDefinition? caught, Op? done)
+            {
+                var types = owner.module.TypeSystem;
+                var helper = new MethodDefinition($"<Try{owner.Original.MetadataToken.RID}_{owner.nextHelper++}>",
+                    MethodAttributes.Static | MethodAttributes.Private, types.Void);
+                helper.Parameters.Add(new ParameterDefinition(new PointerType(types.Void)));
+                foreach (var p in owner.Original.GenericParameters)
+                    helper.GenericParameters.Add(new GenericParameter(p.Name, helper) { Attributes = p.Attributes });
+                owner.Original.DeclaringType.Methods.Add(helper);
+                var body = new Emitter(owner, helper.Body, null, region.Begin, region.End);
+                body.Range(region.Begin, region.End, caught, null);
+                body.Finish();
+
+                var error = owner.Field(owner.Runtime.protect.ReturnType);
+                Address();
+                Emit(Op.Create(Ldftn, owner.Bind(helper)));
+                Address();
+                Emit(Op.Create(Conv_U));
+                Emit(Op.Create(Call, owner.stateType == null ? owner.Runtime.protect : owner.Runtime.protectGeneric));
+                Emit(Op.Create(Stfld, owner.Bind(error)));
+                var success = Op.Create(Nop);
+                var handlers = region.Handlers;
+                if (handlers[0].HandlerType == ExceptionHandlerType.Finally)
+                {
+                    if (TemporaryCheck.IsScopeCleanup(handlers[0]))
+                    {
+                        // The cleanup ticket is on the mark enclosing Open.
+                        // Calling Dispose here would free the exception first.
+                        var normal = Op.Create(Nop);
+                        Read(error);
+                        Emit(Op.Create(Brfalse, normal));
+                        Resume(error);
+                        Emit(normal);
+                    }
+                    var after = Op.Create(Nop);
+                    Range(owner.Index(handlers[0].HandlerStart), owner.Index(handlers[0].HandlerEnd), caught, after);
+                    Emit(after);
+                    Read(error);
+                    Emit(Op.Create(Brfalse, success));
+                    Resume(error);
+                }
+                else
+                {
+                    Read(error);
+                    Emit(Op.Create(Brfalse, success));
+                    foreach (var h in handlers)
+                    {
+                        // Enter the handler with the typed value on the
+                        // evaluation stack, just as the CLR does.
+                        var miss = Op.Create(Pop);
+                        Read(error);
+                        Emit(Op.Create(Isinst, h.CatchType));
+                        Emit(Op.Create(Dup));
+                        Emit(Op.Create(Brfalse, miss));
+                        Range(owner.Index(h.HandlerStart), owner.Index(h.HandlerEnd), error, done);
+                        Emit(miss);
+                    }
+                    Resume(error);
+                }
+                Emit(success);
+                if (body.exits.Count == 0)
+                {
+                    // A try ending only in throw has no normal successor.
+                    Emit(Op.Create(Ldnull));
+                    Emit(Op.Create(Throw));
+                }
+                else
+                {
+                    foreach (var (target, number) in body.exits)
+                    {
+                        var next = Op.Create(Nop);
+                        if (number + 1 < body.exits.Count)
+                        {
+                            Read(body.destination!);
+                            Emit(Op.Create(Ldc_I4, number));
+                            Emit(Op.Create(Bne_Un, next));
+                        }
+                        Leave(target);
+                        if (number + 1 < body.exits.Count) Emit(next);
+                    }
+                }
+                return owner.Index(handlers[^1].HandlerEnd);
+            }
+        }
+    }
+}

@@ -5,14 +5,14 @@ index: 2
 
 # Clean up after an error
 
-A piece of code opens a connection or takes a lock, and then fails before it gives it back. In
-.NET, `finally` and `using` take care of that. In
-[zero mode](../../concepts/glossary.html#zero-mode) a `throw` jumps straight back to
-[`Catch.Run`](recover-from-errors.html), the call that runs code and returns what it threw. The
-`finally` blocks and `using` disposals in between don't run.
+When code opens a connection or takes a lock, it should release it even
+if the operation fails. Native SDK builds [run ordinary handlers](recover-from-errors.html#use-ordinary-handlers)
+by default. Use `using` for a disposable resource and `finally` for cleanup
+that should run on every exit.
 
-This page shows where to put cleanup instead, what `Catch.Run` already does for you, and what to
-do with the rest.
+With `ZeroExceptionHandling=false` or a direct bflat build, a throw jumps
+to [`Catch.Run`](recover-from-errors.html) and skips intervening disposals.
+The rest of this page covers cleanup in that mode.
 
 ## Open before, use inside, close after
 

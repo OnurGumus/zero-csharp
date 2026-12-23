@@ -264,15 +264,18 @@ if possible.
 
 A call through a function pointer is reported too.
 
-**Fix:** if you can, call a static method, because the check can follow that. A `foreach` over a
-`List<T>` is also fine:
+The checker can follow a static call such as `Twice`. A `foreach` over
+`List<T>` has another cost. The compiler generates a `finally` for the
+enumerator. With native handlers enabled, entering the first protected
+region can allocate storage for an out-of-memory exception. The SDK warns
+on targets with this setup cost. Indexing the list avoids it.
 
 <!-- sample: sdk/test/fixtures/csnoalloc/Program.cs seen -->
 ```csharp
 [NoAlloc]
 static void AddHistory()
 {
-    foreach (int x in s_history) s_total += x;
+    foreach (int x in s_history) s_total += x; // warns
 }
 
 [NoAlloc]

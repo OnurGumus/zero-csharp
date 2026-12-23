@@ -12,11 +12,14 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
 
     public static void Build(string[] args)
     {
+        ToolFailure RewriteError(string message) => args.Contains("--exceptions")
+            ? ExceptionRegions.Error(message) : Error(message);
+
         if (args.Length < 3)
-            throw Error("expected INPUT OUTPUT API [--entry] [--full] [--fsharp] [@REFERENCES]");
+            throw RewriteError("expected INPUT OUTPUT API [--entry] [--full] [--fsharp] [--exceptions] [--no-reflection] [@REFERENCES]");
         string input = args[0], output = args[1];
         if (Path.GetFullPath(input) == Path.GetFullPath(output))
-            throw Error("the output must be separate from the compiler's assembly");
+            throw RewriteError("the output must be separate from the compiler's assembly");
         string dir = Path.GetDirectoryName(Path.GetFullPath(output))!;
         Directory.CreateDirectory(dir);
         using var resolver = new DefaultAssemblyResolver();
@@ -25,31 +28,47 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
         resolver.AddSearchDirectory(Path.Combine(refs, "fsharp"));
         foreach (string option in args.Skip(3))
         {
-            if (option is "--entry" or "--full" or "--fsharp") continue;
-            if (!File.Exists(option)) throw Error($"missing assembly {option}");
+            if (option is "--entry" or "--full" or "--fsharp" or "--exceptions" or "--no-reflection" or "--checked-loops") continue;
+            if (!File.Exists(option)) throw RewriteError($"missing assembly {option}");
             resolver.AddSearchDirectory(Path.GetDirectoryName(Path.GetFullPath(option))!);
         }
 
         var options = new ReaderParameters { AssemblyResolver = resolver };
         using var program = ModuleDefinition.ReadModule(input, options);
+        if (args.Contains("--entry") && args.Contains("--exceptions"))
+        {
+            // If there is nothing to rewrite, let bflat compile the original
+            // sources. This keeps native exports rooted in the entry assembly.
+            bool direct = args.Contains("--no-reflection") && !ExceptionRegions.NeedsRewrite(program);
+            if (direct)
+            {
+                File.Copy(input, output, overwrite: true);
+                Files.WriteText(Path.Combine(dir, "Entry.cs"), "// Compiled directly from source.");
+            }
+            Files.WriteText(Path.Combine(dir, "entry-mode.txt"), direct ? "source" : "wrapper");
+            if (direct) return;
+        }
         if (program.Assembly.Name.HasPublicKey)
-            throw Error("signed programs are not supported");
+            throw RewriteError("signed programs are not supported");
         if (args.Contains("--entry") && (program.EntryPoint == null || GuardedLoops.HasNamedExports(program) ||
                                         !GuardedLoops.WriteEntry(program, dir)))
-            throw Error("expected a C# program with a standard entry point and no native exports");
+            throw RewriteError("expected a C# program with a standard entry point and no native exports");
 
         using var contract = ModuleDefinition.ReadModule(args[2], options);
         using var system = ModuleDefinition.ReadModule(Path.Combine(refs, "System.Private.CoreLib.dll"), options);
         try
         {
-            new Reflection(program, contract, system).Rewrite(args.Contains("--full"));
-            if (args.Contains("--fsharp"))
+            if (!args.Contains("--no-reflection"))
+                new Reflection(program, contract, system).Rewrite(args.Contains("--full"));
+            if (args.Contains("--exceptions"))
+                ExceptionRegions.Rewrite(program, system, args.Contains("--fsharp"));
+            if (args.Contains("--fsharp") && !args.Contains("--checked-loops"))
                 FSharpInvocations.Add(program, Path.Combine(refs, "System.Private.CoreLib.dll"));
             program.Write(output);
         }
         catch (AssemblyResolutionException e)
         {
-            throw Error($"cannot rewrite {input}: {e.Message}");
+            throw RewriteError($"cannot rewrite {input}: {e.Message}");
         }
     }
 

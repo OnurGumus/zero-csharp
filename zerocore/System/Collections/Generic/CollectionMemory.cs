@@ -130,7 +130,7 @@ namespace System.Collections.Generic
             System.Runtime.CatchFrame mark;
             mark.Saved = null;
             mark.Handles = null;
-            mark.Inner = true;
+            mark.Kind = System.Runtime.CatchKind.Cleanup;
             System.Runtime.CatchFrames.RunInner(&mark, &RunMarked, System.Runtime.CompilerServices.Unsafe.AsPointer(ref call));
             return mark.Exception;
         }

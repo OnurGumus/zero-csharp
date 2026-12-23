@@ -82,8 +82,11 @@
 
   <PropertyGroup>
     <!-- Command line properties also reach ProjectReferences. Libraries
-         supply ordinary IL. Only the executable owns the reflection pass. -->
+         supply ordinary IL. Only the executable owns the rewrite passes. -->
     <_ZeroReflectionEnabled Condition="'$(OutputType)' == 'Exe' and ('$(ZeroReflection)' == 'Automatic' or '$(ZeroReflection)' == 'Full')">true</_ZeroReflectionEnabled>
+    <ZeroExceptionHandling Condition="'$(ZeroExceptionHandling)' == '' and ('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe') and '$(_ZeroDotnet)' != 'true' and '$(ZeroGpu)' == ''">true</ZeroExceptionHandling>
+    <_ZeroExceptions Condition="'$(ZeroExceptionHandling)' == 'true' and ('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe') and '$(_ZeroDotnet)' != 'true'">true</_ZeroExceptions>
+    <_ZeroRewriteProgram Condition="'$(_ZeroReflectionEnabled)' == 'true' or '$(_ZeroExceptions)' == 'true'">true</_ZeroRewriteProgram>
   </PropertyGroup>
   <ItemGroup Condition="'$(ZeroLanguage)' == 'CSharp' and '$(_ZeroDotnet)' != 'true'">
     <Reference Include="$(ZeroRefDir)System.Private.CoreLib.dll" Private="false" ZeroFramework="true" />
@@ -119,6 +122,12 @@
   <ItemGroup Condition="'$(_ZeroDotnet)' == 'true' and '$(_ZeroReflectionEnabled)' == 'true'">
     <Reference Include="$(ZeroSdkRoot)payload/dotnet/Zero.Reflection.dll" Private="true" />
   </ItemGroup>
+
+  <Target Name="ZeroCheckExceptions" BeforeTargets="CoreCompile"
+          Condition="'$(_ZeroDotnet)' != 'true' and '$(ZeroExceptionHandling)' != '' and '$(ZeroExceptionHandling)' != 'false' and '$(ZeroBuildsNative)' == 'true'">
+    <Error Code="ZERO039" Condition="'$(_ZeroExceptions)' != 'true' or '$(ZeroGpu)' != ''"
+           Text="Set ZeroExceptionHandling to true or false. Native exception handling requires an executable without GPU kernels." />
+  </Target>
 
   <Target Name="ZeroCheckReflection" BeforeTargets="CoreCompile" Condition="'$(OutputType)' != 'Library' and '$(ZeroReflection)' != '' and '$(ZeroReflection)' != 'None'">
     <Error Code="ZERO034" Condition="'$(_ZeroReflectionEnabled)' != 'true' or '$(OutputType)' != 'Exe' or '$(ZeroGpu)' != ''"
@@ -461,6 +470,30 @@
     <!-- NuGet doesn't keep the executable bit; a packages folder that's
          read-only (shared or mounted) must already have it. -->
     <Exec Condition="'$(OS)' != 'Windows_NT'" Command="test -x &quot;$(ZeroBflatDir)bflat&quot; &amp;&amp; test -x &quot;$(ZeroBflatDir)bin/lld&quot; || chmod +x &quot;$(ZeroBflatDir)bflat&quot; &quot;$(ZeroBflatDir)bin/lld&quot;" />
+    <!-- Keep the ordinary compiler path for C# programs with no handlers.
+         Libraries still use their private copies, even for a direct entry. -->
+    <ReadLinesFromFile File="$(_ZeroEntryMode)" Condition="'$(_ZeroEntryMode)' != ''">
+      <Output TaskParameter="Lines" PropertyName="_ZeroEntryKind" />
+    </ReadLinesFromFile>
+    <PropertyGroup>
+      <_ZeroWrapped Condition="'$(_ZeroRewriteProgram)' == 'true' and '$(_ZeroEntryKind)' != 'source'">true</_ZeroWrapped>
+      <_ZeroLoopInput>@(IntermediateAssembly)</_ZeroLoopInput>
+      <_ZeroLoopInput Condition="'$(_ZeroWrapped)' == 'true'">$(_ZeroReflectOutput)</_ZeroLoopInput>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_ZeroEntryKind)' == 'source' and '$(_ZeroSeparateLink)' != 'true'">
+      <_ZeroArg Remove="-o &quot;$(ZeroBflatOutput)&quot;" />
+      <_ZeroArg Include="-o &quot;$(ZeroNativeOutput)&quot;" />
+    </ItemGroup>
+    <PropertyGroup Condition="'$(_ZeroEntryKind)' == 'source'">
+      <ZeroBflatOutput Condition="'$(_ZeroSeparateLink)' != 'true'">$(ZeroNativeOutput)</ZeroBflatOutput>
+      <ZeroNativeArgs>@(_ZeroArg->'%(Prefix)%(Identity)', ' ')</ZeroNativeArgs>
+      <ZeroNativeArgsFile>$(_ZeroReflectDir)direct.args</ZeroNativeArgsFile>
+      <_ZeroComptimeAssemblyName>$(_ZeroSourceAssemblyName)</_ZeroComptimeAssemblyName>
+    </PropertyGroup>
+    <WriteLinesToFile Condition="'$(_ZeroEntryKind)' == 'source'" File="$(ZeroNativeArgsFile)" Overwrite="true" Lines="$(ZeroNativeArgs)" />
+    <ItemGroup Condition="'$(_ZeroEntryKind)' == 'source'">
+      <FileWrites Include="$(ZeroNativeArgsFile)" />
+    </ItemGroup>
     <!-- bflat doesn't make the folder (a target's own, for a chosen target). -->
     <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(ZeroNativeOutput)'));$([System.IO.Path]::GetDirectoryName('$(ZeroBflatOutput)'))" />
     <!-- bflat recompiles C# with BFLAT and target-specific defines. Check
@@ -483,7 +516,8 @@
       <FileWrites Include="$(ZeroNativeArgsFile).temporary;$(_ZeroTemporaryInput);$([System.IO.Path]::ChangeExtension('$(_ZeroTemporaryInput)', 'pdb'))" />
     </ItemGroup>
     <PropertyGroup>
-      <_ZeroTemporaryInput Condition="'$(_ZeroReflectionEnabled)' == 'true'">$(_ZeroReflectOutput)</_ZeroTemporaryInput>
+      <_ZeroTemporaryInput Condition="'$(_ZeroRewriteProgram)' == 'true'">$(_ZeroReflectOutput)</_ZeroTemporaryInput>
+      <_ZeroTemporaryInput Condition="'$(_ZeroExceptions)' == 'true'">$(_ZeroReflectInput)</_ZeroTemporaryInput>
       <_ZeroTemporaryInput Condition="'$(_ZeroTemporaryInput)' == ''">@(IntermediateAssembly)</_ZeroTemporaryInput>
     </PropertyGroup>
     <!-- Keep referenced projects' paths out of the shell, as in ZeroTemporaryCheck. -->
@@ -511,12 +545,21 @@
       <_ZeroGuardedAssembly>@(IntermediateAssembly->'%(Filename)')</_ZeroGuardedAssembly>
       <_ZeroGuardedFile>@(IntermediateAssembly->'%(Filename)%(Extension)')</_ZeroGuardedFile>
     </PropertyGroup>
-    <PropertyGroup Condition="'$(_ZeroGuardedLoops)' == 'true' and '$(ZeroLanguage)' == 'CSharp'">
+    <PropertyGroup Condition="'$(_ZeroGuardedLoops)' == 'true' and '$(ZeroLanguage)' == 'CSharp' and '$(_ZeroWrapped)' != 'true'">
       <_ZeroGuardedEntry>$(_ZeroLoopDir)Entry.cs</_ZeroGuardedEntry>
       <_ZeroGuardedAssembly>$(_ZeroGuardedAssembly).Numeric</_ZeroGuardedAssembly>
       <_ZeroGuardedFile>$(_ZeroGuardedAssembly).dll</_ZeroGuardedFile>
       <_ZeroGuardedIlArgs>@(_ZeroLoopArg->'%(Prefix)%(Identity)', ' ') --stdlib:none -O -d $(_ZeroLoopOS) -d $(_ZeroLoopArch) -d ZERO_NATIVE_LOOPS</_ZeroGuardedIlArgs>
       <_ZeroGuardedOptions>&quot;$(ZeroBflatExe)&quot; &quot;$(_ZeroLoopDir)il.args&quot;</_ZeroGuardedOptions>
+      <_ZeroGuardedOptions Condition="'$(_ZeroEntryKind)' == 'source'">$(_ZeroGuardedOptions) --no-handlers</_ZeroGuardedOptions>
+    </PropertyGroup>
+    <!-- Vectorize the already rewritten IL and reuse its entry point. -->
+    <PropertyGroup Condition="'$(_ZeroGuardedLoops)' == 'true' and '$(_ZeroWrapped)' == 'true'">
+      <_ZeroGuardedInput>$(_ZeroLoopInput)</_ZeroGuardedInput>
+      <_ZeroGuardedOptions>--wrapped</_ZeroGuardedOptions>
+      <_ZeroGuardedEntry Condition="'$(ZeroLanguage)' == 'CSharp'">$(_ZeroReflectEntry)</_ZeroGuardedEntry>
+      <_ZeroGuardedAssembly>$(AssemblyName)</_ZeroGuardedAssembly>
+      <_ZeroGuardedFile>$([System.IO.Path]::GetFileName('$(_ZeroGuardedInput)'))</_ZeroGuardedFile>
     </PropertyGroup>
     <WriteLinesToFile Condition="'$(_ZeroGuardedIlArgs)' != ''" File="$(_ZeroLoopDir)il.args" Overwrite="true" Lines="$(_ZeroGuardedIlArgs)" />
     <Exec Condition="'$(_ZeroGuardedLoops)' == 'true'" IgnoreStandardErrorWarningFormat="true"
@@ -534,7 +577,7 @@
       <FileWrites Include="$(_ZeroLoopDir)**/*" />
     </ItemGroup>
     <Message Text="bflat arguments: $(ZeroNativeArgs)" />
-    <Exec Condition="'$(_ZeroGuardedLoops)' == 'true' and Exists('$(_ZeroGuardedObject)')" Command="$(_ZeroBitcode) check-temporary &quot;$(_ZeroLoopDir)$(_ZeroGuardedFile)&quot;" />
+    <Exec Condition="'$(_ZeroGuardedLoops)' == 'true' and '$(_ZeroWrapped)' != 'true' and Exists('$(_ZeroGuardedObject)')" Command="$(_ZeroBitcode) check-temporary &quot;$(_ZeroLoopDir)$(_ZeroGuardedFile)&quot;" />
     <!-- The output is kept, to explain one failure ILC reports in its own
          terms (ZERO015) and for the [Comptime] check (ZERO017); bflat's errors
          are reported as they come either way. In optimized builds bflat runs
@@ -607,15 +650,15 @@
          put in a program for the simulator: zero-bitcode marks it as built for
          the simulator. -->
     <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) macho-platform &quot;$(ZeroNativeObject)&quot; ios-simulator $(ZeroIosMinimum)" Condition="'$(ZeroTarget)' == 'iossimulator-arm64'" />
-    <PropertyGroup Condition="'$(_ZeroMacLoops)' == 'true' and '@(_ZeroLoopArg)' != ''">
+    <PropertyGroup Condition="'$(_ZeroMacLoops)' == 'true' and '@(_ZeroLoopArg)' != '' and '$(_ZeroWrapped)' != 'true'">
       <_ZeroLoopArgs>@(_ZeroLoopArg->'%(Prefix)%(Identity)', ' ') --stdlib:none -O -d MACOS -d ARM64</_ZeroLoopArgs>
     </PropertyGroup>
-    <WriteLinesToFile Condition="'$(_ZeroMacLoops)' == 'true' and '@(_ZeroLoopArg)' != ''" File="$(ZeroNativeObject).args" Overwrite="true" Lines="$(_ZeroLoopArgs)" />
+    <WriteLinesToFile Condition="'$(_ZeroMacLoops)' == 'true' and '@(_ZeroLoopArg)' != '' and '$(_ZeroWrapped)' != 'true'" File="$(ZeroNativeObject).args" Overwrite="true" Lines="$(_ZeroLoopArgs)" />
     <PropertyGroup>
-      <_ZeroLoopOptions Condition="'$(_ZeroMacLoops)' == 'true' and '@(_ZeroLoopArg)' != ''">&quot;$(ZeroBflatExe)&quot; &quot;$(ZeroNativeObject).args&quot;</_ZeroLoopOptions>
+      <_ZeroLoopOptions Condition="'$(_ZeroMacLoops)' == 'true' and '@(_ZeroLoopArg)' != '' and '$(_ZeroWrapped)' != 'true'">&quot;$(ZeroBflatExe)&quot; &quot;$(ZeroNativeObject).args&quot;</_ZeroLoopOptions>
     </PropertyGroup>
     <Exec Condition="'$(_ZeroMacLoops)' == 'true'" IgnoreStandardErrorWarningFormat="true"
-          Command="$(_ZeroBitcode) mac-loops &quot;$(ZeroNativeObject)&quot; &quot;@(IntermediateAssembly)&quot; clang $(_ZeroLoopOptions)" />
+          Command="$(_ZeroBitcode) mac-loops &quot;$(ZeroNativeObject)&quot; &quot;$(_ZeroLoopInput)&quot; clang $(_ZeroLoopOptions)" />
     <PropertyGroup>
       <_ZeroLoopObject Condition="'$(_ZeroMacLoops)' == 'true' and Exists('$(ZeroNativeObject).simd.o')">&quot;$(ZeroNativeObject).simd.o&quot;</_ZeroLoopObject>
     </PropertyGroup>
@@ -662,7 +705,7 @@
     <!-- Cuda: a missing or unfit clang is reported before NativeAOT-LLVM runs. -->
     <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) cuda-clang &quot;$(ZeroCudaClang)&quot;" Condition="'$(ZeroGpu)' == 'Cuda'" StandardOutputImportance="low" />
     <!-- Against zerocore's build for bitcode targets, the C64's. -->
-    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) gpu-bitcode &quot;@(IntermediateAssembly->'%(FullPath)')&quot; &quot;$(ZeroGpuDir)bitcode&quot; &quot;$(ZeroSdkRoot)payload/native/c64/System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ')" />
+    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) gpu-bitcode &quot;@(IntermediateAssembly->'%(FullPath)')&quot; &quot;$(ZeroGpuDir)bitcode&quot; &quot;$(ZeroSdkRoot)payload/native/c64/System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(_ZeroNativeReferences->'&quot;%(FullPath)&quot;', ' ')" />
     <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) gpu-kernels &quot;$(ZeroGpuDir)bitcode&quot; &quot;$(AssemblyName)&quot; &quot;$(ZeroSdkRoot)payload/native/gpu/metal.m&quot; &quot;$(ZeroGpuDir)&quot;" Condition="'$(ZeroGpu)' == 'Metal'" />
     <!-- Cuda: a clang with the NVPTX backend (ZeroCudaClang, or found), then
          ptxas if it's on the PATH; the PTX goes into kernels.o. -->
@@ -881,8 +924,9 @@
       <ZeroBitcodeOptionsFile>$(ZeroBitcodeDir)options</ZeroBitcodeOptionsFile>
     </PropertyGroup>
     <MakeDir Directories="$(ZeroBitcodeDir)" />
-    <!-- The feature switches too: turning one on compiles again. -->
-    <WriteLinesToFile File="$(ZeroBitcodeOptionsFile)" Lines="$(_ZeroC64LinkOptions);$(_ZeroArmLinkOptions);$(_ZeroIlcFeatures);$(_ZeroWasmOptions)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <!-- Switching off the rewrite must invalidate the binary even when
+         build-il's command line does not change. -->
+    <WriteLinesToFile File="$(ZeroBitcodeOptionsFile)" Lines="$(_ZeroC64LinkOptions);$(_ZeroArmLinkOptions);$(_ZeroIlcFeatures);$(_ZeroWasmOptions);$(_ZeroReflectOption)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <!-- The link's options, which list every source of the project's own:
          zero-bitcode reads them from this file (@FILE), past cmd.exe's 8191
          characters. -->
@@ -917,10 +961,11 @@
     <Exec Condition="'$(OS)' != 'Windows_NT'" Command="test -x &quot;$(ZeroBflatDir)bflat&quot; || chmod +x &quot;$(ZeroBflatDir)bflat&quot;" />
     <MakeDir Directories="$(ZeroBitcodeDir);$([System.IO.Path]::GetDirectoryName('$(ZeroNativeOutput)'))" />
     <Message Text="bflat arguments: $(ZeroNativeArgs)" />
-    <Exec Command="&quot;$(ZeroBflatExe)&quot; build-il @&quot;$(ZeroNativeArgsFile)&quot;" />
+    <Exec Condition="'$(_ZeroReflectBitcode)' != 'true'" Command="&quot;$(ZeroBflatExe)&quot; build-il @&quot;$(ZeroNativeArgsFile)&quot;" />
     <Exec Condition="'$(_ZeroReflectBitcode)' == 'true'" Command="$(_ZeroReflectCommand)" />
-    <Exec Command="$(_ZeroBitcode) check-temporary &quot;$(ZeroBitcodeIl)&quot; @(_ZeroFSharpProgram->'&quot;%(FullPath)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ')" />
-    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) c64-bitcode &quot;$(ZeroBitcodeIl)&quot; &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$(ZeroNativeDir)System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') $(_ZeroIlcFeatures)" ConsoleToMSBuild="true" IgnoreExitCode="true">
+    <Exec Condition="'$(_ZeroExceptions)' == 'true'" Command="$(_ZeroBitcode) check-temporary &quot;$(_ZeroReflectInput)&quot; @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ')" />
+    <Exec Condition="'$(_ZeroExceptions)' != 'true'" Command="$(_ZeroBitcode) check-temporary &quot;$(ZeroBitcodeIl)&quot; @(_ZeroFSharpProgram->'&quot;%(FullPath)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ')" />
+    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) c64-bitcode &quot;$(ZeroBitcodeIl)&quot; &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$(ZeroNativeDir)System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(_ZeroNativeReferences->'&quot;%(FullPath)&quot;', ' ') $(_ZeroIlcFeatures)" ConsoleToMSBuild="true" IgnoreExitCode="true">
       <Output TaskParameter="ExitCode" PropertyName="_ZeroIlcExitCode" />
       <Output TaskParameter="ConsoleOutput" ItemName="_ZeroIlcOutput" />
     </Exec>
@@ -975,10 +1020,11 @@
     <Exec Condition="'$(OS)' != 'Windows_NT'" Command="test -x &quot;$(ZeroBflatDir)bflat&quot; || chmod +x &quot;$(ZeroBflatDir)bflat&quot;" />
     <MakeDir Directories="$(ZeroBitcodeDir);$([System.IO.Path]::GetDirectoryName('$(ZeroNativeOutput)'))" />
     <Message Text="bflat arguments: $(ZeroNativeArgs)" />
-    <Exec Command="&quot;$(ZeroBflatExe)&quot; build-il @&quot;$(ZeroNativeArgsFile)&quot;" />
+    <Exec Condition="'$(_ZeroReflectBitcode)' != 'true'" Command="&quot;$(ZeroBflatExe)&quot; build-il @&quot;$(ZeroNativeArgsFile)&quot;" />
     <Exec Condition="'$(_ZeroReflectBitcode)' == 'true'" Command="$(_ZeroReflectCommand)" />
-    <Exec Command="$(_ZeroBitcode) check-temporary &quot;$(ZeroBitcodeIl)&quot; @(_ZeroFSharpProgram->'&quot;%(FullPath)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ')" />
-    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) arm-bitcode &quot;$(ZeroBitcodeIl)&quot; &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$(ZeroNativeDir)System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') $(_ZeroIlcFeatures)" ConsoleToMSBuild="true" IgnoreExitCode="true">
+    <Exec Condition="'$(_ZeroExceptions)' == 'true'" Command="$(_ZeroBitcode) check-temporary &quot;$(_ZeroReflectInput)&quot; @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ')" />
+    <Exec Condition="'$(_ZeroExceptions)' != 'true'" Command="$(_ZeroBitcode) check-temporary &quot;$(ZeroBitcodeIl)&quot; @(_ZeroFSharpProgram->'&quot;%(FullPath)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ')" />
+    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) arm-bitcode &quot;$(ZeroBitcodeIl)&quot; &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$(ZeroNativeDir)System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(_ZeroNativeReferences->'&quot;%(FullPath)&quot;', ' ') $(_ZeroIlcFeatures)" ConsoleToMSBuild="true" IgnoreExitCode="true">
       <Output TaskParameter="ExitCode" PropertyName="_ZeroIlcExitCode" />
       <Output TaskParameter="ConsoleOutput" ItemName="_ZeroIlcOutput" />
     </Exec>
@@ -1046,10 +1092,11 @@
     <Exec Condition="'$(ZeroLanguage)' == 'CSharp' and '$(OS)' != 'Windows_NT'" Command="test -x &quot;$(ZeroBflatDir)bflat&quot; || chmod +x &quot;$(ZeroBflatDir)bflat&quot;" />
     <MakeDir Directories="$(ZeroBitcodeDir);$([System.IO.Path]::GetDirectoryName('$(ZeroNativeOutput)'))" />
     <Message Condition="'$(ZeroLanguage)' == 'CSharp'" Text="bflat arguments: $(ZeroNativeArgs)" />
-    <Exec Condition="'$(ZeroLanguage)' == 'CSharp'" Command="&quot;$(ZeroBflatExe)&quot; build-il @&quot;$(ZeroNativeArgsFile)&quot;" />
+    <Exec Condition="'$(ZeroLanguage)' == 'CSharp' and '$(_ZeroReflectBitcode)' != 'true'" Command="&quot;$(ZeroBflatExe)&quot; build-il @&quot;$(ZeroNativeArgsFile)&quot;" />
     <Exec Condition="'$(_ZeroReflectBitcode)' == 'true'" Command="$(_ZeroReflectCommand)" />
-    <Exec Command="$(_ZeroBitcode) check-temporary &quot;$(ZeroBitcodeIl)&quot; @(_ZeroFSharpProgram->'&quot;%(FullPath)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ')" />
-    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) wasm-bitcode &quot;$(ZeroBitcodeIl)&quot; &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$(ZeroNativeDir)System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') $(_ZeroIlcFeatures) $(_ZeroWasmPage) $(_ZeroWasmDebug)" ConsoleToMSBuild="true" IgnoreExitCode="true">
+    <Exec Condition="'$(_ZeroExceptions)' == 'true'" Command="$(_ZeroBitcode) check-temporary &quot;$(_ZeroReflectInput)&quot; @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ')" />
+    <Exec Condition="'$(_ZeroExceptions)' != 'true'" Command="$(_ZeroBitcode) check-temporary &quot;$(ZeroBitcodeIl)&quot; @(_ZeroFSharpProgram->'&quot;%(FullPath)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ')" />
+    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) wasm-bitcode &quot;$(ZeroBitcodeIl)&quot; &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$(ZeroNativeDir)System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(_ZeroNativeReferences->'&quot;%(FullPath)&quot;', ' ') $(_ZeroIlcFeatures) $(_ZeroWasmPage) $(_ZeroWasmDebug)" ConsoleToMSBuild="true" IgnoreExitCode="true">
       <Output TaskParameter="ExitCode" PropertyName="_ZeroIlcExitCode" />
       <Output TaskParameter="ConsoleOutput" ItemName="_ZeroIlcOutput" />
     </Exec>
@@ -1463,16 +1510,35 @@
     <Delete Files="@(_ZeroGeneratedLeftover)" />
   </Target>
 
-  <!-- fsc supplies IL directly. Desktop C# needs build-il first, with
-       bflat's target defines and the same generated sources as a normal
-       build. On bitcode targets C# already goes through build-il below. -->
-  <Target Name="ZeroReflectProgram" AfterTargets="ZeroNativeCommand"
-          Condition="'$(_ZeroReflectionEnabled)' == 'true' and '$(_ZeroReflectBitcode)' != 'true'"
+  <!-- The lifetime checker reads original IL. Native compilation uses
+       private copies, including transitive project and package references. -->
+  <Target Name="ZeroExceptionLibraries" AfterTargets="ZeroNativeCommand"
+          Condition="'$(_ZeroExceptions)' == 'true' and '@(ZeroLibraryReference)' != ''"
+          Inputs="@(ZeroLibraryReference);$(_ZeroReflectRefs);$(_ZeroBitcodeTool);$(ZeroRefDir)System.Private.CoreLib.dll"
+          Outputs="@(_ZeroNativeReferences)">
+    <Exec Command="$(_ZeroBitcode) exception-libraries &quot;$(ZeroRefDir)System.Private.CoreLib.dll&quot; &quot;$(_ZeroReflectDir)libraries&quot; @&quot;$(_ZeroReflectRefs)&quot;" />
+  </Target>
+
+  <!-- fsc supplies IL directly. Compile C# with bflat's target defines
+       before checking or rewriting it on desktop and bitcode targets. -->
+  <Target Name="ZeroCompileRewriteInput" AfterTargets="ZeroNativeCommand"
+          Condition="'$(_ZeroRewriteProgram)' == 'true' and '$(ZeroLanguage)' == 'CSharp'"
           Inputs="@(IntermediateAssembly);@(Compile);@(ZeroNativeInput);@(ZeroLibraryReference);$(ZeroNativeArgsFile);$(_ZeroReflectArgs)"
-          Outputs="$(_ZeroReflectOutput);$(_ZeroReflectEntry)">
-    <MakeDir Directories="$(_ZeroReflectDir)input" />
-    <Exec Condition="'$(ZeroLanguage)' == 'CSharp' and '$(OS)' != 'Windows_NT'" Command="test -x &quot;$(ZeroBflatExe)&quot; || chmod +x &quot;$(ZeroBflatExe)&quot;" />
-    <Exec Condition="'$(ZeroLanguage)' == 'CSharp'" Command="&quot;$(ZeroBflatExe)&quot; build-il @&quot;$(_ZeroReflectArgs)&quot;" />
+          Outputs="$(_ZeroReflectInput)">
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(_ZeroReflectInput)'))" />
+    <Exec Condition="'$(OS)' != 'Windows_NT'" Command="test -x &quot;$(ZeroBflatExe)&quot; || chmod +x &quot;$(ZeroBflatExe)&quot;" />
+    <PropertyGroup>
+      <_ZeroRewriteArgs Condition="'$(_ZeroReflectBitcode)' == 'true'">$(ZeroNativeArgsFile)</_ZeroRewriteArgs>
+      <_ZeroRewriteArgs Condition="'$(_ZeroReflectBitcode)' != 'true'">$(_ZeroReflectArgs)</_ZeroRewriteArgs>
+    </PropertyGroup>
+    <Exec Command="&quot;$(ZeroBflatExe)&quot; build-il @&quot;$(_ZeroRewriteArgs)&quot;" />
+  </Target>
+
+  <Target Name="ZeroReflectProgram" AfterTargets="ZeroNativeCommand"
+          DependsOnTargets="ZeroCompileRewriteInput"
+          Condition="'$(_ZeroRewriteProgram)' == 'true' and '$(_ZeroReflectBitcode)' != 'true'"
+          Inputs="$(_ZeroReflectInput);@(ZeroNativeInput);@(ZeroLibraryReference);$(ZeroNativeArgsFile)"
+          Outputs="$(_ZeroReflectOutput);$(_ZeroReflectEntry);$(_ZeroEntryMode)">
     <Exec Command="$(_ZeroReflectCommand)" />
   </Target>
 
@@ -1566,10 +1632,6 @@
       <ZeroNativeObject>$(IntermediateOutputPath)zero-native.$(ZeroTarget).o</ZeroNativeObject>
       <_ZeroGuardedLoops Condition="('$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'linux-x64' or '$(_ZeroWindows)' == 'true') and '$(ZeroOptimizeFor)' == 'Speed' and '$(ZeroNativeLibrary)' != 'true'">true</_ZeroGuardedLoops>
       <_ZeroMacLoops Condition="'$(ZeroTarget)' == 'osx-arm64' and '$(ZeroHostRid)' == 'osx-arm64' and '$(ZeroOptimizeFor)' == 'Speed' and '$(ZeroNativeLibrary)' != 'true' and Exists('/usr/bin/clang')">true</_ZeroMacLoops>
-      <!-- Both loop optimizations use the original program IL. Never
-           replace the rewritten program with an unprocessed copy. -->
-      <_ZeroGuardedLoops Condition="'$(_ZeroReflectionEnabled)' == 'true'">false</_ZeroGuardedLoops>
-      <_ZeroMacLoops Condition="'$(_ZeroReflectionEnabled)' == 'true'">false</_ZeroMacLoops>
       <!-- The name bflat gives the assembly it compiles (its output file's), for the [Comptime] check. -->
       <_ZeroComptimeAssemblyName>$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBflatOutput)'))</_ZeroComptimeAssemblyName>
       <_ZeroComptimeAssemblyName Condition="'$(_ZeroSeparateLink)' == 'true'">$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroNativeObject)'))</_ZeroComptimeAssemblyName>
@@ -1586,38 +1648,47 @@
       <_ZeroNativeCoreLib>$(ZeroRefDir)System.Private.CoreLib.dll</_ZeroNativeCoreLib>
       <_ZeroNativeCoreLib Condition="'$(_ZeroWindows)' == 'true' or '$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(ZeroSdkRoot)payload/native/llp64/System.Private.CoreLib.dll</_ZeroNativeCoreLib>
     </PropertyGroup>
-    <PropertyGroup Condition="'$(_ZeroReflectionEnabled)' == 'true'">
+    <PropertyGroup Condition="'$(_ZeroRewriteProgram)' == 'true'">
       <_ZeroReflectDir>$(IntermediateOutputPath)$(ZeroTarget)/reflection/</_ZeroReflectDir>
       <_ZeroReflectInput>@(IntermediateAssembly->'%(FullPath)')</_ZeroReflectInput>
+      <_ZeroReflectOption Condition="'@(_ZeroCheckedLoops)' != ''">--checked-loops</_ZeroReflectOption>
+      <_ZeroReflectInput Condition="'@(_ZeroCheckedLoops)' != ''">@(_ZeroCheckedLoops->'%(FullPath)')</_ZeroReflectInput>
       <_ZeroReflectOutput>$(_ZeroReflectDir)@(IntermediateAssembly->'%(Filename)%(Extension)')</_ZeroReflectOutput>
       <_ZeroReflectBitcode Condition="'$(ZeroLanguage)' == 'CSharp' and '$(_ZeroBitcodeTarget)' == 'true'">true</_ZeroReflectBitcode>
       <_ZeroReflectInput Condition="'$(_ZeroReflectBitcode)' == 'true'">$(ZeroBitcodeIl)</_ZeroReflectInput>
     </PropertyGroup>
-    <PropertyGroup Condition="'$(_ZeroReflectionEnabled)' == 'true' and '$(ZeroLanguage)' == 'CSharp' and '$(_ZeroBitcodeTarget)' != 'true'">
+    <PropertyGroup Condition="'$(_ZeroRewriteProgram)' == 'true' and '$(ZeroLanguage)' == 'CSharp' and '$(_ZeroBitcodeTarget)' != 'true'">
       <!-- Keep the original assembly identity for InternalsVisibleTo.
            As for F#, give bflat's entry wrapper its own output name. -->
+      <_ZeroSourceAssemblyName>$(_ZeroComptimeAssemblyName)</_ZeroSourceAssemblyName>
       <_ZeroComptimeAssemblyName>$(AssemblyName)</_ZeroComptimeAssemblyName>
       <ZeroBflatOutput Condition="'$(_ZeroApple)' != 'true'">$(IntermediateOutputPath)zero-native/$(ZeroTarget)/$(AssemblyName)-entry$([System.IO.Path]::GetExtension('$(ZeroNativeOutput)'))</ZeroBflatOutput>
       <_ZeroReflectInput>$(_ZeroReflectDir)input/$(_ZeroComptimeAssemblyName).dll</_ZeroReflectInput>
       <_ZeroReflectOutput>$(_ZeroReflectDir)$(_ZeroComptimeAssemblyName).dll</_ZeroReflectOutput>
       <_ZeroReflectArgs>$(_ZeroReflectDir)il.args</_ZeroReflectArgs>
       <_ZeroReflectEntry>$(_ZeroReflectDir)Entry.cs</_ZeroReflectEntry>
+      <_ZeroEntryMode Condition="'$(_ZeroExceptions)' == 'true'">$(_ZeroReflectDir)entry-mode.txt</_ZeroEntryMode>
       <_ZeroReflectOption>--entry</_ZeroReflectOption>
     </PropertyGroup>
-    <PropertyGroup Condition="'$(_ZeroReflectionEnabled)' == 'true'">
-      <_ZeroReflectOption Condition="'$(ZeroLanguage)' == 'FSharp'">--fsharp</_ZeroReflectOption>
+    <PropertyGroup Condition="'$(_ZeroRewriteProgram)' == 'true'">
+      <_ZeroReflectOption Condition="'$(ZeroLanguage)' == 'FSharp'">$(_ZeroReflectOption) --fsharp</_ZeroReflectOption>
       <_ZeroReflectOption Condition="'$(ZeroReflection)' == 'Full'">$(_ZeroReflectOption) --full</_ZeroReflectOption>
+      <_ZeroReflectOption Condition="'$(_ZeroExceptions)' == 'true'">$(_ZeroReflectOption) --exceptions</_ZeroReflectOption>
+      <_ZeroReflectOption Condition="'$(_ZeroReflectionEnabled)' != 'true'">$(_ZeroReflectOption) --no-reflection</_ZeroReflectOption>
       <_ZeroReflectRefs>$(_ZeroReflectDir)references.rsp</_ZeroReflectRefs>
       <_ZeroReflectCommand>$(_ZeroBitcode) reflect &quot;$(_ZeroReflectInput)&quot; &quot;$(_ZeroReflectOutput)&quot; &quot;$(ZeroRefDir)Zero.Reflection.dll&quot; $(_ZeroReflectOption) @&quot;$(_ZeroReflectRefs)&quot;</_ZeroReflectCommand>
     </PropertyGroup>
     <ItemGroup>
-      <_ZeroFSharpProgram Include="@(_ZeroCheckedLoops)" />
-      <_ZeroFSharpProgram Include="@(IntermediateAssembly)" Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroReflectionEnabled)' != 'true' and '@(_ZeroCheckedLoops)' == ''" />
-      <_ZeroFSharpProgram Include="$(_ZeroReflectOutput)" Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroReflectionEnabled)' == 'true'" />
+      <_ZeroFSharpProgram Include="@(_ZeroCheckedLoops)" Condition="'$(_ZeroRewriteProgram)' != 'true'" />
+      <_ZeroFSharpProgram Include="@(IntermediateAssembly)" Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroRewriteProgram)' != 'true' and '@(_ZeroCheckedLoops)' == ''" />
+      <_ZeroFSharpProgram Include="$(_ZeroReflectOutput)" Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroRewriteProgram)' == 'true'" />
       <!-- Zero libraries: every resolved reference that isn't zerocore or lib/
            (project references and packages; NuGet only lets zero ones in). -->
       <_ZeroFrameworkPath Include="@(Reference->'%(FullPath)')" Condition="'%(Reference.ZeroFramework)' == 'true'" />
       <ZeroLibraryReference Include="@(ReferencePath)" Exclude="@(_ZeroFrameworkPath)" />
+      <_ZeroNativeReferences Include="@(ZeroLibraryReference)" Condition="'$(_ZeroExceptions)' != 'true'" />
+      <_ZeroNativeReferences Include="@(ZeroLibraryReference->'$(_ZeroReflectDir)libraries/%(Filename)%(Extension)')" Condition="'$(_ZeroExceptions)' == 'true'" />
+      <FileWrites Include="@(_ZeroNativeReferences)" Condition="'$(_ZeroExceptions)' == 'true'" />
       <!-- NativeAOT-LLVM also needs the F# framework for a C# caller.
            For F# the program is a reference of the C# entry point, except
            on WebAssembly where it is the input assembly itself. -->
@@ -1640,7 +1711,7 @@
       <_ZeroGuardedSource Include="@(_ZeroArg)" Condition="'$(_ZeroGuardedLoops)' == 'true'" />
       <_ZeroArg Include="-r &quot;$(_ZeroNativeCoreLib)&quot;" />
       <_ZeroArg Include="-r &quot;%(Reference.Identity)&quot;" Condition="'%(Reference.ZeroFramework)' == 'true' and '%(Reference.ZeroNative)' != 'false' and '%(Reference.Filename)' != 'System.Private.CoreLib'" />
-      <_ZeroArg Include="@(ZeroLibraryReference->'-r &quot;%(FullPath)&quot;')" />
+      <_ZeroArg Include="@(_ZeroNativeReferences->'-r &quot;%(FullPath)&quot;')" />
       <_ZeroArg Include="--stdlib:none --no-reflection" Condition="'$(_ZeroBitcodeTarget)' != 'true'" />
       <_ZeroArg Include="--stdlib:none" Condition="'$(_ZeroBitcodeTarget)' == 'true'" />
       <_ZeroArg Include="-O" Condition="'$(_ZeroBitcodeTarget)' == 'true' and '$(_ZeroWasmDebug)' == ''" />
@@ -1840,15 +1911,15 @@
       <ZeroNativeArgs>&quot;$(_ZeroReflectEntry)&quot; -r &quot;$(_ZeroReflectOutput)&quot; @(_ZeroReflectNative->'%(Prefix)%(Identity)', ' ')</ZeroNativeArgs>
     </PropertyGroup>
     <WriteLinesToFile Condition="'$(_ZeroReflectEntry)' != ''" File="$(_ZeroReflectArgs)" Overwrite="true" WriteOnlyWhenDifferent="true" Lines="$(_ZeroReflectIl)" />
-    <WriteLinesToFile Condition="'$(_ZeroReflectionEnabled)' == 'true'" File="$(_ZeroReflectRefs)"
+    <WriteLinesToFile Condition="'$(_ZeroRewriteProgram)' == 'true'" File="$(_ZeroReflectRefs)"
                       Overwrite="true" WriteOnlyWhenDifferent="true"
                       Lines="@(ZeroLibraryReference->'&quot;%(FullPath)&quot;')" />
-    <WriteLinesToFile Condition="'$(_ZeroReflectionEnabled)' == 'true'" File="$(_ZeroReflectDir)mode.txt"
-                      Overwrite="true" WriteOnlyWhenDifferent="true" Lines="$(ZeroReflection)" />
-    <ItemGroup Condition="'$(_ZeroReflectionEnabled)' == 'true'">
+    <WriteLinesToFile Condition="'$(_ZeroRewriteProgram)' == 'true'" File="$(_ZeroReflectDir)mode.txt"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" Lines="$(ZeroReflection) $(ZeroExceptionHandling)" />
+    <ItemGroup Condition="'$(_ZeroRewriteProgram)' == 'true'">
       <ZeroNativeInput Include="$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll" />
       <ZeroNativeInput Include="$(_ZeroReflectRefs);$(_ZeroReflectDir)mode.txt" />
-      <FileWrites Include="$(_ZeroReflectRefs);$(_ZeroReflectDir)mode.txt;$(_ZeroReflectArgs);$(_ZeroReflectEntry);$(_ZeroReflectOutput)" />
+      <FileWrites Include="$(_ZeroReflectRefs);$(_ZeroReflectDir)mode.txt;$(_ZeroReflectArgs);$(_ZeroReflectEntry);$(_ZeroReflectOutput);$(_ZeroEntryMode)" />
       <FileWrites Include="$(_ZeroReflectInput)" Condition="'$(_ZeroReflectEntry)' != ''" />
       <ZeroNativeInput Include="$(_ZeroReflectArgs)" Condition="'$(_ZeroReflectEntry)' != ''" />
     </ItemGroup>
@@ -2290,6 +2361,12 @@
     <_ZeroHandlerSummaries Condition="'$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">$(ZeroSdkRoot)payload/no-alloc/arm.txt</_ZeroHandlerSummaries>
     <_ZeroHandlerSummaries Condition="'$(ZeroTarget)' == 'wasm'">$(ZeroSdkRoot)payload/no-alloc/wasm.txt</_ZeroHandlerSummaries>
     <_ZeroHandlerSummaries Condition="'$(OutputType)' == 'Library' and '$(ZeroNativeLibrary)' != 'true'">$(ZeroSdkRoot)payload/no-alloc/desktop.txt;$(ZeroSdkRoot)payload/no-alloc/llp64.txt;$(ZeroSdkRoot)payload/no-alloc/c64.txt;$(ZeroSdkRoot)payload/no-alloc/arm.txt;$(ZeroSdkRoot)payload/no-alloc/wasm.txt</_ZeroHandlerSummaries>
+    <!-- The interrupt builds reserve exceptions in the image. All other
+         targets can call calloc on the first protected entry. Portable
+         libraries can be linked into an executable with handlers enabled. -->
+    <_ZeroRecoveryAllocates Condition="('$(_ZeroExceptions)' == 'true' and '$(ZeroTarget)' != 'pico2' and '$(ZeroTarget)' != 'r4') or ('$(OutputType)' == 'Library' and '$(ZeroNativeLibrary)' != 'true' and '$(ZeroExceptionHandling)' != 'false')">true</_ZeroRecoveryAllocates>
+    <_ZeroHandlerStamp>$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp</_ZeroHandlerStamp>
+    <_ZeroHandlerStamp Condition="'$(_ZeroRecoveryAllocates)' == 'true'">$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).exceptions.stamp</_ZeroHandlerStamp>
   </PropertyGroup>
   <Target Name="ZeroHandlersSkipped" AfterTargets="CoreCompile"
           Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true'">
@@ -2300,17 +2377,33 @@
     <Message Importance="high" Condition="'$(_ZeroDotnet)' != 'true' and '$(ZeroHandlersCheck)' != 'false' and '$(_ZeroHandlerSummaries)' == ''"
              Text="ZERO027 skipped. The SDK has no summary for ZeroTarget=$(ZeroTarget)." />
   </Target>
+  <!-- BFLAT and platform symbols can select handlers absent from CoreCompile.
+       Check the actual native IL before lowering, even on incremental builds.
+       Keep source locations for warnings already emitted by CoreCompile. -->
+  <Target Name="ZeroNativeHandlersCheck" AfterTargets="ZeroCompileRewriteInput"
+          Condition="'$(_ZeroExceptions)' == 'true' and '$(ZeroLanguage)' == 'CSharp' and '$(ZeroHandlersCheck)' != 'false' and '$(_ZeroHandlerSummaries)' != ''"
+          Inputs="$(_ZeroReflectInput);$(_ZeroHandlerSummaries);$(MSBuildThisFileDirectory)ZeroFSharpNative.cs.txt" Outputs="$(_ZeroHandlerStamp).native">
+    <ZeroFSharpNative Assembly="$(_ZeroReflectInput)" HandlerSummary="$(_ZeroHandlerSummaries)" RecoveryAllocates="$(_ZeroRecoveryAllocates)" PreviousWarnings="@(_ZeroHandlerWarnings)">
+      <Output TaskParameter="Clean" PropertyName="_ZeroNativeHandlersClean" />
+    </ZeroFSharpNative>
+    <Touch Files="$(_ZeroHandlerStamp).native" AlwaysCreate="true" Condition="'$(_ZeroNativeHandlersClean)' == 'true'" />
+    <Delete Files="$(_ZeroHandlerStamp).native" Condition="'$(_ZeroNativeHandlersClean)' != 'true'" />
+    <ItemGroup>
+      <FileWrites Include="$(_ZeroHandlerStamp).native" />
+    </ItemGroup>
+  </Target>
   <Target Name="ZeroHandlersCheck" AfterTargets="CoreCompile"
           Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroDotnet)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true' and '$(ZeroHandlersCheck)' != 'false' and '$(_ZeroHandlerSummaries)' != ''"
-          Inputs="@(IntermediateAssembly);$(_ZeroHandlerSummaries);$(MSBuildThisFileDirectory)ZeroFSharpNative.cs.txt" Outputs="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp">
-    <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" HandlerSummary="$(_ZeroHandlerSummaries)">
+          Inputs="@(IntermediateAssembly);$(_ZeroHandlerSummaries);$(MSBuildThisFileDirectory)ZeroFSharpNative.cs.txt" Outputs="$(_ZeroHandlerStamp)">
+    <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" HandlerSummary="$(_ZeroHandlerSummaries)" RecoveryAllocates="$(_ZeroRecoveryAllocates)">
       <Output TaskParameter="Clean" PropertyName="_ZeroHandlersCheckClean" />
+      <Output TaskParameter="HandlerWarnings" ItemName="_ZeroHandlerWarnings" />
     </ZeroFSharpNative>
     <!-- As ZeroFSharpCheck: noted as checked only if nothing was reported. -->
-    <Touch Files="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp" AlwaysCreate="true" Condition="'$(_ZeroHandlersCheckClean)' == 'true'" />
-    <Delete Files="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp" Condition="'$(_ZeroHandlersCheckClean)' != 'true'" />
+    <Touch Files="$(_ZeroHandlerStamp)" AlwaysCreate="true" Condition="'$(_ZeroHandlersCheckClean)' == 'true'" />
+    <Delete Files="$(_ZeroHandlerStamp)" Condition="'$(_ZeroHandlersCheckClean)' != 'true'" />
     <ItemGroup>
-      <FileWrites Include="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp" />
+      <FileWrites Include="$(_ZeroHandlerStamp)" />
     </ItemGroup>
   </Target>
   <!--

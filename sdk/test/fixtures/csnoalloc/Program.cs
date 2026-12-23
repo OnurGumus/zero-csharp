@@ -122,7 +122,7 @@ static class Program
     [NoAlloc]
     static void AddHistory()
     {
-        foreach (int x in s_history) s_total += x;
+        foreach (int x in s_history) s_total += x; // warns
     }
 
     [NoAlloc]

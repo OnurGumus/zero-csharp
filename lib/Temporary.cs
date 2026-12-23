@@ -94,6 +94,9 @@ public static partial class Temporary
             // Save precedes the cleanup ticket, which lives in the round too.
             // Only a caller-owned arena has a mark. Its ordinary object scope
             // rewinds that mark instead of returning the arena to the pool.
+#if ZERO_CHECKED_TEMPORARY
+            Catch.EnsureScopeTracker();
+#endif
             _ticket = Catch.Tracker.s_instance?.TrackTemporary(memory, mark) ?? default;
             unsafe
             {

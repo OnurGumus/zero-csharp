@@ -43,6 +43,7 @@ static partial class NameTrace
                     @"|S_P_CoreLib_System_Runtime_RuntimeExports__Allocate\w*" +
                     @"|S_P_CoreLib_System_Runtime_RuntimeExports__(NewArray|RhBox)" +
                     @"|S_P_CoreLib_System_Runtime_ObjectAllocator__AllocateFromHeap" +
+                    @"|S_P_CoreLib_System_Runtime_ExceptionTrace__Capture" +
                     @"|S_P_CoreLib_System_Runtime_CatchFrames__Throw" +
                     @"|S_P_CoreLib_System_Runtime_Platform__\w+" +
                     @"|S_P_CoreLib_System_Runtime_LeakReport__\w+" +

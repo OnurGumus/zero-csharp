@@ -66,8 +66,8 @@ runs for a long time, put the work in a [temporary scope](../how-to/memory/tempo
 
 | In .NET | Here | More |
 |---|---|---|
-| `try`/`catch` | `Catch.Run`, which returns the exception | [Recover from errors](../how-to/errors/recover-from-errors.html) |
-| `finally`, `using` | The same when nothing is thrown. A `throw` skips them | [Nothing runs on the way back](../how-to/errors/recover-from-errors.html#nothing-runs-on-the-way-back) |
+| `try`/`catch` | The same in the native SDK, or `Catch.Run` for an exception as a value | [Recover from errors](../how-to/errors/recover-from-errors.html) |
+| `finally`, `using` | Run on exceptional exits with native handlers enabled | [Native handlers](../how-to/errors/recover-from-errors.html#use-ordinary-handlers) |
 | An exception for a failure you expect | A `Try...` method that returns `false`, or a union (F# `Result`) | [Unions](../concepts/what-works.html#unions) |
 | `Debug.Assert` | The same | [Debug.Assert](../concepts/what-works.html#caller-information-and-debug.assert) |
 | `Contract.Requires`, `Contract.Ensures` | The same. A separate tool, DotNetProve, can check them without running the program | [State and prove contracts](../how-to/errors/prove-with-contracts.html) |

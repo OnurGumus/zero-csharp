@@ -37,7 +37,9 @@ The SDK reports ZERO015 for a stack allocation inside a handler.
 types containing references. The address must be aligned for the destination
 type on targets that require alignment.
 
-Not there yet: `%A` (the compiler refuses it without reflection), `asin`/`acos`/`atan`/`sinh`/`cosh`/`tanh` (`Math.Asin` and the rest are there), `dict`, `Map`'s `IDictionary` view, and `try ... with` outside `async` and `task` (it compiles, but a raised exception ends the program; `Catch.result` gets it back, and inside `async` and `task` `try ... with` works, on lib's `Catch.Run`).
+Not there yet: `%A` (the compiler refuses it without reflection), `asin`/`acos`/`atan`/`sinh`/`cosh`/`tanh` (`Math.Asin` and the rest are there), `dict` and `Map`'s `IDictionary` view.
+
+Inside `async` and `task`, `try ... with` works through `Catch.Run`. For synchronous code, the SDK's experimental [`ZeroExceptionHandling`](../docs/how-to/errors/recover-from-errors.md#use-ordinary-handlers) option enables simple typed handlers and `try ... finally` by default in native executables and their Zero libraries. `Catch.result` returns an error as a value with either setting.
 
 ## Arbitrary-precision integers
 

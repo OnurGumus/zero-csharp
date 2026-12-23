@@ -2198,6 +2198,10 @@ public class ZeroFSharpNative : Task
     // build time, and the rest usually run before a handler is attached, so
     // they aren't followed here (one only a handler triggers isn't seen).
     public string HandlerSummary { get; set; }
+    public bool RecoveryAllocates { get; set; }
+    public string[] PreviousWarnings { get; set; }
+    private readonly List<string> _handlerWarnings = new List<string>();
+    [Output] public string[] HandlerWarnings => _handlerWarnings.ToArray();
 
     private sealed class HandlerSummaryLine { public string Flags, Allocates, Waits, Indirect; public string[] Members; }
     private static readonly Dictionary<string, Dictionary<string, HandlerSummaryLine>> s_handlerSummaries = new Dictionary<string, Dictionary<string, HandlerSummaryLine>>();
@@ -2427,6 +2431,7 @@ public class ZeroFSharpNative : Task
                 continue;
             }
             int p = FileOffset(rva), end;
+            int header = p;
             if ((_pe[p] & 3) == 2) { end = p + 1 + (_pe[p] >> 2); p++; }
             else { int size = U32(p + 4); p += (U16(p) >> 12) * 4; end = p + size; }
             int code = p;
@@ -2650,17 +2655,34 @@ public class ZeroFSharpNative : Task
                 else if (!Accepted(display) || op == 0x73)
                     Direct(2, display + ", in " + (assembly ?? "another assembly") + ", whose code the check doesn't read");
             }
+            // We inspect source IL before native lowering. Charge the
+            // generated recovery call to the method owning the try so the
+            // ordinary call graph also reports it to [NoAlloc] callers.
+            // Prefer a concrete allocation in the body over a first-use cost.
+            if (h.Direct[0] == null && (_pe[header] & 0x0B) == 0x0B &&
+                HandlerRules.ReportAllocation(false, RecoveryAllocates, Accepted("ExceptionRegion.Protect")))
+            {
+                int section = (end + 3) & ~3;
+                int kind = _pe[section];
+                if ((kind & 0x3F) == 1)
+                {
+                    h.Direct[0] = "ExceptionRegion.Protect on first use: native exception handler setup";
+                    h.Offset[0] = (kind & 0x40) != 0 ? U32(section + 8) : U16(section + 6);
+                }
+            }
         }
         Pdb pdb = null;
         void Warn(int method, int offset, string message)
         {
+            Clean = false;
+            if (PreviousWarnings != null && Array.IndexOf(PreviousWarnings, message) >= 0) return;
+            _handlerWarnings.Add(message);
             if (pdb == null) pdb = Pdb.Read(Path.ChangeExtension(Assembly, ".pdb"));
             if (!pdb.Locate(method, offset, out string file, out int line, out int column, true))
             {
                 file = Assembly;
                 line = column = 0;
             }
-            Clean = false;
             Log.LogWarning(null, "ZERO027", null, file, line, column, 0, 0, message);
         }
         foreach (int[] site in attachments)

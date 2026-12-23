@@ -502,6 +502,142 @@ EOF
     pass "$name"
 }
 
+test_exception_handling() {
+    local name="native try/catch/finally" dir project cfg binary out
+    can_build "$name" || return
+    for project in csexceptions fsexceptions; do
+        dir=$(fixture "$project")
+        for cfg in Release Debug; do
+            if ! run_in "$dir" "$project-$cfg" build -c "$cfg"; then
+                fail "$name" "$project $cfg did not build"; return
+            fi
+            binary=$(exe "$dir/bin/$cfg/$TFM/$project")
+            if ! out=$("$binary") || [ "$(echo "$out" | tr -d '\r')" != PASS ]; then
+                fail "$name" "$project $cfg printed '$out'"; return
+            fi
+        done
+    done
+    dir=$(fixture csexceptions exceptions-filter)
+    if run_in "$dir" exceptions-filter build -p:DefineConstants=FILTER ||
+        ! grep -q 'ZERO039.*Filter.*exception filters' "$LOG"; then
+        fail "$name" "conditional filter needs a diagnostic"; return
+    fi
+    pass "$name"
+}
+
+# The guarded loop pass must use the copy with exception handlers.
+test_exception_vector() {
+    local name="native array loops with exception handlers" dir target action il
+    can_build "$name" || return
+    if ! command -v clang >/dev/null; then skip "$name" "needs clang"; return; fi
+    target=linux-arm64
+    action=build
+    case "$HOST_RID" in
+        linux-*|win-*) target=$HOST_RID; action=run ;;
+    esac
+    dir=$(fixture native exception-vector)
+    sed 's/public static int Main()/public static int Run()/' samples/NBody.cs > "$dir/Program.cs"
+    cat >> "$dir/Program.cs" <<'CS'
+static class Entry
+{
+    public static int Main()
+    {
+        try { throw new FormatException(); }
+        catch (FormatException) { return Program.Run(); }
+        finally { Console.WriteLine("cleanup ran"); }
+    }
+}
+CS
+    il="$dir/obj/Release/$TFM/$target/loops/native.dll"
+    if ! run_in "$dir" exception-vector "$action" -c Release -p:ZeroTarget="$target" ||
+       ! grep -aq zero_simd_ "$il" || ! grep -aq ExceptionRegion "$il" ||
+       { [ "$action" = run ] && ! grep -q 'cleanup ran' "$LOG"; }; then
+        fail "$name" "expected a vectorized loop and a working handler"; return
+    fi
+    pass "$name"
+}
+
+test_exception_noalloc() {
+    local name="native exception setup under NoAlloc" dir
+    can_build "$name" || return
+    dir=$(fixture exception-noalloc)
+    # A clean stamp from a build with handlers off must not mask the warning.
+    if ! run_in "$dir" noalloc-off build -p:ZeroExceptionHandling=false -p:WarningsAsErrors=ZERO027 ||
+       run_in "$dir" noalloc-on build -p:WarningsAsErrors=ZERO027 ||
+       ! grep -q 'ZERO027.*Checked.*Work.*exception.*setup' "$LOG"; then
+        fail "$name" "expected a first-use allocation diagnostic"; return
+    fi
+    # Only the target assembly sees the handler under #if BFLAT.
+    if run_in "$dir" noalloc-native build -p:DefineConstants=NATIVE_ONLY -p:WarningsAsErrors=ZERO027 ||
+       ! grep -q 'ZERO027.*Checked.*Work.*exception.*setup' "$LOG"; then
+        fail "$name" "missed a target-only handler"; return
+    fi
+    pass "$name"
+}
+
+test_exception_interrupt() {
+    local name="ordinary catch inside an interrupt" target action dir
+    can_build "$name" || return
+    dir=$(fixture exception-interrupt)
+    action=build
+    if command -v qemu-system-arm >/dev/null; then action=run; fi
+    for target in pico2 r4; do
+        if ! run_in "$dir" "exception-$target" "$action" -p:ZeroTarget="$target" -p:AllowUnsafeBlocks=true -p:WarningsAsErrors=ZERO027 ||
+           { [ "$action" = run ] && ! grep -q PASS "$LOG"; }; then
+            fail "$name" "$target $action failed"; return
+        fi
+    done
+    pass "$name ($action)"
+}
+
+test_exception_state() {
+    local name="generic, temporary and async exception state" dir cfg binary out
+    can_build "$name" || return
+    dir=$(fixture exception-state)
+    for cfg in Release Debug; do
+        if ! run_in "$dir" "exception-state-$cfg" build -c "$cfg"; then
+            fail "$name" "$cfg build failed"; return
+        fi
+        binary=$(exe "$dir/bin/$cfg/$TFM/State")
+        if ! out=$("$binary" 2>&1) || [ "$(echo "$out" | tr -d '\r')" != PASS ]; then
+            fail "$name" "$cfg printed '$out'"; return
+        fi
+    done
+    dir=$(fixture exception-scopes)
+    binary=$(exe "$dir/bin/Debug/$TFM/Scopes")
+    if ! run_in "$dir" exception-scopes build || ! out=$("$binary" 2>&1) ||
+       [ "$(echo "$out" | tr -d '\r')" != PASS ]; then
+        fail "$name" "WinExe object scope cleanup failed: $out"; return
+    fi
+    dir=$(fixture exception-exports)
+    if ! run_in "$dir" exception-exports run -c Release; then
+        fail "$name" "plain async with a named export failed"; return
+    fi
+    pass "$name"
+}
+
+test_exception_library() {
+    local name="exception cleanup across assemblies" dir binary mode expected out
+    can_build "$name" || return
+    dir=$(fixture exception-library)
+    binary=$(exe "$dir/App/bin/Release/$TFM/App")
+    # Reuse the same outputs. An opt-out must restore the original IL and
+    # enabling it again must select the rewritten copy.
+    for mode in default false true; do
+        local args=(-c Release)
+        expected=handled
+        if [ "$mode" != default ]; then args+=("-p:ZeroExceptionHandling=$mode"); fi
+        if [ "$mode" = false ]; then expected=escaped; fi
+        if ! run_in "$dir/App" "exception-library-$mode" build "${args[@]}"; then
+            fail "$name" "build failed ($mode)"; return
+        fi
+        if ! out=$("$binary") || [ "$(echo "$out" | tr -d '\r')" != "$expected" ]; then
+            fail "$name" "$mode printed '$out', expected '$expected'"; return
+        fi
+    done
+    pass "$name"
+}
+
 test_native_hello_runs() {
     local name="native hello runs" dir exe out
     can_build "$name" || return
@@ -694,7 +830,7 @@ test_android_target() {
 # the compiler themselves; a Mac runs it in Docker, and Linux arm64 has no
 # llvm-mos, which the build says.
 test_c64_target() {
-    local name="c64 target" dir prg
+    local name="c64 target" dir prg group
     can_build "$name" || return
     dir=$(fixture native c64)
     case "$HOST_RID" in
@@ -722,6 +858,14 @@ test_c64_target() {
     # cmd.exe's 8191 characters on Windows).
     if ! grep -q -- "--shadow-stack 512 --stack-reserve 768 --fast-multiply" "$dir/obj/Debug/$TFM/c64/link.args"; then fail "$name" "the C64 options didn't reach the link"; return; fi
     if ! grep -q "c64-link .*@\".*link.args\"" "$LOG"; then fail "$name" "the link didn't read link.args"; return; fi
+    # Together the handlers and the Catch.Run integration tests exceed
+    # the machine's RAM. Keep each half small enough to run on the C64.
+    dir=$(fixture csexceptions c64-exceptions)
+    for group in HANDLERS_ONLY CATCH_API_ONLY; do
+        if ! run_in "$dir" "c64-$group" build -c Release -p:ZeroTarget=c64 -p:DefineConstants="$group"; then
+            fail "$name" "exception handling ($group) did not build"; return
+        fi
+    done
     pass "$name"
 }
 
@@ -2202,6 +2346,10 @@ test_crash_trace_names() {
     for frame in "${frames[@]}"; do
         if [[ "$out" != *"$frame"* ]]; then fail "$name" "ZeroNameTrace didn't name '${frame% +0x}': '$out'"; return; fi
     done
+    if run_in "$dir" crashtrace-finally run -p:DefineConstants=WITH_FINALLY ||
+       ! grep -q cleanup "$LOG" || [[ "$(grep -m1 '^   at ' "$LOG")" != *"_Program__Fail +0x"* ]]; then
+        fail "$name" "finally lost the throwing frame"; return
+    fi
     if ! run_in "$dir" crashtrace-names-release build -c Release; then fail "$name" "the Release build failed"; return; fi
     if [ -e "$dir/bin/Release/$TFM/crashtrace.map" ]; then fail "$name" "Release wrote a link map"; return; fi
     # A space in the project's path: the map's path goes to the linker
@@ -5569,7 +5717,7 @@ ALL_TESTS=(temporary temporary_arena temporary_docs temporary_async temporary_fi
     database
     fsharp_wasm
     generic_witness
-    native_hello_runs musl musl_archive cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_publish dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
+    native_hello_runs exception_handling exception_library exception_state exception_noalloc exception_interrupt exception_vector musl musl_archive cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_publish dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger lldb_properties macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates todo_templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere fsharp_source_generator fsharp_source_generator_library json_context xml_serializer inherited_settings clean_and_rebuild

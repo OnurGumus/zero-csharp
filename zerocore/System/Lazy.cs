@@ -88,7 +88,7 @@ namespace System
                         CatchFrame mark;
                         mark.Saved = null;
                         mark.Handles = null;
-                        mark.Inner = true;
+                        mark.Kind = System.Runtime.CatchKind.Cleanup;
                         CatchFrames.RunInner(&mark, &LazyThread.RunFactory, Unsafe.AsPointer(ref self));
                         thrown = mark.Exception;
                     }

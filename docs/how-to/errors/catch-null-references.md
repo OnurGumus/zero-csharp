@@ -9,10 +9,9 @@ Using a null reference is a mistake in the program, and usually the right answer
 some programs have to survive a mistake: an editor that runs code someone has just typed, or a
 server that shouldn't stop for everyone because of one bad request.
 
-In .NET such a program catches a `NullReferenceException`. Here you catch it with
-[`Catch.Run`](recover-from-errors.html), which takes the place of `try` and `catch`. This page lists
-the mistakes that come back as exceptions, and explains the one thing you have to do first for null
-references.
+On supported targets, the native SDK can catch `NullReferenceException`
+with an [ordinary handler](recover-from-errors.html#use-ordinary-handlers).
+Use `Catch.Run` to receive the exception as a value.
 
 ## Wrap the code in `Catch.Run`
 
@@ -62,9 +61,10 @@ mistakes should free it: [Free memory after an error](free-memory-after-an-error
 
 ## Call `Catch.Run` once, early
 
-On Linux, macOS, Android and Windows, a null reference is only turned into an exception after the
-program has called `Catch.Run` for the first time. This program shows the difference. `Name()`
-returns null:
+On Linux, macOS, Android and Windows, entering the first native protected
+region or calling `Catch.Run` installs a fault handler. To get a diagnostic
+even before reaching a protected region, call `Catch.Run` at startup.
+Here `Name()` returns null.
 
 ```csharp no-sample
 Console.WriteLine("start");
@@ -140,8 +140,8 @@ exception whose `ParamName` is `startIndex`.
 
 | Target | A null reference | An integer division by zero |
 |---|---|---|
-| Linux, macOS, Android, Windows on x64 | caught after the first `Catch.Run` | caught after the first `Catch.Run` |
-| the same on arm64 | caught after the first `Catch.Run` | always throws |
+| Linux, macOS, Android, Windows on x64 | caught after the fault handler is installed | caught after the fault handler is installed |
+| the same on arm64 | caught after the fault handler is installed | always throws |
 | WebAssembly, DOS, the C64, microcontrollers | always throws | always throws |
 | UEFI | **not caught**: reads whatever is at address 0 | arm64: always throws; x64: **not caught** |
 
@@ -182,7 +182,7 @@ them in the reverse of the order in which they first called `Catch.Run`. On Wind
 
 Neither .NET's compiled code nor the code here tests a reference for null before each use. It just
 reads, and at address 0 the processor refuses. This is called a fault. In .NET, the runtime
-receives the fault and turns it into the exception. A zero program has no runtime, so the first
+receives the fault and turns it into the exception. In a zero program, the first native protected region or
 `Catch.Run` installs a function that does this job, called a fault handler.
 
 It treats a fault as a null reference in two cases:

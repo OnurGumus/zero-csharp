@@ -8,16 +8,17 @@
 //
 // Run returns null when the callback returns, and the exception when a
 // `throw` anywhere inside it, however deep, comes back here. Rethrowing goes
-// to the next Catch.Run out, or with none ends the program, as every `throw`
-// did before. Catch.Run calls nest. Each thread and each fiber has its own:
+// to the next enclosing handler or Catch.Run, or ends the program if
+// there is none. Catch.Run calls nest. Each thread and each fiber has its own:
 // a throw comes back to a Catch.Run on its own stack, and a Catch.Run around
 // Fiber.Run() or Parallel.For catches nothing thrown inside the fibers or
 // on the other threads.
 //
-// It isn't C#'s try/catch: a `throw` jumps straight back here, as C's
-// longjmp does (zerocore/Runtime/Catch.cs). Nothing between the throw and
-// Run runs on the way: neither catch and finally blocks nor using disposals.
-// But Run returns either way, so what comes after it is the finally block:
+// The native SDK gives protected regions inside the callback their own
+// recovery points. An exception reaches Run only if it escapes them.
+// Direct bflat builds and SDK builds with ZeroExceptionHandling=false
+// jump straight to Run, skipping intervening handlers and disposals.
+// Cleanup after Run works in either mode.
 //
 //   Arena.Scope scope;
 //   unsafe { scope = arena.OpenScope(); } // SAFETY: nothing from inside is kept
@@ -108,10 +109,10 @@ public delegate void CatchAction<TState>(ref TState state) where TState : allows
 public static partial class Catch
 {
     /// <summary>
-    /// Runs <paramref name="body"/>. Returns null if it returns, or the
-    /// exception if something inside it throws. Code between the throw and
-    /// here doesn't run (no catch or finally blocks, no using disposals);
-    /// files and sockets opened inside and left open are closed.
+    /// Returns null on success or the exception that escapes <paramref name="body"/>.
+    /// Native SDK handlers run first. With native handlers disabled, a throw
+    /// skips intervening catch and finally blocks and using disposals.
+    /// On failure, Run closes files and sockets opened inside and left open.
     /// </summary>
     public static Exception? Run(Action body)
     {
@@ -427,6 +428,68 @@ public static partial class Catch
         }
     }
 
+    // A jump bypasses the finally blocks inside the runtime. Keep this
+    // snapshot on the receiving stack, never in a scratch frame we can lose.
+    internal struct Recovery
+    {
+        unsafe delegate*<void*, nuint, void*> _allocate;
+        unsafe void* _context;
+#if !ZERO_DOTNET
+        bool _guarded;
+        bool _interrupt;
+#endif
+
+        internal unsafe void Capture(ScratchCheckpoint* scratch)
+        {
+            // SAFETY: pointers are restored only on the stack that saved them.
+            unsafe
+            {
+#if !ZERO_DOTNET
+                // Core 0 may still be using the allocator during a core 1 IRQ.
+                _interrupt = CatchFrames.InInterrupt;
+                if (_interrupt) return;
+                _guarded = ObjectAllocator.HeapGuard.Enabled && ObjectAllocator.HeapGuard.Active;
+#endif
+                ObjectAllocator.Get(out _allocate, out _context);
+                ScratchForCatch? rules = ScratchForCatch.s_instance;
+                if (rules != null)
+                    rules.Before(scratch);
+            }
+        }
+
+        internal void RestoreAllocator()
+        {
+            // SAFETY: the saved allocator predates the protected call.
+            unsafe
+            {
+#if !ZERO_DOTNET
+                if (_interrupt) return;
+#endif
+                ObjectAllocator.Get(out delegate*<void*, nuint, void*> current, out void* context);
+                if (current != _allocate || context != _context)
+                    ObjectAllocator.Set(_allocate, _context);
+#if !ZERO_DOTNET
+                if (ObjectAllocator.HeapGuard.Enabled)
+                    ObjectAllocator.HeapGuard.Active = _guarded;
+#endif
+            }
+        }
+
+        internal unsafe void RestoreScratch(ScratchCheckpoint* scratch, bool failed)
+        {
+#if !ZERO_DOTNET
+            if (_interrupt) return;
+#endif
+            // The callback may have been the first to use Scratch.
+            ScratchForCatch? rules = ScratchForCatch.s_instance;
+            if (rules != null)
+            {
+                // SAFETY: After uses the saved key, never an abandoned buffer.
+                unsafe { rules.After(scratch, failed); }
+            }
+        }
+    }
+
     // Runs invoker.Invoke(frame) under a fresh mark, and after a throw puts
     // back what the code jumped over would have. To this method,
     // CatchFrames.Run is a call like any other, however it returns: the
@@ -443,40 +506,13 @@ public static partial class Catch
             Call call;
             call.Invoker = invoker;
             call.Frame = frame;
-            CatchFrame mark;
-            mark.Saved = null;
-            mark.Handles = null;
-            mark.Inner = false;
+            CatchFrame mark = default;
             // The locks the callback takes and doesn't leave (see "locks").
             HeldLocks locks = default;
             mark.Locks = &locks;
-            // Microcontroller handlers cannot allocate. The allocator,
-            // heap guard and scratch state belong to ordinary code on
-            // core 0, which may keep running while core 1 handles an IRQ.
-            // Neither snapshot nor restore that state in a handler.
-#if ZERO_DOTNET
-            bool interrupt = false;
-#else
-            bool interrupt = CatchFrames.InInterrupt;
-            bool guardHeap = false;
-#endif
-            delegate*<void*, nuint, void*> allocate = null;
-            void* context = null;
-            Arena.Mark scratchMark = default;
-            int scratchDepth = 0;
-            void* scratchBuffer = null;
-            void* scratch = null;
-            if (!interrupt)
-            {
-                ObjectAllocator.Get(out allocate, out context);
-#if !ZERO_DOTNET
-                guardHeap = ObjectAllocator.HeapGuard.Enabled && ObjectAllocator.HeapGuard.Active;
-#endif
-                ScratchForCatch? rules = ScratchForCatch.s_instance;
-                if (rules != null)
-                    scratch = rules.Before(out scratchBuffer, out scratchMark, out scratchDepth);
-            }
-
+            Recovery recovery = default;
+            ScratchCheckpoint scratch = default;
+            recovery.Capture(&scratch);
             CatchFrames.Run(&mark, &Trampoline, &call);
 
             Exception? error = mark.Exception;
@@ -487,26 +523,15 @@ public static partial class Catch
                 s_locksAfter(&locks, error != null);
             if (error == null)
             {
+                recovery.RestoreScratch(&scratch, false);
                 if (mark.Handles != null)
                     s_handlesAfter(&mark, false);
                 return null;
             }
-            if (!interrupt)
-            {
-                ObjectAllocator.Get(out delegate*<void*, nuint, void*> allocateNow, out void* contextNow);
-                if (allocateNow != allocate || contextNow != context)
-                    ObjectAllocator.Set(allocate, context);
-#if !ZERO_DOTNET
-                if (ObjectAllocator.HeapGuard.Enabled)
-                    ObjectAllocator.HeapGuard.Active = guardHeap;
-#endif
-            }
+            recovery.RestoreAllocator();
             if (mark.Handles != null)
                 s_handlesAfter(&mark, true);
-            // The callback may have been the first to call Scratch.
-            ScratchForCatch? scratchRules = interrupt ? null : ScratchForCatch.s_instance;
-            if (scratchRules != null)
-                scratchRules.After(scratch, scratchBuffer, scratchMark, scratchDepth);
+            recovery.RestoreScratch(&scratch, true);
             // A temporary scope may have copied the exception out.
             return mark.Exception;
         }
@@ -720,7 +745,7 @@ public static partial class Catch
     // in Scratch.cs, for the same the other way round).
     internal abstract class Tracker
     {
-        // Null until the first Catch.Run.
+        // Installed by Catch.Run or the first protected scope.
         internal static Tracker? s_instance;
 
         internal abstract unsafe Ticket Track(nint value, delegate*<nint, void> close, delegate*<nint, void> wake, OpenHandle* reserved);
@@ -729,12 +754,28 @@ public static partial class Catch
         internal abstract Exception NoMemory();
 #if !ZERO_DOTNET
         internal abstract Ticket TrackTemporary(Arena memory, Arena.Mark mark);
+        internal abstract unsafe Ticket TrackScope(nint record, delegate*<nint, void> abandon);
 #endif
         internal abstract bool Claim(Ticket ticket);
         internal abstract void Unlist(Ticket ticket);
         internal abstract unsafe void HoldLock(nint entry, delegate*<nint, void> leave);
         internal abstract void LeaveLock(nint entry);
     }
+
+#if ZERO_CHECKED_TEMPORARY
+    // An SDK try can be the first recovery point, before any Catch.Run.
+    // Install tracking only when an object or temporary scope opens under a mark.
+    internal static void EnsureScopeTracker()
+    {
+        // SAFETY: only tests the thread's current mark for null.
+        unsafe
+        {
+            if (Tracker.s_instance == null && CatchFrames.s_throw != null &&
+                CatchFrames.Innermost != null)
+                Tracker.s_instance = RunTracker.Instance;
+        }
+    }
+#endif
 
     sealed class RunTracker : Tracker
     {
@@ -778,6 +819,21 @@ public static partial class Catch
         }
 
 #if !ZERO_DOTNET
+        // Object scopes must close on the same mark as their storage.
+        // Register after TrackTemporary so the record is retired before
+        // the temporary arena is returned, including on a local catch.
+        internal override unsafe Ticket TrackScope(nint record, delegate*<nint, void> abandon)
+        {
+            unsafe
+            {
+                // SAFETY: the record outlives the scope and is unlisted on Dispose.
+                CatchFrame* frame = CatchFrames.Innermost;
+                if (frame == null) return default;
+                CatchFrames.s_innerCleanup = &HandlesAfter;
+                return Catch.Track(record, abandon, null, scopeFrame: frame);
+            }
+        }
+
         // Only link exception graph copying if both features are used.
         internal override Ticket TrackTemporary(Arena memory, Arena.Mark mark)
         {
@@ -795,7 +851,7 @@ public static partial class Catch
                 cleanup->Parent = Arena.CurrentAllocator();
                 s_closeTemporary = &CloseTemporary;
                 CatchFrames.s_innerCleanup = &HandlesAfter;
-                return Catch.Track((nint)cleanup, null, null, temporaryFrame: frame);
+                return Catch.Track((nint)cleanup, null, null, scopeFrame: frame);
             }
         }
 #endif
@@ -888,14 +944,14 @@ public static partial class Catch
     }
 
     static unsafe Ticket Track(nint value, delegate*<nint, void> close, delegate*<nint, void> wake,
-        OpenHandle* reserved = null, bool deferred = false, CatchFrame* temporaryFrame = null)
+        OpenHandle* reserved = null, bool deferred = false, CatchFrame* scopeFrame = null)
     {
         unsafe
         {
             // SAFETY: the marks are in frames still running on this stack,
             // and Invoke empties a mark's list before its frame returns.
             // Records are calloc's, and never freed.
-            CatchFrame* frame = temporaryFrame != null ? temporaryFrame : Listing(CatchFrames.Innermost);
+            CatchFrame* frame = scopeFrame != null ? scopeFrame : Listing(CatchFrames.Innermost);
             if (frame == null)
                 return default;
             // The resource is already open. Throwing here would skip its
@@ -923,7 +979,7 @@ public static partial class Catch
     }
 
     // Ordinary resources and locks belong to the first public Catch.Run.
-    // Only temporary scopes must unwind before an inner handler runs.
+    // Object and temporary scopes unwind before an inner handler runs.
     static unsafe CatchFrame* Listing(CatchFrame* frame)
     {
         unsafe
@@ -1119,8 +1175,9 @@ public static partial class Catch
     {
         unsafe
         {
-            // SAFETY: called at the end of the step, with its mark current.
-            CatchFrame* mark = CatchFrames.Innermost;
+            // SAFETY: handles belong to the step, even if an SDK try
+            // around the await has installed an inner recovery point.
+            CatchFrame* mark = Listing(CatchFrames.Innermost);
             if (mark == null || mark->Handles == null)
                 return 0;
             OpenHandle* head = Rent();

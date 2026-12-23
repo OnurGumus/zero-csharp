@@ -188,30 +188,15 @@ saves.
 
 <a id="exceptions-outside-async-and-task"></a>
 
-### `try ... with` doesn't catch
+### Handle an exception or return it
 
-`failwith` and `raise` work, but in ordinary code the `with` part of `try ... with` never runs. The
-exception ends the program instead, and the build doesn't warn you:
+The native SDK supports `try ... with` for simple type tests and runs
+`try ... finally` and `use` cleanup on a raise. See the
+[working example](../errors/recover-from-errors.html#use-ordinary-handlers)
+for the supported syntax and limitations.
 
-```fsharp no-sample no-check reason="shows what doesn't work in zero mode"
-let safeLength (text: string) =
-    try
-        if text = "" then failwith "no text"
-        text.Length
-    with e ->
-        printfn "caught %s" e.Message // never runs
-        -1
-```
-
-`safeLength ""` stops the program with this message, followed by a line of addresses that show where
-it happened:
-
-```text
-Unhandled exception: no text
-```
-
-Use `Catch.result` instead. It runs a function and gives you a `Result`: `Ok` with the value, or
-`Error` with the exception. In this example `download` copies a file and returns its size:
+Use `Catch.result` to get an F# `Result` with the value or the exception.
+In this example `download` copies a file and returns its size.
 
 <!-- sample: sdk/test/fixtures/fscatch/Program.fs result -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
@@ -221,8 +206,8 @@ match Catch.result (fun () -> download url path) with
 | Error e -> raise e
 ```
 
-`try ... finally` and `use` do their work when nothing is raised. After a raise they are skipped, with
-one exception: `Catch.result` closes the files and sockets that were opened with `use` inside it.
+With native handlers disabled, a raise skips these handlers and disposals.
+`Catch.result` still closes files and sockets left open inside it.
 
 Inside `async { }` and `task { }`, `try ... with` and `try ... finally` work as you know them
 ([Catch errors](fsharp-async-and-agents.html#catch-errors)).

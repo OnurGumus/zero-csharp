@@ -63,6 +63,17 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 
+// Lives on the receiving stack. A child scratch call saves its opening
+// mark here, so an unwind keeps allocations its parent made inside try.
+internal struct ScratchCheckpoint
+{
+    public void* Key;
+    public ScratchThread* Buffer;
+    public ScratchCheckpoint* Previous;
+    public Arena.Mark Mark;
+    public int Depth;
+}
+
 // Each thread's scratch state: its arena and how many Arena.Scratch calls are
 // running on it. It is the arena's first allocation, which no Restore frees.
 //
@@ -76,6 +87,7 @@ internal struct ScratchThread
 {
     public Arena Arena;
     public int Depth;
+    public ScratchCheckpoint* Checkpoint;
     public ScratchThread* Buffer; // the running buffer call's, in place of this one (own only)
 
     // Stops the program unless the callback at depth is the innermost one
@@ -828,6 +840,9 @@ public partial struct Arena
             if (thread == null)
                 thread = CreateOwnScratch();
             mark = thread->Arena.Save();
+            ScratchCheckpoint* checkpoint = thread->Checkpoint;
+            if (checkpoint != null && checkpoint->Depth == thread->Depth)
+                checkpoint->Mark = mark;
             thread->Depth++;
             return thread;
         }
@@ -906,6 +921,7 @@ public partial struct Arena
                 arena._state->ThrowOnOutOfMemory = true;
             }
             thread->Arena = arena;
+            thread->Checkpoint = null;
             return thread;
         }
     }
@@ -994,36 +1010,43 @@ public partial struct Arena
     // thread without one has none until its first Scratch call. It calls the
     // two through ScratchForCatch, at the end of this file, which only a
     // program that uses Scratch has set.
-    internal static void* ScratchBeforeCatch(out void* buffer, out Mark mark, out int depth)
-    {
-        buffer = null;
-        mark = default;
-        depth = 0;
-        if (Volatile.Read(ref s_scratchKeyState) != 2)
-            return null;
-        unsafe
-        {
-            // SAFETY: the key holds null or this thread's live scratch state;
-            // the Catch.Run runs inside the buffer calls running now.
-            void* key = Platform.pthread_getspecific(s_scratchKey);
-            if (key != null && ((nint)key & 1) == 0)
-                buffer = ((ScratchThread*)key)->Buffer;
-            ScratchThread* thread = InPlace(key);
-            if (thread != null)
-            {
-                mark = thread->Arena.Save();
-                depth = thread->Depth;
-            }
-            return key;
-        }
-    }
-
-    internal static void ScratchAfterCatch(void* before, void* buffer, Mark mark, int depth)
+    internal static void ScratchBeforeCatch(ScratchCheckpoint* saved)
     {
         if (Volatile.Read(ref s_scratchKeyState) != 2)
             return;
         unsafe
         {
+            // SAFETY: the receiver owns saved until it unlinks it on
+            // either return path. A nested buffer has its own thread.
+            void* key = Platform.pthread_getspecific(s_scratchKey);
+            saved->Key = key;
+            if (key != null && ((nint)key & 1) == 0)
+                saved->Buffer = ((ScratchThread*)key)->Buffer;
+            ScratchThread* thread = InPlace(key);
+            if (thread != null)
+            {
+                saved->Depth = thread->Depth;
+                saved->Previous = thread->Checkpoint;
+                thread->Checkpoint = saved;
+            }
+        }
+    }
+
+    internal static void ScratchAfterCatch(ScratchCheckpoint* saved, bool failed)
+    {
+        if (Volatile.Read(ref s_scratchKeyState) != 2)
+            return;
+        unsafe
+        {
+            // SAFETY: read only the saved state, even when the current
+            // buffer was on an abandoned stack frame.
+            void* before = saved->Key;
+            if (before != null && ((nint)before & 1) == 0)
+                ((ScratchThread*)before)->Buffer = saved->Buffer;
+            ScratchThread* thread = InPlace(before);
+            if (thread != null)
+                thread->Checkpoint = saved->Previous;
+            if (!failed) return;
             // SAFETY: as above. The callbacks the throw jumped out of are
             // gone, and with them everything that could point into what
             // this frees (the compiler kept it inside them). A buffer call's
@@ -1043,13 +1066,10 @@ public partial struct Arena
                 if (Platform.pthread_setspecific(s_scratchKey, before) != 0)
                     Environment.FailFast("Arena.Scratch: can't keep the thread's scratch arena");
             }
-            if (before != null && ((nint)before & 1) == 0)
-                ((ScratchThread*)before)->Buffer = (ScratchThread*)buffer;
-            ScratchThread* thread = InPlace(before);
-            if (thread != null && thread->Depth > depth)
+            if (thread != null && thread->Depth > saved->Depth)
             {
-                thread->Arena.Restore(mark);
-                thread->Depth = depth;
+                thread->Arena.Restore(saved->Mark);
+                thread->Depth = saved->Depth;
             }
         }
     }
@@ -1636,8 +1656,8 @@ internal abstract class ScratchForCatch
     // Null until a thread calls Arena.Scratch.
     internal static ScratchForCatch? s_instance;
 
-    internal abstract unsafe void* Before(out void* buffer, out Arena.Mark mark, out int depth);
-    internal abstract unsafe void After(void* before, void* buffer, Arena.Mark mark, int depth);
+    internal abstract unsafe void Before(ScratchCheckpoint* saved);
+    internal abstract unsafe void After(ScratchCheckpoint* saved, bool failed);
 }
 
 internal sealed class ArenaScratchForCatch : ScratchForCatch
@@ -1646,13 +1666,13 @@ internal sealed class ArenaScratchForCatch : ScratchForCatch
     // are going to at the time.
     internal static readonly ArenaScratchForCatch Instance = new ArenaScratchForCatch();
 
-    internal override unsafe void* Before(out void* buffer, out Arena.Mark mark, out int depth)
+    internal override unsafe void Before(ScratchCheckpoint* saved)
     {
-        unsafe { return Arena.ScratchBeforeCatch(out buffer, out mark, out depth); } // SAFETY: this thread's own scratch state
+        unsafe { Arena.ScratchBeforeCatch(saved); } // SAFETY: receiver's stack
     }
 
-    internal override unsafe void After(void* before, void* buffer, Arena.Mark mark, int depth)
+    internal override unsafe void After(ScratchCheckpoint* saved, bool failed)
     {
-        unsafe { Arena.ScratchAfterCatch(before, buffer, mark, depth); } // SAFETY: what Before gave
+        unsafe { Arena.ScratchAfterCatch(saved, failed); } // SAFETY: paired with Before
     }
 }
