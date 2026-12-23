@@ -100,6 +100,60 @@ a `findDate` function. `Console.WriteLine` takes a span, and `printfn` doesn't.
 
 </div>
 
+### Use a pattern in a function
+
+A `Regex` takes memory from its arena when you create it, about 3,000 bytes for the date pattern. It gives
+nothing back until you empty the arena. So don't create it in the function that matches. Create it once, and pass
+it in:
+
+```csharp no-sample
+using System;
+
+Arena patterns = Arena.Create(64 * 1024);
+Regex date = Regex.Create(patterns, @"(\d{4})-(\d\d)-(\d\d)");
+
+Console.WriteLine(YearOf(date, "released on 2026-11-24, at last"));
+Console.WriteLine(YearOf(date, "not released yet"));
+
+static int YearOf(Regex date, string line)
+{
+    RegexMatch m = date.Match(line);
+    if (m.Success && int.TryParse(m.Groups[1].Value, out int year))
+        return year;
+    return 0;
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System
+
+let patterns = Arena.Create(64un * 1024un)
+let date = Regex.Create(patterns, @"(\d{4})-(\d\d)-(\d\d)")
+
+let yearOf (date: Regex) (line: string) =
+    let m = date.Match(line)
+    if m.Success then
+        match Int32.TryParse(m.Groups[1].Value) with
+        | true, year -> year
+        | _ -> 0
+    else
+        0
+
+Console.WriteLine(yearOf date "released on 2026-11-24, at last")
+Console.WriteLine(yearOf date "not released yet")
+```
+
+```text
+2026
+0
+```
+
+The function reads the number directly from the view of the text, so it creates nothing. You can call it for
+every line of a file. Only one thread at a time may use a `Regex`, so each thread needs
+[its own](#one-thread-at-a-time).
+
 The remaining examples come from a test program. There, `Check("name", condition)` reports a condition
 that is false, and every condition is true. `Is(a, b)` compares two texts, and `R(pattern)` is short
 for `Regex.Create(arena, pattern)`.
@@ -120,6 +174,12 @@ foreach (RegexMatch number in Regex.Create(arena, @"\d+").Matches("10 20 30"))
 Check("foreach over the matches", total == 60);
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `Regex.Create` puts a new pattern into the arena each time. Create it once, outside the function, and [pass it in](#use-a-pattern-in-a-function).
+
+</div>
+
 `Count` tells you only how many there are. `m.NextMatch()` goes from one match to the next when you
 don't want a loop.
 
@@ -138,6 +198,12 @@ RegexMatch when = stamp.Match("since 2026-11");
 ReadOnlySpan<char> year = when.Groups["year"].Value;     // "2026"
 string? swappedNamed = stamp.Replace(arena, "2026-11", "${month}/${year}");
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `R` creates a new pattern, and `Replace` a new string, and both stay in the arena. Create the pattern once, and empty the arena of the strings [after each use](#free-the-new-text).
+
+</div>
 
 `swappedNamed` is `"11/2026"`.
 
@@ -179,6 +245,57 @@ builder instead of making a string: a [`StrBuilder`](build-strings.html#append-t
 or a `ScratchText` for text you need only briefly
 ([Build a draft](build-strings.html#build-a-draft-and-keep-only-the-result)).
 
+### Free the new text
+
+The new string is in the arena that you passed. If you replace something in every line, use an arena only for
+that, and empty it when you have used the string:
+
+```csharp no-sample
+using System;
+
+Arena patterns = Arena.Create(64 * 1024);
+Regex date = Regex.Create(patterns, @"(\d{4})-(\d\d)-(\d\d)");
+Arena work = Arena.Create(4096); // once, not in the function
+
+PrintTurned(work, date, "on 2026-11-25");
+PrintTurned(work, date, "and 2025-01-02");
+
+static void PrintTurned(Arena work, Regex date, string line)
+{
+    string turned = date.Replace(work, line, "$3/$2/$1")!;
+    Console.WriteLine(turned);
+    unsafe { work.Reset(); } // SAFETY: turned isn't used after this.
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System
+
+let patterns = Arena.Create(64un * 1024un)
+let date = Regex.Create(patterns, @"(\d{4})-(\d\d)-(\d\d)")
+let work = Arena.Create(4096un) // once, not in the function
+
+[<Safety "turned isn't used after Reset">]
+let printTurned (work: Arena) (date: Regex) (line: string) =
+    let turned = date.Replace(work, line, "$3/$2/$1")
+    Console.WriteLine(turned)
+    work.Reset()
+
+printTurned work date "on 2026-11-25"
+printTurned work date "and 2025-01-02"
+```
+
+```text
+on 25/11/2026
+and 02/01/2025
+```
+
+After 100 calls, neither the arena nor the rest of the memory has grown. Without `Reset`, all the new strings
+would stay in the arena. Don't use the arena of the pattern for them, because `Reset` would free the pattern
+too. Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
+can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 ### Calculate the replacement
 
 Sometimes the new text depends on the match, for example when you want to double every number. Then
@@ -201,6 +318,12 @@ Pass it with `&` in front of its name:
 string? doubled = R(@"\d+").Replace(arena, "3 apples, 12 pears", &Doubled);
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `R` creates a new pattern, and `Replace` a new string. Create the pattern once, and empty the arena of the strings [after each use](#free-the-new-text).
+
+</div>
+
 `doubled` is `"6 apples, 24 pears"`. In .NET this function is a `MatchEvaluator` and returns a string
 for each match. Here it writes directly into the result, so no string is created for each match.
 
@@ -215,6 +338,12 @@ int fields = 0;
 foreach (ReadOnlySpan<char> field in R(@"\s*,\s*").Split("a , b,c,,d"))
     fields++;           // "a", "b", "c", "", "d"
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `R` puts a new pattern into the arena each time. Create it once, outside the function, and [pass it in](#use-a-pattern-in-a-function).
+
+</div>
 
 The pieces are views of the input, so this creates no strings either. Two details are the same as in
 .NET:
@@ -232,6 +361,12 @@ Pass a `RegexOptions` value after the pattern:
 var hello = Regex.Create(arena, "hello", RegexOptions.IgnoreCase);
 Check("IgnoreCase", hello.Match("Say HeLLo").Index == 4);
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `Regex.Create` puts a new pattern into the arena each time. Create it once, outside the function, and [pass it in](#use-a-pattern-in-a-function).
+
+</div>
 
 | Option | Effect |
 |---|---|
@@ -283,6 +418,12 @@ Check("TryCreate gives the reason",
     !valid && error == "missing )" && position == 0);
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each user's pattern takes memory from the arena. Use an arena only for these patterns, and call `Reset` on it when you no longer need the pattern, as [`PrintTurned`](#free-the-new-text) does for its string.
+
+</div>
+
 The two positions differ on purpose. The exception's `Offset`, 4, is where the pattern ended without
 the missing `)`. `TryCreate`'s position, 0, points to the `(` that was never closed, which is more
 useful to show to a user.
@@ -298,6 +439,8 @@ useful to show to a user.
 | `matchTimeout` stops a match that takes too long | not needed ([why](#why-it-cant-hang)) |
 | `GroupNameFromNumber` of a group without a name gives its number as text | gives null |
 | many threads can share a `Regex` | each thread needs its own |
+
+<a id="one-thread-at-a-time"></a>
 
 **One thread at a time.** A match works in memory that belongs to the `Regex`. Give each thread its own
 `Regex`, from its own arena.
@@ -322,6 +465,12 @@ string aaa = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 Check("no catastrophic backtracking",
     !Regex.Create(arena, "(a+)+b").IsMatch(aaa));
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `Regex.Create` puts a new pattern into the arena each time. Create it once, outside the function, and [pass it in](#use-a-pattern-in-a-function).
+
+</div>
 
 Here `Regex` follows all possible ways at the same time, one character after another. The time
 depends on the length of the text times the size of the pattern, whatever the pattern is. So a pattern

@@ -99,6 +99,60 @@ You need no package and no setting. While `dotnet build` runs, a source generato
 compiler that writes code, finds each `new XmlSerializer(typeof(T))` in your program and adds the code
 that writes and reads that type.
 
+### Free the objects
+
+The example above handles one order. Most programs handle many, one for each request or file. In
+[zero mode](../../concepts/glossary.html#zero-mode) there is no garbage collector, so each order that
+`Deserialize` makes, with its lines and strings, stays in memory until the program ends.
+
+So read in a function that opens an **object scope**. While the scope is open, new objects go into an
+[arena](../../concepts/glossary.html#arena), a block of memory that you made before. When it closes, they are all
+freed, and the next call uses the same memory:
+
+<!-- sample: samples/XmlSerialization.cs free -->
+```csharp
+static int CountItems(Arena work, XmlSerializer orders, string xml)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only the number leaves the block.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        var order = (Order)orders.Deserialize(new StringReader(xml))!;
+        int count = 0;
+        foreach (Line line in order.Lines)
+            count += line.Qty;
+        return count;
+    }   // the order, its lines and the reader are freed here
+}
+```
+
+Create the arena and the serializer once, and pass them to every call. `text` is the XML from above:
+
+<!-- sample: samples/XmlSerialization.cs free-use -->
+```csharp
+Arena work = Arena.Create(32 * 1024);
+int items = CountItems(work, serializer, text.ToString());
+Console.WriteLine($"{items} items");
+```
+
+```text
+3 items
+```
+
+Without the scope, each call leaves about 13 KB, most of it the reader's buffers. With it, 100 calls leave
+nothing. The same works for `Serialize`.
+
+- The number can leave the function as it is. To return one string, copy it out of the scope:
+  `return scope.CopyOut(order.Customer);`. For a whole object, see
+  [Keep a result with `CopyOut`](../memory/run-dotnet-code-in-an-arena.html#keep-a-result-with-copyout).
+- If the text may be wrong, call `Catch.Run` inside the scope, as
+  [`TryGreet`](serialize-json.html#catch-the-error-and-free-the-objects) does. If an exception leaves the scope, the
+  scope's objects stay in the arena.
+- Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
+  can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+- A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check
+  `XmlSerializer` in it yet and stops with error `ZERO036`.
 ## What each attribute does
 
 | In the class | In the XML | |
@@ -160,6 +214,12 @@ Console.WriteLine($"{read.Id} {read.Customer} {read.Total} {(int)read.Status}");
 7 Bob 5 0
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `Deserialize` makes a new order with its strings, and a reader. Read in a function with an [object scope](#free-the-objects).
+
+</div>
+
 The last number is `Status`. It wasn't in the document, so it is `Draft`, the first value of the enum.
 
 But the names must be exactly right, and the namespace is a part of the name. `<order>` without
@@ -188,6 +248,12 @@ Console.WriteLine(error?.InnerException?.Message);
 There is an error in XML document (3, 3).
 The input string 'cheap' was not in a correct format.
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The lambda, the reader, and the exceptions with their messages are new each time. Run `Catch.Run` [in a function that frees them](serialize-json.html#catch-the-error-and-free-the-objects), and use the messages there.
+
+</div>
 
 The position is the line and the column, counted from 1. It is where the reader was when it noticed the
 problem, which is just after the bad value. Here that is the next tag, on line 3.
@@ -264,6 +330,12 @@ Console.WriteLine(copy.Shapes[0] is Circle c ? $"circle {c.Radius}" : "?");
 circle 1.5
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The drawings, the text and the reader are new objects. Create the serializer once, and do the rest in a function with an [object scope](#free-the-objects).
+
+</div>
+
 You don't need `[XmlInclude]` for a derived class that the serializer finds in another way, for example
 because another member has that type. Without either, writing fails with
 `The type ... was not expected. Use the XmlInclude or SoapInclude attribute ...`.
@@ -304,6 +376,12 @@ Console.WriteLine(compact.ToString());
   <s:tag>express</s:tag>
 </s:order>
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The writer keeps its buffers until the program ends. Create `namespaces` and `settings` once, and write in a function with an [object scope](#free-the-objects).
+
+</div>
 
 If you want no declarations at all, add only an empty one: `namespaces.Add("", "")`.
 

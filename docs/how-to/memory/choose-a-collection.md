@@ -93,7 +93,8 @@ the program ends. Is that a problem? It depends on how often you make one:
   It should live as long as the program anyway.
 - **You make one in every round of a loop**, such as a list that you only count. Put the round in a
   [temporary scope](temporary-scopes.html). The scope frees the list at the end of the round, and the
-  SDK checks that nothing still uses it.
+  SDK checks that nothing still uses it. It accepts a `List<T>`, but not a `Dictionary`. For that, use an
+  object scope, as [below](#free-a-dictionary-after-each-round).
 - **You need it for a while and then not any more**, such as the tickets of one lunch. Put it in an
   [arena](run-dotnet-code-in-an-arena.html), a block of memory that you free in one step when the
   lunch is over. The collection is still an ordinary `List<T>` or `Queue<T>`.
@@ -101,6 +102,65 @@ the program ends. Is that a problem? It depends on how often you make one:
 Freeing the memory isn't the only thing that can go wrong with a shared list. If one part of the
 program clears a list that is still in a queue, the ticket in the queue is empty too.
 [Check ownership and borrowing](check-ownership.html) shows that mistake and how to find it.
+
+### Free a dictionary after each round
+
+This function counts the soups on one ticket. It needs a dictionary only while it runs. The **object
+scope** puts that dictionary into an arena, and frees it when the block ends:
+
+```csharp no-sample
+static int CountSoups(Arena work, List<string> ticket)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only a number leaves the block.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        var sold = new Dictionary<string, int>();
+        foreach (string dish in ticket)
+            sold[dish] = sold.GetValueOrDefault(dish) + 1;
+        return sold.GetValueOrDefault("Soup");
+    }   // the dictionary is freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System
+open System.Collections.Generic
+
+[<Safety "only a number leaves the scope">]
+let countSoups (work: Arena) (ticket: ResizeArray<string>) =
+    arena work {
+        let sold = Dictionary<string, int>()
+        for dish in ticket do
+            sold[dish] <- sold.GetValueOrDefault(dish) + 1
+        return sold.GetValueOrDefault("Soup")
+    }   // the dictionary is freed here
+```
+
+The caller makes the arena and passes it in. `ticket` is the list from the first example:
+
+```csharp no-sample
+Arena work = Arena.Create(4096);   // made once
+Console.WriteLine($"Soups on this ticket: {CountSoups(work, ticket)}");
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let work = Arena.Create(4096un)   // made once
+Console.Write("Soups on this ticket: ")
+Console.WriteLine(countSoups work ticket)
+```
+
+It prints `Soups on this ticket: 1`. Without the scope, each call for this ticket leaves 228 bytes. With
+it, a call leaves nothing, and you can count tickets all day.
+
+Calls that use the same arena must run one after another. Give each thread, and each task or fiber that can
+wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+[Run ordinary .NET code in an arena](run-dotnet-code-in-an-arena.html) explains object scopes from the start.
 
 ## When to use an arena collection instead
 

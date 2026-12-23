@@ -32,7 +32,7 @@ of tables.
 ```csharp
 Tensor<float> a = Tensor.Create(new float[] { 1, 2, 3, 4, 5, 6 }, [2, 3]);
 Console.WriteLine(a.ToString([2, 3]));
-Console.WriteLine("a[1, 2] = " + a[1, 2].ToString());
+Console.WriteLine($"a[1, 2] = {a[1, 2]}");
 ```
 
 ```text
@@ -42,6 +42,12 @@ System.Numerics.Tensors.Tensor<Single>[2, 3] {
 }
 a[1, 2] = 6
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `Tensor.Create` makes a tensor and `ToString` makes strings. Make tables that you always need once. For the others, use [a function that frees them](#free-the-temporaries).
+
+</div>
 
 You read one number with one index per dimension, and indexes start at 0. So `a[1, 2]` is the second row and the third column: shop B's plums.
 
@@ -82,6 +88,12 @@ System.Numerics.Tensors.Tensor<Single>[2, 3] {
 }
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each `+` and each `Multiply` makes a new tensor, 192 bytes for this size. Calculate in [a function that frees them](#free-the-temporaries), or [write into a tensor you already have](#work-in-place).
+
+</div>
+
 The shapes are different, and it still works. The library repeats the smaller one until it fits. This is called **broadcasting**:
 
 ```text
@@ -116,7 +128,7 @@ The distance between two neighbours, here 3, is called the **stride**. Because a
 ```csharp
 // A column is a view with stride 3: no copy, and writes go to a.
 TensorSpan<float> column = a.AsTensorSpan().Slice([NRange.All, 1..2]);
-Console.WriteLine("column sum = " + Tensor.Sum<float>(column).ToString());
+Console.WriteLine($"column sum = {Tensor.Sum<float>(column)}");
 column.Fill(0);
 Console.WriteLine(a.ToString([2, 3]));
 // Transpose is a view too, with the strides swapped: [3, 2].
@@ -148,6 +160,12 @@ System.Numerics.Tensors.Tensor<Single>[6] {
 - **`Transpose`** swaps rows and columns, and **`Reshape`** gives the same numbers another shape. Both are views, so they show the zeros too.
 
 From here on, `a` has these zeros, and the later examples on this page use it like that.
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `Slice` and `Fill` create nothing. `Transpose` and `Reshape` of a `Tensor` make a small object of 144 bytes, although they copy no numbers. Use them in [a function that frees them](#free-the-temporaries).
+
+</div>
 
 Not every view can be reshaped. If you slice the first two columns out of the table, there is a gap after each pair of numbers, and `Reshape` stops with
 `Reshape only works with contigous and dense memory`. The property `IsDense` is `false` for such a view. The other operations work with gaps.
@@ -209,6 +227,12 @@ System.Numerics.Tensors.Tensor<Single>[2, 2] {
 }
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `MatMul` returns a new tensor. Call it in [a function that frees them](#free-the-temporaries).
+
+</div>
+
 This is fine for small matrices. For large ones, on an Apple Silicon Mac, [use the GPU](gpu-threads-together.html#2d-grids-a-tiled-matrix-multiply). A tensor can look directly at the GPU's memory.
 
 <a id="combine-and-reduce"></a>
@@ -226,8 +250,7 @@ Console.WriteLine(joined.ToString([4, 3]));
 float max = Tensor.Max<float>(joined);
 nint at = Tensor.IndexOfMax<float>(joined);
 float mean = Tensor.Average<float>(joined);
-Console.WriteLine("max " + max.ToString() + " at " + at.ToString()
-    + ", mean " + mean.ToString());
+Console.WriteLine($"max {max} at {at}, mean {mean}");
 ```
 
 ```text
@@ -243,6 +266,12 @@ System.Numerics.Tensors.Tensor<Single>[4, 3] {
 }
 max 30 at 8, mean 11.166667
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `Stack` and `Concatenate` make new tensors. `Max`, `IndexOfMax` and `Average` only return a number. Join tensors in [a function that frees them](#free-the-temporaries).
+
+</div>
 
 `IndexOfMax` counts through the whole table, row after row. Place 8 is the third number of the third row.
 
@@ -306,43 +335,57 @@ System.Numerics.Tensors.Tensor<Single>[2, 3] {
 
 `Tensor.LessThan` makes the table of `true` and `false`, which is a new tensor.
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The table of `true` and `false` stays in memory, 174 bytes here. Do this in [a function that frees them](#free-the-temporaries).
+
+</div>
+
 <a id="free-the-temporaries"></a>
 
 ### Free the tensors of each round
 
-Often it is easier to write `(a + row) * 0.5f` and let the operators make tensors. Then free them at the end of each round. An [arena](../../concepts/glossary.html#arena) is a block of memory that can be emptied in one step. `OpenObjectScope` sends every new object there until the end of the `using` block, and then frees them all:
+Often it is easier to write `(a + row) * 0.5f` and let the operators make tensors. Then put the calculation into a function that frees them. An [arena](../../concepts/glossary.html#arena) is a block of memory that can be emptied in one step. `OpenObjectScope` sends every new object there until the end of the `using` block, and then frees them all:
 
 <!-- sample: samples/TensorTypes.cs arena -->
 ```csharp
-// Tensors made over and over go in an arena's object scope, which frees
-// them when the block ends; nothing is left on the ordinary heap.
-Arena frame = Arena.Create(64 * 1024);
+// Makes two tensors in the arena. Both are freed when the block ends.
+static float HalfSum(Arena work, Tensor<float> a, Tensor<float> row)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only a number leaves the block.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        Tensor<float> next = Tensor.Multiply(a + row, 0.5f);
+        return Tensor.Sum<float>(next);
+    }
+}
+```
+
+The caller makes the arena once and passes it in:
+
+<!-- sample: samples/TensorTypes.cs arena-use -->
+```csharp
+Arena work = Arena.Create(64 * 1024); // made once, outside the loop
 long before = GC.GetTotalAllocatedBytes();
 float total = 0;
 for (int step = 0; step < 1000; step++)
-{
-    Arena.ObjectScope objects;
-    // SAFETY: nothing created inside is used after the block.
-    unsafe { objects = frame.OpenObjectScope(); }
-    using (objects)
-    {
-        Tensor<float> next = Tensor.Multiply(a + row, 0.5f);
-        total += Tensor.Sum<float>(next);
-    }
-}
-long leaked = GC.GetTotalAllocatedBytes() - before;
-Console.WriteLine("1000 steps: total " + total.ToString()
-    + ", heap bytes " + leaked.ToString());
+    total += HalfSum(work, a, row);
+long left = GC.GetTotalAllocatedBytes() - before;
+Console.WriteLine($"1000 steps: total {total}, heap bytes {left}");
 ```
 
 ```text
 1000 steps: total 67000, heap bytes 0
 ```
 
-Each round makes two tensors. After a thousand rounds, nothing has been added to the ordinary memory, which is what `GC.GetTotalAllocatedBytes()` counts.
+Each call makes two tensors. After a thousand calls, nothing has been added to the ordinary memory, which is what `GC.GetTotalAllocatedBytes()` counts. Without the scope, each call leaves 384 bytes behind.
 
-Opening the scope is an `unsafe` call because the compiler can't check the rule that comes with it: nothing made inside may be used after the block. Here only the number `total` leaves it. `a` and `row` were made before the loop, so they stay.
+Opening the scope is an `unsafe` call because the compiler can't check the rule that comes with it: nothing made inside may be used after the block. Here only a number leaves it. `a` and `row` were made before, so they stay.
 [Run ordinary .NET code in an arena](../memory/run-dotnet-code-in-an-arena.html) shows how to keep a result.
+
+Calls that use the same arena must run one after another. Give each thread, and each task or fiber that can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena). An exception must not leave the scope, or the tensors stay in the arena. So check the shapes before you open it.
 
 (The simpler `Temporary.Open()` doesn't work here, because its build check doesn't know the tensor operators.)
 

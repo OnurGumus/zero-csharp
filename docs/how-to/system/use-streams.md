@@ -68,6 +68,12 @@ the example calls `Seek(0, SeekOrigin.Begin)` before it reads: it goes back to t
 `stackalloc byte[6]` in the C# version makes a small buffer that disappears when the method
 returns.
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The stream and its buffer stay in memory, about 4.2 KB, also after `Dispose`. Do this in [a function with an object scope](#free-each-stream).
+
+</div>
+
 ## Always dispose a file stream
 
 A `FileStream` doesn't send every small write to the disk. It collects them in a buffer, a small
@@ -148,6 +154,12 @@ let opened, _, error =
 Here the log file exists already, so `CreateNew` refuses to open it. The file still holds `one` and
 `two`, one on each line.
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each `FileStream` that opens a file leaves about 4.2 KB, also after `Dispose`. Keep one log open for the whole run, or open it in [a function with an object scope](#free-each-stream).
+
+</div>
+
 ## Read and write text
 
 `StreamReader` and `StreamWriter` turn bytes into text and back. They work on top of a stream:
@@ -169,6 +181,12 @@ one
 two
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The writer, the reader, their buffers and every line stay in memory, about 30 KB for this example. Do this in [a function with an object scope](#free-each-stream), or keep one writer open.
+
+</div>
+
 In .NET you can also give the constructor a file name. Here it takes only a stream, so open the
 file first, as above. Disposing the writer or the reader also disposes the stream under it. If you
 still need the stream afterwards, pass `leaveOpen: true`:
@@ -181,6 +199,12 @@ stream.Position = 0;
 using var reader = new StreamReader(stream);
 string? line = reader.ReadLine();   // "hello"
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The three objects and their buffers take about 17 KB. Do this in [a function with an object scope](#free-each-stream).
+
+</div>
 
 `ReadLine` creates a new string for each line. In a native Zero program these strings normally stay
 in memory until the program ends, so for a very large file read bytes into one buffer instead, as in
@@ -245,6 +269,12 @@ using (var to = File.Create("copy.jpg"))
     from.CopyTo(to);
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The two streams with their buffers stay in memory, about 9 KB. To copy a file again and again, use [`File.Copy` with a span](copy-move-and-delete-files.html#back-up-a-file-again-and-again), which creates nothing.
+
+</div>
+
 Some streams can't do everything: a network connection has no position, for example. If you don't
 know what you were given, check `CanRead`, `CanWrite` and `CanSeek` first. Calling something the
 stream can't do throws, as in .NET.
@@ -285,6 +315,9 @@ memory.ReadExactly(Span<byte>(word)) // "world"
 `ToArray` returns a copy of the bytes. `AsSpan`, which .NET doesn't have, lets you look at them
 without a copy.
 
+**Keep a `MemoryStream` and use it again.** A new one leaves about 350 bytes behind. `memory.SetLength(0)` empties the
+stream but keeps its array, so the next use creates nothing, as long as the data fits.
+
 You can also give a `MemoryStream` an array of your own. Then it uses that array and never grows,
 which sets a limit on the memory it can use:
 
@@ -309,6 +342,12 @@ bounded.Write(ReadOnlySpan<byte>("sixteen bytes!!!"B)) // exactly full
 ```
 
 One more byte would throw `NotSupportedException`, as in .NET.
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each call makes a new array and a new stream. Make both once, and set `bounded.Position = 0` before you write again.
+
+</div>
 
 ## Async methods
 
@@ -339,57 +378,75 @@ open one stream and keep it, and don't open a new one for each record.
 You can choose the size of the buffer with the `bufferSize` argument. 0 or 1 means no buffer. A read
 or write that is larger than the buffer goes straight to the file.
 
-If you must open many streams, create them in an [arena](../../concepts/glossary.html#arena). An
-arena is a block of memory that you free all at once. Inside `AllocateObjectsHere`, new objects go
-into the arena. This example opens a stream with an 8 KB buffer in a 16 KB arena, and measures how
-much of the arena it used:
+### Free each stream
+
+Sometimes you must open a file again and again, for example because another program reads it in between. Each stream then
+leaves about 4.2 KB behind. To free it, open the stream inside an **object scope**. While the scope is open, new objects go
+into an [arena](../../concepts/glossary.html#arena), a block of memory that you made before. When it closes, they are freed:
 
 <!-- sample: samples/Streams.cs arena -->
 ```csharp
-// Inside an arena's AllocateObjectsHere scope a stream, and its
-// buffer, come from the arena. Dispose the stream before the arena
-// goes: what's still buffered is written then.
-Arena arena = Arena.Create(16 * 1024);
-nuint before = arena.Used;
-unsafe
+// Opens the file, adds one record and closes it. The stream and its
+// buffer are in the arena, and are freed when the block ends.
+static void AddRecord(Arena work, ReadOnlySpan<byte> record)
 {
-    // SAFETY: the stream is disposed before the arena is destroyed.
-    using (arena.AllocateObjectsHere())
-    using (var file = new FileStream(Name, FileMode.Create,
-        FileAccess.Write, FileShare.None, bufferSize: 8192))
+    Arena.ObjectScope scope;
+    // SAFETY: the stream is closed, and nothing leaves the block.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
     {
-        file.Write("from the arena"u8);
+        using var file = new FileStream(Name, FileMode.Append);
+        file.Write(record);
     }
 }
-nuint used = arena.Used - before; // over 8192: the buffer
-unsafe { arena.Destroy(); } // SAFETY: nothing from it is used after this
 ```
 
 <div class="fs-alt"></div>
 
 <!-- sample: samples/Streams.fs arena -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Inside an arena's object scope a stream, and its buffer, come from the
-// arena. Dispose the stream before the arena goes: what's still buffered is
-// written then.
-let streams = Arena.Create(16un * 1024un)
-
-[<Safety "the stream is disposed before the scope closes">]
-let writeFromArena () =
-    use _ = streams.AllocateObjectsHere()
-    use file =
-        new FileStream(
-            Name, FileMode.Create, FileAccess.Write, FileShare.None, 8192)
-    file.Write(ReadOnlySpan<byte>("from the arena"B))
-
-let before = streams.Used
-writeFromArena ()
-let used = streams.Used - before // over 8192: the buffer
+// Opens the file, adds one record and closes it. The stream and its buffer
+// are in the arena, and are freed when the block ends.
+[<Safety "the stream is closed, and nothing leaves the block">]
+let addRecord (work: Arena) (record: byte[]) =
+    arena work {
+        use file = new FileStream(Name, FileMode.Append)
+        file.Write(ReadOnlySpan<byte>(record))
+    }
 ```
 
-Dispose the stream before you reset or destroy the arena. If you forget, the file loses the bytes
-that were still in the buffer. Nothing else is damaged, because only the stream itself uses that
-buffer.
+The caller makes the arena once and passes it in:
+
+<!-- sample: samples/Streams.cs arena-use -->
+```csharp
+Arena work = Arena.Create(8 * 1024);   // made once
+for (int i = 0; i < 3; i++)
+    AddRecord(work, "saved\n"u8);
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Streams.fs arena-use -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+let work = Arena.Create(8un * 1024un) // made once
+let record = "saved\n"B
+for _ in 1 .. 3 do
+    addRecord work record
+```
+
+The file then holds `saved` three times, and the calls left 0 bytes on the heap.
+
+**Dispose the stream before the scope closes.** <span class="lang-text" data-lang="csharp">`using var file` does that here</span><span class="lang-text" data-lang="fsharp">`use file` does that here</span>,
+because the inner block ends first. If you forget it, the file loses the bytes that were still in the buffer.
+
+**Calls that use the same arena must run one after another.** Give each thread, and each task or fiber that can wait in the
+middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+
+**An exception must not leave the scope**, or the objects stay in the arena. If the file may be missing, open it with
+[`TryOpen`](#files).
+
+To add only a line of text, you need no stream at all. [`File.TryAppendAllText`](read-and-write-files.html#write-again-and-again)
+creates nothing.
 
 The simpler [temporary scope](../../concepts/glossary.html#temporary-scope) (`Temporary.Open()`)
 can't be used here, because the SDK can't check the `FileStream` constructor.

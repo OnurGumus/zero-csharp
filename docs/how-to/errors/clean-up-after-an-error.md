@@ -68,6 +68,12 @@ let serveGuarded (client: TcpClient) =
     Result.isOk served
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** After a bad request, the exception stays in memory, and in F# also the buffer and the function of every connection. In a server that runs for a long time, open an [object scope](#free-the-memory-of-each-call) around the call. A connection waits for data, so it needs an arena of its own: create it for the connection, and destroy it after the scope. In C#, also keep the `static` lambda in a `static readonly` field. Otherwise it is made in the first connection's scope, and the program [crashes](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope) when a later connection uses it.
+
+</div>
+
 The connection, `client`, comes from outside. After a bad request, `Catch.Run` returns the
 exception, `client.Dispose()` runs on the next line, and the method returns false. The server can
 go on with its other connections.
@@ -108,7 +114,39 @@ It leaves these to you:
 | any other object with a `Dispose` that matters | dispose it after `Catch.Run`, or register that with `Catch.Defer` |
 | memory the callback took from an arena of yours | [free it after `Catch.Run`](free-memory-after-an-error.html#memory-you-take-from-an-arena-yourself) |
 | an arena created inside, or `NativeMemory` | create and free it around `Catch.Run`; otherwise nothing can free it anymore |
+| what an object scope opened inside with `OpenObjectScope` made | it stays in the arena, see [below](#an-error-that-leaves-an-object-scope) |
 | objects made with `new` | they stay in memory, as always in zero mode; in a loop that matters ([Free memory after an error](free-memory-after-an-error.html)) |
+
+### An error that leaves an object scope
+
+`OpenObjectScope` frees what the code made when the scope ends. A throw jumps over that end if the
+scope was opened inside the callback:
+
+```text
+Catch.Run( open scope -> make objects -> throw )    the objects stay in the arena
+open scope -> Catch.Run( make objects -> throw )    the end of the scope frees them
+```
+
+In a server, every failed request would then leave a little more behind. In a small test, one
+exception with its message took 80 bytes each time. `Catch.Run` doesn't free these objects for you,
+because it can't know whether something still points to them. There are two ways to avoid it:
+
+- **Open the scope first, and call `Catch.Run` inside it.** The same test then left nothing. The
+  exception is in the scope's memory too, so use its message before the scope ends.
+  [Recover from errors](recover-from-errors.html#free-the-memory-of-each-try) has a complete example.
+- **Use [`Temporary`](../memory/temporary-scopes.html) in place of the scope.** It frees its memory
+  after a throw too. Only the exception stays, because you still need it. The build must be able to
+  check everything inside, so this works for errors such as an index out of range, but not with a
+  `throw` statement of your own.
+
+<div class="lang-text" data-lang="csharp">
+
+With SDK 0.27.0 and earlier, a lambda that runs for the first time inside a scope can crash the
+program later. Keep the lambda that you give to `Catch.Run` in a `static readonly` field, so that it
+is made before the scope opens
+([why](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-the-compiler-keeps)).
+
+</div>
 
 <a id="registering-cleanup-on-failure"></a>
 
@@ -148,6 +186,12 @@ let withSlot (slots: System.Threading.SemaphoreSlim) (work: unit -> unit) =
         release.Cancel() |> ignore)
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each call makes the functions and an object for what they use, and a failure makes an exception. [Free the memory of each call](#free-the-memory-of-each-call) shows the fix.
+
+</div>
+
 There are two ways through this code:
 
 ```text
@@ -175,6 +219,44 @@ Some details:
   to, lives in an arena, don't free that arena before the callback ends. In a Debug build
   `Arena.DebugChecks` finds a function or object freed too early, but not everything the object
   refers to.
+
+### Free the memory of each call
+
+`WithSlot` gives the slot back, but not its memory. Each call leaves 136 bytes in C#, or 176 in F#, and
+about 450 when the work fails (measured in a Debug build on a Mac). If you call it all day, put an
+[object scope](../../concepts/glossary.html#object-scope) around it. What the call makes then goes into
+an arena, and is freed when the scope closes:
+
+```csharp no-sample
+static bool TryWithSlot(Arena own, SemaphoreSlim slots, Action work)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only true or false leaves the block.
+    unsafe { scope = own.OpenObjectScope(); }
+    using (scope)
+        return WithSlot(slots, work) == null;
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "only true or false leaves the scope">]
+let tryWithSlot (own: Arena) slots work =
+    arena own {
+        return Result.isOk (withSlot slots work)
+    }
+```
+
+Now a call leaves nothing behind. Make the arena once, before your loop, and pass it to every call. The
+function can't return the exception, because that is freed too. If you need its message, print it
+inside the scope.
+
+**Calls that use the same arena must run one after another**, or one frees what another still uses.
+Several tasks that wait for a slot are such calls, so give each of them
+[an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+The scope must also not be the first place where `work` fills a static field
+([why](../memory/fix-objects-that-outlive-a-scope.html)).
 
 <a id="keeping-something-open"></a>
 

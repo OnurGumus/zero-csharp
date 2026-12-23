@@ -91,6 +91,12 @@ Check("unchanged is the same string",
     ReferenceEquals(done.ToUpperInvariant(), done));
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each changed text is a new string. [Change case without a new string](#change-case-without-a-new-string) shows a function that makes none.
+
+</div>
+
 Two details, both as in .NET:
 
 - Every character becomes exactly one character. The German `ß` therefore stays `ß` and doesn't
@@ -110,6 +116,8 @@ Check("acronyms stay",
     text.ToTitleCase("NASA and the ESA") == "NASA And The ESA");
 Check("apostrophes", text.ToTitleCase("it's o'neil") == "It's O'neil");
 ```
+
+Here too, each call makes a new string when something changes.
 
 <a id="comparers-and-casing-into-a-buffer"></a>
 
@@ -144,6 +152,37 @@ Check("span comparison",
     word.Equals("STRASSE", StringComparison.OrdinalIgnoreCase) == false
     && word.StartsWith("STR", StringComparison.OrdinalIgnoreCase));
 ```
+
+In a function of your own, make the buffer with `stackalloc`. It then belongs to the method, and its
+memory is free again when the method returns. This one prints a word of up to 32 characters in upper
+case:
+
+```csharp no-sample
+static void PrintUpper(ReadOnlySpan<char> word)
+{
+    Span<char> buffer = stackalloc char[32];
+    int length = word.ToUpperInvariant(buffer);
+    if (length < 0)
+        Console.WriteLine("The word is too long.");
+    else
+        Console.WriteLine(buffer.Slice(0, length));
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let printUpper (word: string) =
+    let buffer = Span.stackalloc<char> 32
+    let length = word.AsSpan().ToUpperInvariant(buffer)
+    if length < 0 then
+        Console.WriteLine("The word is too long.")
+    else
+        Console.WriteLine(Span.asReadOnly (buffer.Slice(0, length)))
+```
+
+Call it a million times, and the program uses no more memory than after the first call. With
+`Console.WriteLine(word.ToUpperInvariant())`, each call for `straße` leaves a string of 34 bytes.
 
 ## In the zero-csharp repository
 

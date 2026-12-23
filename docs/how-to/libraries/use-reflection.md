@@ -75,6 +75,74 @@ dotnet run -- Color    # prints nothing: there is no such property
 `Reflect.GetProperties<Order>()` returns one description for each property of `Order`. It has the property's
 name in `Name` and its type in `PropertyType`. `GetValue` reads the property from the object you give it.
 
+### Read properties many times
+
+The program above does its work once. If yours prints a column for every order, think about memory: a zero program has
+no garbage collector, and printing one column leaves more than 300 bytes. The list of properties is new in each call of
+`GetProperties`, `GetValue` puts the number in an object, and `+` makes a string.
+
+Two changes fix that. Get the list once and keep it. And open an **object scope** for the rest: while it is open, new
+objects go into an [arena](../../concepts/glossary.html#arena), a block of memory that you make once, and they are all
+freed when it closes:
+
+```csharp no-sample
+static void PrintColumn(Arena work, Property[] columns, Order order,
+                        string column)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: the value and the text are only printed.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        foreach (var property in columns)
+            if (property.Name == column)
+                Console.WriteLine(
+                    column + " = " + property.GetValue(order));
+    }   // the value and the text are freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+[<Safety "the value and the text are only printed">]
+let printColumn (work: Arena) (columns: Property[]) (order: Order)
+                (column: string) =
+    arena work {
+        for property in columns do
+            if property.Name = column then
+                printfn "%s = %O" column (property.GetValue order)
+    }   // the value and the text are freed here
+```
+
+Call it like this:
+
+```csharp no-sample
+var columns = Reflect.GetProperties<Order>();   // made once
+Arena work = Arena.Create(4096);                // made once
+PrintColumn(work, columns, new Order(42, "gold"), "Tier");
+PrintColumn(work, columns, new Order(7, "silver"), "Total");
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let columns = Reflect.GetProperties<Order>()   // made once
+let work = Arena.Create(4096un)                // made once
+printColumn work columns { Total = 42; Tier = "gold" } "Tier"
+printColumn work columns { Total = 7; Tier = "silver" } "Total"
+```
+
+```text
+Tier = gold
+Total = 7
+```
+
+After 100 calls the heap had grown 0 bytes. A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the
+SDK can't check `GetValue` in it and stops with `ZERO036`. Calls that use the same arena must run one after another.
+Give each thread, and each task or fiber that can wait in the middle,
+[an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+
 ## Use the value as its real type
 
 `GetValue` can return a number, a string or anything else, so its result has the type `object`. To compute
@@ -104,6 +172,13 @@ for property in fields do
 `total` is 42 at the end. If there were no `int` property called `Total`, it would still be 0. If 0 can also be
 a real answer in your program, use a second variable that says whether you found the property.
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each round leaves about 260 bytes. Get the list of properties once, and read the value
+in a function with an [object scope](#read-properties-many-times). Return the `int`.
+
+</div>
+
 ## Set a property, call a method, make an object
 
 There is one call for each kind of thing you can ask about:
@@ -131,6 +206,13 @@ let constructor = Reflect.GetConstructors<Order>()[0]
 let made = constructor.Invoke(box 7, box "silver") :?> Order
 printfn "%d" made.Total // 7
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Keep the constructor in a variable instead of asking for it each time. If you need the new
+object only for a moment, make it inside an [object scope](#read-properties-many-times).
+
+</div>
 
 Things to know about these calls:
 
@@ -163,6 +245,13 @@ let printAll (item: obj) =
     for property in Reflect.GetProperties(item.GetType()) do
         printfn "%s = %O" property.Name (property.GetValue item)
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Call `PrintAll` in an [object scope](#read-properties-many-times). It frees
+the list of properties, the values and the strings.
+
+</div>
 
 Now the build can't know which types to add. The setting in the project file and an attribute decide it:
 
