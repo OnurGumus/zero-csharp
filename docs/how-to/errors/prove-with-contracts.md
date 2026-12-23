@@ -239,6 +239,28 @@ calls in a method checked, give that method a contract too.
 [Write contracts](write-contracts.html#requires-what-the-caller-must-make-true) shows what the tool says
 then.
 
+## Prove on every build
+
+With the SDK built from this checkout, install DotNetProve with
+`dotnet tool install --global DotNetProve` or restore it from your project's
+tool manifest with `dotnet tool restore`. Add this to the project file.
+
+```xml
+<PropertyGroup>
+  <ZeroProve>true</ZeroProve>
+</PropertyGroup>
+```
+
+Run `dotnet build`. The SDK compiles a second copy with `CONTRACTS_FULL` under
+`obj/prove/`. Only that copy contains the calls to the contract methods.
+A failed proof reports a build error at the source line. An unchanged build
+reuses the last successful check.
+
+With `ZeroTargets`, the SDK runs `dotnet prove` once per native target, using
+that target's zerocore and native integer width. WebAssembly, C64, X16 and
+the microcontrollers use 32 bits. The other native targets use 64 bits.
+The SDK skips `ZeroTarget=dotnet` because it uses the .NET runtime.
+
 ## Check with one command
 
 The two commands above are enough for a small method. For a real project you want three more things: the

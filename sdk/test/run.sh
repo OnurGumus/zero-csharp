@@ -279,6 +279,38 @@ run_limited() {
 
 # ---- Tests -------------------------------------------------------------------
 
+test_zero_prove() {
+    local dir name="ZeroProve" stamp
+    dir=$(fixture zeroprove)
+    stamp="$dir/obj/prove/Debug/wasm/proved.stamp"
+    if ! (cd "$dir" && dotnet prove skill >/dev/null 2>&1); then
+        LOG=$WORK/prove-install.log
+        if ! (cd "$dir" && dotnet new tool-manifest && dotnet tool install DotNetProve --version 0.1.14) > "$LOG" 2>&1; then
+            fail "$name" "installing the local tool"; return
+        fi
+    fi
+    if ! run_in "$dir" prove-ok build ||
+       ! grep -q 'ZeroProve checking zeroprove for win-x64 (64 bits)' "$LOG" ||
+       ! grep -q 'ZeroProve checking zeroprove for wasm (32 bits)' "$LOG" ||
+       [ ! -f "$stamp" ]; then
+        fail "$name" "valid contract"; return
+    fi
+    if [ ! -f "$dir/obj/Debug/$TFM/zeroprove.dll" ] ||
+       grep -aq Ensures "$dir/obj/Debug/$TFM/zeroprove.dll" ||
+       ! grep -aq Ensures "$dir/obj/prove/Debug/wasm/zeroprove.dll"; then
+        fail "$name" "contract assembly isolation"; return
+    fi
+    if ! run_in "$dir" prove-again build || grep -q 'ZeroProve checking' "$LOG"; then
+        fail "$name" "an unchanged project was checked again"; return
+    fi
+    sed -i.bak 's/? 0 : value/? -1 : value/' "$dir/Proof.cs"
+    if run_in "$dir" prove-fail build -p:ZeroTarget=wasm ||
+       ! grep -Eq 'Proof.cs\([0-9]+.*error' "$LOG" || [ -f "$stamp" ]; then
+        fail "$name" "broken contract did not fail at its source"; return
+    fi
+    pass "$name"
+}
+
 test_hello_compiles() {
     local dir
     dir=$(fixture hello)
@@ -5560,7 +5592,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(temporary temporary_arena temporary_docs temporary_async temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration
     pipelines http_server authentication script logging
     database

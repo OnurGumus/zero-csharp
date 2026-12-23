@@ -1,0 +1,53 @@
+<Project>
+  <!-- The outer build has no target runtime. Each native inner build
+       checks its own core library, even when two widths are the same. -->
+  <PropertyGroup Condition="'$(ZeroProve)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroOuterBuild)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true'">
+    <_ZeroProofEnabled>true</_ZeroProofEnabled>
+    <!-- Libraries don't have a native link step to trigger ZeroBuildTargets. -->
+    <_ZeroProofEach Condition="'$(_ZeroNativeTargets)' != '' and '$(_ZeroDotnet)' != 'true' and '$(_ZeroTargetGiven)' != 'true'">true</_ZeroProofEach>
+    <_ZeroProofDir>$(BaseIntermediateOutputPath)prove/$(Configuration)/$(ZeroTarget)/</_ZeroProofDir>
+    <_ZeroProofWidth>64</_ZeroProofWidth>
+    <_ZeroProofCore>$(ZeroRefDir)System.Private.CoreLib.dll</_ZeroProofCore>
+    <_ZeroProofCore Condition="'$(_ZeroWindows)' == 'true' or $(ZeroTarget.StartsWith('uefi-'))">$(ZeroSdkRoot)payload/native/llp64/System.Private.CoreLib.dll</_ZeroProofCore>
+    <_ZeroProofWidth Condition="'$(_ZeroBitcodeTarget)' == 'true'">32</_ZeroProofWidth>
+    <_ZeroProofCore Condition="'$(_ZeroBitcodeTarget)' == 'true'">$(ZeroSdkRoot)payload/native/$(ZeroTarget)/System.Private.CoreLib.dll</_ZeroProofCore>
+    <_ZeroProofCore Condition="'$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">$(ZeroSdkRoot)payload/native/arm/System.Private.CoreLib.dll</_ZeroProofCore>
+  </PropertyGroup>
+
+  <Target Name="ZeroProveDotnet" AfterTargets="Build"
+          Condition="'$(_ZeroProofEnabled)' == 'true' and '$(_ZeroDotnet)' == 'true'">
+    <Message Importance="high" Text="ZeroProve skipped for ZeroTarget=dotnet. This build uses the .NET runtime instead of zerocore." />
+  </Target>
+
+  <Target Name="ZeroProveLibraries" AfterTargets="Build" Condition="'$(_ZeroProofEach)' == 'true'">
+    <ItemGroup>
+      <_ZeroProofTarget Include="$(ZeroTargets)" Exclude="dotnet" />
+    </ItemGroup>
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Build" Properties="ZeroTarget=%(_ZeroProofTarget.Identity)" />
+  </Target>
+
+  <Target Name="ZeroProveContracts" AfterTargets="Build"
+          Condition="'$(_ZeroProofEnabled)' == 'true' and '$(_ZeroDotnet)' != 'true' and '$(_ZeroProofEach)' != 'true'"
+          Inputs="@(IntermediateAssembly);@(Compile);@(ReferencePath);$(MSBuildAllProjects);$(_ZeroProofCore);$(MSBuildProjectFullPath)"
+          Outputs="$(_ZeroProofDir)proved.stamp">
+    <Delete Files="$(_ZeroProofDir)proved.stamp" />
+    <Exec Command="dotnet prove skill" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" StandardOutputImportance="low" StandardErrorImportance="low">
+      <Output TaskParameter="ExitCode" PropertyName="_ZeroProofToolError" />
+    </Exec>
+    <Error Condition="'$(_ZeroProofToolError)' != '0'"
+           Text="ZeroProve requires DotNetProve. Run dotnet tool install --global DotNetProve or restore the project's local tool manifest with dotnet tool restore." />
+    <Message Importance="high" Text="ZeroProve checking $(AssemblyName) for $(ZeroTarget) ($(_ZeroProofWidth) bits)" />
+    <!-- Compile only. Never copy the proof assembly to bin or invoke the
+         native linker. The normal build has built the project references. -->
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Compile"
+             Properties="ZeroProve=false;EmitCompilerGeneratedFiles=false;BuildProjectReferences=false;IntermediateOutputPath=$(_ZeroProofDir);DefineConstants=$([MSBuild]::Escape('$(DefineConstants);CONTRACTS_FULL'))" />
+    <ItemGroup>
+      <_ZeroProofReference Include="@(ReferencePath)" Condition="'%(ReferencePath.Filename)' != 'System.Private.CoreLib' and '%(ReferencePath.Filename)' != 'System.Runtime'" />
+    </ItemGroup>
+    <Exec Command="dotnet prove &quot;$(_ZeroProofDir)$(TargetFileName)&quot; --no-neighbours --widths $(_ZeroProofWidth) --report msbuild --corelib &quot;$(_ZeroProofCore)&quot; @(_ZeroProofReference->'--ref &quot;%(FullPath)&quot;', ' ')" />
+    <Touch Files="$(_ZeroProofDir)proved.stamp" AlwaysCreate="true" />
+    <ItemGroup>
+      <FileWrites Include="$(_ZeroProofDir)proved.stamp" />
+    </ItemGroup>
+  </Target>
+</Project>
