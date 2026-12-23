@@ -268,6 +268,10 @@ namespace System.Runtime
             return setting != null && TakeNextOnHeap(setting);
         }
 
+        // After TakeNextOnHeap on this thread, also inside a static
+        // constructor, where no allocator is set until it ends.
+        internal static void PutBackNextOnHeap() => ((Setting*)CurrentSetting())->NextOnHeap = true;
+
         /// <summary>
         /// Makes objects that last for the whole program, even inside an object
         /// scope: until the returned scope is disposed, this thread's

@@ -254,6 +254,13 @@ public static class Program
         public static int Read() => Value;
     }
 
+    // Waits for that one inside a constructor of its own.
+    static class OuterConstructor
+    {
+        public static readonly int Value = SlowConstructor.Read() + 1;
+        public static int Read() => Value;
+    }
+
     // Not inlined: the compiler would put an object nobody else sees on the stack.
     [MethodImpl(MethodImplOptions.NoInlining)]
     static object Made(int length) => new int[length];
@@ -271,12 +278,12 @@ public static class Program
             if (waits)
             {
                 System.Runtime.CompilerCache.NextObject();
-                int value = SlowConstructor.Read();
+                int value = OuterConstructor.Read();
                 nuint before = own.Used;
                 object first = Made(4);
                 nuint between = own.Used;
                 object second = Made(4);
-                Check("the object asked for goes to the heap after a wait", value == 7 && between == before && own.Used > between && first != second);
+                Check("the object asked for goes to the heap after a wait", value == 8 && between == before && own.Used > between && first != second);
             }
             else
             {
