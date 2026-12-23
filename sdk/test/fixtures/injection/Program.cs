@@ -175,6 +175,15 @@ namespace Shop
         readonly object[] _lists = [details.Orders, details.Lines, details.Frozen, details.Chain, details.Sorted, details.Queue, details.Stack];
         public int Lists => _lists.Length;
     }
+    public sealed class CacheException(object[] cache, string text) : Exception(text)
+    {
+        public object[] Cache => cache;
+    }
+    public sealed class VersionsException(ImmutableDictionary<Numbered, int>[] maps, ImmutableHashSet<Numbered>[] sets) : Exception("versions")
+    {
+        public ImmutableDictionary<Numbered, int>[] Maps => maps;
+        public ImmutableHashSet<Numbered>[] Sets => sets;
+    }
     public sealed class TenantClose(Tenant tenant) : IDisposable
     {
         readonly string _text = tenant.Name + " won't close";
@@ -974,14 +983,57 @@ static partial class Program
             var details = ((Shop.DetailedException)error).Details;
             bool found = false;
             foreach (var tenant in details.Orders.Keys) found = details.Orders.ContainsKey(tenant);
-            bool alsoFound = false;
-            foreach (var key in details.Frozen.Keys) alsoFound = details.Frozen.ContainsKey(key);
+            bool alsoFound = true;
+            foreach (var key in details.Frozen.Keys) alsoFound &= details.Frozen.ContainsKey(key);
             string deepest = "";
             foreach (string name in details.Stack) deepest = name;
             Console.WriteLine("also: " + details.Sorted[5] + ", " + details.Queue.Dequeue() + ", " + deepest);
             Console.WriteLine("details: " + details.Info.Name + ", " + details.Lines[0] + ", key found " + found +
                 " " + alsoFound + ", " + details.Chain.Last.Value);
         }
+    }
+
+    // Each version shares most of its nodes with the others.
+    static void Versions()
+    {
+        using var provider = Common().AddScoped<Shop.Numbered>().BuildServiceProvider();
+        Exception error = null;
+#if ZERO && !ZERO_DOTNET
+        error = Catch.Run(() => FailWithVersions(provider));
+#else
+        try { FailWithVersions(provider); } catch (Exception e) { error = e; }
+#endif
+        using var next = provider.CreateScope();
+        next.ServiceProvider.GetRequiredService<Shop.Numbered>();
+        var versions = (Shop.VersionsException)error;
+        int keys = 0, found = 0;
+        foreach (var map in versions.Maps)
+            foreach (var key in map.Keys) { keys++; if (map.ContainsKey(key)) found++; }
+        foreach (var set in versions.Sets)
+            foreach (var key in set) { keys++; if (set.Contains(key)) found++; }
+        Console.WriteLine("versions: " + found + " of " + keys + " keys found");
+    }
+
+    static void FailWithVersions(IServiceProvider provider)
+    {
+        using var scope = provider.CreateScope();
+        var keys = new Shop.Numbered[12];
+        var map = ImmutableDictionary<Shop.Numbered, int>.Empty;
+        var set = ImmutableHashSet<Shop.Numbered>.Empty;
+        for (int i = 0; i < keys.Length; i++)
+        {
+            keys[i] = i == 6 ? scope.ServiceProvider.GetRequiredService<Shop.Numbered>() : new Shop.Numbered();
+            map = map.Add(keys[i], i);
+            set = set.Add(keys[i]);
+        }
+        var maps = new ImmutableDictionary<Shop.Numbered, int>[keys.Length];
+        var sets = new ImmutableHashSet<Shop.Numbered>[keys.Length];
+        for (int i = 0; i < keys.Length; i++)
+        {
+            maps[i] = map.SetItem(keys[i], 100);
+            sets[i] = set.Remove(keys[i]);
+        }
+        throw new Shop.VersionsException(maps, sets);
     }
 
     static void FailWithDetails(IServiceProvider provider)
@@ -1168,6 +1220,12 @@ static partial class Program
         Console.WriteLine("helpers: " + count + " " + Resolve<Shop.IClock>(provider).Hour);
     }
 
+    static void FailWithCache(IServiceProvider provider, object[] cache)
+    {
+        using var scope = provider.CreateScope();
+        throw new Shop.CacheException(cache, scope.ServiceProvider.GetRequiredService<Shop.Numbered>().Name);
+    }
+
     // An exception with a scope's text, that also leads to a dictionary the
     // program uses: that one is left alone.
     static void SharedTable()
@@ -1181,6 +1239,12 @@ static partial class Program
             using var scope = provider.CreateScope();
             throw new Shop.DetailedException(details, scope.ServiceProvider.GetRequiredService<Shop.Numbered>().Name);
         });
+        // A cache: the dictionary's values are the list's nodes.
+        var order = new LinkedList<string>();
+        var nodes = new Dictionary<string, LinkedListNode<string>>(hashes) { ["a"] = order.AddLast("a"), ["b"] = order.AddLast("b") };
+        before += 2;
+        Fails("shared cache", () => FailWithCache(provider, [nodes, order]));
+        Fails("shared cache", () => FailWithCache(provider, [order, nodes]));
         Console.WriteLine("hashed again: " + (hashes.Count - before));
     }
 
@@ -1334,6 +1398,7 @@ static partial class Program
         LateDisposal();
         HeapInner();
         Details();
+        Versions();
         Repeats();
         Helpers();
         SharedTable();

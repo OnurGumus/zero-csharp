@@ -118,6 +118,9 @@ namespace System.Collections.Generic
     // reached another way.
     internal interface ICollectionNode { }
 
+    // One that several collections can have at once: the immutable ones'.
+    internal interface ISharedNode : ICollectionNode { }
+
     // For CollectionMemory.CallUnderMark: a call it can make, whatever the
     // collection's type parameters are.
     internal unsafe interface ICallUnderMark

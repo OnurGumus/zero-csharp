@@ -164,6 +164,7 @@ also: tenant number 17, tenant number 17, tenant number 17
 details: tenant number 17, tenant number 17, key found True True, tenant number 17
 also: tenant number 24, tenant number 24, tenant number 24
 details: tenant number 24, tenant number 24, key found True True, tenant number 24
+versions: 276 of 276 keys found
 repeats
   close the outer scope 
   close the work 
@@ -215,7 +216,9 @@ no numbers: 0
 lines from services: 3 3 3
 lines: 3 1
 helpers: 0 9
-shared table: InvalidOperation: tenant number 31
+shared table: InvalidOperation: tenant number 44
+shared cache: other: tenant number 45
+shared cache: other: tenant number 46
 hashed again: 0
 late file: InvalidOperation: no report
 late
@@ -224,8 +227,8 @@ late
   report written 
 [late][late]
 two errors: One or more errors occurred. (two) (one)
-other scope's text: tenant number 32
-other scope's text: tenant number 34
+other scope's text: tenant number 47
+other scope's text: tenant number 49
 built in: False False 1 0
 listed: the registered one
 listed: the scope's True

@@ -416,6 +416,23 @@ public partial struct Arena
             }
         }
 
+        // The outside collection being translated, if it is one, gets Copied
+        // in Finish. Once for all of a tree's nodes: noted in the table under
+        // an address that no object has.
+        void HashAgain()
+        {
+            unsafe
+            {
+                // SAFETY: the tables are this copy's own.
+                if (!_t->Changed && _t->Outside != 0 && IsCollection(_t->Outside) && !Seen(_t->Outside | 1))
+                {
+                    Remember(_t->Outside | 1, 1);
+                    Append(&_t->Collections, &_t->CollectionCount, &_t->CollectionCapacity, _t->Outside);
+                }
+                _t->Changed = true;
+            }
+        }
+
         static bool IsCollection(nint address) =>
             Unsafe.As<nint, object>(ref address) is System.Collections.Generic.IHasCollectionHome;
 
@@ -444,19 +461,24 @@ public partial struct Arena
                     // Maybe a dictionary's key. Collections that didn't
                     // change keep the buckets they have, which may be in
                     // use on other threads.
-                    // Once for all of a tree's nodes: noted in the table under
-                    // an address that no object has.
-                    if (!t->Changed && t->Outside != 0 && IsCollection(t->Outside) && !graph.Seen(t->Outside | 1))
-                    {
-                        graph.Remember(t->Outside | 1, 1);
-                        Append(&t->Collections, &t->CollectionCount, &t->CollectionCapacity, t->Outside);
-                    }
-                    t->Changed = true;
+                    graph.HashAgain();
                     return;
                 }
-                if (!(*(MethodTable**)address)->HasPointers || graph.Seen(address))
+                if (!(*(MethodTable**)address)->HasPointers)
                     return;
                 object value = Unsafe.As<nint, object>(ref address);
+                nint holder = graph.Find(address);
+                if (holder != 0)
+                {
+                    // Immutable dictionaries and sets share nodes. This one
+                    // was looked at for another of them, which alone knows of
+                    // a key that changed. (One with no such key keeps its
+                    // tree. A dictionary of a linked list's nodes has them
+                    // as values, and isn't touched.)
+                    if (holder != t->Outside && value is System.Collections.Generic.ISharedNode)
+                        graph.HashAgain();
+                    return;
+                }
                 bool home = t->Home.IsLive((void*)address);
                 if (value is Exception)
                     graph.Follow(address);
