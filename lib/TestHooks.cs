@@ -45,7 +45,7 @@ public static class SocketTestHooks
         unsafe
         {
             *((short*)fds + 3) = 4;
-            *Fiber.__errno_location() = 4; // EINTR
+            *FileSystem.__errno_location() = 4; // EINTR
         }
         return ++s_polls == 1 ? -1 : 1;
     }
@@ -70,7 +70,7 @@ public static class SocketTestHooks
         {
             // SAFETY: one waiter and the calling thread's errno.
             *((short*)fds + 3) = 4;
-            *Fiber.__errno_location() = 22; // EINVAL
+            *FileSystem.__errno_location() = 22; // EINVAL
         }
         if (++s_polls > 1) Environment.FailFast("poll retried after EINVAL");
         return -1;

@@ -344,13 +344,10 @@ public static partial class Fiber
         public int AsyncWaiting;    // async operations among the IoWaiters, counted in Live too
     }
 
-    // poll(2), set by the code that first waits on input or output (the
-    // sockets in lib/Sockets.cs). A pointer, so that a program that uses
-    // fibers and no sockets doesn't link poll: DOS, microcontrollers and the
-    // C64 have none. Its array holds struct pollfd: { int fd; short events;
-    // short revents; }.
+    // The first socket or worker pipe wait installs poll(2). A program
+    // that only uses fibers doesn't need to link it. Each pollfd holds
+    // { int fd; short events; short revents; }.
     internal static delegate*<void*, nuint, int, int> Poll;
-    [DllImport("libc")] internal static unsafe extern int* __errno_location();
 
     // revents uses the low bits only. Save a failed poll's errno in the
     // record itself, since other fibers can change errno before it resumes.
@@ -984,7 +981,11 @@ public static partial class Fiber
             if (timeout == -1 && TryInbox != null && TryInbox(count > 1))
                 return;
             int ready = Poll(fds, (nuint)count, timeout);
-            short failure = ready < 0 ? PollFailure(*__errno_location()) : (short)0;
+            // The 6502 keyboard poll never fails and the C64 has no errno.
+            // Use EIO if a replacement poll nevertheless reports failure.
+            short failure = ready < 0
+                ? PollFailure(Mos6502.IsSupported ? 5 : *FileSystem.__errno_location())
+                : (short)0;
             if (wake >= 0 && ready > 0 && *(short*)(fds + n * 8 + 6) != 0)
                 Closing.Woken();
             bool closing = Closing.Any;
