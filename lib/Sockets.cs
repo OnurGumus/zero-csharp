@@ -269,6 +269,8 @@ public partial class Socket : IDisposable
 
     Socket(AddressFamily addressFamily, SocketType socketType, ProtocolType protocolType, bool dual)
     {
+        if (!Catch.Reserve(out Catch.Reservation record))
+            throw Catch.NoMemory();
         SocketError error = SocketNative.Create(addressFamily, socketType, protocolType, out _fd);
         if (dual && error == SocketError.AddressFamilyNotSupported)
         {
@@ -277,8 +279,11 @@ public partial class Socket : IDisposable
             error = SocketNative.Create(addressFamily, socketType, protocolType, out _fd);
         }
         if (error != SocketError.Success)
+        {
+            Catch.Release(record);
             throw new SocketException((int)error);
-        unsafe { _ticket = Catch.Opened(_fd, &SocketNative.CloseHandle, &SocketNative.Abandon); } // SAFETY: CloseHandle closes a socket's number, Abandon only lists it
+        }
+        unsafe { _ticket = Catch.Opened(_fd, &SocketNative.CloseHandle, &SocketNative.Abandon, record); } // SAFETY: CloseHandle closes a socket's number, Abandon only lists it
         AddressFamily = addressFamily;
         SocketType = socketType;
         ProtocolType = protocolType == ProtocolType.Unspecified

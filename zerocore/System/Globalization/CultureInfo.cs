@@ -60,7 +60,10 @@ namespace System.Globalization
         private TextInfo? _textInfo;
         private CompareInfo? _compareInfo;
 
-        private static CultureInfo[]? s_cultures; // GetCultureInfo's, by table row
+        // GetCultureInfo's, by table row, then its two invariant ones: .NET
+        // has one for the name "" and another for the number 127.
+        private static CultureInfo[]? s_cultures;
+        private const int InvariantByName = CultureData.Count, InvariantByNumber = CultureData.Count + 1;
 
         private CultureInfo(bool isReadOnly) => _isReadOnly = isReadOnly;
 
@@ -125,14 +128,14 @@ namespace System.Globalization
         // table, as writable copies.
         public CultureInfo(string name) : this(name, true) { }
 
-        public CultureInfo(string name, bool useUserOverride) : this(Row(name, name), false, useUserOverride) { }
+        public CultureInfo(string name, bool useUserOverride) : this(Row(name), false, useUserOverride) { }
 
         public CultureInfo(int culture) : this(culture, true) { }
 
         public CultureInfo(int culture, bool useUserOverride) : this(Row(culture), false, useUserOverride) { }
 
         // The table's row, or -1 for the invariant culture; anything else throws.
-        private static int Row(string name, string? reported)
+        private static int Row(string name)
         {
             if (name == null)
                 throw new ArgumentNullException("name");
@@ -140,7 +143,7 @@ namespace System.Globalization
                 return -1;
             int row = CultureData.Find(name);
             if (row < 0)
-                throw new CultureNotFoundException("name", reported, NotSupported);
+                throw new CultureNotFoundException("name", name, NotSupported);
             return row;
         }
 
@@ -233,16 +236,20 @@ namespace System.Globalization
         // Read-only, and the same object each time for a name.
         public static CultureInfo GetCultureInfo(string name)
         {
+            if (name == null)
+                throw new ArgumentNullException("name");
+            int row = name.Length == 0 ? InvariantByName : CultureData.Find(name);
             // .NET's cached lookup reports the name in lowercase (ASCII only).
-            int row = Row(name, name == null ? null : LowerAscii(name));
-            return row < 0 ? new CultureInfo(isReadOnly: true) : Cached(row);
+            if (row < 0)
+                throw new CultureNotFoundException("name", LowerAscii(name), NotSupported);
+            return Cached(row);
         }
 
         public static CultureInfo GetCultureInfo(int culture)
         {
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(culture, "culture");
             int row = Row(culture);
-            return row < 0 ? new CultureInfo(isReadOnly: true) : Cached(row);
+            return Cached(row < 0 ? InvariantByNumber : row);
         }
 
         private static CultureInfo Cached(int row)
@@ -252,8 +259,8 @@ namespace System.Globalization
             {
                 using (System.Runtime.ObjectAllocator.Lasting())
                 {
-                    cultures = s_cultures ??= new CultureInfo[CultureData.Count];
-                    cultures[row] ??= new CultureInfo(row, true, false);
+                    cultures = s_cultures ??= new CultureInfo[CultureData.Count + 2];
+                    cultures[row] ??= row < CultureData.Count ? new CultureInfo(row, true, false) : new CultureInfo(isReadOnly: true);
                 }
             }
             return cultures[row];

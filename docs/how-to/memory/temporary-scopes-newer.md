@@ -70,9 +70,10 @@ These work inside a scope:
 
 - loops with `for` and `while`, and a loop over an array;
 - `if`, F#'s `match` on a number, and comparing numbers with `<` and `>`;
+- comparing two strings with `==` or `!=` in C#, or `=` or `<>` in F#;
 - calculating with `%`.
 
-A loop over a `List` or a `Dictionary` is still refused, and so is comparing two strings.
+A loop over a `List` or a `Dictionary` is still refused.
 [The table at the end](#what-is-still-refused) lists the most common cases.
 
 <a id="build-a-query-and-keep-its-length"></a>
@@ -333,19 +334,21 @@ freed.
 | `a[i]++` and `a[i] += n` in C# | `a[i] = a[i] + 1` and `a[i] = a[i] + n` |
 | `new[] { 1, 2, 3 }` in C#, an array written out with three or more fixed numbers | make the array before the scope, or make it empty and set each element |
 | `-n`, and conversions such as `(byte)n` and `(double)n`, or `byte n` and `float n` in F# | `0 - n`; do the conversions before or after the scope |
-| Comparing strings with `==`, `!=` or `Equals`, or `=` in F#; reading one character, `text[0]` | do it before or after the scope |
+| `text.Equals(other)`, and comparing strings with a `StringComparison` | `==` or `!=` in C#, `=` or `<>` in F# |
+| Reading one character of a string, `text[0]` | do it before or after the scope |
 | A lookup in a dictionary from outside the scope | read the value before the scope opens |
 | A method or a property of your own object | a field, or a static function that takes the object |
 | LINQ; F# lists and their functions; `list.Sort()`; `HashSet` | an [object scope](temporary-scopes.html#use-an-object-scope-instead). In C#, first read what that section says about lambdas |
 | `$"{n} dishes"` with a number, `n.ToString()`; `sprintf` in F# | a `StringBuilder` with `Append(n)` |
 | `printfn` in F# | [`Console.Write`](temporary-scopes.html#process-text-inside-a-scope) with one value at a time |
 | Five or more strings joined with `+` in one expression | join up to four, and add the rest in the next line |
-| `try` inside the scope | `Catch.Run` around the function that has the scope |
+| `try` with `catch`, or `try ... with` in F#, inside the scope. A `try` with only `finally` is accepted | `Catch.Run` around the function that has the scope |
 | `await` | a [temporary async handler](temporary-async.html) |
 | `Task.Run`, `Fiber.Spawn` | close the scope first, and give the other task a number |
 
-So `CountFood` from [the first page](temporary-scopes.html#when-the-sdk-refuses-a-scope) still needs an object scope, because it
-compares strings.
+So the C# version of `CountFood` from [the first page](temporary-scopes.html#when-the-sdk-refuses-a-scope) works in a newer build as it
+is. The F# version still needs an object scope, because it uses `List.filter`. A `for` loop over an array that adds to a `ResizeArray` works
+in F#, too.
 
 The build looks at every way through your code, also at those that your input never takes. If a variable holds a temporary array in one
 branch and you store it in a static field later, you get `ZERO035`, even if that branch never runs in practice.

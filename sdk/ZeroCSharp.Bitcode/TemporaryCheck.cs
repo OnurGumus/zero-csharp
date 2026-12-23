@@ -1,5 +1,6 @@
 // Check synchronous temporary scopes after compilation, before native linking.
-// Follow branches, loops and direct local helpers inside a checked lifetime.
+// Follow branches, loops, nested using blocks and direct local helpers inside
+// a checked lifetime.
 // Unknown effects are errors even when no argument is a temporary reference:
 // a callee can allocate under the ambient allocator and publish that object.
 using Mono.Cecil;
@@ -125,8 +126,9 @@ static partial class TemporaryCheck
     {
         var store = open.Next;
         int slot = Local(store);
-        var block = method.Body.ExceptionHandlers.FirstOrDefault(h =>
-            h.HandlerType == ExceptionHandlerType.Finally && h.TryStart == store.Next);
+        // The outermost: a using or try right after Open starts there as well.
+        var block = method.Body.ExceptionHandlers.Where(h =>
+            h.HandlerType == ExceptionHandlerType.Finally && h.TryStart == store.Next).MaxBy(h => h.TryEnd.Offset);
         if (slot < 0 || !store.OpCode.Name.StartsWith("stloc") || block == null
             || block.HandlerStart != block.TryEnd || block.HandlerEnd == null)
             throw Unknown(method, open, "an unpaired Open");
@@ -143,17 +145,39 @@ static partial class TemporaryCheck
             cleanup[0].OpCode.Code is not (Code.Ldloca or Code.Ldloca_S) ||
             cleanup[^1].OpCode.Code != Code.Endfinally)
             throw Unknown(method, open, "a nonstandard Dispose");
-        if (method.Body.ExceptionHandlers.Any(h => h != block &&
-                h.TryStart.Offset < block.HandlerEnd.Offset && (h.HandlerEnd == null ||
-                h.HandlerEnd.Offset > block.TryStart.Offset)))
-            throw Unknown(method, open, "nested exception handlers");
+        // A using inside the scope is a finally that lies within its try.
+        // Anything else can leave the scope in a way this check can't follow.
+        List<ExceptionHandler> nested = [];
+        foreach (var h in method.Body.ExceptionHandlers)
+        {
+            if (h == block || h.TryStart.Offset >= block.HandlerEnd.Offset ||
+                h.HandlerEnd != null && h.HandlerEnd.Offset <= block.TryStart.Offset) continue;
+            if (h.HandlerType != ExceptionHandlerType.Finally || h.HandlerEnd == null ||
+                h.TryStart.Offset < block.TryStart.Offset || h.HandlerEnd.Offset > block.TryEnd.Offset)
+                throw Unknown(method, open, "nested exception handlers");
+            nested.Add(h);
+        }
         var body = Range(block.TryStart, block.TryEnd).ToArray();
         foreach (var op in body)
             if (op.OpCode.Code is Code.Leave or Code.Leave_S && op.Operand is Op target &&
-                target.Offset >= block.TryStart.Offset && target.Offset < block.HandlerEnd.Offset)
+                Within(target, block.TryStart, block.HandlerEnd) &&
+                (Within(target, block.HandlerStart, block.HandlerEnd) || Finals(nested, op).Length == 0))
                 throw Unknown(method, op, "a leave inside the protected region");
-        Analyze(method, body, [], 0, slot);
+        Analyze(method, body, [], 0, slot, nested);
     }
+
+    static bool Within(Op op, Op start, Op end) => op.Offset >= start.Offset && op.Offset < end.Offset;
+
+    // The finally blocks a leave runs on its way, the innermost first.
+    static ExceptionHandler[] Finals(List<ExceptionHandler> nested, Op leave) =>
+        nested.Where(h => Within(leave, h.TryStart, h.TryEnd) && !Within((Op)leave.Operand, h.TryStart, h.TryEnd))
+            .OrderBy(h => h.TryEnd.Offset - h.TryStart.Offset).ToArray();
+
+    // Which leave runs the finally block the check is in, and how many of its
+    // finally blocks have started. Outer: the same for a finally around that.
+    // Each way out goes through a finally on its own, so an early return
+    // can't change what is known about a local on the normal path.
+    sealed record Exit(Op Leave, int Started, Exit? Outer);
 
     static IEnumerable<Op> Range(Op start, Op end)
     {
@@ -287,7 +311,8 @@ static partial class TemporaryCheck
         return false;
     }
 
-    static Value Analyze(MethodDefinition method, Op[] body, Value[] args, int depth, int scope)
+    static Value Analyze(MethodDefinition method, Op[] body, Value[] args, int depth, int scope,
+        List<ExceptionHandler>? nested = null)
     {
         if (body.Length == 0) throw Unknown(method, method.Body.Instructions.First(), "an empty body");
         var region = body.ToHashSet();
@@ -308,9 +333,9 @@ static partial class TemporaryCheck
 
         // Keep snapshots only at jump targets. Straight-line instructions
         // can reuse the current frame without copying the locals and stack.
-        var entries = new Dictionary<Op, Frame>();
-        var pending = new Queue<(Op At, Frame Frame)>();
-        pending.Enqueue((body[0], new Frame(new Slot[method.Body.Variables.Count], [])));
+        var entries = new Dictionary<(Op, Exit?), Frame>();
+        var pending = new Queue<(Op At, Exit? Exit, Frame Frame)>();
+        pending.Enqueue((body[0], null, new Frame(new Slot[method.Body.Variables.Count], [])));
         bool canReopen = scope >= 0 && CanReopen(body[0]);
         var readBeforeWrite = new Dictionary<int, Op>();
         var temporaryWrites = new Dictionary<int, string?>();
@@ -318,25 +343,40 @@ static partial class TemporaryCheck
         Value? returned = null;
         while (pending.TryDequeue(out var next))
         {
-            var (op, frame) = next;
+            var (op, exit, frame) = next;
             if (targets.Contains(op))
             {
-                if (entries.TryGetValue(op, out var saved))
+                if (entries.TryGetValue((op, exit), out var saved))
                 {
                     if (saved.Stack.Count != frame.Stack.Count)
                         throw Unknown(method, op, "inconsistent branch stacks");
                     if (!saved.Merge(frame)) continue;
                     frame = saved.Copy();
                 }
-                else entries.Add(op, frame.Copy());
+                else entries.Add((op, exit), frame.Copy());
             }
+            var stack = frame.Stack;
             void Follow(Op? target, Frame state)
             {
                 if (target == null || !region.Contains(target))
                     throw Unknown(method, op, "control flow outside the checked body");
-                pending.Enqueue((target, state));
+                pending.Enqueue((target, exit, state));
             }
-            var stack = frame.Stack;
+            // To the next finally on the way out, or to where the leave goes.
+            void Leave(Exit way)
+            {
+                if (stack.Count != 0) throw Unknown(method, op, "a nonempty exit stack");
+                var finals = Finals(nested ?? [], way.Leave);
+                if (way.Started < finals.Length)
+                {
+                    pending.Enqueue((finals[way.Started].HandlerStart, way with { Started = way.Started + 1 }, frame));
+                    return;
+                }
+                var end = (Op)way.Leave.Operand;
+                if (region.Contains(end)) pending.Enqueue((end, way.Outer, frame));
+                else if (way.Outer != null) throw Unknown(method, op, "a leave out of a finally block");
+                else returned = default(Value);
+            }
             Value Pop()
             {
                 if (stack.Count == 0) throw Unknown(method, op, "an unsupported stack shape");
@@ -361,7 +401,7 @@ static partial class TemporaryCheck
                 op.Operand is MethodReference invoked && !NullRefTest(invoked))
                 frame.EndDictionaryLoans();
             int local = Local(op);
-            void Assign(Value source)
+            void Assign(int local, Value source)
             {
                 if (local == scope) throw Unknown(method, op, "scope replacement");
                 if (source.Origin != TemporaryOrigin.Outside)
@@ -377,7 +417,7 @@ static partial class TemporaryCheck
                             throw new Refusal(method, read, "ZERO035",
                                 $"'{source.Source}' may be used after disposal. Use it before closing the scope.");
                         if (method.Body.Instructions.Any(i => Local(i) == local &&
-                            (i.OpCode.Code is Code.Ldloca or Code.Ldloca_S) && !DictionaryOutput(i) &&
+                            (i.OpCode.Code is Code.Ldloca or Code.Ldloca_S) && !DictionaryOutput(i) && !IsTrySendOut(i) &&
                             BigIntegerRead(i, region, targets) == null))
                             throw Unknown(method, op, "an address-taken temporary local");
                     }
@@ -404,8 +444,10 @@ static partial class TemporaryCheck
                     Follow((Op)op.Operand, frame.Copy());
                     break;
                 case Code.Leave or Code.Leave_S when scope >= 0:
-                    if (stack.Count != 0) throw Unknown(method, op, "a nonempty exit stack");
-                    returned = default(Value);
+                    Leave(new Exit(op, 0, exit));
+                    continue;
+                case Code.Endfinally when exit != null:
+                    Leave(exit);
                     continue;
                 case Code.Ldarg_0: case Code.Ldarg_1: case Code.Ldarg_2: case Code.Ldarg_3:
                 case Code.Ldarg_S: case Code.Ldarg:
@@ -419,9 +461,12 @@ static partial class TemporaryCheck
                         Function: new Callback(invoke, TemporaryOrigin.Outside)));
                     break;
                 case Code.Ldtoken when IsCharData(op):
-                case Code.Ldnull: case Code.Ldstr: case Code.Ldsfld:
+                case Code.Ldstr: case Code.Ldsfld:
                 case Code.Ldc_I4_M1: case >= Code.Ldc_I4_0 and <= Code.Ldc_R8:
                     stack.Add(default);
+                    break;
+                case Code.Ldnull:
+                    stack.Add(new Value(TemporaryOrigin.Outside, null, TemporaryReceiver.Constant));
                     break;
                 case Code.Ldloc: case Code.Ldloc_S: case Code.Ldloc_0: case Code.Ldloc_1:
                 case Code.Ldloc_2: case Code.Ldloc_3:
@@ -437,7 +482,7 @@ static partial class TemporaryCheck
                         Follow(store, frame);
                         continue;
                     }
-                    Assign(Pop());
+                    Assign(local, Pop());
                     break;
                 case Code.Ldarga: case Code.Ldarga_S:
                 case Code.Ldloca: case Code.Ldloca_S:
@@ -461,7 +506,7 @@ static partial class TemporaryCheck
                         frame.EndDictionaryLoans();
                         Pop(); // alternate key
                         stack.Add(DictionarySlot(Pop(), method, op));
-                        Assign(default);
+                        Assign(local, default);
                         Follow(nextCall.Next, frame);
                         continue;
                     }
@@ -471,13 +516,13 @@ static partial class TemporaryCheck
                         var dictionary = Pop();
                         if (!dictionary.Is(TemporaryReceiver.Dictionary))
                             throw Unknown(method, op, "lookup on an unverified dictionary");
-                        Assign(DictionaryValue((MethodReference)op.Next.Operand, dictionary));
+                        Assign(local, DictionaryValue((MethodReference)op.Next.Operand, dictionary));
                         stack.Add(default); // found
                         Follow(op.Next.Next, frame);
                         continue;
                     }
                     var addressType = method.Body.Variables[local].VariableType;
-                    if (local != scope && addressType.FullName != Builder && !IsOutputHandler(addressType))
+                    if (local != scope && !IsTrySendOut(op) && addressType.FullName != Builder && !IsOutputHandler(addressType))
                         throw Unknown(method, op, "a local address");
                     stack.Add(default);
                     break;
@@ -516,6 +561,9 @@ static partial class TemporaryCheck
                 case Code.Newobj when op.Operand is MethodReference text && IsTextValueConstructor(text):
                     for (int i = 0; i < text.Parameters.Count; i++) Pop();
                     stack.Add(default);
+                    break;
+                case Code.Newobj when op.Operand is MethodReference made && IsHttpValue(made):
+                    stack.Add(NewHttpValue(method, op, made, Inputs(made, construct: true)));
                     break;
                 case Code.Newobj:
                     var ctor = (MethodReference)op.Operand;
@@ -597,8 +645,18 @@ static partial class TemporaryCheck
                         Apply(method, op, inputs[initialize ? 1 : 0], [element], depth);
                         result = call.Name is "Initialize" or "Map" or "Filter" or "Where" ? Fresh() : default;
                     }
-                    else if (BufferedGet(call, false)) result = Fresh();
+                    else if (BufferedGet(call, false))
+                        result = call.Name == "Get" ? Fresh() with { Receiver = TemporaryReceiver.Http } : Fresh();
                     else if (HttpStatus(call)) result = default;
+                    else if (CheckHttp(method, op, call, inputs, Fresh()) is { } reply)
+                    {
+                        result = reply;
+                        if (IsTrySend(call))
+                        {
+                            Assign(Local(op.Previous.Previous), Fresh() with { Receiver = TemporaryReceiver.Http });
+                            Assign(Local(op.Previous), Fresh());
+                        }
+                    }
                     else if (StringSlice(call))
                         result = inputs[0].Read();
                     else if (SlotCall(call, "GetValueRefOrNullRef"))
@@ -627,7 +685,7 @@ static partial class TemporaryCheck
                             throw Unknown(method, op, "growth of an outer list");
                         result = default;
                     }
-                    else if (IsString(call) && call.Name == "get_Length") result = default;
+                    else if (IsString(call) && (call.Name == "get_Length" || IsTextComparison(call))) result = default;
                     else if (IsString(call) && call.Name == "Concat" &&
                         call.Parameters.All(p => p.ParameterType.MetadataType == MetadataType.String))
                         result = Fresh();

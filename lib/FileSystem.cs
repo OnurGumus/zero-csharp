@@ -41,6 +41,8 @@ public enum FileError
     InvalidPath,
     /// <summary>The disk is full.</summary>
     NoSpace,
+    /// <summary>The program has no memory left for what the call needs. Nothing was opened or changed.</summary>
+    OutOfMemory,
     /// <summary>Anything else.</summary>
     Other,
 }

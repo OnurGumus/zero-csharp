@@ -6,7 +6,13 @@ namespace ZeroBitcode;
 internal enum TemporaryOrigin { Outside, Allocation, Alias }
 
 // Track the exact allocation even when the IL calls Object.ToString.
-internal enum TemporaryReceiver { Unknown, Dictionary, StringBuilder, UriBuilder, AlternateLookup, DictionarySlot }
+// Http: a request, a reply, their headers and body, all types of the SDK's
+// HTTP package. Constant: null or Encoding.UTF8, which run none of the
+// program's code.
+internal enum TemporaryReceiver
+{
+    Unknown, Dictionary, StringBuilder, UriBuilder, AlternateLookup, DictionarySlot, Http, Constant
+}
 
 internal static class TemporaryFlow
 {
@@ -21,7 +27,7 @@ internal static class TemporaryFlow
     internal static bool CanUse(TemporaryOrigin origin, TemporaryReceiver actual, TemporaryReceiver required) =>
         origin == TemporaryOrigin.Allocation && actual == required &&
         required is TemporaryReceiver.Dictionary or TemporaryReceiver.StringBuilder or TemporaryReceiver.UriBuilder or
-            TemporaryReceiver.AlternateLookup;
+            TemporaryReceiver.AlternateLookup or TemporaryReceiver.Http;
 
     // An address belongs to the current entries array, not to a future
     // replacement. A call that could edit the dictionary ends this loan.

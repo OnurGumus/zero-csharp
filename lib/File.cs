@@ -117,12 +117,23 @@ public partial struct File
     static File Open(ReadOnlySpan<char> path, char how)
     {
         Span<byte> name = stackalloc byte[FileSystem.PathRoom(path, MaxPath)];
-        if (!ToCPath(path, name))
+        if (!ToCPath(path, name) || !Catch.Reserve(out Catch.Reservation record))
             return default;
-        return OpenC(name, how, false);
+        return Opened(OpenC(name, how, false), record);
     }
 
-    static File OpenC(Span<byte> name, char how, bool exclusive, bool plus = false)
+    // What OpenC opened, or nothing, with the record made for it before.
+    static File Opened(nint stream, Catch.Reservation record)
+    {
+        if (stream == 0)
+        {
+            Catch.Release(record);
+            return default;
+        }
+        unsafe { return new File { _stream = stream, _ticket = Catch.Opened(stream, &CloseHandle, null, record) }; } // SAFETY: CloseHandle closes what fopen gave
+    }
+
+    static nint OpenC(Span<byte> name, char how, bool exclusive, bool plus = false)
     {
         // C's mode: r, w or a; + to read and write both; b for no newline
         // translation on Windows; x to fail if the file exists.
@@ -138,15 +149,9 @@ public partial struct File
         unsafe
         {
             // SAFETY: both are null-terminated; fopen only reads them.
-            // CloseHandle closes what fopen gave.
             fixed (byte* n = name)
             fixed (byte* m = mode)
-            {
-                File file = new File { _stream = fopen(n, m) };
-                if (file._stream != 0)
-                    file._ticket = Catch.Opened(file._stream, &CloseHandle);
-                return file;
-            }
+                return fopen(n, m);
         }
     }
 
@@ -168,8 +173,14 @@ public partial struct File
             error = FileError.AlreadyExists;
             return default;
         }
+        // Before fopen, which may make the file, or empty it.
+        if (!Catch.Reserve(out Catch.Reservation record))
+        {
+            error = FileError.OutOfMemory;
+            return default;
+        }
         FileSystem.ClearError();
-        File file = OpenC(name, how, exclusive, plus);
+        File file = Opened(OpenC(name, how, exclusive, plus), record);
         error = file.IsOpen ? FileError.None : FileSystem.LastError();
         // A directory: Linux and macOS open one for reading, Windows says
         // access denied. Either way, say what it is.
@@ -361,11 +372,11 @@ public partial struct File
             return !path.IsEmpty && !Path.IsSeparator(path[^1])
                 && FileSystem.EntryStatus(path, out FileSystem.Status status) == FileError.None
                 && !status.IsDirectory;
-        File file = OpenRead(path);
-        if (!file.IsOpen)
-            return false;
-        unsafe { file.Close(); } // SAFETY: file is local and not used again.
-        return true;
+        Span<byte> name = stackalloc byte[FileSystem.PathRoom(path, MaxPath)];
+        nint stream = ToCPath(path, name) ? OpenC(name, 'r', false) : 0;
+        if (stream != 0)
+            CloseHandle(stream);
+        return stream != 0;
     }
 
     /// <summary>
@@ -425,21 +436,33 @@ public partial struct File
         Contract.Requires(!string.IsNullOrEmpty(destFileName));
         ArgumentException.ThrowIfNullOrEmpty(sourceFileName);
         ArgumentException.ThrowIfNullOrEmpty(destFileName);
-        string from = CheckPath(sourceFileName);
-        string to = CheckPath(destFileName);
-        if (move && !Exists(from))
-            throw Missing(from);
-        if (move && from == to)
-            return;
-        FileError error = move ? Move(from.AsSpan(), to, overwrite) : Copy(from.AsSpan(), to, overwrite);
-        if (error != FileError.None)
+        Span<char> fromRoom = stackalloc char[FullRoom], toRoom = stackalloc char[FullRoom];
+        HeldRoom fromMemory = default, toMemory = default;
+        try
         {
+            ReadOnlySpan<char> from = CheckPath(sourceFileName, fromRoom, ref fromMemory);
+            ReadOnlySpan<char> to = CheckPath(destFileName, toRoom, ref toMemory);
+            if (move && !Exists(from))
+                throw Missing(new string(from));
+            if (move && from.SequenceEqual(to))
+                return;
+            FileError error = move ? Move(from, to, overwrite) : Copy(from, to, overwrite);
+            if (error == FileError.None)
+                return;
+            // Before the path becomes a string: the exception has no use for it.
+            if (error == FileError.OutOfMemory)
+                throw Catch.NoMemory();
             if (!move && error == FileError.AlreadyExists && overwrite)
-                throw new IOException(string.Concat("The process cannot access the file '", to, "' because it is being used by another process."));
+                throw new IOException(string.Concat("The process cannot access the file '", new string(to), "' because it is being used by another process."));
             if (!move && Directory.Exists(to) && Exists(from))
-                throw new IOException(string.Concat("The target file '", to, "' is a directory, not a file."));
+                throw new IOException(string.Concat("The target file '", new string(to), "' is a directory, not a file."));
             bool destination = error == FileError.AlreadyExists || Exists(from);
-            throw Failure(destination ? to : from, error, destination);
+            throw Failure(new string(destination ? to : from), error, destination);
+        }
+        finally
+        {
+            FreePath(ref toMemory);
+            FreePath(ref fromMemory);
         }
     }
 
@@ -551,11 +574,17 @@ public partial struct File
             {
                 // SAFETY: both buffers hold any stat layout (FileSystem.Stat).
                 // The names are terminated. Only fdopen takes ownership of fd.
+                if (!Catch.Reserve(out Catch.Reservation record))
+                {
+                    error = FileError.OutOfMemory;
+                    return default;
+                }
                 byte* src = stackalloc byte[256];
                 byte* dst = stackalloc byte[256];
                 if (__fxstat64(version, fileno(source), src) != 0)
                 {
                     error = FileSystem.LastError();
+                    Catch.Release(record);
                     return default;
                 }
                 uint permissions = *(uint*)(src + modeAt) & 0x1ff; // rwx for user, group and other
@@ -565,6 +594,7 @@ public partial struct File
                 if (fd < 0)
                 {
                     error = FileSystem.LastError();
+                    Catch.Release(record);
                     return default;
                 }
                 if (__fxstat64(version, fd, dst) != 0)
@@ -582,12 +612,13 @@ public partial struct File
                         if (stream != 0)
                         {
                             error = FileError.None;
-                            return new File { _stream = stream, _ticket = Catch.Opened(stream, &CloseHandle) };
+                            return Opened(stream, record);
                         }
                     }
                     error = FileSystem.LastError();
                 }
                 close(fd);
+                Catch.Release(record);
                 return default;
             }
         }
@@ -640,22 +671,33 @@ public partial struct File
     /// <summary>Deletes a file. A missing file in an existing directory is fine.</summary>
     public static void Delete(string path)
     {
-        string full = CheckPath(path);
-        if (!FileSystem.HasCalls)
+        Span<char> room = stackalloc char[FullRoom];
+        HeldRoom memory = default;
+        try
         {
-            if (!Delete(full.AsSpan()) && Exists(full))
-                throw Failure(full, FileError.Other, true);
-            return;
+            ReadOnlySpan<char> full = CheckPath(path, room, ref memory);
+            FileError error = DeleteFull(full);
+            if (error != FileError.None)
+                throw Failure(FullPaths ? new string(full) : path, error, true);
         }
+        finally
+        {
+            FreePath(ref memory);
+        }
+    }
+
+    static FileError DeleteFull(ReadOnlySpan<char> full)
+    {
+        if (!FileSystem.HasCalls)
+            return Delete(full) || !Exists(full) ? FileError.None : FileError.Other;
         FileError error = Remove(full);
         if (error == FileError.NotFound)
         {
-            ReadOnlySpan<char> parent = Path.GetDirectoryName(full.AsSpan());
+            ReadOnlySpan<char> parent = Path.GetDirectoryName(full);
             if (parent.IsEmpty || Directory.Exists(parent))
-                return;
+                return FileError.None;
         }
-        if (error != FileError.None)
-            throw Failure(full, error, true);
+        return error;
     }
 
     /// <summary>Deletes a file. Returns false if it couldn't, for example because it doesn't exist.</summary>
@@ -797,12 +839,14 @@ public partial struct File
         else
         {
             // Some files say 0 and have more (Linux's /proc): read until the end.
-            byte* data = ReadRest(file, path, out int count);
-            unsafe
+            HeldRoom memory = default;
+            try
             {
-                // SAFETY: data holds count bytes, and is freed once, after the copy.
-                result = new ReadOnlySpan<byte>(data, count).ToArray();
-                NativeMemory.Free(data);
+                result = ReadRest(file, path, ref memory).ToArray();
+            }
+            finally
+            {
+                memory.Free();
             }
         }
         unsafe { file.Close(); } // SAFETY: file is local and not used again.
@@ -812,22 +856,20 @@ public partial struct File
     /// <summary>The file's text, in a new string. Bytes that aren't valid become U+FFFD.</summary>
     public static string ReadAllText(string path)
     {
-        byte* data = ReadWhole(path, out int count);
-        ReadOnlySpan<byte> bytes;
-        unsafe { bytes = new ReadOnlySpan<byte>(data, count); } // SAFETY: data holds count bytes until freed below.
-        string text;
+        HeldRoom memory = default;
         try
         {
+            ReadOnlySpan<byte> bytes = ReadWhole(path, ref memory);
             int length = Utf8.DecodeText(bytes, default);
-            text = length == 0 ? "" : string.Allocate(length);
+            string text = length == 0 ? "" : string.Allocate(length);
             if (length != 0)
                 unsafe { Utf8.DecodeText(bytes, MemoryMarshal.CreateSpan(ref text.FirstChar, length)); } // SAFETY: the string is new, nothing else has it yet, and the span covers its length chars.
+            return text;
         }
         finally
         {
-            unsafe { NativeMemory.Free(data); } // SAFETY: from ReadWhole; bytes isn't used after this.
+            memory.Free();
         }
-        return text;
     }
 
     /// <summary>
@@ -836,40 +878,30 @@ public partial struct File
     /// </summary>
     public static string[] ReadAllLines(string path)
     {
-        byte* data = ReadWhole(path, out int count);
-        ReadOnlySpan<byte> bytes;
-        unsafe { bytes = new ReadOnlySpan<byte>(data, count); } // SAFETY: data holds count bytes until freed below.
-        int length = Utf8.DecodeText(bytes, default);
-        char* buffer;
-        Span<char> chars;
-        unsafe
-        {
-            // SAFETY: buffer has room for length chars; it is freed at the
-            // end, after the last use of chars. data isn't used after its Free.
-            buffer = (char*)NativeMemory.Alloc((nuint)Math.Max(length, 1) * sizeof(char));
-            chars = new Span<char>(buffer, length);
-            Utf8.DecodeText(bytes, chars);
-            NativeMemory.Free(data);
-        }
-        string[] result;
+        HeldRoom data = default, text = default;
         try
         {
+            ReadOnlySpan<byte> bytes = ReadWhole(path, ref data);
+            Span<char> chars = text.Chars(Utf8.DecodeText(bytes, default));
+            Utf8.DecodeText(bytes, chars);
+            data.Free(); // before the lines are made: bytes isn't used any more
             int lines = 0;
             for (int at = 0; at < chars.Length; lines++)
                 at = LineEnd(chars, at, out _);
-            result = new string[lines];
+            string[] result = new string[lines];
             for (int i = 0, at = 0; i < lines; i++)
             {
                 int next = LineEnd(chars, at, out int end);
                 result[i] = string.FromChars(chars.Slice(at, end - at));
                 at = next;
             }
+            return result;
         }
         finally
         {
-            unsafe { NativeMemory.Free(buffer); } // SAFETY: chars isn't used after this.
+            text.Free();
+            data.Free();
         }
-        return result;
     }
 
     // Where the line starting at `at` ends (end), and where the next starts.
@@ -890,29 +922,31 @@ public partial struct File
     {
         Contract.Requires(!string.IsNullOrEmpty(path));
         Contract.Requires(bytes != null);
-        CheckPath(path); // as .NET: the path's checks come first
         if (bytes == null)
+        {
+            CheckPath(path); // the path's checks come first
             throw new ArgumentNullException(nameof(bytes));
+        }
         WriteAllBytes(path, new ReadOnlySpan<byte>(bytes));
     }
 
     /// <summary>Writes bytes to a file, replacing it if it exists.</summary>
     public static void WriteAllBytes(string path, ReadOnlySpan<byte> bytes)
-        => Written(path, WriteWhole(CheckPath(path), 'w', bytes, default, false));
+        => WriteOrThrow(path, 'w', bytes, default, false);
 
     /// <summary>Writes text to a file as UTF-8, replacing it if it exists. Null writes an empty file.</summary>
     public static void WriteAllText(string path, string? contents) => WriteAllText(path, contents.AsSpan());
 
     /// <summary>Writes text to a file as UTF-8, replacing it if it exists.</summary>
     public static void WriteAllText(string path, ReadOnlySpan<char> contents)
-        => Written(path, WriteWhole(CheckPath(path), 'w', default, contents, true));
+        => WriteOrThrow(path, 'w', default, contents, true);
 
     /// <summary>Adds text to the end of a file as UTF-8, creating the file if needed.</summary>
     public static void AppendAllText(string path, string? contents) => AppendAllText(path, contents.AsSpan());
 
     /// <summary>Adds text to the end of a file as UTF-8, creating the file if needed.</summary>
     public static void AppendAllText(string path, ReadOnlySpan<char> contents)
-        => Written(path, WriteWhole(CheckPath(path), 'a', default, contents, true));
+        => WriteOrThrow(path, 'a', default, contents, true);
 
     // Opens, writes the bytes or the text, closes, and says what failed.
     static FileError WriteWhole(ReadOnlySpan<char> path, char how, ReadOnlySpan<byte> bytes, ReadOnlySpan<char> text, bool isText)
@@ -938,8 +972,19 @@ public partial struct File
         return error;
     }
 
-    static void Written(string path, FileError error)
+    static void WriteOrThrow(string path, char how, ReadOnlySpan<byte> bytes, ReadOnlySpan<char> text, bool isText)
     {
+        Span<char> room = stackalloc char[FullRoom];
+        HeldRoom memory = default;
+        FileError error;
+        try
+        {
+            error = WriteWhole(CheckPath(path, room, ref memory), how, bytes, text, isText);
+        }
+        finally
+        {
+            FreePath(ref memory);
+        }
         if (error != FileError.None)
             throw Failure(path, error, true);
     }
@@ -952,85 +997,108 @@ public partial struct File
     {
         Contract.Requires(!string.IsNullOrEmpty(path));
         Contract.Requires(path.AsSpan().IndexOf('\0') < 0);
+        CheckName(path);
+        return FullPaths ? Path.GetFullPath(path.AsSpan()) : path;
+    }
+
+    // CheckPath without making a string, which would stay for good, for what
+    // needs the path only until it returns: in room (FullRoom chars), or if it
+    // doesn't fit there, in memory, which the caller frees in a finally
+    // block. It may also be path itself.
+    internal static ReadOnlySpan<char> CheckPath(string path, Span<char> room, scoped ref HeldRoom memory)
+    {
+        Contract.Requires(!string.IsNullOrEmpty(path));
+        Contract.Requires(path.AsSpan().IndexOf('\0') < 0);
+        CheckName(path);
+        return FullPaths ? Path.FullPath(path, room, ref memory) : path;
+    }
+
+    // For CheckPath's memory. (Not in a 6502's program: paths aren't made
+    // full there.)
+    internal static void FreePath(ref HeldRoom memory)
+    {
+        if (FullPaths)
+            memory.Free();
+    }
+
+    internal static int FullRoom => FullPaths ? Path.FullPathRoom : 0;
+
+    static void CheckName(string path)
+    {
         ArgumentException.ThrowIfNullOrEmpty(path);
         if (path.AsSpan().IndexOf('\0') >= 0)
             throw new ArgumentException("Null character in path.", nameof(path));
-        return FullPaths ? Path.GetFullPath(path.AsSpan()) : path;
     }
 
     // Whether paths are made full, as .NET does. Not on the Commander X16:
     // CBM DOS's "#9:name" (a device) and "//folder/:name" (from the root)
     // would lose their meaning. Mos6502.IsProcessor is a constant, so on the
     // 6502 Path.GetFullPath (9 KB there) isn't in the program at all.
-    static bool FullPaths => !Mos6502.IsProcessor && FileSystem.HasCalls;
+    internal static bool FullPaths => !Mos6502.IsProcessor && FileSystem.HasCalls;
 
     // The file, open for reading, or the exception .NET throws.
     static File OpenToRead(string path)
     {
-        File file = Open(CheckPath(path), 'r', false, out FileError error);
+        Span<char> room = stackalloc char[FullRoom];
+        HeldRoom memory = default;
+        File file;
+        FileError error;
+        try
+        {
+            file = Open(CheckPath(path, room, ref memory), 'r', false, out error);
+        }
+        finally
+        {
+            FreePath(ref memory);
+        }
         if (!file.IsOpen)
             throw Failure(path, error, false);
         return file;
     }
 
-    // The whole file in memory from NativeMemory.Alloc, for the caller to free.
-    static byte* ReadWhole(string path, out int count)
+    // The whole file, in memory, which the caller frees (in a finally block)
+    // after its last use of the bytes.
+    static ReadOnlySpan<byte> ReadWhole(string path, scoped ref HeldRoom memory)
     {
         File file = OpenToRead(path);
-        byte* data = ReadRest(file, path, out count);
+        ReadOnlySpan<byte> data = ReadRest(file, path, ref memory);
         unsafe { file.Close(); } // SAFETY: file is local and not used again.
         return data;
     }
 
-    // What's left of the file, in memory from NativeMemory.Alloc. A file of
+    // What's left of the file, in memory, for the caller to free. A file of
     // the length it says takes exactly that much: the buffer grows only when
     // a byte past it is there.
-    static byte* ReadRest(File file, string path, out int count)
+    static ReadOnlySpan<byte> ReadRest(File file, string path, scoped ref HeldRoom memory)
     {
         long length = file.Length;
         if (length > int.MaxValue)
             TooLong(file);
-        int capacity = length > 0 ? (int)length : 4096;
-        byte* data;
-        unsafe { data = (byte*)NativeMemory.Alloc((nuint)capacity); } // SAFETY: freed by the caller, or here before a throw.
-        count = 0;
+        Span<byte> data = memory.Bytes(length > 0 ? (int)length : 4096);
+        int count = 0;
         Span<byte> one = stackalloc byte[1];
         while (true)
         {
             int n;
-            if (count == capacity)
+            if (count == data.Length)
             {
                 n = ReadChecked(file, one);
-                if (n == 0)
-                    return data;
-                if (n > 0 && capacity == int.MaxValue)
-                {
-                    unsafe { NativeMemory.Free(data); } // SAFETY: not used after this.
-                    TooLong(file);
-                }
                 if (n > 0)
                 {
-                    capacity = capacity > int.MaxValue / 2 ? int.MaxValue : capacity * 2;
-                    unsafe
-                    {
-                        // SAFETY: the old block isn't used after this, and
-                        // the new one has room for count + 1 bytes.
-                        data = (byte*)NativeMemory.Realloc(data, (nuint)capacity);
-                        data[count] = one[0];
-                    }
+                    if (count == int.MaxValue)
+                        TooLong(file);
+                    data = memory.Grow(data, count > int.MaxValue / 2 ? int.MaxValue : count * 2);
+                    data[count] = one[0];
                 }
             }
             else
             {
-                unsafe { n = ReadChecked(file, new Span<byte>(data + count, capacity - count)); } // SAFETY: data has room for capacity bytes.
+                n = ReadChecked(file, data[count..]);
             }
             if (n < 0)
-            {
-                unsafe { NativeMemory.Free(data); } // SAFETY: not used after this.
                 ReadFailed(file, path);
-            }
             if (n == 0)
-                return data;
+                return data[..count];
             count += n;
         }
     }
@@ -1067,6 +1135,8 @@ public partial struct File
     // to be the reason when reading.
     internal static Exception Failure(string path, FileError error, bool creating)
     {
+        if (error == FileError.OutOfMemory)
+            return Catch.NoMemory();
         bool hasCalls = FileSystem.HasCalls;
         string full = FullPaths ? Path.GetFullPath(path) : path;
         if (error == FileError.Other && !hasCalls && !creating && !Exists(path))
@@ -1075,12 +1145,8 @@ public partial struct File
         {
             case FileError.NotFound:
                 // As .NET: the file is to blame only if its directory is there.
-                if (!creating)
-                {
-                    ReadOnlySpan<char> directory = Path.GetDirectoryName(full.AsSpan());
-                    if (!hasCalls || directory.IsEmpty || Directory.Exists(directory))
-                        return Missing(full);
-                }
+                if (!creating && (!hasCalls || DirectoryExists(full)))
+                    return Missing(full);
                 return new System.IO.DirectoryNotFoundException(string.Concat("Could not find a part of the path '", full, "'."));
             case FileError.NotADirectory:
                 return new System.IO.DirectoryNotFoundException(string.Concat("Could not find a part of the path '", full, "'."));
@@ -1104,6 +1170,15 @@ public partial struct File
             default:
                 return new System.IO.IOException(string.Concat("The file '", full, "' couldn't be read or written."));
         }
+    }
+
+    // Whether the directory the path is in exists. (A method of its own, so
+    // that Failure fits in a bank of the Commander X16's memory.)
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static bool DirectoryExists(string path)
+    {
+        ReadOnlySpan<char> directory = Path.GetDirectoryName(path.AsSpan());
+        return directory.IsEmpty || Directory.Exists(directory);
     }
 
     // Whether the path is past what the system takes: a name of more than 255

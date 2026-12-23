@@ -11,11 +11,17 @@ namespace System.Runtime
         {
             public CatchFrames.Held Held;   // first, as Own wants it
             public CatchFrame* Owner;
+            public nint Padding;            // four words: what follows can be longs, on 32 bits too
         }
 
-        internal static void* Alloc(int count, int size)
+        internal static void* Alloc(int count, int size) => Alloc((nuint)count, size);
+
+        // Too much for an nuint is out of memory, too (NativeMemory.Alloc).
+        internal static void* Alloc(nuint count, int size)
         {
-            Header* block = (Header*)NativeMemory.Alloc(checked((nuint)count * (nuint)size + (nuint)sizeof(Header)));
+            nuint total = count + (nuint)((sizeof(Header) + size - 1) / size);
+            if (total < count) total = nuint.MaxValue;
+            Header* block = (Header*)NativeMemory.Alloc(total, (nuint)size);
             block->Owner = CatchFrames.Own(&block->Held);
             return block + 1;
         }

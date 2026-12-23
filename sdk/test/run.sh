@@ -4849,11 +4849,14 @@ test_temporary_http() {
                ! grep -q "temporary HTTP passed" "$LOG" || grep -qi unobserved "$LOG"; then
                 fail "$name" "$project join failure with Optimize=$opt"; return
             fi
-            cases="ESCAPE ASYNC_ESCAPE DETACH"
-            if [ "$project" = cstemporaryhttp ]; then cases="$cases LATE STREAM SYNC_DETACH POLL"; fi
+            cases="ESCAPE ASYNC_ESCAPE DETACH TRY_ESCAPE"
+            if [ "$project" = cstemporaryhttp ]; then cases="$cases LATE STREAM SYNC_DETACH POLL TRY_OUT TRY_OUTER TRY_FINALLY OWN_ENCODING OWN_DISPOSABLE"; fi
             for case in $cases; do
                 case "$case" in
-                    ESCAPE) expect='ZERO035: .*saved' ;;
+                    ESCAPE|TRY_ESCAPE|TRY_FINALLY) expect='ZERO035: .*saved' ;;
+                    OWN_ENCODING|OWN_DISPOSABLE) expect="ZERO035: .*field 'kept'" ;;
+                    TRY_OUT) expect='ZERO036: .*ldsflda' ;;
+                    TRY_OUTER) expect='ZERO036: .*TrySend on an object from outside the scope' ;;
                     ASYNC_ESCAPE)
                         expect='ZERO035: .*static store'
                         if [ "$project" = fstemporaryhttp ]; then expect='ZERO036: .*set_saved'; fi ;;
@@ -4995,7 +4998,7 @@ test_temporary() {
             fi
             for case in LEAK LATE OPAQUE OUTER CAPTURE UNPAIRED CARRY CARRY_DIRECT NATIVE_LEAK START_TASK START_FIBER \
                 CTOR_THIS CTOR_ARGUMENT CTOR_ALIAS CTOR_LIST CTOR_CALL URI_STRING URI_LATE \
-                BRANCH_LEAK LOOP_LEAK EARLY_LEAK MIXED_OWNER \
+                BRANCH_LEAK LOOP_LEAK EARLY_LEAK MIXED_OWNER BRANCH_LATE BRANCH_CARRY FINALLY_FIELD FINALLY_LOOP \
                 DICT_LEAK LOOKUP_LEAK TEXT_LEAK URI_LEAK DICT_ALIAS TEXT_OUTER URI_OUTER \
                 DICT_OUTER CUSTOM_KEY OBJECT_APPEND CUSTOM_COMPARER URI_CACHE LOOKUP_LATE \
                 SLOT_EDIT SLOT_LATE SLOT_STACK SLOT_OUTER \
@@ -5021,7 +5024,7 @@ test_temporary() {
                     CALLBACK_ARRAY) expect='ZERO035: .*array element' ;;
                     CALLBACK_TARGET) expect='ZERO035: .*Saved' ;;
                     CALLBACK_UNKNOWN|CALLBACK_MIX) expect='ZERO036: .*unresolved callback' ;;
-                    DICT_LEAK|LOOKUP_LEAK|TEXT_LEAK|URI_LEAK) expect='ZERO035: .*s_text' ;;
+                    DICT_LEAK|LOOKUP_LEAK|TEXT_LEAK|URI_LEAK|FINALLY_FIELD|FINALLY_LOOP) expect='ZERO035: .*s_text' ;;
                     DICT_ALIAS|TEXT_OUTER|OBJECT_APPEND) expect='ZERO036: .*StringBuilder.Append' ;;
                     URI_OUTER) expect='ZERO036: .*UriBuilder.set_Query' ;;
                     SLOT_EDIT|SLOT_STACK) expect='ZERO036: .*stale value reference' ;;
@@ -5035,7 +5038,7 @@ test_temporary() {
                     CTOR_CALL) expect='ZERO036: .*Console.WriteLine' ;;
                     URI_STRING) expect='ZERO035: .*s_host' ;;
                     BRANCH_LEAK|LOOP_LEAK) expect='ZERO035: .*s_cache' ;;
-                    LATE|LATE_TEXT|LATE_VIEW|CARRY|CARRY_DIRECT|URI_LATE|EARLY_LEAK|LOOKUP_LATE|SLOT_LATE|CALLBACK_LATE) expect='ZERO035: .*after disposal' ;;
+                    LATE|LATE_TEXT|LATE_VIEW|CARRY|CARRY_DIRECT|URI_LATE|EARLY_LEAK|LOOKUP_LATE|SLOT_LATE|CALLBACK_LATE|BRANCH_LATE|BRANCH_CARRY) expect='ZERO035: .*after disposal' ;;
                     SAVE_FIELD) expect='ZERO035: .*s_item' ;;
                     SAVE_ARRAY) expect='ZERO035: .*s_parts' ;;
                     SAVE_HELPER) expect='ZERO035: .*s_saved' ;;

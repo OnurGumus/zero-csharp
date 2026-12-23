@@ -9,4 +9,5 @@ Wrote 16 bytes
 6 bytes at 6
 4 bytes at 12
 PASS open files (6 checks)
+PASS nothing left on the heap (3 checks)
 PASS missing files (7 checks)
