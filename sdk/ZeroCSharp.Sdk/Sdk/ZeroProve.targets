@@ -1,4 +1,11 @@
 <Project>
+  <!-- fsc takes a separate switch for each symbol. Unescape the
+       outer build's list here, before the compiler splits it. -->
+  <PropertyGroup Condition="'$(_ZeroProofCompile)' == 'true'">
+    <DefineConstants>$([MSBuild]::Unescape('$(_ZeroProofDefines)'));CONTRACTS_FULL</DefineConstants>
+    <DefineConstants Condition="'$(ZeroLanguage)' == 'FSharp'">$(DefineConstants);DEBUG</DefineConstants>
+  </PropertyGroup>
+
   <!-- The outer build has no target runtime. Each native inner build
        checks its own core library, even when two widths are the same. -->
   <PropertyGroup Condition="'$(ZeroProve)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroOuterBuild)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true'">
@@ -40,7 +47,8 @@
     <!-- Compile only. Never copy the proof assembly to bin or invoke the
          native linker. The normal build has built the project references. -->
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Compile"
-             Properties="ZeroProve=false;EmitCompilerGeneratedFiles=false;BuildProjectReferences=false;IntermediateOutputPath=$(_ZeroProofDir);DefineConstants=$([MSBuild]::Escape('$(DefineConstants);CONTRACTS_FULL'))" />
+             RemoveProperties="DefineConstants"
+             Properties="ZeroProve=false;_ZeroProofCompile=true;EmitCompilerGeneratedFiles=false;BuildProjectReferences=false;IntermediateOutputPath=$(_ZeroProofDir);_ZeroProofDefines=$([MSBuild]::Escape('$(DefineConstants)'))" />
     <ItemGroup>
       <_ZeroProofReference Include="@(ReferencePath)" Condition="'%(ReferencePath.Filename)' != 'System.Private.CoreLib' and '%(ReferencePath.Filename)' != 'System.Runtime'" />
     </ItemGroup>

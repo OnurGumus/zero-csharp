@@ -308,6 +308,10 @@ test_zero_prove() {
        ! grep -Eq 'Proof.cs\([0-9]+.*error' "$LOG" || [ -f "$stamp" ]; then
         fail "$name" "broken contract did not fail at its source"; return
     fi
+    if run_in "$dir/fsharp" prove-fsharp build -c Release -p:ZeroTarget=wasm ||
+       ! grep -Eq 'Proof.fs\([0-9]+.*error PROVE001.*Assert' "$LOG"; then
+        fail "$name" "missed the F# assertion in Release"; return
+    fi
     pass "$name"
 }
 

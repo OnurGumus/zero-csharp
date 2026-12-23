@@ -2480,5 +2480,5 @@
     <Error Code="ZERO018"
            Text="This project builds several targets ($(_ZeroTargetList)); dotnet run and dotnet publish take one: add -p:ZeroTarget=&lt;target&gt;, one of those." />
   </Target>
-  <Import Project="ZeroProve.targets" Condition="'$(ZeroProve)' == 'true'" />
+  <Import Project="ZeroProve.targets" Condition="'$(ZeroProve)' == 'true' or '$(_ZeroProofCompile)' == 'true'" />
 </Project>
