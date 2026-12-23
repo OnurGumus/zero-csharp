@@ -40,8 +40,57 @@ static class Program
             unsafe { objects = arena.OpenObjectScope(); }
             throw new FormatException("caught" + index);
         }
-        catch (FormatException e) { return objects.CopyOut(e.Message); }
+        catch (FormatException e)
+        {
+            nuint before = arena.Used;
+            string message = e.Message + index;
+            if (arena.Used <= before) return "wrong allocator";
+            return objects.CopyOut(message);
+        }
         finally { objects.Dispose(); }
+    }
+
+    static bool Nested(Arena first, Arena second, bool closeInner, bool reverse)
+    {
+        Arena.ObjectScope a = default, b = default;
+        try
+        {
+            // SAFETY: the handler never exports an arena reference.
+            unsafe
+            {
+                if (reverse)
+                {
+                    b = first.OpenObjectScope();
+                    a = second.OpenObjectScope();
+                }
+                else
+                {
+                    a = first.OpenObjectScope();
+                    b = second.OpenObjectScope();
+                }
+            }
+            if (closeInner)
+            {
+                if (reverse) a.Dispose();
+                else b.Dispose();
+            }
+            // The abandoned callee deliberately switches back to the
+            // first arena. Its allocations belong to the outer rewind.
+            Work(first);
+            return false;
+        }
+        catch (IndexOutOfRangeException)
+        {
+            var live = closeInner ? first : second;
+            nuint before = live.Used;
+            string text = "nested" + index;
+            return text == "nested1" && live.Used > before;
+        }
+        finally
+        {
+            if (reverse) { a.Dispose(); b.Dispose(); }
+            else { b.Dispose(); a.Dispose(); }
+        }
     }
 
     static void Finish(Arena arena)
@@ -79,7 +128,12 @@ static class Program
             }
         }
         if (seen[0] != 7 || seen[1] != 4) return 4;
-        if (CopyFromCatch(arena) != "caught1" || arena.Used != before) return 5;
+        if (CopyFromCatch(arena) != "caught11" || arena.Used != before) return 5;
+        var second = Arena.Create();
+        for (int i = 0; i < 4; i++)
+            if (!Nested(arena, second, (i & 1) != 0, i >= 2)) return 6;
+        if (arena.Used != before || second.Used != 0) return 7;
+        Finish(second);
         Finish(arena);
         Console.WriteLine("PASS");
         return 0;

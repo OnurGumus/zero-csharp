@@ -87,6 +87,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
     readonly bool allowTypeFilter = fsharp;
     readonly MethodReference protect = Helper(module, lib, "Protect");
     readonly MethodReference protectGeneric = Helper(module, lib, "ProtectGeneric");
+    readonly MethodReference restoreScope = Helper(module, lib, "RestoreScope");
     readonly MethodReference retainScope = Helper(module, lib, "RetainScope");
     readonly MethodReference preserveObjects = Helper(module, lib, "PreserveObjectError");
     readonly MethodReference preserveScope = Helper(module, lib, "PreserveScopeError");
@@ -101,7 +102,10 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
     // Adjacent catches share one try. C# emits try/catch/finally as a
     // try/catch nested in another try with a finally. Keep that nesting:
     // an exception from the catch must still run the outer finally.
-    sealed record Region(int Begin, int End, ExceptionHandler[] Handlers);
+    sealed record Region(int Begin, int End, ExceptionHandler[] Handlers)
+    {
+        internal readonly List<FieldDefinition> Retained = [];
+    }
 
     sealed class RewriteMethod(ExceptionRegions pass, MethodDefinition method)
     {
@@ -111,6 +115,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         readonly MethodBody source = method.Body;
         readonly Dictionary<object, FieldDefinition> slots = new();
         readonly List<Region> regions = [];
+        readonly Dictionary<FieldDefinition, FieldDefinition> scopeOrder = new();
+        FieldDefinition? nextScope;
         readonly TypeDefinition frame = new("", $"<ExceptionState{method.MetadataToken.RID}>",
             TypeAttributes.NestedPrivate | TypeAttributes.Sealed | TypeAttributes.SequentialLayout,
             new TypeReference("System", "ValueType", method.Module, method.Module.TypeSystem.CoreLibrary));
@@ -270,7 +276,14 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             int at = Index(store);
             int last = source.Instructions.Where(i => i.Operand == v && i.OpCode.Code is Code.Ldloc or Code.Ldloca)
                 .Select(Index).DefaultIfEmpty(at).Max();
-            return regions.Count(r => r.Begin <= at && at < r.End && last >= r.End);
+            int levels = 0;
+            foreach (var region in regions)
+            {
+                if (at < region.Begin || at >= region.End || last < region.End) continue;
+                levels++;
+                if (!region.Retained.Contains(slots[v])) region.Retained.Add(slots[v]);
+            }
+            return levels;
         }
 
         bool MultipleExits(int begin, int end)
@@ -389,6 +402,13 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                                 Address();
                                 Emit(Op.Create(Ldflda, owner.Bind(field)));
                                 Emit(Op.Create(Ldc_I4, levels));
+                                var stamp = owner.module.TypeSystem.UInt64;
+                                if (!owner.scopeOrder.TryGetValue(field, out var order))
+                                    owner.scopeOrder.Add(field, order = owner.Field(stamp));
+                                Address();
+                                Emit(Op.Create(Ldflda, owner.Bind(order)));
+                                Address();
+                                Emit(Op.Create(Ldflda, owner.Bind(owner.nextScope ??= owner.Field(stamp))));
                                 Emit(Op.Create(Call, owner.Runtime.retainScope));
                             }
                             break;
@@ -446,6 +466,16 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 body.Range(region.Begin, region.End, caught, null);
                 body.Finish();
 
+                // Ignore scopes that were already active on entry. Protect
+                // restores those even if this region runs repeatedly in a loop.
+                VariableDefinition? latest = null;
+                if (region.Retained.Count != 0)
+                {
+                    latest = new VariableDefinition(types.UInt64);
+                    output.Variables.Add(latest);
+                    Read(owner.nextScope!);
+                    Emit(Op.Create(Stloc, latest));
+                }
                 var error = owner.Field(owner.Runtime.protect.ReturnType);
                 Address();
                 Emit(Op.Create(Ldftn, owner.Bind(helper)));
@@ -453,6 +483,23 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 Emit(Op.Create(Conv_U));
                 Emit(Op.Create(Call, owner.stateType == null ? owner.Runtime.protect : owner.Runtime.protectGeneric));
                 Emit(Op.Create(Stfld, owner.Bind(error)));
+                if (latest != null)
+                {
+                    // Protect first discards allocators in abandoned calls.
+                    // Reinstall live scopes before the catch or finally runs.
+                    var normal = Op.Create(Nop);
+                    Read(error);
+                    Emit(Op.Create(Brfalse, normal));
+                    foreach (var field in region.Retained)
+                    {
+                        Address();
+                        Emit(Op.Create(Ldflda, owner.Bind(field)));
+                        Read(owner.scopeOrder[field]);
+                        Emit(Op.Create(Ldloca, latest));
+                        Emit(Op.Create(Call, owner.Runtime.restoreScope));
+                    }
+                    Emit(normal);
+                }
                 var success = Op.Create(Nop);
                 var handlers = region.Handlers;
                 if (handlers[0].HandlerType == ExceptionHandlerType.Finally)
