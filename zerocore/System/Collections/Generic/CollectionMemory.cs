@@ -127,11 +127,44 @@ namespace System.Collections.Generic
             MarkedCall call;
             call.Target = target;
             call.State = state;
+            return Run(&RunMarked, System.Runtime.CompilerServices.Unsafe.AsPointer(ref call));
+        }
+
+        // Nothing outside the constructor can reach the collection yet.
+        // A mark lets it free just the storage it owns at the time of a
+        // throw, even after many resizes. No bookkeeping in Add or Resize.
+        internal static Exception? Fill<TCollection, TSource>(TCollection target, TSource source,
+            delegate*<TCollection, TSource, void> fill, CollectionHome home)
+        {
+            if (!home.IsHeap || System.Runtime.CatchFrames.s_throw == null)
+            {
+                fill(target, source);
+                return null;
+            }
+            var call = new Construction<TCollection, TSource> { Target = target, Source = source, Fill = fill };
+            return Run(&Construction<TCollection, TSource>.Invoke, System.Runtime.CompilerServices.Unsafe.AsPointer(ref call));
+        }
+
+        private struct Construction<TCollection, TSource>
+        {
+            internal TCollection Target;
+            internal TSource Source;
+            internal delegate*<TCollection, TSource, void> Fill;
+
+            internal static void Invoke(void* state)
+            {
+                ref var call = ref System.Runtime.CompilerServices.Unsafe.AsRef<Construction<TCollection, TSource>>(state);
+                call.Fill(call.Target, call.Source);
+            }
+        }
+
+        private static Exception? Run(delegate*<void*, void> body, void* argument)
+        {
             System.Runtime.CatchFrame mark;
             mark.Saved = null;
             mark.Handles = null;
             mark.Inner = true;
-            System.Runtime.CatchFrames.RunInner(&mark, &RunMarked, System.Runtime.CompilerServices.Unsafe.AsPointer(ref call));
+            System.Runtime.CatchFrames.RunInner(&mark, body, argument);
             return mark.Exception;
         }
 

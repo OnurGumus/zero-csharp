@@ -13,6 +13,19 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
     public SortedSet(IEnumerable<T> collection, IComparer<T>? comparer = null) : this(comparer)
     {
         ArgumentNullException.ThrowIfNull(collection);
+        unsafe
+        {
+            Exception? error = CollectionMemory.Fill(this, collection, &Fill, _items.Home);
+            if (error == null) return;
+            _items.Abandon();
+            throw error;
+        }
+    }
+
+    private static void Fill(SortedSet<T> target, IEnumerable<T> source) => target.Populate(source);
+
+    private void Populate(IEnumerable<T> collection)
+    {
         _items.AddRange(collection);
         if (Count < 2 || (collection is SortedSet<T> set && SameOrder(set))) return;
         // As in .NET, the sort decides which of several equal items stays: the
@@ -179,6 +192,19 @@ public class SortedDictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOn
     public SortedDictionary(IDictionary<TKey, TValue> dictionary, IComparer<TKey>? comparer = null) : this(comparer)
     {
         ArgumentNullException.ThrowIfNull(dictionary);
+        unsafe
+        {
+            Exception? error = CollectionMemory.Fill(this, dictionary, &Fill, _items.Home);
+            if (error == null) return;
+            _items.Abandon();
+            throw error;
+        }
+    }
+
+    private static void Fill(SortedDictionary<TKey, TValue> target, IDictionary<TKey, TValue> source) => target.Populate(source);
+
+    private void Populate(IDictionary<TKey, TValue> dictionary)
+    {
         foreach (var pair in dictionary) AddNew(pair);
     }
     public int Count => _items.Count;

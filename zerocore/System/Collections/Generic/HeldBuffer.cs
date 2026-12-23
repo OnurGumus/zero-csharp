@@ -46,23 +46,36 @@ namespace System.Collections.Generic
             return buffer;
         }
 
-        internal void Add(T item)
+        // List, Queue and Stack expose their capacity. A sequence with no
+        // known count starts at four, then doubles. An empty collection
+        // must keep null, never the shared Array.Empty, as its owned array.
+        internal static T[]? FromCollection(IEnumerable<T> items, CollectionHome home, out int count)
         {
-            if (Count == Items.Length) Reserve(Math.Max(8, checked(Count + 1)));
+            var buffer = new HeldBuffer<T>(0, home);
+            buffer.AddRange(items, 4);
+            count = buffer.Count;
+            return count == 0 ? null : buffer.Release();
+        }
+
+        internal void Add(T item) => Add(item, 8);
+
+        private void Add(T item, int minimum)
+        {
+            if (Count == Items.Length) Reserve(Math.Max(minimum, checked(Count + 1)));
             Items[Count++] = item;
         }
 
-        internal void AddRange(IEnumerable<T> items)
+        internal void AddRange(IEnumerable<T> items, int minimum = 8)
         {
             if (items is ICollection<T> known)
             {
                 int count = known.Count;
-                if (count == 0) return;
+                if (count <= 0) return;
                 if (count > Items.Length - Count) Reserve(checked(Count + count));
                 known.CopyTo(Items, Count);
                 Count += count;
             }
-            else foreach (T item in items) Add(item);
+            else foreach (T item in items) Add(item, minimum);
         }
 
         // An array of at least length items: exactly that many the first

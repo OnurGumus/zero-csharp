@@ -195,7 +195,16 @@ public static class Program
         var builder = ImmutableArray.CreateBuilder<int>();
         // Enough runs for one lost array of a bool, or of an int, per item.
         const int bools = 250, ints = 60;
-        return Frees("ImmutableArray.RemoveAll", bools, () => numbers.RemoveAll(static n => n == Items - 1 && Fail() == 0))
+        return Frees("List", ints, static () => new List<int>(Broken(1)))
+            & Frees("Stack", ints, static () => new Stack<int>(Broken(1)))
+            & Frees("Queue", ints, static () => new Queue<int>(Broken(1)))
+            & Frees("SortedSet", ints, static () => new SortedSet<int>(Broken(1)))
+            & Frees("SortedSet.Compare", ints, () => new SortedSet<int>(numbers, FailingComparer.Instance))
+            & Frees("PriorityQueue", 30, static () => new PriorityQueue<int, int>(Broken(1).Select(static i => (i, i))))
+            & Frees("Dictionary", 16, static () => new Dictionary<int, int>(Broken(1).Select(static i => new KeyValuePair<int, int>(i, i))))
+            & Frees("HashSet", 18, static () => new HashSet<int>(Broken(1)))
+            & Frees("LinkedList", 10, static () => new LinkedList<int>(Broken(1)))
+            & Frees("ImmutableArray.RemoveAll", bools, () => numbers.RemoveAll(static n => n == Items - 1 && Fail() == 0))
             & Frees("ImmutableArray.RemoveRange", ints, () => numbers.RemoveRange(Broken(Items / 5)))
             & Frees("ImmutableArray.Sort", ints, () => numbers.Sort(DisorderThenFail))
             & Frees("ToImmutableArray", 2 * ints, static () => Broken(1).ToImmutableArray())

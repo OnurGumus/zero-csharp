@@ -23,6 +23,24 @@ public class LinkedList<T> : ICollection<T>, IReadOnlyCollection<T>, IHasCollect
     public LinkedList(IEnumerable<T> collection)
     {
         ArgumentNullException.ThrowIfNull(collection);
+        unsafe
+        {
+            Exception? error = CollectionMemory.Fill(this, collection, &Fill, _home);
+            if (error == null) return;
+            while (First != null)
+            {
+                var node = First;
+                First = node.Next;
+                CollectionMemory.Free(node, _home);
+            }
+            throw error;
+        }
+    }
+
+    private static void Fill(LinkedList<T> target, IEnumerable<T> source) => target.Populate(source);
+
+    private void Populate(IEnumerable<T> collection)
+    {
         foreach (T item in collection) AddLast(item);
     }
     private LinkedListNode<T> NewNode(T value)
