@@ -1,4 +1,5 @@
 PASS Guard pages set up once, two threads turning them on (3 checks)
+PASS Object scopes on several threads reuse their records (3 checks)
 PASS Wake pipe: byte between read and clear (1 checks)
 PASS First wait of a thread, closed before its pipe (3 checks)
 PASS First poll of a fiber's thread, closed before its pipe (3 checks)

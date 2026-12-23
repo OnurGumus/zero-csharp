@@ -54,7 +54,7 @@ cannot be written unsigned. `TryWriteBytes` leaves a short destination
 unchanged and reports zero bytes written.
 
 Arithmetic allocates digit arrays. Use `use round = Temporary.Open()` or
-`use round = Temporary.Open(arena)` for [local calculations](../docs/how-to/memory/temporary-scopes.md#count-the-digits-of-a-large-number).
+`use round = Temporary.Open(arena)` for [local calculations](../docs/how-to/memory/temporary-scopes-newer.md#count-the-digits-of-a-large-number).
 Keep the `bigint` results inside the round. A comparison or a digit count
 can leave it. Create long-lived integers before opening the scope.
 

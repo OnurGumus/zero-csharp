@@ -290,14 +290,16 @@ public partial struct Arena
             Volatile.Write(ref BuildGuards.s_state, 2);
         }
         while (Volatile.Read(ref BuildGuards.s_state) != 2)
-        {
-            // another thread is applying it: mmap, sigaction
+            LetOthersRun(); // another thread is applying it: mmap, sigaction
+    }
+
+    static void LetOthersRun()
+    {
 #if ZERO_DOTNET
-            Thread.Yield();
+        Thread.Yield();
 #else
-            sched_yield();
+        sched_yield();
 #endif
-        }
     }
 
 #if !ZERO_DOTNET
@@ -1375,10 +1377,76 @@ public partial struct Arena
     internal static class ScopeRecords
     {
         // The records not in use, every thread's: a list changed only by
-        // atomic swaps, so a thread (or an interrupt handler) never waits
-        // for another. Taking empties it and puts back the rest, so no record
+        // atomic swaps. Taking empties it and puts back the rest, so no record
         // can be taken twice.
         static nint s_free;
+
+        // The first record of the list, or null if it's empty now.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static ScopeRecord* Pop()
+        {
+            unsafe
+            {
+                // SAFETY: records are never freed; a list taken with Exchange
+                // is this thread's alone until it's put back.
+                ScopeRecord* record = (ScopeRecord*)System.Threading.Interlocked.Exchange(ref s_free, 0);
+#if ZERO_TEST_HOOKS
+                if (ArenaTestHooks.ScopeListTaken != null)
+                    ArenaTestHooks.ScopeListTaken();
+#endif
+                if (record != null)
+                {
+                    ScopeRecord* rest = record->Next;
+                    // Usually still empty, and the rest goes back as it is.
+                    if (rest != null && System.Threading.Interlocked.CompareExchange(ref s_free, (nint)rest, 0) != 0)
+                    {
+                        ScopeRecord* last = rest;
+                        while (last->Next != null)
+                            last = last->Next;
+                        Push(rest, last);
+                    }
+                }
+                return record;
+            }
+        }
+
+        // For the targets with threads. While one takes, the others find the
+        // list empty. Making a record each time that happens would leave the
+        // list longer and longer, and slower to put back. So they look again.
+        static class Shared
+        {
+            // The low half counts the threads taking now, the high half those
+            // that are done.
+            static int s_takers;
+            const int Done = 0x10000;
+
+            internal static ScopeRecord* Pop()
+            {
+                for (int tries = 0; ; tries++)
+                {
+                    int before = System.Threading.Interlocked.Increment(ref s_takers);
+                    ScopeRecord* record = ScopeRecords.Pop();
+                    int after = System.Threading.Interlocked.Add(ref s_takers, Done - 1);
+                    // No other thread was taking at any time since before: the
+                    // list has none. The tries are bounded, as the other
+                    // thread may be stopped, or this be a signal handler that
+                    // interrupted it.
+                    if (record != null || tries == 1000
+                        || ((ushort)before == 1 && after == unchecked(before + (Done - 1))))
+                        return record;
+#if ZERO_TEST_HOOKS
+                    unsafe
+                    {
+                        // SAFETY: a test's static method
+                        if (ArenaTestHooks.ScopeListBusy != null)
+                            ArenaTestHooks.ScopeListBusy();
+                    }
+#endif
+                    if (tries > 50)
+                        LetOthersRun();
+                }
+            }
+        }
 
         [System.Runtime.InteropServices.DllImport("libc")] static unsafe extern void* calloc(nuint count, nuint size);
 
@@ -1388,22 +1456,13 @@ public partial struct Arena
         {
             unsafe
             {
-                // SAFETY: records are never freed; a list taken with Exchange
-                // is this thread's alone until it's put back.
-                ScopeRecord* record = (ScopeRecord*)System.Threading.Interlocked.Exchange(ref s_free, 0);
-                if (record != null)
+                // SAFETY: the record is this scope's until Close.
+                ScopeRecord* record = ThreadsChecked ? Shared.Pop() : Pop();
+                if (record == null)
                 {
-                    ScopeRecord* rest = record->Next;
-                    if (rest != null)
-                    {
-                        ScopeRecord* last = rest;
-                        while (last->Next != null)
-                            last = last->Next;
-                        Push(rest, last);
-                    }
-                }
-                else
-                {
+#if ZERO_TEST_HOOKS
+                    System.Threading.Interlocked.Increment(ref ArenaTestHooks.ScopeRecordsMade);
+#endif
                     // Bookkeeping, as Catch.Run's records are: straight from
                     // the C library, not counted as objects.
                     record = (ScopeRecord*)calloc(1, (nuint)sizeof(ScopeRecord));
@@ -2406,8 +2465,8 @@ public partial struct Arena
         internal static int s_set;
     }
 
-    // Whether DebugChecks looks for two threads at once: only on 64-bit
-    // targets, which are the ones with threads (Linux, macOS, Windows,
+    // Whether DebugChecks looks for two threads at once, and ScopeRecords
+    // expects them: only on 64-bit targets, which are the ones with threads (Linux, macOS, Windows,
     // Android, iOS). Everywhere else (WebAssembly, DOS, UEFI,
     // microcontrollers, the C64) there is one thread, fibers taking turns on
     // it, and this is a constant false: the checks compile to nothing.

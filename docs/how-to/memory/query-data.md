@@ -1,6 +1,6 @@
 ---
 title: Query data without allocating
-index: 19
+index: 20
 ---
 
 # Query data without allocating
