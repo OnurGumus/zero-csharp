@@ -20,7 +20,7 @@ WIDTH = 80
 # The file can be a tuple of files, for partial classes split across them: the page's header comment
 # is the first file's, and a type's members come from every file, in order.
 PAGES = [
-    (('Temporary.cs', 'TemporaryAsync.cs'), ['Temporary'], 'temporary', 'Checked synchronous scopes, asynchronous handlers and child operations.'),
+    (('Temporary.cs', 'TemporaryAsync.cs'), ['Temporary', 'ITimeProvider'], 'temporary', 'Checked synchronous scopes, asynchronous handlers and child operations.'),
     (('Arena.cs', 'ArenaGuard.cs', 'ArenaDiagnostics.cs'), ['Arena', 'ArenaDiagnostics', 'PageProtection', 'NoEscapeAttribute'], 'arena', 'Growable bump allocator: allocation, scopes, reset, debug checks.'),
     ('Ownership.cs', ['OwnedAttribute', 'CheckOwnershipAttribute', 'OwnedElementsAttribute',
                       'BorrowedAttribute', 'BorrowedMutAttribute', 'BorrowedFromAttribute',
@@ -51,7 +51,7 @@ PAGES = [
     ('SafeHandles.cs', ['SafeFileHandle', 'SafeProcessHandle'], 'safe-handles', 'Pipes between programs, the null device, and started programs without a Process object.'),
     ('TextStreams.cs', ['TextReader', 'StreamReader', 'TextWriter', 'StreamWriter'], 'stream-reader', 'Text over a Stream: StreamReader and StreamWriter, UTF-8.'),
     ('Net.cs', ['IPAddress', 'IPEndPoint', 'EndPoint', 'Dns'], 'ipaddress', 'IP addresses, endpoints and name lookup (System.Net).'),
-    (('Sockets.cs', 'SocketsAsync.cs'), ['Socket', 'TcpListener', 'TcpClient', 'UdpClient', 'NetworkStream', 'SocketError', 'SocketException', 'AddressFamily', 'SocketType', 'ProtocolType', 'SocketFlags', 'SocketShutdown', 'SocketReceiveFromResult', 'UdpReceiveResult'], 'socket', 'TCP and UDP sockets that work with fibers (System.Net.Sockets).'),
+    (('Sockets.cs', 'SocketsAsync.cs', 'SocketProgress.cs'), ['Socket', 'TcpListener', 'TcpClient', 'UdpClient', 'NetworkStream', 'SocketError', 'SocketException', 'AddressFamily', 'SocketType', 'ProtocolType', 'SocketFlags', 'SocketShutdown', 'SocketReceiveFromResult', 'UdpReceiveResult'], 'socket', 'TCP and UDP sockets that work with fibers (System.Net.Sockets).'),
     ('CryptoHashes.cs', ['SHA256', 'SHA384', 'SHA512', 'HMACSHA256', 'HMACSHA384', 'HMACSHA512', 'IncrementalHash', 'HKDF', 'HashAlgorithmName', 'CryptographicOperations'], 'hashes', 'SHA-2 hashes, HMAC, HKDF and constant-time comparison (System.Security.Cryptography).'),
     ('CryptoChaCha.cs', ['ChaCha20Poly1305', 'AuthenticationTagMismatchException'], 'chacha20poly1305', 'Encryption with authentication: ChaCha20-Poly1305 (RFC 8439).'),
     ('CryptoAes.cs', ['AesGcm'], 'aesgcm', 'Encryption with authentication: AES-GCM, in constant time.'),
