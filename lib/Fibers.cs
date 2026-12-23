@@ -891,8 +891,8 @@ public static partial class Fiber
 
     // Asks poll which waiters' input or output is ready, and puts those back
     // in the run queue. With wait, waits until one is, or until the earliest
-    // sleeper's time; without, only looks. If poll fails (a socket closed
-    // under its waiter, say), every waiter goes back, to try again and find out.
+    // sleeper's time; without, only looks. A failed poll gives no readiness
+    // information. Still honor closes and deadlines before polling again.
     static void PollIO(Scheduler* s, bool wait)
     {
         unsafe
@@ -962,7 +962,7 @@ public static partial class Fiber
             if (wake >= 0 && ready > 0 && *(short*)(fds + n * 8 + 6) != 0)
                 Closing.Woken();
             bool closing = Closing.Any;
-            if (ready == 0 && !deadlines && !closing)
+            if (ready <= 0 && !deadlines && !closing)
                 return;
             long now = deadlines ? Clock.Monotonic : 0;
             Record* done = null;
@@ -971,7 +971,7 @@ public static partial class Fiber
             while (*link != null)
             {
                 Record* f = *link;
-                short revents = ready < 0 ? (short)1 : ready == 0 ? (short)0 : *(short*)(fds + i * 8 + 6);
+                short revents = ready <= 0 ? (short)0 : *(short*)(fds + i * 8 + 6);
                 i++;
                 if (revents == 0 && f->WakeAt != 0 && f->WakeAt <= now)
                     revents = TimedOut;

@@ -36,6 +36,30 @@ public static class SocketTestHooks
     // Keep the resolver pending even if the system answers immediately.
     public static bool HoldLookup;
 
+    // A pending connect needs POLLOUT. Leave stale event bits on the
+    // failed poll, then report a genuine write event on the next one.
+    static int s_polls;
+    static unsafe int FailThenWrite(void* fds, nuint count, int timeout)
+    {
+        // SAFETY: PollIO supplies at least the waiting fiber's pollfd.
+        *((short*)fds + 3) = 4;
+        return ++s_polls == 1 ? -1 : 1;
+    }
+
+    public static bool RetryFailedPoll(bool expired)
+    {
+        unsafe
+        {
+            // SAFETY: the test runs one scheduler with a single waiter.
+            var saved = Fiber.Poll;
+            Fiber.Poll = &FailThenWrite;
+            s_polls = 0;
+            short result = Fiber.WaitForIO(-1, 4, expired ? 1 : 0);
+            Fiber.Poll = saved;
+            return expired ? result == Fiber.TimedOut && s_polls == 1 : result == 4 && s_polls == 2;
+        }
+    }
+
     // What a test may ask of lib/'s internals.
     public static void WakeAll() => Wakes.All();
     public static int WakeFd() => Wakes.Fd();

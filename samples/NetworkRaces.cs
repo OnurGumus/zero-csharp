@@ -582,6 +582,13 @@ public static class Program
         WokenLosesNoWake();
         ClosedBeforeFirstWait();
         ClosedBeforeFirstPoll();
+        Fiber.Spawn(0, static _ =>
+        {
+            Check("failed poll never completes a connect", SocketTestHooks.RetryFailedPoll(false));
+            Check("deadline survives failed poll", SocketTestHooks.RetryFailedPoll(true));
+        });
+        Fiber.Run();
+        Section("Failed poll");
         TakenWhileACallFinishes();
         RenewWhileTaken();
         RenewWhileClosing();

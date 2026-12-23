@@ -1698,8 +1698,14 @@ static class SocketNative
                 *(int*)(entries + 1) = wake;
                 *((short*)(entries + 1) + 2) = POLLIN;
                 int ready = poll(entries, (nuint)count, timeout);
-                if (ready < 0 || *((short*)entries + 3) != 0)
-                    return SocketError.Success; // the call finds out
+                if (ready < 0)
+                {
+                    if (Interrupted(Errno)) continue;
+                    return LastError();
+                }
+                if (ready == 0) continue;
+                if (*((short*)entries + 3) != 0)
+                    return SocketError.Success;
                 if (wake >= 0 && *((short*)(entries + 1) + 3) != 0)
                     Wakes.Woken();
                 if (Fiber.Closing.Contains(fd))
