@@ -601,7 +601,7 @@ static u64 counter(void)
 #endif
 }
 
-static u64 counter_frequency(void)
+u64 uefi_counter_frequency(void)
 {
     static u64 frequency;
     if (frequency == 0) {
@@ -641,7 +641,7 @@ int clock_gettime(int clock, i64 *timespec)
         timespec[1] = t.nanosecond;
         return 0;
     }
-    u64 frequency = counter_frequency();
+    u64 frequency = uefi_counter_frequency();
     u64 count = counter();
     timespec[0] = (i64)(count / frequency);
     timespec[1] = (i64)((count % frequency) * 1000000000 / frequency);
@@ -836,7 +836,15 @@ int raise(int signal)
 
 int usleep(u32 microseconds)
 {
+    // Stall measures firmware time, while callers measure elapsed time
+    // with the calibrated processor counter. Honor both clocks.
+    u64 hz = uefi_counter_frequency();
+    u64 start = counter();
     efi_system->boot_services->stall(microseconds);
+    u64 minimum = (hz / 1000000) * microseconds
+                + ((hz % 1000000) * microseconds + 999999) / 1000000;
+    while (counter() - start < minimum)
+        efi_system->boot_services->stall(50);
     return 0;
 }
 
