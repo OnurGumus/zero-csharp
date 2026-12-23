@@ -42,15 +42,20 @@ copies for the native build. A lock taken in a referenced Zero library is
 released before the caller's handler runs. The original project output
 and NuGet cache stay unchanged. A C# async method still hands an uncaught
 error to its task. A checked temporary scope copies an escaping exception
-out before it frees its storage.
+out before it frees its storage. The SDK does the same for a standard
+`using` or F# `use` of `Arena.OpenObjectScope()` or `Arena.OpenScope()`.
+The `Arena.CopyOut` rules apply to the exception and
+its fields. If you rewind an arena yourself, keep the exception alive too.
 
 Each active `try` takes stack space. The first one links recovery code.
 A `using`, `lock` or `foreach` can introduce a `finally` even if you never
 write `try`. Check the size on small targets.
 
 The SDK reports [ZERO039](zero-messages.html) for unsupported cases such
-as conditional filters, iterators with handlers, and handlers in methods
-with `stackalloc`, pinned locals or explicit arena scopes. The check also
+as conditional filters, iterators with handlers, and methods that combine
+handlers with pinned locals or `ScratchScope` locals. Allocate a stack
+buffer before entering a `try` or `using` block. A `stackalloc` inside
+the protected body could outlive its stack frame. The check also
 covers methods in referenced Zero libraries, even unused ones. F# support
 includes the simple type test above. A desktop C# program that needs a
 handler rewrite must have a standard entry point and no named native exports.

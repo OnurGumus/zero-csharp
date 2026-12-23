@@ -93,6 +93,11 @@ static class Program
         using var cmd = db.CreateCommand();
         cmd.CommandText = "SELECT 'one' UNION ALL SELECT 'two'";
         using var reader = cmd.ExecuteReader();
+        Check(CountMatches(reader) == 1, "UTF-8 example");
+    }
+
+    static int CountMatches(DbDataReader reader)
+    {
         // docs:copy-utf8
         Span<byte> buffer = stackalloc byte[256];
         int matches = 0;
@@ -104,11 +109,12 @@ static class Program
             if (size > 0 && buffer[0] == (byte)'o') matches++;
         }
         // docs:end
-        Check(matches == 1, "UTF-8 example");
+        return matches;
     }
 
     static void ReadBuffers(Provider db)
     {
+        Span<byte> buffer = stackalloc byte[2];
         using var cmd = db.CreateCommand();
 #if POSTGRES
         cmd.CommandText = "SELECT 'é'::text, decode('00ff','hex'), ''::text, " +
@@ -122,7 +128,6 @@ static class Program
         using var reader = cmd.ExecuteReader();
         Check(Catch.Run(() => reader.TryCopyUtf8(0, default, out _))
             is InvalidOperationException, "before read");
-        Span<byte> buffer = stackalloc byte[2];
         long before = GC.GetTotalAllocatedBytes();
         int rows = 0;
         while (reader.Read())

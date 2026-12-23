@@ -137,15 +137,27 @@ static partial class TemporaryCheck
             } && store.OpCode.Name.StartsWith("stloc") && Disposes(block, Local(store));
     }
 
-    static bool Disposes(ExceptionHandler block, int slot)
+    internal static VariableDefinition? DisposedArenaScope(ExceptionHandler block)
+    {
+        var first = block.HandlerStart;
+        while (first != block.HandlerEnd && first.OpCode.Code == Code.Nop)
+            first = first.Next;
+        if (first?.Operand is VariableDefinition scope && scope.VariableType.Scope.Name == "BflatLib" &&
+            scope.VariableType.FullName is "Arena/ObjectScope" or "Arena/Scope" &&
+            Disposes(block, scope.Index, scope.VariableType.FullName))
+            return scope;
+        return null;
+    }
+
+    static bool Disposes(ExceptionHandler block, int slot, string type = "Temporary/Scope")
     {
         var cleanup = Range(block.HandlerStart, block.HandlerEnd)
             .Where(i => i.OpCode.Code != Code.Nop).ToArray();
         // F# use emits constrained IDisposable.Dispose.
         bool direct = cleanup.Length == 3 && cleanup[1].OpCode.Code == Code.Call &&
-            cleanup[1].Operand is MethodReference { Name: "Dispose", DeclaringType.FullName: "Temporary/Scope" };
+            cleanup[1].Operand is MethodReference { Name: "Dispose" } dispose && dispose.DeclaringType.FullName == type;
         bool constrained = cleanup.Length == 4 && cleanup[1].OpCode.Code == Code.Constrained &&
-            cleanup[1].Operand is TypeReference { FullName: "Temporary/Scope" } &&
+            cleanup[1].Operand is TypeReference target && target.FullName == type &&
             cleanup[2].OpCode.Code == Code.Callvirt &&
             cleanup[2].Operand is MethodReference { Name: "Dispose", DeclaringType.FullName: "System.IDisposable" };
         return (direct || constrained) && slot >= 0 && Local(cleanup[0]) == slot &&

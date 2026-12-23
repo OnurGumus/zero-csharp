@@ -87,6 +87,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
     readonly bool allowTypeFilter = fsharp;
     readonly MethodReference protect = Helper(module, lib, "Protect");
     readonly MethodReference protectGeneric = Helper(module, lib, "ProtectGeneric");
+    readonly MethodReference preserveObjects = Helper(module, lib, "PreserveObjectError");
+    readonly MethodReference preserveScope = Helper(module, lib, "PreserveScopeError");
     readonly MethodReference resume = Helper(module, lib, "Resume");
     readonly MethodReference byRefLike = module.ImportReference(core.GetType(
         "System.Runtime.CompilerServices.IsByRefLikeAttribute").Methods.Single(m => m.IsConstructor));
@@ -195,11 +197,10 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     stateType.GenericArguments.Add(p);
                 }
             }
-            if (source.Variables.Any(v => v.IsPinned || v.VariableType.FullName is
-                    "Arena/ObjectScope" or "Arena/Scope" or "ScratchScope"))
-                throw Unsupported("pinned locals or arena scopes in a method with handlers");
-            if (source.Instructions.Any(i => i.OpCode.Code is Code.Localloc or Code.Jmp or Code.Tail or Code.Arglist))
-                throw Unsupported("stackalloc, explicit tail calls or variable arguments in a method with handlers");
+            if (source.Variables.Any(v => v.IsPinned || v.VariableType.FullName == "ScratchScope"))
+                throw Unsupported("pinned locals or scratch scopes in a method with handlers");
+            if (source.Instructions.Any(i => i.OpCode.Code is Code.Jmp or Code.Tail or Code.Arglist))
+                throw Unsupported("explicit tail calls or variable arguments in a method with handlers");
 
             source.SimplifyMacros();
             foreach (var group in source.ExceptionHandlers.Where(h => h != step).GroupBy(h => (h.TryStart, h.TryEnd)))
@@ -337,6 +338,9 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     k++;
                     switch (op.OpCode.Code)
                     {
+                        case Code.Localloc when state == null:
+                            // The pointer could outlive the outlined try body.
+                            throw owner.Unsupported("stackalloc inside a protected block");
                         case Code.Leave:
                             Leave((Op)op.Operand);
                             break;
@@ -439,6 +443,22 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                         Read(error);
                         Emit(Op.Create(Brfalse, normal));
                         Resume(error);
+                        Emit(normal);
+                    }
+                    else if (TemporaryCheck.DisposedArenaScope(handlers[0]) is { } scope)
+                    {
+                        // Keep the compiler's Dispose on both paths, but copy
+                        // an escaping exception before its storage is freed.
+                        var normal = Op.Create(Nop);
+                        Read(error);
+                        Emit(Op.Create(Brfalse, normal));
+                        Address();
+                        Address();
+                        Emit(Op.Create(Ldflda, owner.Bind(owner.slots[scope])));
+                        Read(error);
+                        Emit(Op.Create(Call, scope.VariableType.FullName == "Arena/ObjectScope"
+                            ? owner.Runtime.preserveObjects : owner.Runtime.preserveScope));
+                        Emit(Op.Create(Stfld, owner.Bind(error)));
                         Emit(normal);
                     }
                     var after = Op.Create(Nop);

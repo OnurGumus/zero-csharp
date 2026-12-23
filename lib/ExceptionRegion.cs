@@ -51,6 +51,24 @@ namespace System.Runtime.CompilerServices
             return mark.Exception;
         }
 
+        public static unsafe Exception PreserveObjectError(ref Arena.ObjectScope scope, Exception error)
+        {
+            if (!scope.FreeOnDispose || !scope.Open || !Arena.ScopeRecords.IsOpen(scope.Record, scope.Generation))
+                return error;
+            // SAFETY: the open scope keeps its arena and previous allocator live.
+            unsafe
+            {
+                var parent = new Arena.AllocatorSetting
+                {
+                    Allocate = scope.PreviousAllocate, Context = scope.PreviousContext
+                };
+                return Arena.PreserveError(scope.Mark, parent, error);
+            }
+        }
+
+        public static Exception PreserveScopeError(ref Arena.Scope scope, Exception error)
+            => Arena.PreserveError(scope.Mark, Arena.CurrentAllocator(), error);
+
         // The generated IL ends the path with throw, even though Resume
         // always jumps to an outer mark or ends the program.
         public static Exception Resume(Exception error)
@@ -58,6 +76,24 @@ namespace System.Runtime.CompilerServices
             CatchFrames.Resume(error);
             return error;
         }
+    }
+}
+
+public partial struct Arena
+{
+    internal static System.Exception PreserveError(Mark mark, AllocatorSetting parent, System.Exception error)
+    {
+        if (mark.Owner == null) return error;
+        var current = CurrentAllocator();
+        // SAFETY: called immediately before Dispose restores this live mark.
+        // Allocating in the same arena would lose the copy on Restore too.
+        unsafe
+        {
+            SetAllocator(parent.Context == mark.Owner ? default : parent);
+            error = Catch.PromoteTemporary(new Arena { _state = (State*)mark.Owner }, error);
+            SetAllocator(current);
+        }
+        return error;
     }
 }
 #endif

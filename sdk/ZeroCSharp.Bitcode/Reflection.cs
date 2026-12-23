@@ -35,18 +35,23 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
 
         var options = new ReaderParameters { AssemblyResolver = resolver };
         using var program = ModuleDefinition.ReadModule(input, options);
-        if (args.Contains("--entry") && args.Contains("--exceptions"))
+        if (args.Contains("--exceptions") && !args.Contains("--fsharp"))
         {
-            // If there is nothing to rewrite, let bflat compile the original
-            // sources. This keeps native exports rooted in the entry assembly.
+            // Keep unmodified C# IL byte-for-byte, including the embedded
+            // PDB used for WebAssembly source locations. Desktop builds
+            // can compile the original sources and keep native exports.
             bool direct = args.Contains("--no-reflection") && !ExceptionRegions.NeedsRewrite(program);
+            if (args.Contains("--entry"))
+            {
+                Files.WriteText(Path.Combine(dir, "entry-mode.txt"), direct ? "source" : "wrapper");
+                if (direct)
+                    Files.WriteText(Path.Combine(dir, "Entry.cs"), "// Compiled directly from source.");
+            }
             if (direct)
             {
                 File.Copy(input, output, overwrite: true);
-                Files.WriteText(Path.Combine(dir, "Entry.cs"), "// Compiled directly from source.");
+                return;
             }
-            Files.WriteText(Path.Combine(dir, "entry-mode.txt"), direct ? "source" : "wrapper");
-            if (direct) return;
         }
         if (program.Assembly.Name.HasPublicKey)
             throw RewriteError("signed programs are not supported");

@@ -123,6 +123,18 @@ sealed class Program
     }
 #endif
 
+#if STACK_BUFFER
+    static int StackBuffer()
+    {
+        try
+        {
+            Span<byte> bytes = stackalloc byte[16];
+            return bytes.Length;
+        }
+        finally { Step(1); }
+    }
+#endif
+
 #if FILTER
     static bool Match() => order == 0;
     static void Filter()

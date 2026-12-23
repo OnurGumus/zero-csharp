@@ -526,6 +526,10 @@ test_exception_handling() {
         ! grep -q 'ZERO039.*iterator state machines' "$LOG"; then
         fail "$name" "a suspended iterator needs a diagnostic"; return
     fi
+    if run_in "$dir" exceptions-stack build -p:DefineConstants=STACK_BUFFER ||
+        ! grep -q 'ZERO039.*StackBuffer.*stackalloc' "$LOG"; then
+        fail "$name" "stackalloc in an outlined try needs a diagnostic"; return
+    fi
     pass "$name"
 }
 
