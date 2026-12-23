@@ -18,6 +18,10 @@ vector-type|Specified type is not supported
 span-slice|Span: slice out of range
 copy-too-short|ReadOnlySpan: destination too short
 hooks-catch-record|Catch.Run: out of memory tracking cleanup
+hooks-fiber-woken-twice|Fiber: fiber 1 was put on the run queue while on the run queue
+hooks-fiber-woken-asleep|Fiber: fiber 1 was put on the run queue while on the list of sleepers
+hooks-fiber-woken-running|Fiber: fiber 1 was woken while running
+hooks-fiber-ended-waiting|Fiber: fiber 1 ended while on a channel's waiters
 out-of-memory|Arena "small":|Arena: out of memory
 arena-limit|Arena "budget":|Arena: out of memory (it reached its maxCapacity)
 copy-out-root-outside|Arena.CopyOut: the value lives outside the arena but holds objects from it; make it in the arena too

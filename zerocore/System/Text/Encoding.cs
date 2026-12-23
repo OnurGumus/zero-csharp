@@ -22,7 +22,7 @@ namespace System.Text
     // A destination too small throws, as in .NET; TryGetBytes
     // and TryGetChars return false instead.
     //
-    // There are no Encoder, Decoder or fallback objects, and no code pages
+    // There are no configurable fallback objects, and no code pages
     // besides these. Classes outside zerocore can't derive from Encoding.
     public abstract unsafe class Encoding
     {
@@ -61,6 +61,9 @@ namespace System.Text
 
         // UTF-8 without a byte order mark, as .NET (Core) has it.
         public static Encoding Default => Utf8NoBom.Value;
+
+        public Encoder GetEncoder() => new Encoder(this);
+        public Decoder GetDecoder() => new Decoder(this);
 
         public static Encoding ASCII => Ascii.Value;
 
@@ -190,9 +193,9 @@ namespace System.Text
         // What each encoding implements. capacity -1 counts without writing;
         // otherwise each returns the number written, or -1 if it didn't fit.
         // Counting returns -1 too when the count doesn't fit in an int.
-        internal abstract int Encode(char* chars, int charCount, byte* bytes, int capacity);
+        internal abstract int Encode(char* chars, int charCount, byte* bytes, int capacity, int at = 0);
 
-        internal abstract int Decode(byte* bytes, int byteCount, char* chars, int capacity);
+        internal abstract int Decode(byte* bytes, int byteCount, char* chars, int capacity, int at = 0);
 
         // Bytes
 
@@ -203,10 +206,14 @@ namespace System.Text
             return Counted(Encode(chars, count, null, -1));
         }
 
-        public int GetByteCount(ReadOnlySpan<char> chars)
+        public int GetByteCount(ReadOnlySpan<char> chars) => GetByteCount(chars, 0);
+
+        // For Encoder and Decoder, which pass a text piece by piece: `at` is
+        // where the piece starts, for the exception of a strict encoding.
+        internal int GetByteCount(ReadOnlySpan<char> chars, int at)
         {
             fixed (char* c = chars)
-                return Counted(Encode(c, chars.Length, null, -1));
+                return Counted(Encode(c, chars.Length, null, -1, at));
         }
 
         // More bytes than an int holds (from 0x40000000 UTF-16 characters, or
@@ -247,12 +254,14 @@ namespace System.Text
                 return Written(Encode(c, chars.Length, b, bytes.Length), "bytes");
         }
 
-        public bool TryGetBytes(ReadOnlySpan<char> chars, Span<byte> bytes, out int bytesWritten)
+        public bool TryGetBytes(ReadOnlySpan<char> chars, Span<byte> bytes, out int bytesWritten) =>
+            TryGetBytes(chars, bytes, 0, out bytesWritten);
+        internal bool TryGetBytes(ReadOnlySpan<char> chars, Span<byte> bytes, int at, out int bytesWritten)
         {
             fixed (char* c = chars)
             fixed (byte* b = bytes)
             {
-                int written = Encode(c, chars.Length, b, bytes.Length);
+                int written = Encode(c, chars.Length, b, bytes.Length, at);
                 bytesWritten = written < 0 ? 0 : written;
                 return written >= 0;
             }
@@ -306,10 +315,11 @@ namespace System.Text
             return Decode(bytes, count, null, -1);
         }
 
-        public int GetCharCount(ReadOnlySpan<byte> bytes)
+        public int GetCharCount(ReadOnlySpan<byte> bytes) => GetCharCount(bytes, 0);
+        internal int GetCharCount(ReadOnlySpan<byte> bytes, int at)
         {
             fixed (byte* b = bytes)
-                return Decode(b, bytes.Length, null, -1);
+                return Decode(b, bytes.Length, null, -1, at);
         }
 
         public int GetCharCount(byte[] bytes)
@@ -336,12 +346,14 @@ namespace System.Text
                 return Written(Decode(b, bytes.Length, c, chars.Length), "chars");
         }
 
-        public bool TryGetChars(ReadOnlySpan<byte> bytes, Span<char> chars, out int charsWritten)
+        public bool TryGetChars(ReadOnlySpan<byte> bytes, Span<char> chars, out int charsWritten) =>
+            TryGetChars(bytes, chars, 0, out charsWritten);
+        internal bool TryGetChars(ReadOnlySpan<byte> bytes, Span<char> chars, int at, out int charsWritten)
         {
             fixed (byte* b = bytes)
             fixed (char* c = chars)
             {
-                int written = Decode(b, bytes.Length, c, chars.Length);
+                int written = Decode(b, bytes.Length, c, chars.Length, at);
                 charsWritten = written < 0 ? 0 : written;
                 return written >= 0;
             }

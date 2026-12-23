@@ -13,7 +13,7 @@
 #         PROVE_TIMEOUT   seconds Z3 gets per question (default 300; out of
 #                        time counts as a failure)
 #         DOTNET_PROVE_DLL  use a local build instead of the NuGet tool
-#         DOTNET_PROVE      DotNetProve 0.1.8 executable for MustThrow
+#         DOTNET_PROVE      DotNetProve 0.1.8 executable for MustThrow and ConcurrentProve
 #         Z3                override the bundled solver
 # Needs:  .NET SDK with C# 15 and F# support (CI uses .NET 11).
 set -euo pipefail
@@ -76,17 +76,18 @@ prove() {
     PROVE_ONLY="$spec" PROVE_WIDTHS="$widths" "${prover[@]}" --no-neighbours "$@"
 }
 
-# The manifest tool silently omits MustThrow. Require a positive verdict
+# The manifest tool omits MustThrow and ConcurrentProve. Require a positive verdict
 # for each requested width even if the newer tool exits successfully.
-must_throw="ClearRejectsNull ReverseRejectsNull ReverseTypedRejectsNull ParallelRejectsChange CountRejectsOverflow"
-prove_throws() {
+extra_specs="ClearRejectsNull ReverseRejectsNull ReverseTypedRejectsNull ParallelRejectsChange CountRejectsOverflow"
+extra_specs+=" ImmutableInitializeOnce ImmutableUpdateRetry"
+prove_extra() {
     local name=$1 width
     "${DOTNET_PROVE:-$HOME/.dotnet/tools/dotnet-prove}" "$out/Specs.dll" --no-neighbours \
         --corelib "$out/System.Private.CoreLib.dll" --widths "$widths" --only "$name" \
-        --report text > "$work/throws.txt" || status=1
-    cat "$work/throws.txt"
+        --report text > "$work/extra.txt" || status=1
+    cat "$work/extra.txt"
     for width in ${widths//,/ }; do
-        if ! grep -Fq "ok   $name (nint $width): proved" "$work/throws.txt"; then
+        if ! grep -Fq "ok   $name (nint $width): proved" "$work/extra.txt"; then
             echo "FAIL $name: missing proof at $width bits"
             status=1
         fi
@@ -138,12 +139,12 @@ while read -r variant defines widths; do
         || { cat "$work/specs.log"; exit 2; }
     echo "== zerocore for $variant${defines:+ ($defines)}"
     ran=$((ran + 1))
-    if [[ -n "$spec" && " $must_throw " == *" $spec "* ]]; then
-        prove_throws "$spec"
+    if [[ -n "$spec" && " $extra_specs " == *" $spec "* ]]; then
+        prove_extra "$spec"
     else
         prove "$widths" --corelib "$out/System.Private.CoreLib.dll" "$out/Specs.dll" || status=1
         if [[ "$variant" == host && -z "$spec" ]]; then
-            for name in $must_throw; do prove_throws "$name"; done
+            for name in $extra_specs; do prove_extra "$name"; done
         fi
     fi
 done <<'VARIANTS'

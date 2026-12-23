@@ -201,7 +201,12 @@ public static class Program
         // A stream, as UTF-8.
         var stream = new MemoryStream();
         serializer.Serialize(stream, order);
-        Console.WriteLine($"{stream.Length} bytes, starting {(char)stream.ToArray()[0]}{(char)stream.ToArray()[1]}");
+        // Without the "\r" of .NET's line ends on Windows.
+        long length = stream.Length;
+        foreach (byte b in stream.ToArray())
+            if (b == '\r')
+                length--;
+        Console.WriteLine($"{length} bytes, starting {(char)stream.ToArray()[0]}{(char)stream.ToArray()[1]}");
         stream.Position = 0;
         Console.WriteLine(((Order)serializer.Deserialize(stream)!).Lines[0].Sku);
 

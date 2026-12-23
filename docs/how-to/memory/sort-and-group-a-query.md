@@ -1,6 +1,6 @@
 ---
 title: Sort and group a query
-index: 20
+index: 21
 ---
 
 # Sort and group a query

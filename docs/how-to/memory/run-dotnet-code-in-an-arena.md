@@ -1,6 +1,6 @@
 ---
 title: Run ordinary .NET code in an arena
-index: 3
+index: 4
 ---
 
 # Run ordinary .NET code in an arena
@@ -15,8 +15,8 @@ makes goes into an **arena**, a block of memory that you created before. When th
 objects are freed in one step, and the next round uses the same memory again.
 
 Try a [temporary scope](temporary-scopes.html) first. It does the same, and the SDK checks it during the
-build. It accepts only code that it can check, though. For example, it refuses a `Dictionary` with error
-`ZERO036`. Use an object scope for such code. The difference is that here **you** make sure that nothing uses
+build. It accepts only code that it can check, though. For example, it refuses LINQ, and a `foreach` over
+a `Dictionary`, with error `ZERO036`. Use an object scope for such code. The difference is that here **you** make sure that nothing uses
 an object after the scope has closed.
 
 ## Free the objects of every round

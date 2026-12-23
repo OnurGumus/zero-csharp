@@ -56,6 +56,7 @@ SortingRoot|(sample)|it tests a zero-mode build switch (ZeroIdeographOrders=fals
 Leaks|(sample)|it tests the zero-mode leak report (Zero.LeakReport: arenas, object scopes and NativeMemory blocks left behind, listed when Main returns), which .NET doesn't have: on .NET lib's arenas aren't listed and NativeMemory is .NET's, so the program prints only its own line
 ExceptionTraceOff|(sample)|it tests a zero-mode build switch (Zero.Diagnostics.CrashTrace=false: no exception trace buffer, StackTrace null), which .NET has no equivalent of: its StackTrace is always recorded
 NetworkRaces|(sample)|it forces lib/'s socket races through test hooks built only with ZERO_TEST_HOOKS=1 (lib/TestHooks.cs) into lib/'s own fiber and wake-pipe code; .NET has neither the hooks nor that code
+FiberOrder|(sample)|it runs fibers in random orders through a test hook built only with ZERO_TEST_HOOKS=1 (FiberTestHooks.RandomOrder, lib/Fibers.cs); the .NET build has no hooks, and the sample then checks nothing
 NameConstraints|(sample:macos)|macOS checks name constraints with its own code, not OpenSSL: it reports every broken rule as InvalidNameConstraints (not HasNotPermittedNameConstraint or HasExcludedNameConstraint), and decides some names differently (canonical directory names, common names); the expected flags are .NET on Linux's
 NameConstraints|?uri-query|the URI host depends on the OpenSSL .NET loads: 3.5 (the SDK's Docker image, which the expected flags come from) cuts it as OSSL_parse_url does, at user@ and at the first of : / ? #; 3.0 (Ubuntu 24.04, CI's runner) cuts it at the first : or / and compares what is left, so these give other flags there
 NameConstraints|?uri-query-in|as above
@@ -66,3 +67,19 @@ NameConstraints|?excl-uri-query|as above
 NameConstraints|?excl-uri-colon-in-path|as above
 NameConstraints|?excl-uri-colon-in-query|as above
 Unicode|TryGetBytes with too little room allocates nothing|.NET's UTF8Encoding.TryGetBytes allocates 112 bytes (208 the first time) when the destination is too small, also in a plain .NET 11 program; zerocore's allocates nothing
+Dates|@windows ticks are nanoseconds|.NET's Stopwatch is Windows' performance counter: 10,000,000 ticks a second there, 1,000,000,000 on Linux and macOS and in zero mode
+Env|@windows NewLine|.NET's Environment.NewLine is "\r\n" on Windows, "\n" in zero mode on every system
+Locales|@windows ?Japanese date*|as on Linux: Windows' own ICU writes 2026年3月5日木曜日
+Locales|@windows ?US: *|Windows' own ICU writes a plain space before PM; macOS's, where zerocore's table comes from, a narrow no-break space
+NameConstraints|(sample:windows)|Windows checks name constraints with its own code, not OpenSSL, as macOS does: the expected flags are .NET on Linux's
+CryptoErrors|@windows ECDSA off the curve|.NET refuses the point on Windows with PlatformNotSupportedException ("The specified curve 'nistP256' or its parameters are not valid for this platform"), elsewhere with CryptographicException, as lib/ does
+CryptoErrors|@windows ECDSA other curve|as above
+CryptoErrors|@windows unknown hash|the check's unknown hash is MD4, which Windows still has: .NET makes one
+Certificates|@windows 1025: key read|Windows' RSA reports KeySize in whole bytes, as macOS's does: 1032 for a key of 1025 bits (the key is read)
+Certificates|@windows 2047: key read|as 1025: Windows reports 2048 for a key of 2047 bits
+Certificates|@windows 4096-bit key, 72-bit exponent: read|Windows refuses an RSA key whose public exponent is wider than 64 bits when it is imported; .NET on Linux reads it and refuses to verify with it, as lib/ does
+Certificates|@windows signed by another key|Windows builds the chain and reports NotSignatureValid; .NET on Linux finds no issuer and reports PartialChain, as lib/ does
+Certificates|@windows unknown critical extension|Windows reports InvalidExtension with HasNotSupportedCriticalExtension
+Certificates|@windows RSA-PSS in a certificate|as on Linux: .NET accepts a certificate signed with RSA-PSS
+Certificates|@windows element status|Windows reports NotTimeValid for the leaf only, though the other two have expired too
+Certificates|@windows revocation unknown|as on macOS: Windows reports RevocationStatusUnknown without OfflineRevocation

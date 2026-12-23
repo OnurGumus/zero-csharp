@@ -157,8 +157,12 @@ curl "http://127.0.0.1:5080/search?q=blue+car"
 Searching for blue car
 ```
 
-`Query["q"]` works too, but it throws when there is no `q`, and the client then gets status 500.
-This is different from ASP.NET Core. If a name occurs more than once, you get the last value.
+`Query["q"]` works too, and gives `null` when there is no `q`. In SDK 0.27.0 and older it throws
+instead, and the client gets status 500. If a name occurs more than once, you get the last value.
+
+**Check for `null` before you send a value back.** In SDK 0.27.0 and older, `Results.Text(null)`
+ends the whole server program. Newer versions send an empty answer. `Results.Text(text ?? "")` is
+safe in every version.
 
 Read the request's headers in the same way, from `ctx.Request.Headers`. To send a header of your
 own, set it on the response: `ctx.Response.Headers["X-Example"] = "yes"`. The server writes

@@ -411,10 +411,12 @@ namespace System
     {
     }
 
-    // With no names to look up, an enum prints its number.
-    public abstract unsafe class Enum : ValueType
+    // With no names registered (Enum.cs), an enum prints its number.
+    public abstract unsafe partial class Enum : ValueType
     {
-        public override string ToString()
+        public override string ToString() => s_format == null ? DecimalText() : s_format(this);
+
+        private string DecimalText()
         {
             ref byte data = ref Unsafe.As<RawData>(this).Data;
             switch (m_pEEType->ElementTypeKind)
@@ -511,7 +513,7 @@ namespace System
 
     // The fields and the Initialize methods are the compiler's contract for
     // creating and invoking delegates.
-    public abstract class Delegate
+    public abstract partial class Delegate
     {
         private object? _firstParameter;
         private object? _helperObject;
@@ -521,7 +523,8 @@ namespace System
         /// <summary>The object an instance method is called on, or the first
         /// argument a closed static delegate binds; null for a static method
         /// (as .NET).</summary>
-        public object? Target => _firstParameter == (object)this ? _helperObject : _firstParameter;
+        public object? Target => _firstParameter is Invocation list ? list.Items[list.Items.Length - 1].Target :
+            _firstParameter == (object)this ? _helperObject : _firstParameter;
 
         // A delegate to an instance method: call _functionPointer with _firstParameter as `this`.
         private void InitializeClosedInstance(object firstParameter, nint functionPointer)
@@ -561,5 +564,9 @@ namespace System
     public delegate void Action<in T1, in T2>(T1 arg1, T2 arg2);
     public delegate TResult Func<out TResult>();
     public delegate TResult Func<in T, out TResult>(T arg);
-    public delegate TResult Func<in T1, in T2, out TResult>(T1 arg1, T2 arg2);
+    public delegate TResult Func<in T1, in T2, out TResult>(T1 arg1, T2 arg2)
+        where T1 : allows ref struct where T2 : allows ref struct where TResult : allows ref struct;
+    public delegate TResult Func<in T1, in T2, in T3, out TResult>(T1 arg1, T2 arg2, T3 arg3)
+        where T1 : allows ref struct where T2 : allows ref struct where T3 : allows ref struct
+        where TResult : allows ref struct;
 }

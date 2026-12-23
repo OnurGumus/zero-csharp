@@ -3,6 +3,11 @@
 // caller reserves for the callee; xmm6-xmm15 kept by the callee), plus the
 // stack probe Windows code needs. Assembled by clang as a COFF object.
 //
+// A routine that calls C# code describes its frame with .seh_ directives
+// (Windows' unwind data). Without them a stack walk takes it for a leaf
+// function, whose return address is on top of the stack, and goes on from
+// whatever is there: runtime.c's walk_stack, at every throw in a Catch.Run.
+//
 // (Comments after an instruction start with # here.)
 
     .intel_syntax noprefix
@@ -38,10 +43,10 @@ RhpByRefAssignRef:
     .globl RhpInitialDynamicInterfaceDispatch
 RhpInitialDynamicInterfaceDispatch:
     test    rcx, rcx
-    jz      1f                      # null: let the slow path report it
+    jz      ZeroInterfaceDispatchSlow # null: let the slow path report it
     mov     r10, [r11 + 8]
     test    r10b, 3
-    jnz     1f                      # not a cache pointer yet
+    jnz     ZeroInterfaceDispatchSlow # not a cache pointer yet
     mov     rax, [rcx]              # the object's class
     cmp     rax, [r10]
     je      2f
@@ -53,19 +58,22 @@ RhpInitialDynamicInterfaceDispatch:
     je      2f
     add     r10, 16
     cmp     rax, [r10]
-    jne     1f
+    jne     ZeroInterfaceDispatchSlow
 2:
     mov     r10, [r10 + 8]
     test    r10, r10
-    jz      1f                      # entry claimed but not filled in yet
+    jz      ZeroInterfaceDispatchSlow # entry claimed but not filled in yet
     jmp     r10
 
 // Slow path: find the method, put every argument register back, and jump to
 // it. 152 bytes: 32 of shadow space for the call, 6 integer registers, 4
 // vector registers, and 8 to keep the stack 16-byte aligned. (The callee
 // keeps xmm6-xmm15 itself.)
-1:
+    .seh_proc ZeroInterfaceDispatchSlow
+ZeroInterfaceDispatchSlow:
     sub     rsp, 152
+    .seh_stackalloc 152
+    .seh_endprologue
     mov     [rsp + 32], rcx
     mov     [rsp + 40], rdx
     mov     [rsp + 48], r8
@@ -91,6 +99,7 @@ RhpInitialDynamicInterfaceDispatch:
     movups  xmm3, [rsp + 128]
     add     rsp, 152
     jmp     r11
+    .seh_endproc
 
 // Windows grows a thread's stack one guard page at a time, so a function
 // whose frame is larger than a page must touch each page on the way down, in
@@ -220,12 +229,18 @@ ZeroFiberInit:
     ret
 
 // rsp is the stack's top here, 16-byte aligned. The call gets its 32 bytes of
-// shadow space. The entry never returns: it switches away for good.
+// shadow space. The entry never returns: it switches away for good. The 0
+// is where a stack walk finds this routine's return address, and ends.
+    .seh_proc ZeroFiberStart
 ZeroFiberStart:
-    sub     rsp, 32
+    push    0
+    sub     rsp, 40
+    .seh_stackalloc 40
+    .seh_endprologue
     mov     rcx, r12
     call    r13
     int3
+    .seh_endproc
 
 // Catch.Run (../Runtime/Catch.cs): ZeroCatchCall saves what ZeroFiberSwitch
 // does, except the stack bounds (the stack stays the same one), stores its
@@ -234,34 +249,55 @@ ZeroFiberStart:
 // back and ZeroCatchCall returns.
 // rcx: where to store the frame's stack pointer; rdx: callback; r8: argument
     .globl ZeroCatchCall
+    .seh_proc ZeroCatchCall
 ZeroCatchCall:
     push    rbp
+    .seh_pushreg rbp
     push    rbx
+    .seh_pushreg rbx
     push    rdi
+    .seh_pushreg rdi
     push    rsi
+    .seh_pushreg rsi
     push    r12
+    .seh_pushreg r12
     push    r13
+    .seh_pushreg r13
     push    r14
+    .seh_pushreg r14
     push    r15
-    sub     rsp, 168
-    movaps  [rsp], xmm6
-    movaps  [rsp + 16], xmm7
-    movaps  [rsp + 32], xmm8
-    movaps  [rsp + 48], xmm9
-    movaps  [rsp + 64], xmm10
-    movaps  [rsp + 80], xmm11
-    movaps  [rsp + 96], xmm12
-    movaps  [rsp + 112], xmm13
-    movaps  [rsp + 128], xmm14
-    movaps  [rsp + 144], xmm15
-    stmxcsr [rsp + 160]
-    fnstcw  [rsp + 164]
-    mov     [rcx], rsp
+    .seh_pushreg r15
+    sub     rsp, 200                # 168, and the callee's home space
+    .seh_stackalloc 200
+    movaps  [rsp + 32], xmm6
+    .seh_savexmm xmm6, 32
+    movaps  [rsp + 48], xmm7
+    .seh_savexmm xmm7, 48
+    movaps  [rsp + 64], xmm8
+    .seh_savexmm xmm8, 64
+    movaps  [rsp + 80], xmm9
+    .seh_savexmm xmm9, 80
+    movaps  [rsp + 96], xmm10
+    .seh_savexmm xmm10, 96
+    movaps  [rsp + 112], xmm11
+    .seh_savexmm xmm11, 112
+    movaps  [rsp + 128], xmm12
+    .seh_savexmm xmm12, 128
+    movaps  [rsp + 144], xmm13
+    .seh_savexmm xmm13, 144
+    movaps  [rsp + 160], xmm14
+    .seh_savexmm xmm14, 160
+    movaps  [rsp + 176], xmm15
+    .seh_savexmm xmm15, 176
+    .seh_endprologue
+    stmxcsr [rsp + 192]
+    fnstcw  [rsp + 196]
+    lea     rax, [rsp + 32]
+    mov     [rcx], rax
     mov     rcx, r8
-    sub     rsp, 32                 # the callee's home space
     call    rdx
-    add     rsp, 32
-    mov     rcx, rsp
+    lea     rcx, [rsp + 32]
+    .seh_endproc
 
 # rcx: the stack pointer ZeroCatchCall stored
     .globl ZeroCatchJump

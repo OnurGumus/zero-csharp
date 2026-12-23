@@ -19,6 +19,17 @@ System.Threading.Tasks.Task # YieldMarker: a Task object
 System.Text.Json.JsonSerializerOptions+Shared # JsonSerializerOptions.Default and Web: options, with a naming policy and an encoder
 System.Security.Cryptography.X509Certificates.SystemRoots+Loaded # the root certificates, read from files at run time on purpose
 System.Security.Cryptography.X509Certificates.SystemRoots # s_files: a string[], an array of references
+System.Buffers.ArrayPool`1 # Shared: a pool, with its slots, its loans and the allocator that made it
+System.Collections.Frozen.FrozenDictionary`2 # Empty: a dictionary, whose index is a struct holding arrays and a comparer
+System.Collections.Frozen.FrozenSet`1 # Empty: a set, whose index is a struct holding arrays and a comparer
+System.Collections.Immutable.ImmutableArray`1 # Empty: a struct holding an array
+System.Collections.Immutable.ImmutableDictionary`2 # Empty: a dictionary, whose root changes in bulk edits and copies
+System.Collections.Immutable.ImmutableHashSet`1 # Empty: a set, whose root changes in bulk edits and copies
+System.Collections.Immutable.ImmutableList`1 # Empty: a list, whose root changes in bulk edits
+System.Collections.Immutable.ImmutableQueue`1 # Empty: a queue, which keeps its reversed back half once made
+System.Collections.Immutable.ImmutableSortedDictionary`2 # Empty: a dictionary, whose root changes in bulk edits
+System.Collections.Immutable.ImmutableSortedSet`1 # Empty: a set, whose root changes in bulk edits
+System.Numerics.BigInteger # One and MinusOne: structs holding their digits in an array
 
 # Arrays of references (ILC: newarr GC pointers).
 System.Number+CultureNumbers # the cultures' pattern strings, string[] tables

@@ -125,6 +125,11 @@ public static class Program
             && (LongBytes() == 4 || labs(new CLong((nint)Opaque(-(1L << 40)))).Value == 1L << 40));
         Section("CLong");
 
+        // The library's type, which no line here names: build.sh has to run
+        // the generator that registers the names on every sample.
+        Check("a day's name", new DateTime(1969, 7, 20).DayOfWeek.ToString() == "Sunday");
+        Section("names of the library's values");
+
         Console.WriteLine();
         if (s_failures == 0)
             Console.WriteLine("All checks passed.");

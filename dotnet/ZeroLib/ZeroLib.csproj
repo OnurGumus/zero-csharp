@@ -15,7 +15,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <DefineConstants>$(DefineConstants);ZERO_DOTNET</DefineConstants>
+    <DefineConstants>$(DefineConstants);ZERO_DOTNET;ZERO_DOTNET_LIBRARY</DefineConstants>
     <!-- lib/'s own warnings, as the SDK payload's zero.editorconfig silences them. -->
     <NoWarn>$(NoWarn);CS0436;CS8500;CS8632;CS8669;CS0618;CS8909;CS0414;CS0169;CS0649</NoWarn>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
@@ -27,7 +27,9 @@
     <Compile Include="../ZeroCompat/Shims.cs;../ZeroCompat/Fibers.cs;../ZeroCompat/Additions.cs" />
     <!-- lib/ArenaGuard.cs passes signals on through it, as Faults.cs does. -->
     <Compile Include="../../zerocore/Runtime/SignalChain.cs" />
+    <Compile Include="../../zerocore/System/IpLiteral.cs" />
     <Compile Include="../Faithful/*.cs" />
+    <Compile Include="ProgramStartup.cs" />
     <!-- The code that carries [ThreadStatic] fields between fibers' threads (Fibers.cs). -->
     <ProjectReference Include="../../sdk/ZeroCSharp.ThreadStatics/ZeroCSharp.ThreadStatics.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <PackageReference Include="System.Numerics.Tensors" Version="11.0.0" />

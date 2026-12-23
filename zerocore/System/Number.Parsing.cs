@@ -571,7 +571,7 @@ namespace System
             return Parsed;
         }
 
-        private static int BitsDigit(char c, int digitBits)
+        internal static int BitsDigit(char c, int digitBits)
         {
             if (digitBits == 1)
                 return c == '0' ? 0 : c == '1' ? 1 : -1;
@@ -595,7 +595,9 @@ namespace System
             public bool NonZeroTail; // a digit past Capacity wasn't zero
             public bool Integer;
             public bool Decimal;     // keeps trailing zeros and a zero's scale
+            public int Consumed;     // how many characters ScanPrefix read
             public bool Utf8;        // from UTF-8: a space isn't a no-break space
+            public bool Big;         // for a BigInteger
         }
 
         private const int StateSign = 1;
@@ -621,8 +623,13 @@ namespace System
             return true;
         }
 
-        // The steps of .NET's TryParseNumber, in the invariant culture.
-        private static bool Scan(ReadOnlySpan<char> s, NumberStyles style, ref NumberText n)
+        private static bool Scan(ReadOnlySpan<char> s, NumberStyles style, ref NumberText n) =>
+            ScanPrefix(s, style, ref n) && OnlyNulls(s, n.Consumed);
+
+        // The steps of .NET's TryParseNumber, in the invariant culture. Says
+        // where the number ended rather than checking what follows: a flag to
+        // choose costs a C64 program that parses an integer 1 KB.
+        private static bool ScanPrefix(ReadOnlySpan<char> s, NumberStyles style, ref NumberText n)
         {
             int state = 0;
             bool currency = (style & NumberStyles.AllowCurrencySymbol) != 0;
@@ -770,7 +777,8 @@ namespace System
                 if (n.Integer && (state & StateDecimal) == 0)
                     n.Negative = false;
             }
-            return OnlyNulls(s, p);
+            n.Consumed = p;
+            return true;
         }
 
         // ---- decimal -------------------------------------------------------------
@@ -795,11 +803,10 @@ namespace System
             ValidateFloatStyle(style);
         }
 
-        internal static int TryParseDecimal(ReadOnlySpan<char> s, NumberStyles style, IFormatProvider? provider, out DecimalParts value, bool utf8 = false)
+        // After ValidateDecimalStyle, and InfoFor for the info.
+        internal static int TryParseDecimal(ReadOnlySpan<char> s, NumberStyles style, NumberFormatInfo? info, out DecimalParts value, bool utf8 = false)
         {
-            ValidateDecimalStyle(style);
             value = default;
-            NumberFormatInfo? info = InfoFor(provider);
             byte* digits = stackalloc byte[DecimalDigits];
             NumberText n = default;
             n.Digits = digits;
@@ -970,10 +977,11 @@ namespace System
         internal static bool TryParseFloat(ReadOnlySpan<byte> utf8, NumberStyles style, FloatFormat format, IFormatProvider? provider, out ulong bits)
         {
             ValidateFloatStyle(style);
+            NumberFormatInfo? info = InfoFor(provider); // may throw: before Utf16
             Span<char> space = stackalloc char[Utf16Space(utf8)];
             ReadOnlySpan<char> s = Utf16(utf8, space, out char* heap, out bool valid);
             bits = 0;
-            bool parsed = valid && ParseFloatCore(s, style, format, InfoFor(provider), true, out bits);
+            bool parsed = valid && ParseFloatCore(s, style, format, info, true, out bits);
             NativeMemory.Free(heap);
             return parsed;
         }

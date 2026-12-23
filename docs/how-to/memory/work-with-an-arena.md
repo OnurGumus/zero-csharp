@@ -1,6 +1,6 @@
 ---
 title: Work with an arena
-index: 6
+index: 7
 ---
 
 # Work with an arena

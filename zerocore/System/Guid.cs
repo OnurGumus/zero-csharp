@@ -23,7 +23,7 @@ namespace System
     // gives the same exception for the same mistake. UTF-8 text is parsed by
     // the same code, one byte to one char, with UTF-8 whitespace where .NET
     // trims or skips it.
-    public readonly struct Guid : ISpanFormattable, IComparable, IComparable<Guid>, IEquatable<Guid>, IKeepsNoArgument
+    public readonly partial struct Guid : ISpanFormattable, IComparable, IComparable<Guid>, IEquatable<Guid>, IKeepsNoArgument
     {
         private const byte Variant10xxMask = 0xC0;
         private const byte Variant10xxValue = 0x80;
