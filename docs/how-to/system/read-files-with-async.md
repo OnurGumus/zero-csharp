@@ -81,7 +81,10 @@ read 200000000 bytes
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** Each call leaves its two arrays of 200 MB in memory. Read in pieces, and [free what each call creates](#free-what-each-call-creates).
+⚠️ **Each call leaves two 200 MB arrays in memory.** For large files,
+[read in pieces](#read-a-large-file-in-pieces) and [free the buffer after each file](#free-what-each-call-creates).
+For smaller files, a [`Temporary.AsyncHandler`](../memory/temporary-async-waits.html#save-an-order-and-print-the-ticket)
+can free the arrays after the last wait. This needs a newer build than SDK 0.27.0.
 
 </div>
 
@@ -282,10 +285,11 @@ reading in pieces lets you cancel sooner.
 The array from `ReadAllBytesAsync` and the string from `ReadAllTextAsync` are new objects. A native Zero program has no
 garbage collector, so they normally stay in memory until the program ends. If you read files again and again:
 
-- Wait for the task inside an object scope, as [`CountBytes` does](#free-what-each-call-creates). This frees everything.
-- Read in pieces into one buffer, as in `CountBytesAsync`. A call then never holds the whole file in memory.
-- Or let a [temporary async handler](../memory/temporary-async.html#save-an-order-and-print-the-ticket) free
-  everything that one round created. File calls in such a handler need a build newer than SDK 0.27.0.
+- For whole files, await each read or write directly in a
+  [`Temporary.AsyncHandler`](../memory/temporary-async-waits.html#save-an-order-and-print-the-ticket).
+  The handler frees the data when it returns. File calls need a build newer than SDK 0.27.0.
+- For a large file, reuse one buffer as in `CountBytesAsync`. To free the buffer and the
+  stream, wait for the task inside an object scope, as [`CountBytes` does](#free-what-each-call-creates).
 
 An ordinary temporary scope, opened with `Temporary.Open()`, has to close before an `await`.
 

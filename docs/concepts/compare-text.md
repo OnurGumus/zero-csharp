@@ -93,7 +93,11 @@ Check("unchanged is the same string",
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** Each changed text is a new string. [Change case without a new string](#change-case-without-a-new-string) shows a function that makes none.
+⚠️ **Each changed text is a new string.** If you only need to print it, call
+`ToUpper()` or `ToLowerInvariant()` and print the result inside `Temporary.Open()`,
+as in [Print an order](strings.html#print-an-order-before-the-scope-closes).
+This needs a newer build than SDK 0.27.0. To avoid creating a string at all,
+[write into a buffer](#change-case-without-a-new-string).
 
 </div>
 

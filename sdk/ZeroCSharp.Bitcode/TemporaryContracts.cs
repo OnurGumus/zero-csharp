@@ -1,0 +1,150 @@
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using Op = Mono.Cecil.Cil.Instruction;
+using System.Security.Cryptography;
+
+namespace ZeroBitcode;
+
+static partial class TemporaryCheck
+{
+    // The SDK carries the implementation it verified. A different library
+    // must never inherit summaries just because its signatures still match.
+    static string Fingerprint(string library)
+    {
+        using var input = File.OpenRead(library);
+        return Convert.ToHexString(SHA256.HashData(input));
+    }
+
+    // Resolve by assembly identity, including renamed DLLs. Check every
+    // candidate so argument order cannot hide a conflicting implementation.
+    // A caller without a reference list cannot use stream contracts.
+    static HashSet<string> ReadContracts(string[] references)
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "temporary-contracts.txt");
+        if (!File.Exists(path)) return [];
+        string[] lines = File.ReadAllLines(path);
+        bool found = false;
+        foreach (string file in references.Distinct())
+        {
+            try
+            {
+                if (!string.Equals(System.Reflection.AssemblyName.GetAssemblyName(file).Name,
+                        "BflatLib", StringComparison.OrdinalIgnoreCase)) continue;
+                if (lines.Length == 0 || lines[0] != Fingerprint(file))
+                    throw new ToolFailure("temporary-contracts", $"Temporary contracts do not match '{file}'.");
+                found = true;
+            }
+            catch (Exception e) when (e is IOException or BadImageFormatException or UnauthorizedAccessException)
+            {
+                throw new ToolFailure("temporary-contracts", $"Cannot check reference '{file}': {e.Message}");
+            }
+        }
+        if (!found)
+            throw new ToolFailure("temporary-contracts", "Cannot verify stream contracts without a BflatLib reference.");
+        return new HashSet<string>(lines.Skip(1), StringComparer.Ordinal);
+    }
+
+    // Check the implementation IL when building the payload. Arguments that
+    // can carry references are potentially temporary, never trusted merely
+    // because the API has an ownership annotation. Only the selected exact
+    // receivers and signatures below may use these results.
+    internal static void WriteContracts(string library, string output)
+    {
+        using var module = ModuleDefinition.ReadModule(library);
+        var signatures = new List<string> { Fingerprint(library) };
+        Value stream = new(TemporaryOrigin.Allocation, "stream", TemporaryReceiver.Stream);
+        Value reader = new(TemporaryOrigin.Allocation, "reader", TemporaryReceiver.StreamReader);
+        void Verify(MethodDefinition method, Value[] args, bool factory = false)
+        {
+            if (!method.HasBody || method.Body.HasExceptionHandlers || method.HasGenericParameters)
+                throw new ToolFailure("temporary-contracts", $"Cannot check {method.FullName}");
+            Value result;
+            try
+            {
+                result = Analyze(method, method.Body.Instructions.ToArray(), args, 0, -1, contracts: null);
+            }
+            catch (Refusal error)
+            {
+                throw new ToolFailure("temporary-contracts", error.Diagnostic(library));
+            }
+            if (factory && !result.Is(TemporaryReceiver.Stream))
+                throw new ToolFailure("temporary-contracts", $"{method.FullName} must always return a new local stream");
+            signatures.Add(method.FullName);
+        }
+        foreach (var m in module.GetType("File").Methods)
+            if (m.IsPublic && m.IsStatic && m.ReturnType.FullName == "System.IO.FileStream" &&
+                m.Parameters.All(PlainArgument))
+                Verify(m, m.Parameters.Select(p => CollectionScalar(p.ParameterType)
+                    ? default : new Value(TemporaryOrigin.Alias, p.Name)).ToArray(), factory: true);
+        foreach (var m in module.GetType(ReaderType).Methods.Where(m => m.IsPublic && m.HasThis))
+        {
+            if (m.IsConstructor && (Takes(m, StreamType) || Takes(m, StreamType, "System.Boolean")))
+                Verify(m, Takes(m, StreamType) ? [reader, stream] : [reader, stream, default]);
+            if (m.Name is "ReadLine" or "ReadToEnd" && Takes(m))
+                Verify(m, [reader]);
+        }
+        // Both the public call and IDisposable.Dispose enter TextReader.
+        // Only grant the virtual call below for this exact dispatch chain.
+        var text = module.GetType("System.IO.TextReader");
+        var concrete = module.GetType(ReaderType);
+        var entry = text.Methods.Single(m => m.FullName == ReaderDispose);
+        var slot = text.Methods.Single(m => m.FullName == ReaderDisposeSlot);
+        var implementation = concrete.Methods.Single(m => m.FullName == ReaderDisposeOverride);
+        if (concrete.BaseType != text || !entry.IsPublic || !entry.IsVirtual || !entry.IsFinal ||
+            !slot.IsVirtual || !slot.IsNewSlot || !implementation.IsVirtual || implementation.IsNewSlot ||
+            concrete.Interfaces.Any(i => i.InterfaceType.FullName == "System.IDisposable") ||
+            concrete.Methods.Any(m => m.Name == "Dispose" && Takes(m)) ||
+            text.Methods.Concat(concrete.Methods).Any(m => m.HasOverrides))
+            throw new ToolFailure("temporary-contracts", "Cannot verify StreamReader disposal dispatch.");
+        Verify(implementation, [reader, default]);
+        Verify(entry, [reader]);
+        File.WriteAllLines(output, signatures);
+    }
+
+    // For the leftover bytes in StreamReader.Fill, the compiler takes
+    // the address of a local span, loads this._bytes and converts it to
+    // a writable span. Accept only that sequence with no branch into it.
+    static bool IsSpanCopy(Op address, HashSet<Op> region, HashSet<Op> targets)
+    {
+        if (address.Operand is not VariableDefinition { VariableType.FullName: ReadBytes }) return false;
+        if (address.Next is not { OpCode.Code: Code.Ldarg_0 } load ||
+            load.Next is not { OpCode.Code: Code.Ldfld, Operand: FieldDefinition { FieldType.FullName: "System.Byte[]" } } field ||
+            field.Next is not { OpCode.Code: Code.Call, Operand: MethodReference cast } convert ||
+            convert.Next is not { OpCode.Code: Code.Call, Operand: MethodReference method } copy) return false;
+        return region.Contains(copy) && !targets.Contains(load) && !targets.Contains(field) &&
+            !targets.Contains(convert) && !targets.Contains(copy) && ArrayToSpan(cast) && SpanCopy(method);
+    }
+
+    static bool ArrayToSpan(MethodReference m) => !m.HasThis && m.Name == "op_Implicit" &&
+        FromCore(m.DeclaringType) && m.DeclaringType.FullName is WriteBytes or "System.Span`1<System.Char>" &&
+        Takes(m, "!0[]");
+
+    static bool SpanCopy(MethodReference m) => m.HasThis && m.Name == "CopyTo" &&
+        FromCore(m.DeclaringType) && m.DeclaringType.FullName == ReadBytes && Takes(m, "System.Span`1<!0>");
+
+    // Trusted leaves for the library pass. CheckPath may return its input
+    // or a new string. CompleteLength and the UTF8 decoder borrow spans.
+    // Append copies chars into a local builder.
+    static Value? LibraryLeaf(Op op, MethodReference call, Value[] args, Value fresh)
+    {
+        Value nothing = default;
+        if (call is MethodDefinition)
+        {
+            // The receiver is exactly StreamReader. Its override is
+            // verified separately before accepting the public entry.
+            if (op.OpCode.Code == Code.Callvirt && call.FullName == ReaderDisposeSlot &&
+                args[0].Is(TemporaryReceiver.StreamReader)) return nothing;
+            if (call.FullName == "System.String File::CheckPath(System.String)") return fresh.Read();
+            if (call.FullName is "System.Int32 System.IO.Stream::Read(System.Byte[],System.Int32,System.Int32)" or
+                "System.Void System.IO.Stream::Dispose()" && args[0].Is(TemporaryReceiver.Stream)) return nothing;
+            if (call.FullName is "System.Int32 System.IO.StreamReader::CompleteLength(System.ReadOnlySpan`1<System.Byte>)" or
+                "System.Int32 Utf8::Decode(System.ReadOnlySpan`1<System.Byte>,System.Span`1<System.Char>)") return nothing;
+        }
+        if (ArrayToSpan(call)) return args[0].Read();
+        if (SpanCopy(call)) return nothing;
+        if (call.DeclaringType.Scope.Name == "System.Private.CoreLib" &&
+            call.FullName == "System.Text.StringBuilder System.Text.StringBuilder::Append(System.ReadOnlySpan`1<System.Char>)" &&
+            args[0].Is(TemporaryReceiver.StringBuilder)) return args[0];
+        return null;
+    }
+}
