@@ -6,9 +6,7 @@
 // Compiled with clang for x86_64-pc-windows-msvc or aarch64-pc-windows-msvc.
 
 #include "efi.h"
-#if defined(__x86_64__)
 #include "tsc.h"
-#endif
 
 Handle efi_image;
 SystemTable *efi_system;
