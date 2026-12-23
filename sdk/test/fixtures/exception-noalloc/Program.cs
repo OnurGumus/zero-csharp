@@ -2,6 +2,16 @@ static class Program
 {
     static int value;
 
+    [HandlerSafe("Already initialized", "ExceptionRegion.Protect")]
+    static void AcceptedSetup()
+    {
+        try { value = 1; }
+        finally { value++; }
+    }
+
+    [NoLock]
+    static void WaitChecked() => AcceptedSetup();
+
     static void Work()
     {
 #if !NATIVE_ONLY || BFLAT

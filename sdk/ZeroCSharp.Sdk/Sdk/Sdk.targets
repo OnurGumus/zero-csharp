@@ -2361,12 +2361,13 @@
     <_ZeroHandlerSummaries Condition="'$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">$(ZeroSdkRoot)payload/no-alloc/arm.txt</_ZeroHandlerSummaries>
     <_ZeroHandlerSummaries Condition="'$(ZeroTarget)' == 'wasm'">$(ZeroSdkRoot)payload/no-alloc/wasm.txt</_ZeroHandlerSummaries>
     <_ZeroHandlerSummaries Condition="'$(OutputType)' == 'Library' and '$(ZeroNativeLibrary)' != 'true'">$(ZeroSdkRoot)payload/no-alloc/desktop.txt;$(ZeroSdkRoot)payload/no-alloc/llp64.txt;$(ZeroSdkRoot)payload/no-alloc/c64.txt;$(ZeroSdkRoot)payload/no-alloc/arm.txt;$(ZeroSdkRoot)payload/no-alloc/wasm.txt</_ZeroHandlerSummaries>
-    <!-- The interrupt builds reserve exceptions in the image. All other
-         targets can call calloc on the first protected entry. Portable
+    <!-- The interrupt builds reserve exceptions in the image and skip
+         fault-handler installation. Other targets can allocate or wait
+         while setting up their first protected entry. Portable
          libraries can be linked into an executable with handlers enabled. -->
-    <_ZeroRecoveryAllocates Condition="('$(_ZeroExceptions)' == 'true' and '$(ZeroTarget)' != 'pico2' and '$(ZeroTarget)' != 'r4') or ('$(OutputType)' == 'Library' and '$(ZeroNativeLibrary)' != 'true' and '$(ZeroExceptionHandling)' != 'false')">true</_ZeroRecoveryAllocates>
+    <_ZeroRecoverySetup Condition="('$(_ZeroExceptions)' == 'true' and '$(ZeroTarget)' != 'pico2' and '$(ZeroTarget)' != 'r4') or ('$(OutputType)' == 'Library' and '$(ZeroNativeLibrary)' != 'true' and '$(ZeroExceptionHandling)' != 'false')">true</_ZeroRecoverySetup>
     <_ZeroHandlerStamp>$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp</_ZeroHandlerStamp>
-    <_ZeroHandlerStamp Condition="'$(_ZeroRecoveryAllocates)' == 'true'">$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).exceptions.stamp</_ZeroHandlerStamp>
+    <_ZeroHandlerStamp Condition="'$(_ZeroRecoverySetup)' == 'true'">$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).exceptions.stamp</_ZeroHandlerStamp>
   </PropertyGroup>
   <Target Name="ZeroHandlersSkipped" AfterTargets="CoreCompile"
           Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true'">
@@ -2383,7 +2384,7 @@
   <Target Name="ZeroNativeHandlersCheck" AfterTargets="ZeroCompileRewriteInput"
           Condition="'$(_ZeroExceptions)' == 'true' and '$(ZeroLanguage)' == 'CSharp' and '$(ZeroHandlersCheck)' != 'false' and '$(_ZeroHandlerSummaries)' != ''"
           Inputs="$(_ZeroReflectInput);$(_ZeroHandlerSummaries);$(MSBuildThisFileDirectory)ZeroFSharpNative.cs.txt" Outputs="$(_ZeroHandlerStamp).native">
-    <ZeroFSharpNative Assembly="$(_ZeroReflectInput)" HandlerSummary="$(_ZeroHandlerSummaries)" RecoveryAllocates="$(_ZeroRecoveryAllocates)" PreviousWarnings="@(_ZeroHandlerWarnings)">
+    <ZeroFSharpNative Assembly="$(_ZeroReflectInput)" HandlerSummary="$(_ZeroHandlerSummaries)" RecoverySetup="$(_ZeroRecoverySetup)" PreviousWarnings="@(_ZeroHandlerWarnings)">
       <Output TaskParameter="Clean" PropertyName="_ZeroNativeHandlersClean" />
     </ZeroFSharpNative>
     <Touch Files="$(_ZeroHandlerStamp).native" AlwaysCreate="true" Condition="'$(_ZeroNativeHandlersClean)' == 'true'" />
@@ -2395,7 +2396,7 @@
   <Target Name="ZeroHandlersCheck" AfterTargets="CoreCompile"
           Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroDotnet)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true' and '$(ZeroHandlersCheck)' != 'false' and '$(_ZeroHandlerSummaries)' != ''"
           Inputs="@(IntermediateAssembly);$(_ZeroHandlerSummaries);$(MSBuildThisFileDirectory)ZeroFSharpNative.cs.txt" Outputs="$(_ZeroHandlerStamp)">
-    <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" HandlerSummary="$(_ZeroHandlerSummaries)" RecoveryAllocates="$(_ZeroRecoveryAllocates)">
+    <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" HandlerSummary="$(_ZeroHandlerSummaries)" RecoverySetup="$(_ZeroRecoverySetup)">
       <Output TaskParameter="Clean" PropertyName="_ZeroHandlersCheckClean" />
       <Output TaskParameter="HandlerWarnings" ItemName="_ZeroHandlerWarnings" />
     </ZeroFSharpNative>

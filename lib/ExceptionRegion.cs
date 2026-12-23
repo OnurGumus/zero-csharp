@@ -51,6 +51,16 @@ namespace System.Runtime.CompilerServices
             return mark.Exception;
         }
 
+        public static void RetainScope(ref Arena.ObjectScope scope, int levels)
+        {
+            // SAFETY: an open scope owns this generation of a permanent record.
+            unsafe
+            {
+                if (scope.Open && Arena.ScopeRecords.IsOpen(scope.Record, scope.Generation))
+                    Catch.RetainScope(scope.Record->Ticket, levels);
+            }
+        }
+
         public static unsafe Exception PreserveObjectError(ref Arena.ObjectScope scope, Exception error)
         {
             if (!scope.FreeOnDispose || !scope.Open || !Arena.ScopeRecords.IsOpen(scope.Record, scope.Generation))

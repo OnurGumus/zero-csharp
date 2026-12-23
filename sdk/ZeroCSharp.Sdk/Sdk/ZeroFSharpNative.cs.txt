@@ -2198,7 +2198,7 @@ public class ZeroFSharpNative : Task
     // build time, and the rest usually run before a handler is attached, so
     // they aren't followed here (one only a handler triggers isn't seen).
     public string HandlerSummary { get; set; }
-    public bool RecoveryAllocates { get; set; }
+    public bool RecoverySetup { get; set; }
     public string[] PreviousWarnings { get; set; }
     private readonly List<string> _handlerWarnings = new List<string>();
     [Output] public string[] HandlerWarnings => _handlerWarnings.ToArray();
@@ -2379,6 +2379,8 @@ public class ZeroFSharpNative : Task
     {
         Clean = true;
         Dictionary<string, HandlerSummaryLine> summary = ReadHandlerSummaries(HandlerSummary);
+        const string protect = "System.Runtime.CompilerServices.ExceptionRegion::Protect(System.Exception,1b,0f 01)";
+        summary.TryGetValue(protect, out var recovery);
         int methods = _rows[MethodDef];
         _methodOwner = Owners(5, methods);
         var accepted = AcceptedHandlerCalls();
@@ -2659,15 +2661,25 @@ public class ZeroFSharpNative : Task
             // generated recovery call to the method owning the try so the
             // ordinary call graph also reports it to [NoAlloc] callers.
             // Prefer a concrete allocation in the body over a first-use cost.
-            if (h.Direct[0] == null && (_pe[header] & 0x0B) == 0x0B &&
-                HandlerRules.ReportAllocation(false, RecoveryAllocates, Accepted("ExceptionRegion.Protect")))
+            if (RecoverySetup && (_pe[header] & 0x0B) == 0x0B)
             {
                 int section = (end + 3) & ~3;
                 int kind = _pe[section];
                 if ((kind & 0x3F) == 1)
                 {
-                    h.Direct[0] = "ExceptionRegion.Protect on first use: native exception handler setup";
-                    h.Offset[0] = (kind & 0x40) != 0 ? U32(section + 8) : U16(section + 6);
+                    int start = (kind & 0x40) != 0 ? U32(section + 8) : U16(section + 6);
+                    if (h.Direct[0] == null && HandlerRules.ReportAllocation(false, true, Accepted("ExceptionRegion.Protect")))
+                    {
+                        h.Direct[0] = "ExceptionRegion.Protect on first use: native exception handler setup";
+                        h.Offset[0] = start;
+                    }
+                    // Accepting initialization never suppresses a known wait.
+                    // Interrupt targets use the preinstalled recovery path.
+                    if (h.Direct[1] == null && recovery != null && recovery.Flags.Contains("W"))
+                    {
+                        h.Direct[1] = "ExceptionRegion.Protect: " + recovery.Waits;
+                        h.Offset[1] = start;
+                    }
                 }
             }
         }

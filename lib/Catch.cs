@@ -967,16 +967,55 @@ public static partial class Catch
             handle->CloseLater = false;
             handle->Value = value;
             Lock();
-            handle->Link = (OpenHandle**)&frame->Handles;
-            handle->Next = (OpenHandle*)frame->Handles;
-            if (handle->Next != null)
-                handle->Next->Link = &handle->Next;
-            frame->Handles = handle;
+            Link(frame, handle);
             Ticket ticket = new Ticket { Handle = handle, Uses = handle->Uses };
             Unlock();
             return ticket;
         }
     }
+
+    // The caller holds the handle lock and both pointers are live.
+    static unsafe void Link(CatchFrame* frame, OpenHandle* handle)
+    {
+        unsafe
+        {
+            handle->Link = (OpenHandle**)&frame->Handles;
+            handle->Next = (OpenHandle*)frame->Handles;
+            if (handle->Next != null)
+                handle->Next->Link = &handle->Next;
+            frame->Handles = handle;
+        }
+    }
+
+#if !ZERO_DOTNET
+    // A scope assigned in a try can belong to an enclosing finally.
+    // Move only this ticket. Scopes in abandoned callees still unwind.
+    internal static void RetainScope(Ticket ticket, int levels)
+    {
+        unsafe
+        {
+            // SAFETY: these are active regions on this stack. A copy
+            // already owned by an outer frame must never move inward.
+            OpenHandle* handle = ticket.Handle;
+            if (handle == null) return;
+            CatchFrame* frame = CatchFrames.Innermost;
+            Lock();
+            bool found = false;
+            while (levels-- > 0 && frame != null && frame->Kind == CatchKind.Region)
+            {
+                for (var item = (OpenHandle*)frame->Handles; item != null; item = item->Next)
+                    if (item == handle) { found = true; break; }
+                frame = frame->Outer;
+            }
+            if (found && handle->Uses == ticket.Uses)
+            {
+                Unlink(handle);
+                if (frame != null) Link(frame, handle);
+            }
+            Unlock();
+        }
+    }
+#endif
 
     // Ordinary resources and locks belong to the first public Catch.Run.
     // Object and temporary scopes unwind before an inner handler runs.

@@ -575,6 +575,9 @@ test_exception_noalloc() {
        ! grep -q 'ZERO027.*Checked.*Work.*exception.*setup' "$LOG"; then
         fail "$name" "expected a first-use allocation diagnostic"; return
     fi
+    if ! grep -q 'ZERO027.*WaitChecked.*may wait for a lock.*AcceptedSetup.*ExceptionRegion.Protect' "$LOG"; then
+        fail "$name" "accepted first-use allocation masked a wait"; return
+    fi
     # Only the target assembly sees the handler under #if BFLAT.
     if run_in "$dir" noalloc-native build -p:DefineConstants=NATIVE_ONLY -p:WarningsAsErrors=ZERO027 ||
        ! grep -q 'ZERO027.*Checked.*Work.*exception.*setup' "$LOG"; then
@@ -612,11 +615,13 @@ test_exception_state() {
         fi
     done
     dir=$(fixture exception-scopes)
-    binary=$(exe "$dir/bin/Debug/$TFM/Scopes")
-    if ! run_in "$dir" exception-scopes build || ! out=$("$binary" 2>&1) ||
-       [ "$(echo "$out" | tr -d '\r')" != PASS ]; then
-        fail "$name" "WinExe object scope cleanup failed: $out"; return
-    fi
+    for cfg in Release Debug; do
+        binary=$(exe "$dir/bin/$cfg/$TFM/Scopes")
+        if ! run_in "$dir" "exception-scopes-$cfg" build -c "$cfg" || ! out=$("$binary" 2>&1) ||
+           [ "$(echo "$out" | tr -d '\r')" != PASS ]; then
+            fail "$name" "WinExe object scope cleanup failed ($cfg): $out"; return
+        fi
+    done
     dir=$(fixture exception-exports)
     if ! run_in "$dir" exception-exports run -c Release; then
         fail "$name" "plain async with a named export failed"; return

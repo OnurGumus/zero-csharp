@@ -87,6 +87,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
     readonly bool allowTypeFilter = fsharp;
     readonly MethodReference protect = Helper(module, lib, "Protect");
     readonly MethodReference protectGeneric = Helper(module, lib, "ProtectGeneric");
+    readonly MethodReference retainScope = Helper(module, lib, "RetainScope");
     readonly MethodReference preserveObjects = Helper(module, lib, "PreserveObjectError");
     readonly MethodReference preserveScope = Helper(module, lib, "PreserveScopeError");
     readonly MethodReference resume = Helper(module, lib, "Resume");
@@ -259,6 +260,19 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             h.CatchType = (TypeReference)ops[3].Operand;
         }
 
+        // The local lives in the original method. A try may assign it
+        // for an enclosing handler to read or dispose. Count only marks
+        // between that assignment and its outermost use in this method.
+        int ScopeDepth(Op store)
+        {
+            if (store.Operand is not VariableDefinition v || v.VariableType.FullName != "Arena/ObjectScope" ||
+                v.VariableType.Scope.Name != "BflatLib") return 0;
+            int at = Index(store);
+            int last = source.Instructions.Where(i => i.Operand == v && i.OpCode.Code is Code.Ldloc or Code.Ldloca)
+                .Select(Index).DefaultIfEmpty(at).Max();
+            return regions.Count(r => r.Begin <= at && at < r.End && last >= r.End);
+        }
+
         bool MultipleExits(int begin, int end)
         {
             Op? first = null;
@@ -369,6 +383,14 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                             Address();
                             Emit(Op.Create(Ldloc, value));
                             Emit(Op.Create(Stfld, owner.Bind(field)));
+                            int levels = state == null ? owner.ScopeDepth(op) : 0;
+                            if (levels > 0)
+                            {
+                                Address();
+                                Emit(Op.Create(Ldflda, owner.Bind(field)));
+                                Emit(Op.Create(Ldc_I4, levels));
+                                Emit(Op.Create(Call, owner.Runtime.retainScope));
+                            }
                             break;
                         default:
                             var copy = Op.Create(Nop);

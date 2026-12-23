@@ -31,6 +31,19 @@ static class Program
         }
     }
 
+    static string CopyFromCatch(Arena arena)
+    {
+        Arena.ObjectScope objects = default;
+        try
+        {
+            // SAFETY: only the copy in the parent leaves the scope.
+            unsafe { objects = arena.OpenObjectScope(); }
+            throw new FormatException("caught" + index);
+        }
+        catch (FormatException e) { return objects.CopyOut(e.Message); }
+        finally { objects.Dispose(); }
+    }
+
     static void Finish(Arena arena)
     {
         // SAFETY: all callbacks have ended and no objects are retained.
@@ -66,6 +79,7 @@ static class Program
             }
         }
         if (seen[0] != 7 || seen[1] != 4) return 4;
+        if (CopyFromCatch(arena) != "caught1" || arena.Used != before) return 5;
         Finish(arena);
         Console.WriteLine("PASS");
         return 0;
