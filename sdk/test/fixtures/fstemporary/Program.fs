@@ -69,6 +69,15 @@ let lateText (source: string) =
     source.Trim().ToUpper()
 #endif
 
+// A match and a value that only one branch makes.
+let width (row: string) (trim: bool) =
+    use scope = Temporary.Open()
+    let text = if trim then row.Trim() else row
+    match text with
+    | "" -> 0
+    | "stop" -> -1
+    | _ -> text.Length
+
 let itemLength (row: string) =
     use scope = Temporary.Open()
     let fields = row.Trim().Replace(';', ',').Split(',')
@@ -254,4 +263,5 @@ let main _ =
     // The GC target can allocate and collect these arrays normally.
     let stable = true
 #endif
-    if valid && port = 443 && stable && examplesOk && countLunch () = 2 && warm = 16 && first = 9 && total = 25000 then 0 else 1
+    let widths = width "  ab " true = 2 && width "  ab " false = 5 && width " " true = 0 && width "stop" false = -1
+    if valid && widths && port = 443 && stable && examplesOk && countLunch () = 2 && warm = 16 && first = 9 && total = 25000 then 0 else 1

@@ -49,6 +49,13 @@ static partial class TemporaryCheck
         };
     }
 
+    // Ordinal comparisons that read two strings and return a bool.
+    static bool IsTextComparison(MethodReference call) =>
+        !call.HasThis && call.ReturnType.MetadataType == MetadataType.Boolean &&
+        call.Parameters.All(p => p.ParameterType.MetadataType == MetadataType.String) &&
+        (call.Name is "op_Equality" or "op_Inequality" or "Equals" && call.Parameters.Count == 2 ||
+         call.Name is "IsNullOrEmpty" or "IsNullOrWhiteSpace" && call.Parameters.Count == 1);
+
     // Both newobj instructions construct reference-free values. Decimal
     // literals use the integral constructors or the five-part constructor.
     static bool IsTextValueConstructor(MethodReference ctor)
