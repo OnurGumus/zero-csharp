@@ -179,11 +179,10 @@ error ZERO035: ... 'order' may be used after disposal. Use it before closing the
 This check is the reason to try a temporary scope first: the SDK finds the mistake while it
 builds, and you don't have to look for it yourself. It works with SDK 0.27.0 or later.
 
-The check has a limit. It must understand everything the scope does, and it understands only simple
-code. It refuses a loop inside the scope, and most lambdas, with error `ZERO036`, even if the code is
-right. SDK 0.27.0 also refuses an `if`; newer builds accept it. That is why the loop here is outside
-`CountDishes`. When your code needs a loop inside, use [an object scope](#an-object-scope), further
-down.
+The check has a limit. It must understand everything the scope does. If it can't, it refuses the code
+with error `ZERO036`, even if the code is right. For example, it refuses LINQ, and a `foreach` over a
+list or a dictionary. SDK 0.27.0 also refuses every loop and `if` inside the scope. When your code
+needs something that is refused, use [an object scope](#an-object-scope), further down.
 
 <div class="lang-text" data-lang="fsharp">
 
@@ -368,7 +367,7 @@ the arena, and closing the scope frees it.
 
 It looks much like a temporary scope. The difference is who checks it. With a temporary scope,
 the SDK does, and it refuses code it can't follow. With an object scope, you do, so it accepts
-any code. Here each order is a dictionary with the number of portions. There is a loop over it
+any code. Here each order is a dictionary with the number of portions. There is a `foreach` over it
 inside the scope, which a temporary scope would refuse:
 
 ```csharp no-sample

@@ -287,8 +287,8 @@ after Skip: Element m:cover
   first, or use an [`XDocument`](use-xml-documents.html).
 - `Skip` jumps over a piece with everything in it.
 
-`Kind` is a function in the sample that gives the name of a `NodeType`. It is there because zero mode
-prints an enum as its number.
+`Kind` is a function in the sample that gives the name of a `NodeType`. It is there because some
+targets, such as microcontrollers, print an enum as its number.
 
 ## Read every piece
 

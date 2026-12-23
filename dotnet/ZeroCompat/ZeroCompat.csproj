@@ -34,5 +34,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="../out/libzerocompat.dylib" Link="libzerocompat.dylib" CopyToOutputDirectory="PreserveNewest" Condition="Exists('../out/libzerocompat.dylib')" />
+    <None Include="../out/win-x64/libzerocompat.dll" Link="runtimes/win-x64/native/libzerocompat.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('../out/win-x64/libzerocompat.dll')" />
+    <None Include="../out/win-arm64/libzerocompat.dll" Link="runtimes/win-arm64/native/libzerocompat.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('../out/win-arm64/libzerocompat.dll')" />
   </ItemGroup>
 </Project>

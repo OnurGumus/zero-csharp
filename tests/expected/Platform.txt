@@ -1,5 +1,6 @@
 PASS OperatingSystem (4 checks)
 PASS RuntimeInformation (3 checks)
 PASS CLong (5 checks)
+PASS names of the library's values (1 checks)
 
 All checks passed.

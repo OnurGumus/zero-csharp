@@ -207,8 +207,10 @@ namespace System.Runtime
         [DllImport("*"), SuppressGCTransition]
         internal static extern double atan2(double x, double y);
 
+#if !LLP64 // MathF.Abs says why
         [DllImport("*"), SuppressGCTransition]
         internal static extern float fabsf(float x);
+#endif
 
         [DllImport("*"), SuppressGCTransition]
         internal static extern float sqrtf(float x);

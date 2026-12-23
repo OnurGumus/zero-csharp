@@ -22,6 +22,8 @@
     <None Include="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../ZeroCSharp.Shapes/EnumBits.Contracts.cs" Link="EnumBits.Contracts.cs" />
+    <Compile Include="../ZeroCSharp.Shapes/EnumConstant.cs" Link="EnumConstant.cs" />
     <!-- thread-capture (ZERO028): the rules of scripts/thread-capture, the
          same files, so the SDK's warning and the repository's CI agree. -->
     <Compile Include="../../scripts/il-engine/Engine.cs" Link="ThreadCapture/Engine.cs" />

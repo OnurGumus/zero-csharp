@@ -5,9 +5,9 @@ index: 5
 
 # Targets
 
-You write one program, and the SDK builds it for many machines: desktops and phones, the web,
-PCs with no operating system, 8-bit computers, microcontrollers, GPUs, and .NET itself. One
-project property picks the machine:
+A **target** is the kind of machine that a program is built for. You can write one program and build it for a desktop computer, a
+phone, a web page, a PC without an operating system, a small circuit board or a computer from 1982. You choose the target with
+the property `ZeroTarget`:
 
 ```bash
 dotnet build -p:ZeroTarget=win-x64      # bin/Debug/zero03/win-x64/Hello.exe
@@ -15,18 +15,24 @@ dotnet build -p:ZeroTarget=uefi-x64     # bin/Debug/zero03/uefi-x64/Hello.efi
 dotnet build -p:ZeroTarget=c64          # bin/Debug/zero03/c64/Hello.prg
 ```
 
-The source stays the same. What changes from machine to machine is what the program finds
-there: a file system or none, threads or one processor, 16 GB or 50 KB. This page answers three
-questions in three tables: which targets there are, what works on each, and how far each one is
-tested. A short section per target follows, with what is special about it and a link to the
-page with the commands. [Build for another target](../how-to/platforms/build-for-another-target.html)
-shows `ZeroTarget` in a new project, and
-[Build for several targets](../how-to/platforms/build-for-several-targets.html) builds for many
-at once.
+Without the property, you get a program for the computer that you are using.
+
+This page is for looking things up. It has three tables, and then a short section for each target:
+
+- [Which targets there are](#which-targets-there-are), and what you need to build for them
+- [What works where](#what-works-where): files, network, threads and so on
+- [How each target is tested](#how-each-target-is-tested), so that you know how far you can trust it
+
+To build for another machine for the first time, read [Build for another
+target](../how-to/platforms/build-for-another-target.html). It goes through one example. [Build for several
+targets](../how-to/platforms/build-for-several-targets.html) makes many versions with one command.
 
 <a id="the-targets-at-a-glance"></a>
 
 ## Which targets there are
+
+"Any SDK host" means every computer on which you can use the Zero SDK: Linux (x64 and arm64), Windows x64, and Macs with Apple
+Silicon.
 
 | Target | `ZeroTarget` | What you get | The SDK builds it on | Docker on a Mac |
 |---|---|---|---|---|
@@ -47,66 +53,62 @@ at once.
 | RISC-V (the Pico 2's Hazard3 cores) | none: repository only | a program that runs in QEMU | Linux, macOS | yes |
 | GPU kernels, Metal | `osx-arm64` with `ZeroGpu=Metal` | a macOS program that runs its kernels on the GPU | an Apple Silicon Mac with Xcode | yes |
 | GPU kernels, CUDA (experimental) | `linux-x64`, `linux-arm64` with `ZeroGpu=Cuda` | a Linux program that runs its kernels on an NVIDIA GPU | any SDK host | no |
-| .NET | `dotnet` | an ordinary .NET program | Linux, macOS (.NET SDK 11) | no |
+| .NET | `dotnet` | an ordinary .NET program | Linux, macOS; Windows x64 and arm64 with a Zero SDK newer than 0.27.0 (all need the .NET SDK 11) | no |
 
-- **The SDK hosts** are Linux x64 and arm64, Windows x64, and Apple Silicon Macs. Windows on
-  arm64 runs programs but can't build them yet.
-- **Docker on a Mac:** the targets marked "yes" need a second compiler,
-  [NativeAOT-LLVM](glossary.html#nativeaot-llvm-and-the-bitcode-targets), which has no build
-  for Apple Silicon. On a Mac the SDK runs its Linux build in a container, so Docker (or a
-  free alternative) must be running.
+- **Windows on arm64** can run zero programs, but you can't build native programs on it yet.
+- **Docker on a Mac:** the targets marked "yes" need [a second
+  compiler](glossary.html#nativeaot-llvm-and-the-bitcode-targets), which doesn't exist for Apple Silicon. On a Mac, the SDK
+  runs the Linux version of it in a container. So Docker, or a free alternative, must be running.
 - **Repository only** means the target needs a clone of the zero-csharp repository and its
   build script ([Build from the repository](../how-to/platforms/build-from-the-repository.html)): the SDK has no `ZeroTarget` for it.
+- **glibc and musl** are two versions of the C library, which every Linux program needs. Most systems have glibc installed. With
+  musl, the library is inside your program, so nothing has to be installed.
 
 ## What works where
 
-Each target's own page has the details. The iOS simulator runs macOS's code, so it answers as
-macOS does.
+The words at the top of the columns are explained below the table. Each target's own page has the details.
 
-| Target | Console | Files | Sockets | Fibers | Threads | Faults caught | Debug checks |
+| Target | Console | Files | Sockets | Fibers | Threads | Null reference caught | Debug checks |
 |---|---|---|---|---|---|---|---|
-| Linux, macOS | yes | yes | yes | yes | yes | after the first `Catch.Run` | on, with page protection |
-| Windows | yes | yes | yes | yes | yes | after the first `Catch.Run` | on, with page protection |
-| iOS simulator | standard input and output | yes, inside the simulator | yes | yes | yes | after the first `Catch.Run` | on, with page protection |
-| Android | standard input and output | yes | yes | yes | yes | after the first `Catch.Run` | on, no page protection |
-| WebAssembly | standard input and output | only folders the runtime grants | no | no | one thread | always throws, caught from SDK 0.26.0 | off |
-| DOS | screen, keyboard, mouse | yes | no | yes | one thread | always throws | off |
-| UEFI | screen and keys | on the volume it was loaded from; no directories | no | yes | one thread | **not caught** | off |
-| Commodore 64 | screen, keyboard, a line at a time | no | no | yes | no; no `Parallel.For` | always throws | off |
-| Commander X16 | screen and keyboard | SD card or a drive on the serial bus | no | yes | no; no `Parallel.For` | always throws | off |
-| Pico 2, Uno R4, RISC-V in QEMU | through the host (semihosting) | in the host's folder | no | yes | one thread | always throws | off |
-| Pico 2, the real board | UART0, or USB | no | no | yes | one thread; the second core has an API of its own | always throws | off |
+| Linux, macOS | yes | yes | yes | yes | yes | yes | on, with page protection |
+| Windows | yes | yes | yes | yes | yes | yes | on, with page protection |
+| iOS simulator | standard input and output | yes, inside the simulator | yes | yes | yes | yes | on, with page protection |
+| Android | standard input and output | yes | yes | yes | yes | yes | on, no page protection |
+| WebAssembly | standard input and output | only folders the runtime grants | no | no | one thread | yes, from SDK 0.26.0 | off |
+| DOS | screen, keyboard, mouse | yes | no | yes | one thread | yes | off |
+| UEFI | screen and keys | on the volume it was loaded from; no directories | no | yes | one thread | **no** | off |
+| Commodore 64 | screen, keyboard, a line at a time | no | no | yes | no; no `Parallel.For` | yes | off |
+| Commander X16 | screen and keyboard | SD card or a drive on the serial bus | no | yes | no; no `Parallel.For` | yes | off |
+| Pico 2, Uno R4, RISC-V in QEMU | through the host (semihosting) | in the host's folder | no | yes | one thread | yes | off |
+| Pico 2, the real board | UART0, or USB | no | no | yes | one thread; the second core has an API of its own | yes | off |
 | .NET | yes | yes | yes | each fiber is a thread, one runs at a time | yes | yes, and `catch` blocks run | on, no page protection |
 
 What the columns mean:
 
-- **Fibers** are many functions taking turns on one thread, each with its own stack: the
-  library's `Task`, `async` and `await`, timers and channels run on them
-  ([fiber](glossary.html#fiber), [Use fibers](../how-to/concurrency/use-fibers.html)).
+- **Files** and **Sockets** say whether you can read and write files, and use the network. A program that uses sockets on a target
+  without them stops the build with a link error ([Use the network](../how-to/network/use-the-network.html#limits)).
+- **Fibers** are functions that take turns on one thread. Async methods use them to wait, and so do timers and channels. On
+  WebAssembly, the only target without fibers, timers and channels don't work, and an async method runs only [as long as it never
+  has to wait](../how-to/concurrency/use-async-and-await.html#limits) ([Use fibers](../how-to/concurrency/use-fibers.html)).
 - **Threads** means `Parallel.For` and `Task.RunOnThread` use the system's threads. Where it says
   "one thread", `Parallel.For` runs the loop on that thread and gives the same answers; on UEFI,
   a thread runs to its end when it is created
   ([Run a loop on every processor](../how-to/concurrency/run-in-parallel.html)).
-- **Faults caught** says whether a null dereference comes back to
-  [`Catch.Run`](glossary.html#catch.run) as a `NullReferenceException`. "After the first
-  `Catch.Run`" means a fault handler is set up then; before it, the fault ends the program.
-  "Always throws" means the compiled code tests for null itself. On WebAssembly the throw
-  reaches `Catch.Run` from SDK 0.26.0 on. Earlier versions end the program. An
-  integer division by zero is caught the same way on x64, and always throws on arm64. On UEFI neither is caught, except a
-  division by zero on arm64, which always throws: check for them yourself
+- **Null reference caught** says what happens when your code uses a null reference inside
+  [`Catch.Run`](glossary.html#catch.run). With "yes" you get a `NullReferenceException`, and the program can go on. **On UEFI nothing
+  notices the mistake**, so the program goes on with wrong data or crashes. Test for null yourself there. Dividing a whole number by
+  zero is the same, except that UEFI on arm64 does notice it
   ([Catch null references and faults](../how-to/errors/catch-null-references.html#what-differs-by-target)).
-- **Debug checks** are what a Debug build turns on by default: checks on arenas and collections,
-  and page protection, which makes freed arena memory unreadable so a use after free stops the
-  program ([debug checks](glossary.html#debug-checks-and-page-protection),
+- **Debug checks** says whether a Debug build looks for mistakes with memory while the program runs. **Page protection** makes
+  freed arena memory unreadable, so a program that still uses it stops at once, and doesn't go on with wrong data ([debug checks](glossary.html#debug-checks-and-page-protection),
   [Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html#sdk-defaults)).
-- **Sockets:** a program that uses them on a system without them fails to link
-  ([Use the network](../how-to/network/use-the-network.html#limits)).
 - **GPU kernels** run inside a macOS or Linux program, which has that system's column.
 
 ## How each target is tested
 
-The repository's tests build the samples for each target, run them, and compare what each
-prints with what it should print. They run on every pull request.
+Every change to Zero is tested before it is accepted. The tests build the sample programs that work on each target, run them, and
+compare what they print with what they should print. For most small machines they use an **emulator**: a program that behaves
+like the other machine. The last column says whether the samples also ran on the real thing.
 
 | Target | Tests on every pull request | On real hardware |
 |---|---|---|
@@ -128,7 +130,8 @@ prints with what it should print. They run on every pull request.
 | GPU kernels, CUDA | checked by NVIDIA's `ptxas`, not run | never run on an NVIDIA GPU |
 | .NET | run | yes |
 
-"By hand" means someone ran it once, and nothing checks it again.
+"By hand" means that someone tried it, but it isn't tried again after each change. wasmtime and Node run WebAssembly outside a
+browser. Wine runs Windows programs on Linux, QEMU emulates PCs and boards, and VICE emulates the Commodore 64.
 
 ## Native Linux
 
@@ -144,7 +147,7 @@ library (glibc). These are the reference builds for the other targets.
   `ZeroInstructionSet` ([Use SIMD](../how-to/speed/use-simd.html)).
 - **4 KB pages on arm64.** Programs are linked for a 4 KB maximum page size, which keeps them
   small. They don't load on kernels with 16 KB or 64 KB pages; the repository can build programs
-  for those ([below](#in-the-zero-csharp-repository)).
+  for those ([In the zero-csharp repository](how-each-target-is-built.html#in-the-zero-csharp-repository)).
 
 ## macOS on Apple Silicon
 
@@ -213,9 +216,7 @@ A DOS program runs on a 386 with a 387 (or a 486DX) and 2 MB of memory, under th
 screen, keyboard, mouse, speaker and files through the library's `Dos` class. DOS needs the
 repository: the SDK doesn't build for it.
 
-After linking, the build checks each program for any instruction a 386 or 387 lacks, and fails
-if it finds one. Tests run in the Bochs emulator; they take too long for the pull-request tests,
-which only build.
+The build fails if the program contains an instruction that a 386 or 387 doesn't have.
 [Build for DOS](../how-to/retro/build-for-dos.html) has the commands.
 
 ## UEFI, with no operating system
@@ -266,8 +267,7 @@ commands.
 ## The GPU (Metal)
 
 A macOS program's kernels, its methods marked `[RuntimeExport("Name")]`, can also run on the GPU
-of an Apple Silicon Mac. The same C# is compiled twice: for the CPU as a macOS program, and for
-the GPU into a library the program carries. Anything a GPU can't run, such as a call into the
+of an Apple Silicon Mac. Anything a GPU can't run, such as a call into the
 runtime or a `double`, is a build error that names it. Apple doesn't document the format the
 build hands to Metal, so a new Xcode can break this target.
 [Run code on the GPU](../how-to/speed/run-code-on-the-gpu.html) shows how to write and launch
@@ -281,102 +281,16 @@ NVIDIA GPU yet.
 
 ## .NET
 
-`ZeroTarget=dotnet` builds the same source as an ordinary .NET program, which .NET's runtime and
-garbage collector run. There is no native step: the C# compiler's output is the program. The
-library is compiled into it as source, so its `Task`, streams, sockets and `Console` take the
-place of .NET's, unless `ZeroDotnetTypes=Net` gives the program .NET's own
-([ZeroDotnetTypes](glossary.html#zerodotnettypes)). The point is .NET's debugger and profilers,
-libraries any .NET project can use, and checking that the library answers as .NET does: the
-tests run the samples on .NET against the same expected output.
+`ZeroTarget=dotnet` builds the same source as an ordinary .NET program, which runs with .NET's garbage collector. Use it for .NET's
+debugger and profilers, to compare results, and to make libraries that any .NET project can call.
 [Build for .NET](../how-to/platforms/build-for-dotnet.html) has the details.
 
-## How one source becomes each program
+<a id="how-one-source-becomes-each-program"></a>
+<a id="the-shared-first-step"></a>
+<a id="how-each-target-is-built"></a>
+<a id="in-the-zero-csharp-repository"></a>
 
-This section explains the build for the curious. Nothing in it is needed to use a target.
+## See also
 
-### The shared first step
-
-Every target starts the same way. The C# compiler compiles the program against the two
-libraries every program uses, [zerocore and lib](glossary.html#zerocore-and-lib), which come as
-IL, not machine code. The last step for each program then compiles only what that program
-uses: generics are instantiated for its types, calls are inlined across the library boundary,
-and code is generated for its target and its instruction set.
-
-lib is the same IL for every target. zerocore is compiled once for each kind of target, because
-the kinds differ in more than the processor:
-
-| zerocore build | For |
-|---|---|
-| plain | Linux, macOS, the iOS simulator, Android |
-| `-d LLP64` | Windows and UEFI, where C's `long` is 32 bits |
-| `-d WASM` | WebAssembly and DOS: single-threaded, 32-bit, static fields found another way |
-| `-d WASM -d C64` (and `-d MOS6502`) | the Commodore 64 and the Commander X16 |
-| `-d WASM -d INTERRUPTS` | the microcontrollers and RISC-V |
-
-A project that lists several targets in `ZeroTargets` compiles its IL once and runs only the
-last step for each ([Build for several targets](../how-to/platforms/build-for-several-targets.html)).
-
-From there, the targets take one of two roads:
-
-```text
-            C# -> IL (C# compiler, against zerocore and lib)
-               /                                 \
-  bflat (RyuJIT, ahead of time)        NativeAOT-LLVM -> LLVM bitcode
-  Linux, macOS, iOS simulator,        |          |         |         |
-  Android, Windows, UEFI             WASI SDK   clang     llvm-mos  Arm's or
-                                     WebAssembly i386     C64, X16  RISC-V clang
-                                                DOS                 boards
-```
-
-The bitcode road exists because [bflat](glossary.html#bflat) can't target WebAssembly, a 386, a
-6502 or a Cortex-M. Its output isn't tied to a processor until the last step, so one compiler
-serves them all, with a small .NET program (`zero-bitcode`, in the SDK's `ZeroCSharp.Bitcode`)
-rewriting what is WebAssembly-specific in it. The road has two costs. Managed code keeps some
-locals on a **shadow stack** in memory, which every method takes as a hidden argument. And
-zerocore implements NativeAOT-LLVM's internal runtime functions, whose names and signatures
-aren't documented, so **the compiler versions the repository pins are a set**: a new version can
-change a meaning that only shows when a program runs.
-
-### How each target is built
-
-| Target | How |
-|---|---|
-| Linux | bflat compiles the program, with zerocore as its core library, into one executable. |
-| macOS | bflat compiles a Mach-O object, and the SDK's own lld links it against a list of macOS's C functions the SDK carries. |
-| iOS simulator | The macOS object, marked as built for the simulator and linked against its C library: the simulator runs the same arm64 code as macOS. |
-| Android | bflat builds it as for Linux, with Bionic from its own layout. |
-| Windows | bflat, with zerocore's `LLP64` build and lib; the rest of the C library is the Universal CRT. |
-| WebAssembly | NativeAOT-LLVM compiles the program to bitcode, and the WASI SDK's clang links it with WASI's C library into a WASI 0.1 module. |
-| DOS | bflat's compiler makes 32-bit x86 code only for a Pentium 4 or later, because it always uses SSE2 for floating point. So DOS takes the WebAssembly road's bitcode, compiles it for a 386 with clang, and links a 32-bit Windows console program that HX runs under DOS. |
-| UEFI | A UEFI program is a PE file with the Windows calling convention, so bflat makes it as for Windows (`--os uefi`). The firmware hands it a table of its services, and C functions on top of those services, with musl's math functions, take the place of a C library. |
-| Commodore 64 | NativeAOT-LLVM only knows 32-bit and 64-bit machines, but [llvm-mos](https://llvm-mos.org/) generates 6502 code from its bitcode. `zero-bitcode` rewrites the bitcode for 2-byte pointers in registers, while memory keeps the 32-bit layout: a pointer in memory is a 4-byte slot holding the address and two zero bytes, so every offset the compiler worked out still holds. Every C function C# imports is bound to a `cs_` name with 32-bit parameters, since C's `int` is 16 bits there. |
-| Commander X16 | The C64's road, with llvm-mos's `cx16` platform. |
-| Microcontrollers | A Cortex-M is a 32-bit, little-endian Arm processor, which is what the WebAssembly bitcode already assumes, so the bitcode is used as it is. `zero-bitcode` puts read-only data in flash, because RAM is the scarce memory there, and [Arm Toolchain for Embedded](https://github.com/arm/arm-toolchain) compiles and links it. |
-| RISC-V | The microcontrollers' bitcode, compiled for 32-bit RISC-V with clang and picolibc. |
-| GPU, Metal | Through the bitcode road, where `zero-bitcode` turns the kernels into AIR, the LLVM dialect Apple's Metal compiler reads, and Xcode's tools make the library the program carries. AIR isn't documented by Apple. |
-| GPU, CUDA | `zero-bitcode` rewrites the bitcode for LLVM's NVPTX backend, and LLVM compiles it to PTX. |
-| .NET | No native step: lib is compiled into the program as source. |
-
-## In the zero-csharp repository
-
-This section is for people working on zero-csharp itself, not for SDK projects.
-
-- **build.sh runs bflat in a container on a Mac**, for every target, not only the bitcode ones.
-- **The tests** are the repository's `test.yml`, run on every pull request. "Run" in the
-  [testing table](#how-each-target-is-tested) means each sample runs and its output is compared
-  with `tests/expected/`.
-- **DOS** is `./build.sh --dos`. The disassembly check after linking caught clang emitting the
-  486's `cmpxchg`. Tests run in Bochs because its `i386` model refuses newer instructions, as
-  QEMU's `486` model doesn't. CI only builds the DOS programs.
-- **RISC-V** is `./build.sh --riscv`, with clang and picolibc in a Docker image
-  (`docker/riscv.Dockerfile`); `./run.sh --riscv` runs it in QEMU.
-- **Linux arm64 with 16 KB or 64 KB pages:** `ARM64_MAX_PAGE_SIZE=65536` makes programs for
-  those kernels.
-- **The pinned compiler versions** are in `env.sh`.
-- **Per-target C files:** `mac/` holds the few C functions that differ from Linux's.
-  `android/runtime.c` has three C functions Bionic lacks. `win/start.c` builds `argv` from the
-  command line, in UTF-8. `wasm/runtime.c` is linked into every WebAssembly module, and
-  `wasm/simd.c` holds the simd128 kernels `TensorPrimitives` and `lib/Kernels.cs` call.
-  `dos/runtime.c` is the C library DOS doesn't have and gives C# the PC's hardware
-  (`lib/Dos.cs`). `efi/` supplies the C functions zerocore and `lib/` call on UEFI.
-  `arm/runtime.c` is linked into the microcontroller programs.
+- [How each target is built](how-each-target-is-built.html): the compilers and linkers behind each target.
+- [Limits](limits.html): what doesn't work as in .NET on any target.

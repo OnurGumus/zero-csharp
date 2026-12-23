@@ -1,6 +1,6 @@
 ---
 title: Choose a collection
-index: 12
+index: 13
 ---
 
 # Choose a collection
@@ -23,6 +23,8 @@ Say you write the program for a café. Each question below fits a different coll
 | How many soups did we sell? | `Dictionary<string, int>` | It finds a value, the count, by a key, the name of the dish. |
 | Did we see this ticket number before? | `HashSet<int>` | It holds each number once and tells you if a number is there. |
 | Which plate did I put down last? | `Stack<int>` | It gives back the last item first. |
+| What does a dish cost on a menu that never changes? | `FrozenDictionary<string, int>` | You build it once, and then you can only read it. |
+| What did a dish cost before the price went up? | `ImmutableDictionary<string, int>` | A change makes a new menu, and you still have the old one. |
 
 Here are the first four together. This is the code you would write for .NET:
 
@@ -79,9 +81,53 @@ Ticket 41 is new: False
 
 `Add` on a `HashSet` returns false when the item is already there, which answers the last question.
 
-`BitArray` is there too, for a long row of true and false values. .NET's `PriorityQueue` and
-`LinkedList` are not. The [table of arena collections](#pick-an-arena-collection-by-what-you-store)
-below has one for each.
+`BitArray` is there too, for a long row of true and false values. So are .NET's `PriorityQueue`,
+`LinkedList`, `SortedDictionary` and `SortedSet`, in a newer build than SDK 0.27.0. The
+[table of arena collections](#pick-an-arena-collection-by-what-you-store) below has a type for the first
+two that keeps its items in an arena.
+
+### Keep a collection that nobody can change
+
+The last two rows of the table are for data that must not change while something still reads it.
+**This needs a newer build than SDK 0.27.0.**
+
+A **frozen** collection is a copy that you can only read. `prices.ToFrozenDictionary()` makes one from a
+dictionary, and `dishes.ToFrozenSet()` from a list or a set. A later change to `prices` doesn't show in the
+copy. If "Soup" and "soup" are the same dish, pass `StringComparer.OrdinalIgnoreCase`. Both methods are in
+`System.Collections.Frozen`.
+
+An **immutable** collection can't change either, but it can give you a new version of itself. Say the price
+of the soup goes up during lunch. Tickets from before still need the old price:
+
+```csharp no-sample
+var menu = ImmutableDictionary<string, int>.Empty
+    .Add("Soup", 600).Add("Tea", 250);
+var newMenu = menu.SetItem("Soup", 650);
+Console.WriteLine($"Before: {menu["Soup"]}, now: {newMenu["Soup"]}");
+```
+
+```text
+Before: 600, now: 650
+```
+
+The prices are in cents. `SetItem` doesn't change `menu`: it returns the new version. The other immutable
+collections, all in `System.Collections.Immutable`, work the same way:
+
+| You need | Use |
+|---|---|
+| a list | `ImmutableArray<T>` to read quickly, `ImmutableList<T>` to change often |
+| each item once | `ImmutableHashSet<T>` |
+| the keys or the items in order | `ImmutableSortedDictionary<TKey, TValue>`, `ImmutableSortedSet<T>` |
+| the first item, or the last one | `ImmutableQueue<T>`, `ImmutableStack<T>` |
+
+For many changes at once, call `ToBuilder()`, change the builder, and call `ToImmutable()` at the end. That
+makes one new version and not one for each change.
+
+Old versions aren't freed when you stop using them. A new version also shares parts with the old one, except
+in an `ImmutableArray`, which is always copied. So keep all versions in one place, such as an
+[arena](run-dotnet-code-in-an-arena.html) for the whole lunch, and free them together. If several threads
+make new versions of the same collection, read
+[Replace a collection that several threads read](../concurrency/protect-shared-data.html#update-a-shared-snapshot).
 
 ## Decide when its memory is freed
 
@@ -307,6 +353,11 @@ foreach (string word in new[] { "a", "b", "a", "c", "a" })
 `GetValueRefOrNullRef` does the same without adding a missing key, and `CollectionsMarshal.AsSpan(list)`
 gives you the items of a `List<T>` in place. As in .NET, use such a reference or span only until the
 collection next changes, because a change can move the items to a new array.
+
+**You can look up a piece of a text without making a string**, in a newer build than SDK 0.27.0. If the word is a part of a longer line, call
+`wordCounts.GetAlternateLookup<ReadOnlySpan<char>>()` once. The result takes a span as the key, and you can
+also pass it to `GetValueRefOrAddDefault` in place of the dictionary. A string is made only when the word is
+new.
 
 ## See also
 

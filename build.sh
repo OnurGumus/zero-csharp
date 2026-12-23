@@ -59,6 +59,7 @@
 #         ./build.sh --cuda [Sample ...]     experimental: Linux programs that run them through CUDA;
 #                                            not yet run on an NVIDIA GPU (see "CUDA (experimental)")
 #         ./build.sh --sdk-payload <dir>     what the ZeroCSharp.Sdk package carries (sdk/)
+#         ./build.sh --dotnet-compat         libzerocompat.dll, which dotnet/test.sh needs on Windows (dotnet/out/win-*)
 #         ./build.sh --must-not-compile      check that tests/must-not-compile/*.cs are refused
 #         ./build.sh --c64-must-not-build    check that zero-bitcode refuses tests/c64-must-not-build/*.cs for the C64
 #         ./build.sh --il                    zerocore for each kind of target and lib/, as IL only
@@ -91,6 +92,7 @@ SMALL_SAMPLES=(
     SmallNative
     SmallNativeSource
     SmallLists
+    SmallBuffers
     SmallOrdering
     SmallLinq
     SmallDicts
@@ -134,11 +136,19 @@ ALL_SAMPLES=(
     Arena
     ArenaCopies
     Collections
+    GenericNumbers
+    CheckedNumbers
+    NumericParsing
+    NumericFormatting
+    NetworkUris
+    LargeIntegers
+    BinaryData
     VirtualTest
     Casts
     Core
     Atomics
     ModuleInitializers
+    EnumEvents
     Platform
     Bits
     Tables
@@ -150,6 +160,7 @@ ALL_SAMPLES=(
     ScratchCatches
     Network
     NetworkRaces
+    FiberOrder
     Processes
     Directories
     Dice
@@ -173,6 +184,13 @@ ALL_SAMPLES=(
     CollectionQueries
     ScratchQueries
     Threads
+    ConcurrentCollections
+    AlternateLookups
+    FrozenCollections
+    ImmutableCollections
+    ImmutableSequences
+    ImmutableSortedCollections
+    ImmutableUpdates
     Fibers
     Timers
     Tasks
@@ -217,6 +235,7 @@ ALL_SAMPLES=(
     NBody
     TensorTypes
     NetCollections
+    OrderedCollections
     Linq
     LinqErrors
     Unboxing
@@ -242,7 +261,7 @@ ALL_SAMPLES=(
 # Modules for web pages rather than WASI programs: see build_wasm_ir. A program
 # in a folder of its own under web/ is one too.
 WEB_SAMPLES=" ZeroCounter "
-NOT_WASM=" Fibers Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches ExceptionTraceOff ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches Https SortingRoot Leaks "
+NOT_WASM=" Fibers Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches ExceptionTraceOff ScratchCatches SmallFormatScope Network NetworkRaces FiberOrder Processes Catches Https SortingRoot Leaks "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -254,11 +273,19 @@ DOS_SAMPLES=(
     Arena
     ArenaCopies
     Collections
+    GenericNumbers
+    CheckedNumbers
+    NumericParsing
+    NumericFormatting
+    NetworkUris
+    LargeIntegers
+    BinaryData
     VirtualTest
     Casts
     Core
     Atomics
     ModuleInitializers
+    EnumEvents
     Bits
     Files
     Paths
@@ -282,6 +309,13 @@ DOS_SAMPLES=(
     CollectionQueries
     ScratchQueries
     Threads
+    ConcurrentCollections
+    AlternateLookups
+    FrozenCollections
+    ImmutableCollections
+    ImmutableSequences
+    ImmutableSortedCollections
+    ImmutableUpdates
     Records
     Equality
     Shapes
@@ -317,6 +351,7 @@ DOS_SAMPLES=(
     Vectors
     NBody
     NetCollections
+    OrderedCollections
     Linq
     LinqErrors
     Unboxing
@@ -374,6 +409,7 @@ CX16_SAMPLES=(
     SvmRepro
     SmallArena
     SmallLists
+    SmallBuffers
     SmallDicts
     SmallStrDicts
     SmallText
@@ -436,6 +472,13 @@ ARM_SAMPLES=(
     Hello
     Arena
     Collections
+    GenericNumbers
+    CheckedNumbers
+    NumericParsing
+    NumericFormatting
+    NetworkUris
+    LargeIntegers
+    BinaryData
     VirtualTest
     Casts
     Core
@@ -461,6 +504,13 @@ ARM_SAMPLES=(
     CollectionQueries
     ScratchQueries
     Threads
+    ConcurrentCollections
+    AlternateLookups
+    FrozenCollections
+    ImmutableCollections
+    ImmutableSequences
+    ImmutableSortedCollections
+    ImmutableUpdates
     Fibers
     Timers
     Tasks
@@ -495,6 +545,7 @@ ARM_SAMPLES=(
     Vectors
     NBody
     NetCollections
+    OrderedCollections
     Linq
     LinqErrors
     Unboxing
@@ -593,7 +644,8 @@ CSHARP_FLAGS=(--langversion preview --compiler-feature updated-memory-safety-rul
 # running every sample with it: memory an arena frees is taken away, so any
 # use of it afterwards stops the program (lib/ArenaGuard.cs). A build switch,
 # not a variable the programs read: reading one would put the guard-page code
-# in every program.
+# in every program. The fiber scheduler also checks its lists in this build
+# and with ZERO_TEST_HOOKS (Fiber.ListsChecked, lib/Fibers.cs).
 [ -z "${ZERO_GUARD_PAGES:-}" ] || CSHARP_FLAGS+=(-d ZERO_GUARD_PAGES)
 # ZERO_GUARD_OVERRUNS=1: PageProtection.Overruns, so every arena allocation
 # ends at a page without access, and an overrun stops the program
@@ -605,8 +657,10 @@ CSHARP_FLAGS=(--langversion preview --compiler-feature updated-memory-safety-rul
 [ -z "${ZERO_FIBER_WATCHDOG:-}" ] || CSHARP_FLAGS+=(-d ZERO_FIBER_WATCHDOG)
 # ZERO_TEST_HOOKS=1 builds lib/ with the hooks that samples/NetworkRaces.cs
 # uses to force one interleaving of two threads at a time (lib/TestHooks.cs).
-# Guards also uses a hook to force cleanup record allocation to fail.
-# Without it the hooks are not in lib/, and NetworkRaces only says so.
+# Guards also uses hooks to force cleanup record allocation to fail, and to
+# make mistakes in the fiber scheduler, and FiberOrder to run fibers in random
+# orders. Without it the hooks are not in lib/, and NetworkRaces and FiberOrder
+# only say so.
 [ -z "${ZERO_TEST_HOOKS:-}" ] || CSHARP_FLAGS+=(-d ZERO_TEST_HOOKS)
 
 # ZERO_STACK_CHECK=1 builds the C64's, DOS's and the microcontrollers'
@@ -848,8 +902,8 @@ sample_sources() {
     else
         echo "samples/$1.cs"
     fi
-    # A [JsonSerializable] context's or an XmlSerializer's code, from generate_sources.
-    if needs_generators "samples/$1.cs"; then
+    # zero-generate deletes the output when no generator emitted code.
+    if [ -f "bin/gen/$1.g.cs" ]; then
         echo "bin/gen/$1.g.cs"
     fi
     if [ "$1" = Llama ]; then
@@ -1117,8 +1171,12 @@ compile_bitcode() {
     rm -rf "$obj"
     mkdir -p "$obj"
 
+    # These targets run no [ModuleInitializer] (zerocore/Runtime/Startup.cs):
+    # leave out the names and delegates that generated ones register.
+    local defines=()
+    case "$core" in "${C64_CORE:-}" | "${CX16_CORE:-}" | "${ARM_CORE:-}") defines=(-d NO_MODULE_INITIALIZERS) ;; esac
     # BITCODE_SOURCES: a program's files instead of the sample's.
-    "$BFLAT_DIR/bflat" build-il ${BITCODE_SOURCES:-$(sample_sources "$name")} "${LIB_REFS[@]}" -r "$CORE" -O --stdlib:none "${CSHARP_FLAGS[@]}" -o "$obj/$name.dll"
+    "$BFLAT_DIR/bflat" build-il ${BITCODE_SOURCES:-$(sample_sources "$name")} "${LIB_REFS[@]}" -r "$CORE" -O --stdlib:none "${CSHARP_FLAGS[@]}" "${defines[@]}" -o "$obj/$name.dll"
 
     # --directpinvoke binds [DllImport("libc")] and ("libm.so.6") at link time,
     # to the target's C library.
@@ -1288,10 +1346,13 @@ zero_bitcode() {
 # contexts; sdk/ZeroCSharp.Xml, for `new XmlSerializer(typeof(T))`;
 # sdk/ZeroCSharp.Shapes, for [Shape(typeof(T))]), which
 # bflat can't run: zero-generate (sdk/ZeroCSharp.Generate) runs them on the
-# host before the build, for the samples that need them, and writes what they
-# generate to bin/gen/<sample>.g.cs (sample_sources).
+# host before the build, over every sample, and writes what they generate to
+# bin/gen/<sample>.g.cs (sample_sources). It needs the .NET SDK. Without it,
+# only the samples that surely need a generator can't be built: no text match
+# finds them all (an enum can print its name without being named).
 needs_generators() {
-    grep -q '\[JsonSerializable\|new XmlSerializer(\|\[Shape(' "$1"
+    grep -Eq '\[JsonSerializable|new XmlSerializer\(|\[Shape\(|Enum\.|Delegate\.|event[[:space:]]|enum[[:space:]]' "$1" ||
+        { grep -Eq 'Action|Func<|delegate ' "$1" && grep -Eq '[+-]=' "$1"; }
 }
 
 needs_layouts() {
@@ -1345,14 +1406,17 @@ generate_sources() {
     generate_layouts "$@"
     local wanted=() name
     for name in "$@"; do
-        if [ -f "samples/$name.cs" ] && needs_generators "samples/$name.cs"; then
-            wanted+=("samples/$name.cs")
-        fi
+        if [ -f "samples/$name.cs" ]; then wanted+=("samples/$name.cs"); fi
     done
     [ ${#wanted[@]} -gt 0 ] || return 0
     if ! command -v dotnet >/dev/null 2>&1; then
-        echo "Error: the .NET SDK (10 or newer) is needed to run the source generators of ${wanted[*]} (sdk/ZeroCSharp.Generate)" >&2
-        exit 1
+        for name in "${wanted[@]}"; do
+            if needs_generators "$name"; then
+                echo "Error: the .NET SDK (10 or newer) is needed to run the source generators of $name (sdk/ZeroCSharp.Generate)" >&2
+                exit 1
+            fi
+        done
+        return 0
     fi
     mkdir -p bin/tools
     if ! dotnet build sdk/ZeroCSharp.Generate -c Release -o bin/tools/zero-generate -v q -nologo > bin/tools/zero-generate.log 2>&1; then
@@ -1891,6 +1955,38 @@ build_win_objects() {
         "$clang" "${WIN_TARGET[@]}" -O2 -ffreestanding -fno-builtin -funwind-tables -ffunction-sections -fdata-sections -Wall -Wextra -c "win/$name.c" -o "$WIN_OBJ/$name.obj"
     done
     "$clang" "${WIN_TARGET[@]}" -c "zerocore/native/win-$WIN_ARCH.S" -o "$WIN_OBJ/zerocore.obj"
+}
+
+# libzerocompat.dll (dotnet/native/compat-win.c): win/runtime.c for .NET to load,
+# which ZeroTarget=dotnet and dotnet/test.sh use on Windows. clang compiles on
+# the host, bflat's linker links (link_dotnet_compat, in the container on
+# macOS): there is no Windows linker on a Mac.
+# $1: clang, $2: the directory that gets win-x64/ and win-arm64/
+build_dotnet_compat() {
+    local clang=$1 dir=$2 arch
+    for arch in x64 arm64; do
+        WIN_ARCH=$arch
+        win_dirs
+        mkdir -p "$dir/win-$arch" "$WIN_OBJ"
+        echo "[clang] dotnet/native/compat-win.c, win/runtime.c -> $dir/win-$arch/libzerocompat.dll"
+        "$clang" "${WIN_TARGET[@]}" -O2 -ffreestanding -fno-builtin -funwind-tables -ffunction-sections -fdata-sections -Wall -Wextra -DZERO_DOTNET_COMPAT -c win/runtime.c -o "$WIN_OBJ/compat-runtime.obj"
+        "$clang" "${WIN_TARGET[@]}" -O2 -ffreestanding -fno-builtin -Wall -Wextra -c dotnet/native/compat-win.c -o "$WIN_OBJ/compat-win.obj"
+        run dotnet-compat "$arch" "$dir/win-$arch/libzerocompat.dll"
+    done
+    WIN_ARCH=x64
+    win_dirs
+}
+
+# $1: x64 or arm64, $2: the DLL. /noentry: nothing to set up when it loads.
+link_dotnet_compat() {
+    local arch=$1 dll=$2 lib=$BFLAT_DIR/lib/windows/$1
+    check_bflat
+    WIN_ARCH=$arch
+    win_dirs
+    "$BFLAT_DIR/bin/lld" -flavor link /dll /noentry /nologo /nodefaultlib /opt:ref /brepro "/machine:$arch" \
+        /def:dotnet/native/libzerocompat.def "/out:$dll" "/implib:$WIN_OBJ/libzerocompat.lib" \
+        "$WIN_OBJ/compat-runtime.obj" "$WIN_OBJ/compat-win.obj" \
+        "$lib"/api-ms-win-crt-*.lib "$lib/kernel32.lib" "$lib/ntdll.lib" "$lib/shcrt.lib"
 }
 
 build_win_arm64() {
@@ -2534,6 +2630,11 @@ if [ "${1:-}" = "--native-uefi-lib" ]; then
     build_uefi_lib "$@"
     exit 0
 fi
+if [ "${1:-}" = "--native-dotnet-compat" ]; then
+    shift
+    link_dotnet_compat "$@"
+    exit 0
+fi
 if [ "${1:-}" = "--native-sdk-payload" ]; then
     shift
     build_sdk_payload "$@"
@@ -2576,6 +2677,7 @@ case "${1:-}" in
     --must-not-compile) TARGET=must-not-compile; shift ;;
     --c64-must-not-build) TARGET=c64-must-not-build; shift ;;
     --il) TARGET=il; shift ;;
+    --dotnet-compat) TARGET=dotnet-compat; shift ;;
     --sdk-payload)
         TARGET=sdk-payload
         PAYLOAD_DIR=${2:?--sdk-payload needs a directory, inside this one}
@@ -2604,6 +2706,8 @@ if [ $# -eq 0 ]; then
         set -- "${UEFI_SAMPLES[@]}"
     elif [[ " gpu gpu-air cuda cuda-ptx " == *" $TARGET "* ]]; then
         set -- "${GPU_SAMPLES[@]}"
+    elif [ "$TARGET" = dotnet-compat ]; then
+        set -- # no samples
     elif [ "$TARGET" = wasm ]; then
         set --
         for name in "${ALL_SAMPLES[@]}"; do
@@ -2718,7 +2822,12 @@ elif [ "$(uname -s)" = Darwin ]; then
     ensure_image
     run() { in_container "--native-$1" "${@:2}"; }
 else
-    run() { "build_${1//-/_}" "${@:2}"; }
+    run() {
+        case "$1" in
+            dotnet-compat) link_dotnet_compat "${@:2}" ;;
+            *) "build_${1//-/_}" "${@:2}" ;;
+        esac
+    }
 fi
 
 case "$TARGET" in
@@ -2780,7 +2889,7 @@ case "$TARGET" in
         echo "[cp]    lib/*.cs, dotnet/ -> $PAYLOAD_DIR/dotnet"
         mkdir -p "$PAYLOAD_DIR/dotnet/lib" "$PAYLOAD_DIR/dotnet/compat" "$PAYLOAD_DIR/dotnet/compat-zero" \
             "$PAYLOAD_DIR/dotnet/compat-net" "$PAYLOAD_DIR/dotnet/native/osx"
-        cp lib/*.cs "$PAYLOAD_DIR/dotnet/lib/"
+        cp lib/*.cs zerocore/System/IpLiteral.cs "$PAYLOAD_DIR/dotnet/lib/"
         # (As dotnet/Faithful/Faithful.csproj: lib/'s own cryptography and
         # TLS stay out, all but X25519, which .NET has no type for, and so does
         # WebUtility: lib/ has only HtmlEncode, and would hide .NET's whole class.)
@@ -2792,7 +2901,7 @@ case "$TARGET" in
         # package, and a C# program compiles only compat-net/'s startup.
         cp dotnet/ZeroCompat/Shims.cs dotnet/ZeroCompat/Fibers.cs dotnet/ZeroCompat/Additions.cs zerocore/Runtime/SignalChain.cs "$PAYLOAD_DIR/dotnet/compat/"
         cp dotnet/Faithful/CryptoBridge.cs dotnet/Faithful/TlsBridge.cs dotnet/Faithful/ZeroStartup.cs "$PAYLOAD_DIR/dotnet/compat-zero/"
-        cp dotnet/Sample/ZeroStartup.cs "$PAYLOAD_DIR/dotnet/compat-net/"
+        cp dotnet/Sample/ZeroStartup.cs dotnet/ZeroLib/ZeroLib.program.xml dotnet/ZeroLib/ZeroLib.Net.program.xml "$PAYLOAD_DIR/dotnet/compat-net/"
         # The warnings these files give are theirs to answer, not the
         # project's that compiles them in: off for this folder only.
         cp dotnet/payload.editorconfig "$PAYLOAD_DIR/dotnet/zero.editorconfig"
@@ -2807,6 +2916,8 @@ case "$TARGET" in
             # for ZeroTarget=dotnet on a Mac.
             echo "Warning: no libzerocompat.dylib in the payload (not on a Mac): ZeroTarget=dotnet won't build on macOS with it." >&2
         fi
+        # Windows: win/runtime.c again, as a DLL.
+        build_dotnet_compat "$WIN_CLANG" "$PAYLOAD_DIR/dotnet/native"
         # Android (arm64): bflat links as for Linux, against the layout's
         # Bionic (--libc bionic), with the Linux arm64 zerocore and
         # android/runtime.c, the glibc names lib/ uses that Bionic lacks.
@@ -2873,6 +2984,13 @@ case "$TARGET" in
         } > "$PAYLOAD_DIR/VERSIONS.txt"
         exit 0
         ;;
+    dotnet-compat)
+        if ! WIN_CLANG=$(find_dos_clang); then
+            echo "Error: no clang that can compile for x86 Windows. Install clang (Xcode's works)." >&2
+            exit 1
+        fi
+        build_dotnet_compat "$WIN_CLANG" dotnet/out
+        exit 0 ;;
     il)
         if [ "$(uname -s)" = Darwin ]; then in_container --native-il; else build_il; fi
         exit 0 ;;

@@ -72,6 +72,7 @@ shows how to change that.
 | ZERO019 | The JSON generator can't handle a member of a type. (See also [below](#numbers-with-two-meanings).) | [Serialize JSON](../text/serialize-json.html#options) |
 | ZERO020 (error or warning) | The XML generator can't handle a member or a type. As a warning: the type given to `XmlSerializer` isn't known when the program is built. | [Serialize XML](../text/serialize-xml.html#building-it) |
 | ZERO027 (error) | The build can't write a [type shape](../libraries/walk-a-type-without-reflection.html), or in F# the shape is used in the same file that declares its type. | [In F#](../libraries/walk-a-type-without-reflection.html#in-f) |
+| ZERO038 (warning) | A `private` or `file` enum or delegate can't be named by the generated code. The enum prints its number, and adding a second handler to the delegate throws. Make the type `internal`. (In a native library, on the C64, on the Commander X16 and on microcontrollers that doesn't help.) | [The language](../../concepts/limits.html#the-language) |
 | ZERO034 | A setting of `ZeroReflection` isn't valid, or the program asks reflection for something the build can't provide. | [When it doesn't work](../libraries/use-reflection.html#when-it-doesnt-work) |
 
 ## Numbers with two meanings
@@ -82,5 +83,5 @@ A few numbers are used for two unrelated messages. The text of the message tells
 |---|---|
 | ZERO019 | A field is `volatile` on a target where that doesn't work yet. Use `Volatile.Read` and `Volatile.Write` instead. |
 | ZERO022 | `ZeroNameTrace`, which turns the numbers of a crash into method names, is missing the file with the numbers or the program's map ([Find where a program stopped](find-where-a-program-stopped.html#give-names-to-a-trace-you-saved)). |
-| ZERO024 | When building for .NET: a `[ThreadStatic]` field is separate for each [fiber](../../concepts/glossary.html#fiber), and not shared by the fibers of a thread as in zero mode ([What's different on .NET](../platforms/build-for-dotnet.html#whats-different-on.net)). |
+| ZERO024 | When building for .NET: a `[ThreadStatic]` field is separate for each [fiber](../../concepts/glossary.html#fiber), and not shared by the fibers of a thread as in zero mode ([What's different on .NET](../platforms/differences-on-dotnet.html#fields-with-threadstatic)). |
 | ZERO025 | In SDK 0.22.0 only: the message that is now ZERO029. |

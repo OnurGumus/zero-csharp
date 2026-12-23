@@ -168,6 +168,7 @@ These are the possible values:
 | `NotEmpty` | the directory still has something in it (only when you delete one) |
 | `InvalidPath` | the path is empty, too long, or not a valid name on this system |
 | `NoSpace` | the disk is full |
+| `OutOfMemory` | the program has no memory left to open the file, and nothing was changed |
 | `Other` | any other reason |
 
 Compare the value with these names, as in the example. If you print it, you get a number.

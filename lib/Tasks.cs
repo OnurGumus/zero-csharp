@@ -315,6 +315,7 @@ namespace System.Threading.Tasks
                 {
                     Fiber.Record* f = _waiters;
                     _waiters = f->Next;
+                    Fiber.Leaves(f, Fiber.Place.Task);
                     Fiber.Wake(f, true);
                 }
             }
@@ -472,6 +473,7 @@ namespace System.Threading.Tasks
                     Fiber.RunUntil(this);
                     return;
                 }
+                Fiber.Joins(current, Fiber.Place.Task);
                 current->Next = null;
                 if (_waiters == null)
                 {
@@ -2059,6 +2061,28 @@ namespace System.Runtime.CompilerServices
                 EnsureDispatcher();
         }
 
+#if ZERO_TEST_HOOKS
+        // Moves a random continuation to the front of the queue.
+        static void BringForward(ref Continuation? head, ref Continuation? tail)
+        {
+            int count = 0;
+            for (Continuation? box = head; box != null; box = box.NextReady)
+                count++;
+            int skip = FiberOrder.Pick(count);
+            if (skip == 0)
+                return;
+            Continuation before = head!;
+            for (int i = 1; i < skip; i++)
+                before = before.NextReady!;
+            Continuation chosen = before.NextReady!;
+            before.NextReady = chosen.NextReady;
+            if (tail == chosen)
+                tail = before;
+            chosen.NextReady = head;
+            head = chosen;
+        }
+#endif
+
         // The dispatcher: runs continuations until there are none, then ends
         // (so Fiber.Run can return). One that waits in a blocking call stops
         // being the dispatcher (Fiber.Park and Sleep see to it); once it's
@@ -2081,6 +2105,10 @@ namespace System.Runtime.CompilerServices
                             return;
                         Fiber.t_dispatcher = me;
                     }
+#if ZERO_TEST_HOOKS
+                    if (FiberOrder.t_random)
+                        BringForward(ref t_readyHead, ref t_readyTail);
+#endif
                     Continuation? box = t_readyHead;
                     if (box == null)
                     {

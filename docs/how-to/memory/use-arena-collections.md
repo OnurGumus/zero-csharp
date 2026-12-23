@@ -1,6 +1,6 @@
 ---
 title: Use the arena collections
-index: 13
+index: 14
 ---
 
 # Use the arena collections

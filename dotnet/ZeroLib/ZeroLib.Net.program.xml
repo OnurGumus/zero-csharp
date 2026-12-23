@@ -1,0 +1,2 @@
+<!-- For trimmed and NativeAOT F# programs: keeps what starts them (ProgramStartup.cs). -->
+<linker><assembly fullname="ZeroLib.Net"><type fullname="StartupHook" /></assembly></linker>

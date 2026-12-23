@@ -1,6 +1,6 @@
 ---
 title: Set the size of scratch memory
-index: 10
+index: 11
 ---
 
 # Set the size of scratch memory

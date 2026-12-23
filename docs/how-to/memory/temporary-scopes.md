@@ -1,36 +1,28 @@
 ---
 title: Reclaim temporary objects in a loop
-index: 1
+index: 0
 ---
 
 # Reclaim temporary objects in a loop
 
-A café's till has already printed each ticket. At closing time you need
-one number, the total dishes sold. The first program uses the same
-two-dish order 1,000 times to measure what stays on the heap. For a
-till where the cook still needs each ticket, [run the queue example](check-ownership.html#run-the-till).
+Your program makes a list or a few strings, reads one number from them, and doesn't need them again.
+Then it does the same for the next order, and the next. On .NET, the garbage collector removes the old
+lists. A native Zero program has no garbage collector, so every list stays in memory until the program
+ends, and a long loop uses more and more memory.
 
-On .NET the garbage collector eventually finds the unused lists. In a
-native Zero program, a list created on the ordinary heap stays allocated
-until exit. A **temporary scope** gives new objects a shorter lifetime.
-You say where one piece of work ends. Zero reclaims its objects together,
-and the native SDK checks that you don't keep using them.
+A **temporary scope** solves this. It is a part of your program that you mark as temporary: when that part
+ends, the memory of all objects made in it can be used again. The SDK checks during the build that
+nothing uses those objects later.
 
-| What do you need? | Start here |
-|---|---|
-| A number computed from a list | [Open a scope for one order](#count-one-order) |
-| Text to print once | [Split and print a row](../../concepts/strings.html#print-an-order-before-the-scope-closes) |
-| A string to use later | [Keep a receipt](#keep-a-receipt) |
-| Help with a build error | [Follow a reference that escapes](#try-a-mistake) |
-| A list that survives an `await` | [Run a temporary async handler](temporary-async.html) |
+This page shows how to put a scope in a loop, what code the build accepts inside it, how to get a string
+out of it, and how to fix the two errors you may meet. It needs SDK 0.27.0 or later.
 
 ## Count one order
 
-Use a [Zero project](../../get-started/install-with-dotnet.html) with
-Zero SDK 0.27.0 or later. Zero provides `Temporary`. You write the
-function that counts one order and the loop that calls it.
-Replace `Program.cs` or `Program.fs` with this complete program
-and run `dotnet run`.
+A café wants to know how many dishes it sold. This program makes a list for each order, counts the dishes
+in it, and adds the count to a total. To keep it short, all 1,000 orders are the same two dishes. Put it
+in `Program.cs` or `Program.fs` of a [Zero SDK project](../../get-started/install-with-dotnet.html) and
+run `dotnet run`:
 
 <!-- sample: sdk/test/fixtures/temporarydocs/Orders.cs file -->
 ```csharp
@@ -71,97 +63,358 @@ for i in 1 .. 1000 do
 Console.WriteLine(total)
 ```
 
-It prints **2000**. Each call makes the same two-dish order so you can
-check the total by hand.
-
-1. `Temporary.Open()` starts a scope. From here, ordinary allocations
-   such as the list and its backing array use temporary storage.
-2. Read `order.Count` while the list is still valid. The result is the
-   integer `2`. It has no reference back to the list.
-3. On return, `using` in C# or `use` in F# closes the scope. Zero can
-   reuse that storage for the next order.
-4. The caller adds the integer to `total`. That variable lives outside
-   the function and survives every call.
-
-**Why don't we pass `scope` to the list?** Opening the scope changes
-where Zero puts new objects on the current thread or fiber. Even the
-array that the list creates internally uses that storage. The variable
-`scope` gives `using` or `use` something to dispose when the function
-returns. Disposal restores the caller's allocation settings. Objects
-you created before opening the scope stay where they were.
-
 ```text
-Call      While the scope is open     After the function returns
-   1      [Soup, Bread] -> 2          list gone     total =    2
-   2      [Soup, Bread] -> 2          list gone     total =    4
- ...                                  ...
-1000      [Soup, Bread] -> 2          list gone     total = 2000
+2000
 ```
 
-## See what changed
+Only one line is special:
 
-Run the program once with the scope. Delete just the line containing
-`Temporary.Open()` and run it again. Use this command both times.
+- **`Temporary.Open()`** opens the scope. From here on, every new object goes into memory that belongs to
+  the scope. That includes objects you don't see, such as the array that a list makes for its items. You
+  don't pass `scope` to the list, because the scope changes where *all* new objects go.
+- **`using var`** in C#, or **`use`** in F#, closes the scope when the function returns. The list is gone
+  then, and the next call uses the same memory again.
+
+The function returns `order.Count`, which is a plain number. The caller gets its own copy of the number,
+so it doesn't matter that the list is gone:
+
+```text
+ call    while the scope is open      after the function returns
+    1    [Soup, Bread] -> 2           list gone     total =    2
+    2    [Soup, Bread] -> 2           list gone     total =    4
+  ...    ...
+ 1000    [Soup, Bread] -> 2           list gone     total = 2000
+```
+
+Objects that you made before the scope opened are not affected. They stay where they were.
+
+<a id="where-should-i-open-it"></a>
+
+### Open the scope inside the loop
+
+Each round of the loop needs a scope of its own. Here the loop calls a function that opens one. You can
+also open it directly in the body of the loop, because it then closes at the end of every round:
+
+```csharp no-sample
+foreach (string name in names)
+{
+    using var scope = Temporary.Open();
+    string label = name + "!";
+    total += label.Length;
+}   // the scope closes here, in every round
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a fragment, built and run by hand with SDK 0.27.0"
+for name in names do
+    let length =
+        use scope = Temporary.Open()
+        let label = name + "!"
+        label.Length   // the scope closes after this line, in every round
+    total <- total + length
+```
+
+This works for a loop over an array, a range of numbers or an F# list. **If you loop over a `List` with
+`foreach`** (in F#, over a `ResizeArray` with `for`), the build refuses a scope directly in the loop, because the
+compiler adds a hidden `try` to such a loop. Call a function that opens the scope, as in the first program.
+
+If you open one scope *around* the loop, all 1,000 lists stay in memory until the loop is over, which is
+the problem you wanted to solve. SDK 0.27.0 refuses it in any case
+([What the build accepts](#when-the-sdk-refuses-a-scope)).
+
+Something you load once and use all day, such as the menu, needs no scope.
+
+<a id="see-what-changed"></a>
+
+## See the difference in memory
+
+The build can add a report that says how much memory was never given back. Run the program with it:
 
 ```bash
 dotnet run -c Release -p:ZeroAllocationReport=true
 ```
 
-Both runs print `2000`. Now compare the `never freed` lines in the
-[allocation report](find-heap-allocations.html).
-Here are the ordinary heap bytes still allocated at exit in one run on
-macOS arm64 with a local 0.27.0 SDK build.
+Then delete the line with `Temporary.Open()` and run the same command again. Both runs print `2000`, but
+the line `never freed` is different. This is from macOS on an Arm processor:
 
 | 1,000 orders | C# | F# |
 |---|---:|---:|
 | With `Temporary.Open()` | 24 bytes | 0 bytes |
 | Without it | 112,024 bytes | 112,000 bytes |
 
-In both languages the difference is 1,000 lists and 1,000 backing arrays.
-The 24 bytes in C# came from startup arguments. Exact sizes vary. Look
-for allocations that grow with the number of orders. The scoped version
-still allocates the lists, but their storage is reusable after each call.
-Put the line back before continuing.
+The 112,000 bytes are the 1,000 lists and their 1,000 arrays, and with more orders there would be more. The
+24 bytes in C# are the program's startup arguments, and they stay 24 however long the loop is. The
+exact sizes can be different on your machine. Put the line back before you go on.
+[Find what fills the heap](find-heap-allocations.html) explains the rest of the report.
 
-## Where should I open it?
+<a id="when-the-sdk-refuses-a-scope"></a>
 
-Open it **inside** the loop body or in a helper called once per iteration,
-as above. The second line below illustrates what would stay live if
-all 1,000 lists shared one scope. The native SDK can reject a loop
-inside `Temporary.Open()` with `ZERO036` because it cannot verify the
-jump back to the start of the loop. An `if` inside the scope is fine in
-builds newer than SDK 0.27.0.
+## What the build accepts inside a scope
 
-```text
-One scope per order    [make list, count, close] [make list, count, close]
-One scope (conceptual) [make list, count,        make list, count, ... close]
+The build has to understand everything that happens while the scope is open. Only then can it promise that
+no object is used after its memory is given back. SDK 0.27.0 understands only **simple code whose steps run
+one after the other**. It refuses a loop, an `if` or a lambda inside the scope, even if your code is
+correct. You will probably meet this in your first real function, so here is what it looks like.
+
+A build newer than 0.27.0 accepts conditions, most loops, dictionaries and simple lambdas. [Use loops,
+dictionaries and lambdas in a temporary scope](temporary-scopes-newer.html) shows them, and what is still
+refused. The rest of this section is for 0.27.0.
+
+Suppose the count should leave out the tea:
+
+```csharp no-sample
+static int CountFood(string[] order)
+{
+    using var scope = Temporary.Open();
+    var food = new List<string>();
+    foreach (string item in order)
+        if (item != "Tea")
+            food.Add(item);
+    return food.Count;
+}
 ```
 
-You don't need a scope for the menu you load once and keep for the whole
-day. If the kitchen needs an order after the till has counted it, the
-scope above ends too soon. Keep that order in longer-lived storage or
-finish using it before closing the scope. Putting its reference in a
-queue doesn't copy the dishes.
+<div class="fs-alt"></div>
 
-## Decide what can leave
+```fsharp no-sample no-check reason="the build refuses it: ZERO036"
+let countFood (order: string list) =
+    use scope = Temporary.Open()
+    let food = order |> List.filter (fun item -> item <> "Tea")
+    food.Length
+```
 
-| What you want to keep | How to get it |
-|---|---|
-| A count, length or other number | Return the number, as above. |
-| A string you built inside | Use the string overload of `Temporary.Run` in C# or `temporary { return text }` in F#. These copy a temporary string into the caller's storage. |
-| A flat array of supported primitive values in C# | Use the array overload of `Temporary.Run` with a supported callback. |
-| A list you still need | Create it outside this short scope. Keep its elements alive for as long as the list needs them. |
+The build stops:
 
-`Temporary.Open()` **never copies on return**. A copy made by one of
-the other APIs has the caller's lifetime. If you copy a string to the
-ordinary heap on every iteration, those copies still accumulate.
-See the [Temporary API](../../reference/temporary.html) for the overloads.
+<div class="lang-text" data-lang="csharp">
 
-## Keep a receipt
+```text
+error ZERO036: Program.CountFood IL_0010: cannot verify temporary scope
+through br.s. Move it outside the scope or use an explicit arena.
+```
 
-The customer wants a receipt they can read after the calculation ends.
-Build a line, add the quantity, and keep only the finished text. Replace
-the program above with this one and run `dotnet run` again.
+The message first names the method. The word after `through` is the first thing that the build couldn't
+follow. `br.s` is a **jump** in the compiled program: the compiler turns every loop and every `if` into
+jumps, and the names of most of them start with `b`. So a name such as `br.s`, `ble.s` or `brfalse.s` means
+"there is a loop or a condition here". The line number at the start of the message leads you to it.
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+```text
+error ZERO036: Program.countFood IL_000d: cannot verify temporary scope
+through ListModule.Filter. Move it outside the scope or use an explicit
+arena.
+```
+
+The message first names the function. The word after `through` is the first thing that the build couldn't
+follow. Here that is `List.filter`. For a loop or an `if` you see a name such as `blt.s` or `brfalse.s`
+instead. These are **jumps** in the compiled program: the compiler turns every loop and every `if` into
+jumps, and the names of most of them start with `b`.
+
+</div>
+
+Moving the loop or the `if` into a function that you call from the scope doesn't help, because the build
+follows the call and finds the same thing there. There are three ways to change the program. The last one is
+what the message means by an "explicit arena".
+
+### A loop: open the scope inside it
+
+If every round of the loop is a piece of work of its own, put the scope into the loop, as in the first
+program. For a loop over a `List` or a `ResizeArray`, call a function that opens the scope. Outside the scope you
+can write any code you like.
+
+### An `if`: take the number out first, then decide
+
+Close the scope with a number, and use the `if` after that. This program looks for labels that are too long
+for a printer with room for ten characters. The function with the scope returns only the length, and a
+second function decides:
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Labels.cs file -->
+```csharp
+using System;
+
+static int LabelLength(string fruit, string quantity)
+{
+    using var scope = Temporary.Open();
+    string label = fruit + ", " + quantity;
+    return label.Length;
+}
+
+static void CheckLabel(string fruit, string quantity)
+{
+    int width = LabelLength(fruit, quantity);
+    if (width > 10)
+        Console.WriteLine($"{fruit} needs {width} columns");
+}
+
+CheckLabel("apple", "3");
+CheckLabel("pineapple", "12");
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Labels.fs file -->
+```fsharp no-check reason="The temporary_docs SDK test builds and runs both programs"
+open System
+
+let labelLength (fruit: string) (quantity: string) =
+    use scope = Temporary.Open()
+    let label = fruit + ", " + quantity
+    label.Length
+
+let checkLabel fruit quantity =
+    let width = labelLength fruit quantity
+    if width > 10 then
+        printfn "%s needs %d columns" fruit width
+
+checkLabel "apple" "3"
+checkLabel "pineapple" "12"
+```
+
+```text
+pineapple needs 13 columns
+```
+
+An `if` *before* the line that opens the scope is fine too.
+
+<a id="use-an-object-scope-instead"></a>
+
+### Everything else: use an object scope
+
+`CountFood` needs its loop and its condition while the list exists. For such code, use an **object scope**.
+It frees the objects in the same way, but the build doesn't check the code inside, so loops, conditions,
+lambdas and all library calls are allowed. In return, *you* promise that nothing uses the objects later.
+This is `CountFood` with an object scope, as a complete program:
+
+```csharp no-sample
+using System;
+using System.Collections.Generic;
+
+static class Program
+{
+    static int CountFood(Arena round, string[] order)
+    {
+        Arena.ObjectScope scope;
+        // SAFETY: only a number leaves the block.
+        unsafe { scope = round.OpenObjectScope(); }
+        using (scope)
+        {
+            var food = new List<string>();
+            foreach (string item in order)
+                if (item != "Tea")
+                    food.Add(item);
+            return food.Count;
+        }   // food is freed here
+    }
+
+    static void Main()
+    {
+        Arena round = Arena.Create(4096);
+        string[] order = { "Soup", "Tea", "Bread" };
+        int total = 0;
+        for (int i = 0; i < 1000; i++)
+            total += CountFood(round, order);
+        Console.WriteLine(total);
+    }
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+open System
+
+[<Safety "only a number leaves the block">]
+let countFood (round: Arena) (order: string list) =
+    arena round {
+        let food = order |> List.filter (fun item -> item <> "Tea")
+        return food.Length
+    }   // food is freed here
+
+let round = Arena.Create(4096un)
+let order = [ "Soup"; "Tea"; "Bread" ]
+let mutable total = 0
+for i in 1 .. 1000 do
+    total <- total + countFood round order
+
+Console.WriteLine(total)
+```
+
+```text
+2000
+```
+
+`Arena.Create(4096)` makes an **arena**, a piece of memory that you fill and then empty in one step. A
+temporary scope gets its memory by itself, but an object scope needs one from you. Make it once, before the
+loop.
+
+<div class="lang-text" data-lang="csharp">
+
+`OpenObjectScope()` must be in an `unsafe` block. That is where you make your promise, and the `SAFETY`
+comment says why it is true: here, because the function returns only a number.
+
+**Be careful with lambdas, also in LINQ calls.** C# keeps some lambdas to use them again, and that breaks your
+promise although you did nothing wrong. A lambda that uses nothing from outside, such as `x => x != "Tea"`, is made
+the first time it runs, and C# stores it in a hidden static field. If that happens inside the scope, the lambda is
+freed with everything else, and the next round uses freed memory. A Debug build stops with a message about a static
+field. A Release build can crash without a message.
+
+To avoid this, put such code into a method, and call that method once before you open the first scope. The lambda
+then stays in memory for good, and the calls inside the scope use it again:
+
+```csharp no-sample
+static int WithoutTea(string[] order)
+    => order.Where(x => x != "Tea").Count();
+
+WithoutTea(order);   // once, before the first scope opens
+```
+
+A lambda that uses a local variable has a similar problem if the variable is declared outside the scope. [Fix objects
+that outlive their scope](fix-objects-that-outlive-a-scope.html) explains both.
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+`arena round { ... }` opens the object scope and closes it after the last line. The text in
+`[<Safety "...">]` is your promise, and says why it is true: here, because the function returns only a
+number. Most F# code uses lists, options and lambdas, so in F# you will often need `arena` and not a
+temporary scope.
+
+</div>
+
+[Run ordinary .NET code in an arena](run-dotnet-code-in-an-arena.html) explains object scopes from the
+beginning.
+
+### What works and what doesn't
+
+This is what SDK 0.27.0 accepts inside a temporary scope:
+
+- make a `List` or an array, add existing items, and read `Count` or `Length`;
+- read an element of an array of numbers, `n = a[i]`, and write one, `a[i] = n`. In C#, `a[i]++` and `a[i] += n` are
+  refused, so write `a[i] = a[i] + 1` or `a[i] = a[i] + n`;
+- join strings with `+` and read their `Length`. One expression can have up to four parts. For more, join the
+  first ones in a line of their own, and add the rest in the next line;
+- calculate with `+`, `-`, `*` and `/`, and compare two numbers for equality;
+- call your own static functions in the same project (in F#, functions in a module), if they follow the same
+  rules. A method or a property of an object is refused.
+
+A newer build also accepts [calls that change and print text](#process-text-inside-a-scope), and [loops,
+dictionaries and lambdas](temporary-scopes-newer.html).
+
+With 0.27.0 everything else is refused, also common things such as a `Dictionary`, an object of your own class, or a
+number turned into text. [Fix errors ZERO035 and ZERO036](fix-temporary-scope-errors.html) has a table with
+the names you see in the message, and what to write instead.
+
+<a id="keep-a-receipt"></a>
+
+## Return a string
+
+`Temporary.Open()` never copies anything out for you. A number leaves the scope without help, but a string
+made inside is gone when the scope closes. If you need the finished text, use the form that copies it to the
+caller: `Temporary.Run` in C#, or `temporary { ... }` in F#. This program builds one line of a receipt:
 
 <!-- sample: sdk/test/fixtures/temporarydocs/Receipt.cs file -->
 ```csharp
@@ -200,21 +453,30 @@ let receipt = makeReceipt "Soup"
 Console.WriteLine(receipt)
 ```
 
-It prints `Dish: Soup x 2`. The first string, `Dish: Soup`, is
-temporary. Zero copies the final string to the caller before closing
-the scope. That's why printing `receipt` afterwards is safe.
+```text
+Dish: Soup x 2
+```
+
+Two strings are made here. The first one, `Dish: Soup`, is only a step on the way. The second one is the
+result, so it is copied before the scope closes:
 
 ```text
-Inside the scope                     In the caller
-"Dish: Soup" -> "Dish: Soup x 2" --> "Dish: Soup x 2"
-close, reclaim both strings          print the copy
+ inside the scope                         outside
+ "Dish: Soup"
+ "Dish: Soup x 2"  ---- copy ---->        "Dish: Soup x 2"
+ both are gone when the scope closes      printed by Console.WriteLine
 ```
+
+The same rules hold inside. With SDK 0.27.0 that means no loops, no `if` and no lambdas.
 
 <div class="lang-text" data-lang="csharp">
 
-`Temporary.Run` opens and closes the scope around the function you
-pass it. Returning a string selects the overload that copies out the
-result. The `static` lambda uses a field so it captures no local variables.
+You give `Temporary.Run` a lambda with the work. Mark the lambda `static`, as here. Then it can't use local
+variables of the method around it, which is why `Dish` is a static field. A lambda that does use local
+variables also works, but C# makes a small object to hold them. It makes that object *before* the scope
+opens, so one more stays in memory after every call.
+
+`Temporary.Run` can also return a number, or an array of numbers, which it copies too.
 
 </div>
 
@@ -222,114 +484,177 @@ result. The `static` lambda uses a field so it captures no local variables.
 
 <div class="lang-text" data-lang="fsharp">
 
-The F# `temporary { ... }` expression copies a returned string. It also
-accepts `unit` and supported primitive results. With optimization off,
-the compiler may create a function object before the scope opens. The
-SDK rejects that with `ZERO036`. Use the first example's `use` form
-in either mode and build any string you need to keep in the caller.
+`temporary { ... }` can also return a number or nothing. A loop inside it is already an error for the F#
+compiler: `This control construct may only be used if the computation expression builder defines a 'For'
+method`.
+
+It needs an optimized build, which is the default. If you set `Optimize` to false, the compiler makes an
+object for the code in the braces before the scope opens. The build then reports `ZERO036`, and says
+`the F# temporary body was not inlined`. `use scope = Temporary.Open()` works with both settings, so use
+that and return a number.
 
 </div>
 
-## Try a mistake
+The copy lives where the caller's own objects live. Outside any other scope that is the heap, where it stays
+until the program ends. If you copy out one string in every round of a long loop, memory grows again, only
+more slowly. [Keep a string](keep-a-string.html) shows how to store many strings and free them together.
 
-Go back to the first program. Replace the last line of the counting
-function with `return order;` in C# or `order` in F#. In C# also
-change the function's return type to `List<string>`. In the loop,
-read `.Count` on the result before adding it to the total.
+<a id="decide-what-can-leave"></a>
 
-The ordinary types line up, but the list would be gone before the
-caller reads it. Both native builds report `ZERO035` with the message
-`'order' may be used after disposal`. Move the `.Count` read back
-inside the function and return the integer again.
+### Return a list
 
-## Process text inside a scope
+A temporary scope can't return a list. If the kitchen still needs an order after you have counted it, make
+that list without a scope. Putting it in a queue doesn't help, because a queue holds only a reference to the
+list, and the list itself would be freed.
 
-The native SDK gained these synchronous checks after 0.27.0.
-[Print an order](../../concepts/strings.html#print-an-order-before-the-scope-closes)
-shows the complete program in both languages.
+If the work makes many temporary objects and one list that you want to keep, use an
+[object scope](run-dotnet-code-in-an-arena.html#keep-a-result-with-copyout). It can copy a list with all its
+items.
 
-- Use `Trim()` for whitespace or `Trim(' ', '\t')` for just spaces and tabs.
-  `TrimStart` and `TrimEnd` work the same way. For a set of characters
-  chosen at run time, pass a `char[]` prepared before the scope.
-- Change case with parameterless `ToUpper`, `ToLower` or their invariant
-  forms.
-- Use `Substring` with a start index and optional length. `Replace`
-  accepts a pair of characters or strings, including the string overload
-  with a `StringComparison`.
-- Split on a character or string and read each field by index. The
-  checker treats the array and its fields as temporary. Even when a
-  method returns the original string unchanged, keep the result in
-  the scope.
-- Pass strings, characters, Booleans and numbers directly to
-  `Console.Write` or `Console.WriteLine`. Decimal literals work too,
-  including `1.5m` in C# and `1.5M` in F#.
-- In C#, `Console.WriteLine($"Fruit: {name}")` writes the parts directly.
-  You can include built-in numbers with formats such as `{price:F2}`.
-  In F#, use direct console calls as in the label example.
+<a id="try-a-mistake"></a>
 
-The checker rejects object overloads, composite formatting such as
-`Console.WriteLine("{0}", values)` with an `object[]`, and interpolation
-that invokes a custom formatter. These calls can run user code that
-keeps a reference after the scope closes.
+## See the check find a mistake
 
-## When the SDK refuses a scope
+What happens if the function returns the list itself, and the caller counts? In the first program, change
+the function to this (the loop then needs `CountDishes().Count`, or `(countDishes ()).Count` in F#):
 
-The native SDK checks the compiled code during the build. Start with
-the smallest part of the work that produces the value you need.
+```csharp no-sample
+static List<string> CountDishes()
+{
+    using var scope = Temporary.Open();
+    var order = new List<string> { "Soup", "Bread" };
+    return order;   // the list is freed here
+}
+```
 
-| Work | Where to put it |
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="the build refuses it: ZERO035"
+let countDishes () =
+    use scope = Temporary.Open()
+    let order = ResizeArray<string>()
+    order.Add("Soup")
+    order.Add("Bread")
+    order   // the list is freed here
+```
+
+The caller would read a list whose memory is already used for something else. The build stops:
+
+```text
+error ZERO035: ... 'order' may be used after disposal. Use it before
+closing the scope.
+```
+
+`disposal` is the moment when the scope closes. The fix is what the program did at first: read `order.Count`
+inside the function, and return the number. You get the same error when you store the list, or put a string
+that you made in the scope into a list. [Fix errors ZERO035 and
+ZERO036](fix-temporary-scope-errors.html#fix-zero035-an-object-is-used-too-late) shows these cases.
+
+<a id="loop-over-one-temporary-array"></a>
+<a id="build-a-query-and-keep-its-length"></a>
+<a id="use-a-lambda-before-closing-the-scope"></a>
+<a id="count-the-digits-of-a-large-number"></a>
+<a id="reuse-an-arena-you-own"></a>
+
+## Use loops, dictionaries, lambdas and large numbers
+
+**This needs a newer build than SDK 0.27.0.** It has [a page of its own](temporary-scopes-newer.html), which also
+shows how to use the memory of an arena that you already have.
+
+<a id="process-text-inside-a-scope"></a>
+
+## Change and print text inside a scope
+
+**This needs a newer build than SDK 0.27.0.** Version 0.27.0 reports `ZERO036` for these calls.
+
+With such a build, a scope can take a line of text apart, change it and print it. [Print an
+order](../../concepts/strings.html#print-an-order-before-the-scope-closes) is a complete program that does
+this. These are the calls that the build accepts:
+
+| What you want | Call |
 |---|---|
-| Build a local list, add existing items and read its count | Inside `Temporary.Open()`, as in the first program. |
-| Join strings and measure the result | [Build the label inside the scope](../../concepts/strings.html#use-a-string-for-one-iteration). Print the result afterwards. |
-| Clean up a row and print it | [Transform and print the text inside the scope](#process-text-inside-a-scope). |
-| Read a file or list a directory | [Reuse a buffer or choose storage for the results](../system/read-and-write-files.html#where-the-strings-and-arrays-live). The checker can't follow the whole-file or directory calls. |
-| Call an API with an `Arena` argument | Supply an arena that lives as long as its results. `Temporary.Open()` doesn't return an `Arena`. |
-| Wait for work to finish | Close the synchronous scope before the wait or use a [temporary async handler](temporary-async.html) for supported work. |
+| Remove spaces at the ends | `Trim()`, `TrimStart()`, `TrimEnd()`, also with the characters to remove: `Trim(' ', '\t')` |
+| Change upper and lower case | `ToUpper()`, `ToLower()`, `ToUpperInvariant()`, `ToLowerInvariant()`, without arguments |
+| Take a part | `Substring(start)`, `Substring(start, length)` |
+| Replace | `Replace` with two characters or two strings, also with a `StringComparison` |
+| Split | `Split` with a character or a string. Read each field by its index: `fields[0]` |
+| Print | `Console.Write` and `Console.WriteLine` with one string, character, `bool` or number |
 
-| Build error | What happened | What to change |
-|---|---|---|
-| `ZERO035` | A reference could outlive its scope. For example, a helper saved the list in a static field. | Keep the list local and save its count. |
-| `ZERO036` | The SDK couldn't verify an operation. For example, printing an object can call its own `ToString()`. | Pass a supported value such as a string or integer directly. Move unsupported calls outside the scope. |
+The results are temporary, like every other new object. `Trim` returns the same string when there is nothing
+to remove, but the build can't know that in advance, so you can't keep that result either. If you find out
+only while the program runs which characters to trim, make the `char[]` before the scope opens.
 
-A smaller scope only reclaims the work inside it. [Measure the whole loop](test-memory-usage.html)
-after you move anything out. In [Your first port](../../from-dotnet/first-port.html#step-2-free-each-round),
-the word count runs once and only the personalized copy is temporary.
-For control over capacity or several lifetimes, see
-[explicit storage](run-dotnet-code-in-an-arena.html).
+<div class="lang-text" data-lang="csharp">
 
-## Which build runs which check?
+You can also print with `Console.WriteLine($"Fruit: {name}")`. The console writes the parts one after the
+other, so no string is made. The parts can be strings and the built-in number types, also with a format such
+as `{price:F2}`.
 
-- **Native Zero SDK** checks these scopes automatically. The separate
-  [ownership checks](check-ownership.html) cover who may use an object.
-- **.NET target** uses the GC. Opening and closing a scope has no effect
-  on object allocation. Run the native build to check the lifetime.
-- **Direct bflat builds** bypass the SDK check and require
-  [manual safety guarantees](../../concepts/safety-rules.html).
+</div>
 
-## What if a task or fiber needs the data?
+<div class="lang-text" data-lang="fsharp">
 
-Finish a synchronous scope on the thread or fiber that opened it.
-If the wait can happen first, wait and then call the counting helper.
-If a worker needs a count, close the scope and pass it the number.
-The SDK refuses `Task.Run` and `Fiber.Spawn` inside the scope with
-`ZERO036`. Closing it doesn't wait for work you started.
+In F#, print each part with its own call: `Console.Write("Fruit: ")` and then `Console.WriteLine(name)`.
+F#'s `$"..."` would make a string first, in a way that the build can't check.
 
-## Keep an order across a wait
+</div>
 
-If you need the same list on both sides of an `await`, use the
-experimental [temporary async handler](temporary-async.html).
-You write the function that counts one order, called `CountAsync` in
-the C# example. Zero supplies the handler that calls it and keeps the
-list alive until the function finishes.
+The same build also accepts simple web requests in a scope ([Read a web page without
+`await`](temporary-async-waits.html#web-requests-without-await)). It still refuses to print an object of
+another type, and `Console.WriteLine("{0}", values)`. Both can call a `ToString()` that somebody wrote, and
+that code could store an object which is about to be freed.
 
 <a id="wait-for-a-timer"></a>
 <a id="wait-for-every-child"></a>
 <a id="await-requests-in-an-f-loop"></a>
 <a id="measure-reuse-after-warm-up"></a>
+<a id="keep-an-order-across-a-wait"></a>
 
-The follow-up guide also shows how to [wait for a timer](temporary-async.html#wait-for-a-timer),
-[save an order and print the ticket](temporary-async.html#save-an-order-and-print-the-ticket),
-[read a buffered HTTP response](temporary-async.html#read-a-buffered-http-response),
-[wait for child tasks](temporary-async.html#wait-for-every-child),
-[check the caller's loop](temporary-async.html#what-happens-in-the-callers-loop)
-and [measure reuse](temporary-async.html#measure-reuse-after-warm-up).
+## If the work waits or uses other threads
+
+A temporary scope belongs to the thread (or [fiber](../../concepts/glossary.html#fiber)) that opened it. You
+can't have an `await` inside it, because other code could run while the function waits. A call that waits
+without `await`, and returns only when it has finished, is fine if the build accepts it. In a newer build,
+[simple web requests](temporary-async-waits.html#web-requests-without-await) are such calls.
+
+Starting other work in a scope, with `Task.Run` or `Fiber.Spawn`, is refused with `ZERO036`, because closing the
+scope doesn't wait for that work to finish.
+
+- If you can wait first, do that, and then call the function with the scope. In C#, the scope must be in a function
+  that isn't `async`. If your program uses `await` in its top-level code, that code counts as `async` too.
+- If another task needs the count, close the scope and pass on the number.
+- If the same list must exist before and after an `await`, use a [temporary async
+  handler](temporary-async.html). It keeps the objects until your async function has finished.
+
+## If the scope is part of a larger loop
+
+A scope frees only what is made inside it. Whatever you had to move out, because the build refused it, still
+stays in memory. So [measure the whole loop](test-memory-usage.html) after a change like that. [Your first
+port](../../from-dotnet/first-port.html#step-2-free-each-round) does this with a word counter.
+
+When you call a function that has an `Arena` parameter, you can't pass it a temporary scope, because
+`Temporary.Open()` doesn't give you an arena. Create one that lives as long as the result
+([Work with an arena](work-with-an-arena.html)).
+
+<a id="which-build-runs-which-check"></a>
+
+## Which builds check the scope
+
+- **Every native build with the SDK** checks temporary scopes. You don't have to turn anything on.
+- **A build for .NET** (`ZeroTarget=dotnet`) doesn't check them, and there the scope does nothing, because
+  the garbage collector frees the objects. Make a native build as well to find mistakes.
+
+The [ownership checks](check-ownership.html) are something else. They are about which part of a program may
+use or change an object, and you run them yourself with a separate tool.
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects.
+
+A program that you build directly with bflat, without the SDK, isn't checked. There, `Temporary.Open()` is
+`unsafe`, and [you promise yourself](../../concepts/safety-rules.html) that nothing leaves the scope.
+
+The check is in `sdk/ZeroCSharp.Bitcode/TemporaryCheck.cs`, and the text calls it accepts are in
+`TemporaryText.cs`. The programs on this page are in `sdk/test/fixtures/temporarydocs/`, except `CountFood`,
+which is only on this page. `sdk/test/run.sh temporary temporary_docs` builds and runs the fixtures. The
+[Temporary API](../../reference/temporary.html) lists every overload.

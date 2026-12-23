@@ -1,6 +1,6 @@
 ---
 title: What to use instead
-index: 4
+index: 5
 ---
 
 # What to use instead
@@ -50,8 +50,8 @@ runs for a long time, put the work in a [temporary scope](../how-to/memory/tempo
 |---|---|---|
 | The garbage collector | Nothing, for a program that runs once and ends. A [temporary scope](../how-to/memory/temporary-scopes.html) for work that repeats | [Memory without a GC](../concepts/memory.html) |
 | `List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>`, `Stack<T>` | The same. In a loop, use one collection again, or make it inside a temporary scope | [Choose a collection](../how-to/memory/choose-a-collection.html) |
-| `PriorityQueue<TElement, TPriority>` | `ArenaPriorityQueue` | [Queues and priorities](../how-to/memory/use-arena-collections.html#take-items-from-a-queue-a-stack-or-a-priority-queue) |
-| `LinkedList<T>` | `ArenaLinkedList` | [A linked list](../how-to/memory/use-a-linked-list.html) |
+| `PriorityQueue<TElement, TPriority>` | The same, in a newer build than SDK 0.27.0. To keep the items in an arena, `ArenaPriorityQueue` | [Queues and priorities](../how-to/memory/use-arena-collections.html#take-items-from-a-queue-a-stack-or-a-priority-queue) |
+| `LinkedList<T>` | The same, in a newer build than SDK 0.27.0. To keep the items in an arena, `ArenaLinkedList` | [A linked list](../how-to/memory/use-a-linked-list.html) |
 | LINQ (`System.Linq`) | The same, from SDK 0.22.0 on. It creates objects, so in a loop that runs often, start the query with `AsQuery()`, which creates none | [Query data](../how-to/memory/query-data.html) |
 | `GC.GetTotalAllocatedBytes` | The same call. It counts the bytes of ordinary objects, not those in a temporary scope | [Check a loop](../how-to/memory/query-data.html#check-that-a-loop-allocates-nothing) |
 | A memory profiler | A report at the end of the program, turned on with `-p:ZeroAllocationReport=true` | [Objects that pile up on the heap](../how-to/memory/find-heap-allocations.html) |

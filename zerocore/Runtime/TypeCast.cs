@@ -272,6 +272,12 @@ namespace System.Runtime
             return false;
         }
 
+        // A collection probing for a comparer needs a yes or no even for
+        // a variant interface. Use the same conversions as interface dispatch
+        // without adding them to every program that uses an ordinary cast.
+        internal static T? AsInterface<T>(object value) where T : class =>
+            Assignable(value.m_pEEType, MethodTable.Of<T>(), null) ? Unsafe.As<T>(value) : null;
+
         // Runtime casts still stop where variance could change the answer.
         // Implicit interface calls take the separate dispatch path above.
         private static bool ImplementsOrFails(MethodTable* type, MethodTable* target)

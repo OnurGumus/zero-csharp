@@ -39,7 +39,7 @@ public static class Program
     static string? Thrown(Action body)
     {
         Exception? e = Catch.Run(body);
-        return e?.Message;
+        return e?.Message.Replace(Environment.NewLine, "\n"); // "\r\n" on .NET on Windows
     }
 
 
@@ -199,12 +199,27 @@ public static class Program
         Check("its type", caught is CultureNotFoundException notFound && notFound.InvalidCultureName == "@@"
             && notFound.InvalidCultureId == null && caught is ArgumentException);
         Check("its own constructors", new CultureNotFoundException().Message == "Culture is not supported."
-            && new CultureNotFoundException("p", "nm", "msg").Message == "msg (Parameter 'p')\nnm is an invalid culture identifier.");
+            && new CultureNotFoundException("p", "nm", "msg").Message
+                == "msg (Parameter 'p')" + Environment.NewLine + "nm is an invalid culture identifier.");
         Check("one object for a name", ReferenceEquals(CultureInfo.GetCultureInfo("tr-TR"), CultureInfo.GetCultureInfo("TR-tr"))
             && CultureInfo.GetCultureInfo("tr-TR").IsReadOnly && !new CultureInfo("tr-TR").IsReadOnly);
         Check("parents", CultureInfo.GetCultureInfo("zh-CN").Parent.Name == "zh-Hans"
             && CultureInfo.GetCultureInfo("zh-Hans").Parent.Parent.Equals(invariant)
             && CultureInfo.GetCultureInfo("de").IsNeutralCulture);
+        Check("one invariant culture for \"\", another for 127", ReferenceEquals(CultureInfo.GetCultureInfo(""), CultureInfo.GetCultureInfo(""))
+            && ReferenceEquals(CultureInfo.GetCultureInfo(127), CultureInfo.GetCultureInfo(127))
+            && !ReferenceEquals(CultureInfo.GetCultureInfo(""), CultureInfo.GetCultureInfo(127))
+            && !ReferenceEquals(CultureInfo.GetCultureInfo(""), invariant));
+        _ = CultureInfo.GetCultureInfo("tr-TR").Parent;
+        long before = GC.GetTotalAllocatedBytes();
+        bool found = true;
+        for (int i = 0; i < 100; i++)
+        {
+            found &= CultureInfo.GetCultureInfo("TR-tr").LCID == 1055 && CultureInfo.GetCultureInfo(1055).LCID == 1055
+                && CultureInfo.GetCultureInfo("tr-TR").Parent.LCID == 31
+                && CultureInfo.GetCultureInfo("").LCID == 127 && CultureInfo.GetCultureInfo(127).LCID == 127;
+        }
+        Check("a culture made before leaves nothing", found && GC.GetTotalAllocatedBytes() == before);
         Section("other cultures");
 
         NumberFormatInfo nfi = NumberFormatInfo.InvariantInfo;

@@ -50,5 +50,39 @@ namespace System.Runtime.InteropServices
             // the dictionary meanwhile left at's entry where it was, in new ones.
             return ref dictionary._entries![at].value;
         }
+
+        /// <summary>
+        /// Probe the alternate key without creating a stored key. Test the
+        /// result with Unsafe.IsNullRef before reading or writing through it.
+        /// Finish using the ref before changing the dictionary's structure
+        /// or reclaiming its storage.
+        /// </summary>
+        [System.Runtime.CompilerServices.StorageView]
+        public static ref TValue GetValueRefOrNullRef<TKey, TValue, TAlternateKey>(
+            Dictionary<TKey, TValue>.AlternateLookup<TAlternateKey> dictionary, TAlternateKey key)
+            where TKey : notnull where TAlternateKey : notnull, allows ref struct
+        {
+            int at = dictionary.Find(key, out _, out _);
+            if (at < 0)
+                return ref System.Runtime.CompilerServices.Unsafe.NullRef<TValue>();
+            return ref dictionary.Dictionary._entries![at].value;
+        }
+
+        /// <summary>
+        /// Return the existing value by reference, or insert the default
+        /// value and set <paramref name="exists"/> to false. The dictionary
+        /// owns the slot. Reacquire the ref after a structural change and
+        /// finish using it before the dictionary's storage is reclaimed.
+        /// </summary>
+        [System.Runtime.CompilerServices.StorageView]
+        public static ref TValue? GetValueRefOrAddDefault<TKey, TValue, TAlternateKey>(
+            Dictionary<TKey, TValue>.AlternateLookup<TAlternateKey> dictionary, TAlternateKey key,
+            out bool exists)
+            where TKey : notnull where TAlternateKey : notnull, allows ref struct
+        {
+            exists = !dictionary.Insert(key, default!, false, out int at);
+            // Insertion can grow the table. Use the array that owns the slot now.
+            return ref dictionary.Dictionary._entries![at].value!;
+        }
     }
 }

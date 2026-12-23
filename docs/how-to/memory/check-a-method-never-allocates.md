@@ -1,6 +1,6 @@
 ---
 title: Check that a method never allocates or waits
-index: 30
+index: 31
 ---
 
 # Check that a method never allocates or waits

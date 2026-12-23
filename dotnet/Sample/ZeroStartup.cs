@@ -14,7 +14,10 @@ static class ZeroStartup
         // initialize ZeroLib.Net inside async Main. An await would capture
         // a context that Main's caller never waits on (#444).
         if (System.AppContext.TryGetSwitch("Zero.UseThisThreadForContinuations", out bool useContext) && useContext)
+        {
             Fiber.UseThisThreadForContinuations();
+            NativeResolver.UseUtf8Console();
+        }
 
         // Console.Out and Error write what lib/'s Out holds first, as lib/'s
         // Console does (dotnet/ZeroCompat/Shims.cs).

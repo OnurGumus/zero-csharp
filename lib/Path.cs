@@ -392,12 +392,44 @@ public static class Path
     /// <summary>The path made absolute, preserving a trailing separator.</summary>
     public static string GetFullPath(ReadOnlySpan<char> path)
     {
+        Span<char> room = stackalloc char[FullPathRoom];
+        HeldRoom memory = default;
+        try
+        {
+            return new string(FullPath(path, room, ref memory));
+        }
+        finally
+        {
+            memory.Free();
+        }
+    }
+
+    // How many chars most full paths fit in, for FullPath's room.
+    internal const int FullPathRoom = 260;
+
+    // GetFullPath without a string: the text is in room, or if it doesn't fit,
+    // in memory, which the caller frees (in a finally block) after its last
+    // use of the text. It may also be path itself.
+    internal static ReadOnlySpan<char> FullPath(ReadOnlySpan<char> path, Span<char> room, scoped ref HeldRoom memory)
+    {
         if (OperatingSystem.IsWindows())
-            return WindowsFullPath(path);
-        string full = RootLength(path) == 0
-            ? Normalize(Combine(Directory.GetCurrentDirectory(), path)) : Normalize(path);
-        return !path.IsEmpty && IsSeparator(path[^1]) && !IsSeparator(full[^1])
-            ? full + Separator.ToString() : full;
+            return WindowsFullPath(path, room, ref memory);
+        Span<byte> directory = stackalloc byte[RootLength(path) == 0 ? FileSystem.PathBytes : 0];
+        directory = Directory.Current(directory);
+        // The directory in UTF-16 takes no more chars than its bytes. Then a
+        // separator and the path; at least 1, as TryNormalize asks for.
+        int length = JoinedLength(directory.Length, path.Length, true);
+        Span<char> full = length > room.Length ? memory.Chars(length) : room;
+        int at = Utf8.Decode(directory, full);
+        if (at > 0 && !path.IsEmpty && !IsSeparator(full[at - 1]))
+            full[at++] = Separator;
+        path.CopyTo(full[at..]);
+        at += path.Length;
+        // In place: what TryNormalize writes is never past what it has read.
+        TryNormalize(full[..at], full, out int written);
+        if (!path.IsEmpty && IsSeparator(path[^1]) && !IsSeparator(full[written - 1]))
+            full[written++] = Separator;
+        return full[..written];
     }
 
 #if ZERO_DOTNET
@@ -409,37 +441,46 @@ public static class Path
 
     // Windows keeps a separate current directory for each drive. Let the
     // system resolve drive-relative names and normalize ordinary paths.
-    static string WindowsFullPath(ReadOnlySpan<char> path)
+    static ReadOnlySpan<char> WindowsFullPath(ReadOnlySpan<char> path, Span<char> room, scoped ref HeldRoom memory)
     {
         Contract.Requires(!OnlySpaces(path));
         if (OnlySpaces(path))
             throw new ArgumentException("The path is empty.", nameof(path));
         if (path.StartsWith(@"\\?\".AsSpan()) || path.StartsWith(@"\??\".AsSpan()))
-            return new string(path);
+            return path;
         if (path.Length >= 32767)
             throw new System.IO.PathTooLongException("The path is too long.");
-        Span<char> name = path.Length < 260 ? stackalloc char[260] : new char[path.Length + 1];
-        path.CopyTo(name);
-        name[path.Length] = '\0';
-        Span<char> buffer = stackalloc char[260];
-        while (true)
+        Span<char> shortName = stackalloc char[260];
+        HeldRoom longName = default;
+        try
         {
-            uint length;
-            unsafe
+            Span<char> name = path.Length < shortName.Length ? shortName : longName.Chars(path.Length + 1);
+            path.CopyTo(name);
+            name[path.Length] = '\0';
+            Span<char> buffer = room;
+            while (true)
             {
-                // SAFETY: name is terminated, and size counts UTF-16 units
-                // in the pinned output buffer, including its terminator.
-                fixed (char* n = name)
-                fixed (char* b = buffer)
-                    length = GetFullPathNameW(n, (uint)buffer.Length, b, 0);
+                uint length;
+                unsafe
+                {
+                    // SAFETY: name is terminated, and size counts UTF-16 units
+                    // in the pinned output buffer, including its terminator.
+                    fixed (char* n = name)
+                    fixed (char* b = buffer)
+                        length = GetFullPathNameW(n, (uint)buffer.Length, b, 0);
+                }
+                if (length == 0)
+                    throw new System.IO.IOException("Could not resolve the full path.");
+                if (length < buffer.Length)
+                    return buffer[..(int)length];
+                if (length > 32767)
+                    throw new System.IO.PathTooLongException("The path is too long.");
+                buffer = memory.Chars((int)length);
             }
-            if (length == 0)
-                throw new System.IO.IOException("Could not resolve the full path.");
-            if (length < buffer.Length)
-                return new string(buffer[..(int)length]);
-            if (length > 32767)
-                throw new System.IO.PathTooLongException("The path is too long.");
-            buffer = new char[(int)length];
+        }
+        finally
+        {
+            longName.Free();
         }
     }
 

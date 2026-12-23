@@ -75,6 +75,21 @@ public static class Program
             Environment.CurrentDirectory = ".";
             Check("current directory", directory.Length > 0 && Environment.CurrentDirectory == directory);
 #if !ZERO_DOTNET
+            // Until the string no longer fits: the throw then frees the block
+            // the path was read into.
+            Arena small = Arena.Create(256, throwOnOutOfMemory: true, maxCapacity: 1024);
+            Exception? full = Catch.Run(ref small, static (ref Arena arena) =>
+            {
+                // SAFETY: nothing made in the scope is used after it.
+                unsafe
+                {
+                    using (arena.OpenObjectScope())
+                        for (int i = 0; i < 1000; i++) _ = Environment.CurrentDirectory;
+                }
+            });
+            unsafe { small.Destroy(); } // SAFETY: nothing from it is used after this
+            Check("current directory without memory for it", full is OutOfMemoryException
+                && Environment.CurrentDirectory == directory);
             Check("missing directory", Catch.Run(static () =>
                 Environment.CurrentDirectory = "ZERO_CSHARP_MISSING_DIRECTORY")
                 is System.IO.DirectoryNotFoundException);

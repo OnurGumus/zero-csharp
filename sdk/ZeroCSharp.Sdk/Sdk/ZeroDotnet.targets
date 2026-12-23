@@ -108,6 +108,48 @@
     <PackageReference Include="ZeroCSharp.Dotnet" Version="[$(ZeroSdkVersion)]" IsImplicitlyDefined="true" Condition="'$(ZeroDotnetTypes)' != 'Net'" />
     <PackageReference Include="ZeroCSharp.Dotnet.Net" Version="[$(ZeroSdkVersion)]" IsImplicitlyDefined="true" Condition="'$(ZeroDotnetTypes)' == 'Net'" />
   </ItemGroup>
+  <!-- What runs before an F# program's first line is in the lib/ assembly
+       (dotnet/ZeroLib/ProgramStartup.cs): F# has no module initializers. -->
+  <PropertyGroup Condition="'$(ZeroLanguage)' == 'FSharp' and '$(OutputType)' != 'Library'">
+    <_ZeroDotnetAssembly>ZeroLib</_ZeroDotnetAssembly>
+    <_ZeroDotnetAssembly Condition="'$(ZeroDotnetTypes)' == 'Net'">ZeroLib.Net</_ZeroDotnetAssembly>
+    <!-- .NET turns the hooks off in trimmed programs (the TrimmerRootDescriptor
+         below keeps this one), and with PublishAot in the project in its
+         ordinary builds too. NativeAOT itself does without (ZeroDotnetNoNativeHook). -->
+    <_ZeroSetsHookSupport Condition="'$(StartupHookSupport)' == ''">true</_ZeroSetsHookSupport>
+    <StartupHookSupport Condition="'$(StartupHookSupport)' == ''">true</StartupHookSupport>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_ZeroDotnetAssembly)' != ''">
+    <RuntimeHostConfigurationOption Include="Zero.FSharpProgram" Value="true" />
+    <TrimmerRootDescriptor Include="$(ZeroDotnetDir)compat-net/$(_ZeroDotnetAssembly).program.xml" />
+  </ItemGroup>
+  <!-- A program has one list of hooks in its runtimeconfig.json, separated as
+       the system it runs on separates paths, which a portable build can't
+       know. So the project's own can't join it: say so. -->
+  <Target Name="ZeroDotnetStartupHook" Condition="'$(_ZeroDotnetAssembly)' != ''"
+          BeforeTargets="_GenerateRuntimeConfigurationFilesInputCache;GenerateBuildRuntimeConfigurationFiles;GeneratePublishRuntimeConfigurationFile">
+    <ItemGroup>
+      <_ZeroOwnHook Include="@(RuntimeHostConfigurationOption)" Condition="'%(Identity)' == 'STARTUP_HOOKS'" />
+      <RuntimeHostConfigurationOption Remove="STARTUP_HOOKS" />
+      <RuntimeHostConfigurationOption Include="STARTUP_HOOKS" Value="$(_ZeroDotnetAssembly)" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_ZeroOwnHooks Condition="'@(_ZeroOwnHook)' != ''">true</_ZeroOwnHooks>
+      <_ZeroOwnHooks Condition="'$(UserRuntimeConfig)' != '' and Exists('$(UserRuntimeConfig)') and $([System.IO.File]::ReadAllText('$(UserRuntimeConfig)').Contains('STARTUP_HOOKS'))">true</_ZeroOwnHooks>
+    </PropertyGroup>
+    <Warning Code="ZERO016" Condition="'$(_ZeroOwnHooks)' == 'true'"
+             Text="STARTUP_HOOKS in this project has no effect with ZeroTarget=dotnet: F# programs start with a hook of the SDK's, and runtimeconfig.json has room for one. Name yours in the DOTNET_STARTUP_HOOKS environment variable, which .NET adds to it." />
+  </Target>
+  <!-- NativeAOT runs module initializers instead, and would warn about hooks. -->
+  <Target Name="ZeroDotnetNoNativeHook" Condition="'$(_ZeroSetsHookSupport)' == 'true'" BeforeTargets="WriteIlcRspFileForCompilation">
+    <ItemGroup>
+      <RuntimeHostConfigurationOption Remove="System.StartupHookProvider.IsSupported;STARTUP_HOOKS" />
+      <RuntimeHostConfigurationOption Include="System.StartupHookProvider.IsSupported" Value="false" Trim="true" />
+      <!-- .NET may have taken its copy already. -->
+      <_TrimmerFeatureSettings Remove="System.StartupHookProvider.IsSupported" />
+      <_TrimmerFeatureSettings Include="System.StartupHookProvider.IsSupported" Value="false" Trim="true" />
+    </ItemGroup>
+  </Target>
   <ItemGroup>
     <!-- lib/Gpu.cs and the tensor samples use it; zerocore has its own. -->
     <PackageReference Include="System.Numerics.Tensors" Version="11.0.0" IsImplicitlyDefined="true" />
@@ -115,6 +157,23 @@
     <None Include="$(ZeroDotnetDir)native/osx/libzerocompat.dylib" Link="libzerocompat.dylib" Visible="false"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
           Condition="$([MSBuild]::IsOSPlatform('OSX')) and Exists('$(ZeroDotnetDir)native/osx/libzerocompat.dylib')" />
+  </ItemGroup>
+  <!-- Windows: the same as libzerocompat.dll, one for each architecture. A build
+       for one (a RuntimeIdentifier, which NativeAOT sets) gets its own next
+       to the program; one without runs on either, wherever it was built, and
+       gets both where NuGet puts a package's (NativeResolver looks there). Projects that take lib/
+       from ZeroCSharp.Dotnet(.Net) get them from that package. -->
+  <ItemGroup Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroDotnetTypes)' != 'Net' and '$(ZeroFSharpGenerators)' != 'true'">
+    <None Include="$(ZeroDotnetDir)native/win-x64/libzerocompat.dll" Link="libzerocompat.dll" Visible="false"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(RuntimeIdentifier)' == 'win-x64'" />
+    <None Include="$(ZeroDotnetDir)native/win-arm64/libzerocompat.dll" Link="libzerocompat.dll" Visible="false"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(RuntimeIdentifier)' == 'win-arm64'" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroDotnetTypes)' != 'Net' and '$(ZeroFSharpGenerators)' != 'true' and '$(RuntimeIdentifier)' == ''">
+    <None Include="$(ZeroDotnetDir)native/win-x64/libzerocompat.dll" Link="runtimes/win-x64/native/libzerocompat.dll" Visible="false"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(ZeroDotnetDir)native/win-arm64/libzerocompat.dll" Link="runtimes/win-arm64/native/libzerocompat.dll" Visible="false"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- The payload's own warnings stay out of the project's build: its
@@ -193,8 +252,8 @@
     </ItemGroup>
     <Error Code="ZERO016" Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroDotnetTypes)' != 'Net' and '@(_ZeroDotnetLibraryReference)' != ''"
            Text="ZeroTarget=dotnet doesn't build C# projects that reference zero libraries (@(_ZeroDotnetLibraryReference->'%(Filename)', ', ')): lib/ is compiled into a C# program, and a library's lib/ types would be others. (With -p:ZeroDotnetTypes=Net they can.)" />
-    <Error Code="ZERO016" Condition="$([MSBuild]::IsOSPlatform('Windows'))"
-           Text="ZeroTarget=dotnet builds on macOS and Linux for now: on Windows, lib/'s calls to the C library need the functions win/runtime.c gives a zero-mode program, as a library for .NET to load." />
+    <Error Code="ZERO016" Condition="'$(RuntimeIdentifier)' == 'win-x86' or ('$(PlatformTarget)' == 'x86' and $([MSBuild]::IsOSPlatform('Windows')))"
+           Text="ZeroTarget=dotnet runs on 64-bit Windows only: build for win-x64 or win-arm64, not 32-bit x86." />
     <Error Code="ZERO016" Condition="$([MSBuild]::IsOSPlatform('OSX')) and !Exists('$(ZeroDotnetDir)native/osx/libzerocompat.dylib')"
            Text="This build of ZeroCSharp.Sdk has no libzerocompat.dylib (payload/dotnet/native/osx), which ZeroTarget=dotnet needs on macOS: it was packed on a machine that couldn't build it." />
   </Target>

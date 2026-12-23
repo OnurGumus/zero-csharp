@@ -40,7 +40,8 @@ Set-Cookie: theme=dark; path=/; samesite=lax; httponly
 ```
 
 `ctx.Request.Cookies["theme"]` reads the value from a later request. It is `null` if the browser
-sent no such cookie, so the example uses `"light"` in that case.
+sent no such cookie, so the example uses `"light"` in that case. Always handle the `null`: in SDK
+0.27.0 and older, a handler that returns it as text ends the whole server program.
 
 The two options protect the visitor. `HttpOnly` hides the cookie from JavaScript in the page.
 `SameSite` says whether other sites may cause the browser to send it: `Lax` and `Strict` are for

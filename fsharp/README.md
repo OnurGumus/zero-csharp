@@ -39,6 +39,47 @@ type on targets that require alignment.
 
 Not there yet: `%A` (the compiler refuses it without reflection), `asin`/`acos`/`atan`/`sinh`/`cosh`/`tanh` (`Math.Asin` and the rest are there), `dict`, `Map`'s `IDictionary` view, and `try ... with` outside `async` and `task` (it compiles, but a raised exception ends the program; `Catch.result` gets it back, and inside `async` and `task` `try ... with` works, on lib's `Catch.Run`).
 
+## Arbitrary-precision integers
+
+Use `bigint` for integers beyond the range of `int64`. The type is an alias
+for `System.Numerics.BigInteger`. Write a literal such as
+`123456789012345678901234567890I`, convert a number with `bigint value`,
+or parse decimal text with `bigint.Parse(text)`.
+
+By default, `value.ToByteArray()` and `bigint bytes` use signed little-endian
+two’s complement. For example, `128I` needs a zero sign byte after `0x80`.
+The [F# example](../sdk/test/fixtures/fsbigint/Program.fs) shows how to
+select unsigned big-endian bytes in both directions. Negative values
+cannot be written unsigned. `TryWriteBytes` leaves a short destination
+unchanged and reports zero bytes written.
+
+Arithmetic allocates digit arrays. Use `use round = Temporary.Open()` or
+`use round = Temporary.Open(arena)` for [local calculations](../docs/how-to/memory/temporary-scopes-newer.md#count-the-digits-of-a-large-number).
+Keep the `bigint` results inside the round. A comparison or a digit count
+can leave it. Create long-lived integers before opening the scope.
+
+## Enums and multicast delegates
+
+Use `Enum.Parse<Access>("Read")`, `Enum.GetNames<Access>()`, `string value`
+or `value.ToString()` with a concrete enum. To run two handlers in order,
+use `Delegate.Combine(first, last) :?> Action<int>` and invoke the result.
+`Delegate.Remove` removes the last matching handler or group of handlers.
+The [F# example](../sdk/test/fixtures/fsenumevents/Program.fs) also checks
+flags and unsigned ordering of signed constants.
+
+Handlers can take `byref<'T>`, `outref<'T>` and `inref<'T>` parameters.
+Each handler receives the same storage. A change made through `byref` is
+visible to the next handler, even through an `inref` to the same variable.
+The last handler supplies the return value and the final `outref` value.
+
+The native SDK reads the compiled F# entry assembly and registers enum
+names and typed invokers at module initialization. Keep the concrete
+delegate type visible in the method that combines or removes handlers,
+for example by casting the result. Calls only in a referenced library,
+open generic types, by-reference returns and pointer signatures are outside
+this pass. The C64, Commander X16 and microcontroller builds omit module
+initializers. On .NET the same source uses the runtime's own APIs.
+
 ## How a program is built
 
 1. fsc compiles the project against `ref/fsharp/` (zerocore as `System.Runtime.dll`, the shim, FSharp.Core) and `ref/` (`lib/`, with FSharp.Printf and FSharp.Control next to it), as C# projects compile against zerocore.

@@ -1,0 +1,364 @@
+---
+title: Use loops, dictionaries and lambdas in a temporary scope
+index: 1
+---
+
+# Use loops, dictionaries and lambdas in a temporary scope
+
+**Everything on this page needs a newer build than SDK 0.27.0.** With 0.27.0, the build stops at this code with error `ZERO036`.
+[What the build accepts inside a scope](temporary-scopes.html#when-the-sdk-refuses-a-scope) says what to write there.
+
+A [temporary scope](temporary-scopes.html) frees all the objects that you make in it, as soon as it closes. The build checks that nothing
+uses them later. To do that, it must understand the code in the scope. SDK 0.27.0 understands only simple steps, one after the
+other. A newer build understands much more: conditions, loops, dictionaries, text that you build in pieces, simple lambdas and
+large numbers. This page has an example for each, and says where the limits are.
+
+In every example, the function returns only a number. All the objects are gone when it returns.
+
+<a id="loop-over-one-temporary-array"></a>
+
+## Use a loop and a condition
+
+This function counts how many different digits an array has. For `[1, 2, 1, 0]` the answer is 3. If a number isn't between 0 and 9,
+the answer is -1. The array `seen` is temporary. It remembers which digits have already appeared:
+
+<!-- sample: sdk/test/fixtures/cstemporary/Program.cs temporary-loop -->
+```csharp
+static int CountDigits(int[] digits)
+{
+    using var scope = Temporary.Open();
+    var seen = new bool[10];
+    int count = 0;
+    for (int i = 0; i < digits.Length; i++)
+    {
+        int digit = digits[i];
+        if (digit < 0 || digit > 9) return -1;
+        if (seen[digit]) continue;
+        seen[digit] = true;
+        count++;
+    }
+    return count;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/fstemporary/Program.fs temporary-loop -->
+```fsharp no-check reason="Built and run by sdk/test/run.sh temporary"
+let countDigits (digits: int[]) =
+    use scope = Temporary.Open()
+    let seen: bool[] = Array.zeroCreate 10
+    let mutable count = 0
+    let mutable i = 0
+    while i < digits.Length && count >= 0 do
+        let digit = digits.[i]
+        if digit < 0 || digit > 9 then count <- -1
+        elif not seen.[digit] then
+            seen.[digit] <- true
+            count <- count + 1
+        i <- i + 1
+    count
+```
+
+The scope is **around** the loop here, because every round needs the same array. It also closes when the function returns
+early, as it does for -1.
+
+If each round makes objects of its own, open the scope [inside the loop](temporary-scopes.html#open-the-scope-inside-the-loop).
+Otherwise all of them stay in memory until the loop is over.
+
+These work inside a scope:
+
+- loops with `for` and `while`, and a loop over an array;
+- `if`, F#'s `match` on a number, and comparing numbers with `<` and `>`;
+- comparing two strings with `==` or `!=` in C#, or `=` or `<>` in F#;
+- calculating with `%`.
+
+A loop over a `List` or a `Dictionary` is still refused.
+[The table at the end](#what-is-still-refused) lists the most common cases.
+
+<a id="build-a-query-and-keep-its-length"></a>
+
+## Use a dictionary and build a text
+
+This function counts something in a dictionary, builds a web address from it, and returns the length of the part `/a?n=2`, which is 6:
+
+<!-- sample: sdk/test/fixtures/cstemporary/Program.cs temporary-builders -->
+```csharp
+static int RequestLength()
+{
+    using var scope = Temporary.Open();
+    var counts = new Dictionary<string, int>();
+    counts.Add("n", 1);
+    counts["n"]++;
+    if (!counts.TryGetValue("n", out int n)) return -1;
+    var text = new StringBuilder().Append("n=").Append(n);
+    var url = new UriBuilder("https", "example.org");
+    url.Path = "/a";
+    url.Query = text.ToString();
+    return url.Uri.PathAndQuery.Length;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/fstemporary/Program.fs temporary-builders -->
+```fsharp no-check reason="Built and run by sdk/test/run.sh temporary"
+let requestLength () =
+    use scope = Temporary.Open()
+    let counts = Dictionary<string, int>()
+    counts.Add("n", 1)
+    counts.["n"] <- counts.["n"] + 1
+    let mutable n = 0
+    if not (counts.TryGetValue("n", &n)) then -1
+    else
+        let text = StringBuilder().Append("n=").Append(n)
+        let url = UriBuilder("https", "example.org")
+        url.Path <- "/a"
+        url.Query <- text.ToString()
+        url.Uri.PathAndQuery.Length
+```
+
+The build accepts these calls on objects that were made in the scope:
+
+**`Dictionary`.** The key must be a string, a number, a character or a `bool`, and you can't give a comparer of your own. You can add,
+change, look up and remove entries. The result of `TryGetValue` must go into a local variable. The build treats every object that
+you read from the dictionary as temporary, even if you made it before the scope.
+
+**`StringBuilder`.** You can append strings, characters, numbers and `bool` values. Appending any other object is refused, because that
+calls its `ToString()`, and the build doesn't know what that code does.
+
+**`UriBuilder`.** You can set its properties and read `Uri`.
+
+**These objects must be made in the scope.** You can't change one that comes from outside, because it could keep a temporary object, or
+grow with memory that is about to be freed. You can't look something up in an outer dictionary either, or call `ToString()` on an
+outer `StringBuilder`. Only `Count` and `Length` work. If you need a value from an outer dictionary, read it before the scope opens.
+
+### Look up a part of a string
+
+To count words in a long text, you'd normally make a string for each word, only to look it up. An *alternate lookup* avoids that. It
+finds a key with a *span*, which is a view of a part of a string and not a new string.
+
+In a scope this works for a local `Dictionary<string, int>`. Call `GetAlternateLookup<ReadOnlySpan<char>>()` on it, and give the
+result to `CollectionsMarshal.GetValueRefOrAddDefault`, together with the part of the string. You get a reference to the number, and can
+change the number in place. Use the reference at once: the build refuses it after another call that could move the
+entries. [Choose a collection](choose-a-collection.html) says more about these lookups.
+
+<a id="use-a-lambda-before-closing-the-scope"></a>
+
+## Use a lambda
+
+A lambda that uses a variable from outside itself keeps that variable in an object. If somebody stored the lambda, it would still point to
+the temporary objects after the scope. So the build follows a lambda to the place where it is called.
+
+In C#, `SumPair` calls the lambda twice, and `ReadPair` returns 16. In F#, `countAbove 4` returns 3, because three of the numbers 0, 2,
+4, 6, 8 and 10 are larger than 4:
+
+<!-- sample: sdk/test/fixtures/cstemporary/Program.cs temporary-callback -->
+```csharp
+static int SumPair(Func<int, int> read) => read(0) + read(1);
+
+static int ReadPair()
+{
+    using (Temporary.Open())
+    {
+        var cells = new int[2];
+        cells[0] = 7;
+        cells[1] = 9;
+        return SumPair(i => cells[i]);
+    }
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/fstemporary/Program.fs temporary-callback -->
+```fsharp no-check reason="Built and run by sdk/test/run.sh temporary"
+let countAbove (limit: int) =
+    use scope = Temporary.Open()
+    let readings = Array.init 6 (fun i -> i * 2)
+    let high = readings |> Array.filter (fun x -> x > limit)
+    high.Length
+```
+
+<div class="lang-text" data-lang="csharp">
+
+**Write `using (Temporary.Open())` with braces when you use a lambda.** With `using var`, C# may create the object for the lambda's
+variables *before* the scope opens. Storing a temporary array in it is then error `ZERO035`. The same can happen if the lambda uses a
+parameter of the method.
+
+</div>
+
+These work:
+
+- `Func` and `Action` in C#, and F# functions with one argument, if they are local variables or go directly to a function;
+- `Array.init`, `map`, `filter`, `where`, `iter`, `exists`, `forall` and `sum` in F#.
+
+<div class="lang-text" data-lang="csharp">
+
+**A lambda that uses nothing from outside is refused**, for example `SumPair(i => i * 2)`. C# keeps such a lambda in a hidden static
+field to use it again, and the build doesn't accept that here. The name of a method, `SumPair(Twice)`, is refused for the same reason.
+Write `SumPair(new Func<int, int>(Twice))`, which makes a new object each time:
+
+```csharp no-sample
+static int Twice(int i) => i * 2;
+
+static int ReadTwice()
+{
+    using (Temporary.Open())
+        return SumPair(new Func<int, int>(Twice));
+}
+```
+
+</div>
+
+LINQ is still refused, and so are the functions for F# lists. If the build can't find out which function is called, for example because
+a caller passed it in, you get `ZERO036`. If you store a new lambda in a static field, you can get `ZERO035`.
+
+<a id="count-the-digits-of-a-large-number"></a>
+
+## Calculate with large numbers
+
+`BigInteger` holds whole numbers of any size. Each calculation makes a new array for the digits, so a long calculation leaves many arrays
+behind. This function multiplies the numbers from 1 to `n`, and returns how many digits the result has. For 100 that is 158:
+
+<!-- sample: sdk/test/fixtures/temporarydocs/ArenaRound.cs factorial -->
+```csharp
+static int FactorialDigits(Arena arena, int n)
+{
+    using var round = Temporary.Open(arena);
+    BigInteger product = BigInteger.One;
+    for (int i = 2; i <= n; i++)
+        product *= i;
+    return product.ToString().Length;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydocs/ArenaRound.fs factorial -->
+```fsharp no-check reason="The temporary_arena SDK test runs both factorial examples"
+let factorialDigits (arena: Arena) (n: int) =
+    use round = Temporary.Open(arena)
+    let mutable product = 1I
+    for i = 2 to n do
+        product <- product * bigint i
+    product.ToString().Length
+```
+
+`Temporary.Open(arena)` takes the memory from an arena that you already have. [The next section](#reuse-an-arena-you-own) explains it.
+`Temporary.Open()` works here as well.
+
+In C#, `BigInteger` is in the namespace `System.Numerics`. In F# the same type is called `bigint`.
+
+**You can't return the `BigInteger` itself.** It looks like a number, but its digits are in an array in the scope. The build
+refuses it with `ZERO035`. Return a plain number, or work with the large number inside the scope.
+
+You can also compare, shift and raise to a power, make a `BigInteger` from decimal text, and call `ToString()` and `ToByteArray()` without
+arguments. `TryParse`, `DivRem` and reading text with a format provider of your own are refused.
+
+<a id="reuse-an-arena-you-own"></a>
+
+## Use the memory of an arena that you have
+
+An [arena](../../concepts/glossary.html#arena) is a piece of memory that you fill and then empty in one step. If your program has one
+already, a temporary scope can use it, with `Temporary.Open(arena)`. The build checks the same things as before.
+
+This function counts how many different byte values a packet has. For `0, 255, 0, 42` the answer is 3:
+
+<!-- sample: sdk/test/fixtures/temporarydocs/ArenaRound.cs round -->
+```csharp
+static int CountDistinct(Arena arena, byte[] input)
+{
+    using var round = Temporary.Open(arena);
+    var seen = new bool[256];
+    int count = 0;
+    foreach (byte value in input)
+    {
+        if (seen[value]) continue;
+        seen[value] = true;
+        count++;
+    }
+    return count;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydocs/ArenaRound.fs round -->
+```fsharp no-check reason="The temporary_arena SDK test runs the C# and F# workers"
+let countDistinct (arena: Arena) (input: byte[]) =
+    use round = Temporary.Open(arena)
+    let seen: bool[] = Array.zeroCreate 256
+    let mutable count = 0
+    for value in input do
+        let index = int value
+        if not seen.[index] then
+            seen.[index] <- true
+            count <- count + 1
+    count
+```
+
+When the scope closes, the arena is as full as it was before:
+
+```text
+ before the call    [your data]|
+ during the call    [your data]|[seen]
+ after the call     [your data]|            the result is 3
+```
+
+The arena still belongs to you, and you free it when you don't need it any more. While the scope is open:
+
+- **Don't change collections that were in the arena before.**
+- **Don't use `await`.** Close the scope before an `await`, and before you let another fiber run. In C#, put the scope in a
+  function that isn't `async`.
+- **Use one arena for each worker.** If several threads or fibers do such work, each needs its own.
+
+If the code throws and a `Catch.Run` outside the scope catches it, you can still use the exception. It is copied before the memory is
+freed.
+
+## Use other objects
+
+- **`System.Uri`:** you can make one in the scope and return a number from it, such as `Port`. Its strings, such as `Host`, are temporary. That is
+  true even for a `Uri` from outside the scope, because reading a property can make a new string.
+- **Your own classes:** you can make an object and read its fields. The build follows simple constructors in the same project, but it
+  refuses to call a method of the object or to read a property, such as `dish.Price`. Use a public field, or a static function that
+  takes the object. If a constructor stores the new object in a static
+  field, or in an object from outside the scope, the build stops, because the object could then be used later.
+
+## What is still refused
+
+| Code | Use instead |
+|---|---|
+| A loop over a `List`, a `ResizeArray` or a `Dictionary` | a loop over an array |
+| Reading one item of a list, `list[0]` | an array |
+| `a[i]++` and `a[i] += n` in C# | `a[i] = a[i] + 1` and `a[i] = a[i] + n` |
+| `new[] { 1, 2, 3 }` in C#, an array written out with three or more fixed numbers | make the array before the scope, or make it empty and set each element |
+| `-n`, and conversions such as `(byte)n` and `(double)n`, or `byte n` and `float n` in F# | `0 - n`; do the conversions before or after the scope |
+| `text.Equals(other)`, and comparing strings with a `StringComparison` | `==` or `!=` in C#, `=` or `<>` in F# |
+| Reading one character of a string, `text[0]` | do it before or after the scope |
+| A lookup in a dictionary from outside the scope | read the value before the scope opens |
+| A method or a property of your own object | a field, or a static function that takes the object |
+| LINQ; F# lists and their functions; `list.Sort()`; `HashSet` | an [object scope](temporary-scopes.html#use-an-object-scope-instead). In C#, first read what that section says about lambdas |
+| `$"{n} dishes"` with a number, `n.ToString()`; `sprintf` in F# | a `StringBuilder` with `Append(n)` |
+| `printfn` in F# | [`Console.Write`](temporary-scopes.html#process-text-inside-a-scope) with one value at a time |
+| Five or more strings joined with `+` in one expression | join up to four, and add the rest in the next line |
+| `try` with `catch`, or `try ... with` in F#, inside the scope. A `try` with only `finally` is accepted | `Catch.Run` around the function that has the scope |
+| `await` | a [temporary async handler](temporary-async.html) |
+| `Task.Run`, `Fiber.Spawn` | close the scope first, and give the other task a number |
+
+So the C# version of `CountFood` from [the first page](temporary-scopes.html#when-the-sdk-refuses-a-scope) works in a newer build as it
+is. The F# version still needs an object scope, because it uses `List.filter`. A `for` loop over an array that adds to a `ResizeArray` works
+in F#, too.
+
+The build looks at every way through your code, also at those that your input never takes. If a variable holds a temporary array in one
+branch and you store it in a static field later, you get `ZERO035`, even if that branch never runs in practice.
+
+[Fix errors ZERO035 and ZERO036](fix-temporary-scope-errors.html) explains both messages.
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects.
+
+The check is in `sdk/ZeroCSharp.Bitcode/TemporaryCheck.cs`. The programs on this page are in `sdk/test/fixtures/cstemporary/`,
+`sdk/test/fixtures/fstemporary/` and `sdk/test/fixtures/temporarydocs/`. `sdk/test/run.sh temporary temporary_arena` builds and runs
+them.

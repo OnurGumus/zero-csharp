@@ -1,6 +1,6 @@
 ---
 title: Make a query faster
-index: 21
+index: 22
 ---
 
 # Make a query faster

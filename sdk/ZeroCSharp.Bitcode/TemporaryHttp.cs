@@ -86,38 +86,39 @@ static partial class TemporaryCheck
             _ => false
         });
 
-    static Value NewHttpValue(MethodDefinition method, Op op, MethodReference ctor, Value[] args, string fresh)
+    // made: the constructor's arguments, after the new object itself.
+    static Value NewHttpValue(MethodDefinition method, Op op, MethodReference ctor, Value[] made)
     {
         // A program can derive from Encoding, and this constructor calls it.
-        if (ctor.DeclaringType.FullName == "System.Net.Http.StringContent" && !args[1].Known)
+        if (ctor.DeclaringType.FullName == "System.Net.Http.StringContent" && made[2].Receiver != TemporaryReceiver.Constant)
             throw Unknown(method, op, "an encoding other than Encoding.UTF8");
-        return new(fresh, Known: !IsReplyTuple(ctor.DeclaringType) || args[1].Known);
+        return !IsReplyTuple(ctor.DeclaringType) || made[2].Is(TemporaryReceiver.Http)
+            ? made[0] with { Receiver = TemporaryReceiver.Http } : made[0];
     }
 
     // The result of a call on a request or a reply made in this scope, or
     // null for another call. An older request can keep what is stored in it,
     // and an older content object can fill its buffer on the first read.
-    static Value? CheckHttp(MethodDefinition method, Op op, MethodReference call, Value[] inputs, string fresh)
+    static Value? CheckHttp(MethodDefinition method, Op op, MethodReference call, Value[] inputs, Value fresh)
     {
         string type = call.DeclaringType.FullName;
-        // Value converts from null, so spell out which null is meant.
-        Value nothing = new(null);
-        Value? notHttp = null;
+        Value nothing = default;
         if (type == "System.Text.Encoding" && call.Name == "get_UTF8" && !call.HasThis &&
-            call.Parameters.Count == 0 && FromCore(call.DeclaringType)) return nothing with { Known = true };
-        Value Mine(int index = 0) => inputs[index] is { Source: not null, Known: true } value ? value
+            call.Parameters.Count == 0 && FromCore(call.DeclaringType))
+            return nothing with { Receiver = TemporaryReceiver.Constant };
+        Value Mine(int index = 0) => inputs[index].Is(TemporaryReceiver.Http) ? inputs[index]
             : throw Unknown(method, op, $"{call.DeclaringType.Name}.{call.Name} on an object from outside the scope");
         if (IsReplyTuple(call.DeclaringType))
             return call.Name switch
             {
                 "get_Item1" => nothing,
-                "get_Item2" => inputs[0],
-                "get_Item3" => new(inputs[0].Source),
-                _ => notHttp
+                "get_Item2" => inputs[0].Is(TemporaryReceiver.Http) ? inputs[0] : inputs[0].Read(),
+                "get_Item3" => inputs[0].Read(),
+                _ => null
             };
         if (type == "System.IDisposable" && call.Name == "Dispose" && Takes(call) && FromCore(call.DeclaringType))
-            return inputs[0] is { Source: not null, Known: true } ? nothing : notHttp;
-        if (call.DeclaringType.Scope.Name != HttpAssembly) return notHttp;
+            return inputs[0].Is(TemporaryReceiver.Http) ? nothing : null;
+        if (call.DeclaringType.Scope.Name != HttpAssembly) return null;
         if (type == "System.Net.Http.HttpMethod" && !call.HasThis && call.Parameters.Count == 0 &&
             call.Name is "get_Get" or "get_Head" or "get_Post" or "get_Put" or "get_Delete" or "get_Patch" or "get_Options")
             return nothing;
@@ -134,21 +135,22 @@ static partial class TemporaryCheck
             case (Request or Response, "get_Content") when Takes(call):
                 return Mine();
             case (Response, "get_ReasonPhrase") when Takes(call):
-                return new Value(inputs[0].Source);
+                return inputs[0].Read();
             case (Request or Response or Content, "Dispose") when Takes(call):
                 Mine();
                 return nothing;
             case (Request, "set_Content") when Takes(call, Content):
                 Mine();
-                if (!inputs[1].Known) throw Unknown(method, op, "a request body from outside the scope");
+                if (inputs[1].Receiver != TemporaryReceiver.Constant && !inputs[1].Is(TemporaryReceiver.Http))
+                    throw Unknown(method, op, "a request body from outside the scope");
                 return nothing;
             case (Headers, "Add") when Takes(call, "System.String", "System.String"):
                 Mine();
                 return nothing;
             case (Content, "ReadAsString" or "ReadAsByteArray") when Takes(call):
                 Mine();
-                return new Value(fresh);
-            default: return notHttp;
+                return fresh;
+            default: return null;
         }
     }
 
