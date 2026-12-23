@@ -370,17 +370,24 @@ public partial struct Arena
         // Once every reference is translated: each copied collection grows
         // in its new arena from now on, and Dictionary and HashSet hash
         // their copied keys again (an object's default hash is its address).
+        // An immutable one builds a new tree for that. If it is outside the
+        // arena the exception goes to, it may outlive that arena: its tree
+        // is made on the heap.
         public void Finish()
         {
             unsafe
             {
                 nint source = (nint)_source._state;
+                AllocatorSetting current = CurrentAllocator();
                 // SAFETY: the list holds copies of collections, made above.
                 for (nuint i = 0; i < _t->CollectionCount; i++)
                 {
                     nint copy = _t->Collections[i];
+                    bool outlives = _t->Home._state != null && !_t->Home.IsLive((void*)copy);
+                    SetAllocator(outlives ? default : current);
                     ((System.Collections.Generic.IHasCollectionHome)Unsafe.As<nint, object>(ref copy)).Copied(source);
                 }
+                SetAllocator(current);
             }
         }
 

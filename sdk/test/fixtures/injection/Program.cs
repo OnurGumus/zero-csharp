@@ -1014,6 +1014,43 @@ static partial class Program
         Console.WriteLine("versions: " + found + " of " + keys + " keys found");
     }
 
+    // A dictionary on the heap outlives the arena that the exception goes to.
+    static void OutlivesTheArena()
+    {
+        using var provider = Common().AddScoped<Shop.Numbered>().BuildServiceProvider();
+        var mine = new List<Shop.Numbered>();
+        var map = ImmutableDictionary<Shop.Numbered, int>.Empty;
+        for (int i = 0; i < 12; i++)
+        {
+            mine.Add(new Shop.Numbered());
+            map = map.Add(mine[i], i);
+        }
+        Action fail = () =>
+        {
+            using var scope = provider.CreateScope();
+            var key = scope.ServiceProvider.GetRequiredService<Shop.Numbered>();
+#if ZERO && !ZERO_DOTNET
+            using (System.Runtime.ObjectAllocator.Lasting())
+#endif
+                map = map.Add(key, 12);
+            throw new Shop.VersionsException([map], []);
+        };
+#if ZERO && !ZERO_DOTNET
+        Arena arena = Arena.Create();
+        unsafe { using (arena.AllocateObjectsHere()) Catch.Run(fail); } // SAFETY: only the error is made there, and it isn't used
+#else
+        try { fail(); } catch (Exception) { }
+#endif
+        foreach (var key in map.Keys)
+            if (!mine.Contains(key)) { map = map.Remove(key); break; }
+#if ZERO && !ZERO_DOTNET
+        unsafe { arena.Destroy(); } // SAFETY: the error in it isn't used
+#endif
+        int found = 0;
+        foreach (var key in mine) if (map.ContainsKey(key)) found++;
+        Console.WriteLine("after the arena: " + found + " of " + map.Count);
+    }
+
     static void FailWithVersions(IServiceProvider provider)
     {
         using var scope = provider.CreateScope();
@@ -1399,6 +1436,7 @@ static partial class Program
         HeapInner();
         Details();
         Versions();
+        OutlivesTheArena();
         Repeats();
         Helpers();
         SharedTable();
