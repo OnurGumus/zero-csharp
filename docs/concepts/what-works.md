@@ -31,7 +31,7 @@ when a number or a struct is stored in a variable of type `object`.
 | Many numbers at once | `System.Numerics` and `TensorPrimitives` ([Vectors, matrices and tensor math](vectors-and-tensors.html)), `Vector128<T>` ([Use SIMD](../how-to/speed/use-simd.html)), `Tensor<T>` ([Work with tensors and matrices](../how-to/speed/use-tensors.html)) |
 | Bytes | `BinaryPrimitives`, hexadecimal and Base64 text ([Bits and binary formats](bits-and-bytes.html#binary-formats-hex-and-base64)) |
 | Comparing and hashing | `IEquatable<T>`, `IComparable<T>`, `HashCode`, [`EqualityComparer<T>.Default` and `Comparer<T>.Default`](#comparers) |
-| Collections | `List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>`, `Stack<T>`, `PriorityQueue`, `LinkedList<T>`, `SortedDictionary`, `SortedSet<T>` ([Choose a collection](../how-to/memory/choose-a-collection.html)), and the [immutable, frozen and concurrent collections](#same-types) |
+| Collections | `List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>`, `Stack<T>` ([Choose a collection](../how-to/memory/choose-a-collection.html)), and [sorted, linked, immutable, frozen and concurrent collections](#same-types) |
 | Dates and times | `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`, `TimeZoneInfo.Local`, `Stopwatch`, and also `Guid` ([Work with dates and times](../how-to/system/work-with-dates-and-times.html)) |
 | Web addresses | [`Uri` and `UriBuilder`](#same-types) |
 | The system | files, paths, directories, streams, `Process`, sockets, `SslStream`, `Environment`, [`OperatingSystem` and `CLong`](#operatingsystem-and-clong) |
@@ -51,23 +51,26 @@ compiler can't see through, so it can't calculate the example's result while it 
 
 ## Types that .NET's documentation describes
 
-These types have the same names and results as in .NET, so this site doesn't explain them again. The
-links go to .NET's documentation. The second column lists what is different here.
+These types have .NET's names and give .NET's results, so this site doesn't explain them again. The
+links go to .NET's documentation. The second column lists what is missing or different here. Using
+something that is missing is a compile error.
 
 **All of them need a newer build than SDK 0.27.0.**
 
 | Type | What is different here |
 |---|---|
-| [Immutable](https://learn.microsoft.com/en-us/dotnet/api/system.collections.immutable) and [frozen](https://learn.microsoft.com/en-us/dotnet/api/system.collections.frozen) collections | Old versions stay in memory until you free them ([Keep a collection that nobody can change](../how-to/memory/choose-a-collection.html#keep-a-collection-that-nobody-can-change)) |
-| [`ConcurrentDictionary`, `ConcurrentQueue`, `ConcurrentStack` and `ConcurrentBag`](https://learn.microsoft.com/en-us/dotnet/api/system.collections.concurrent) | Each collection has one lock, so its threads take turns. A `foreach` over a `ConcurrentDictionary` doesn't show changes made after the loop started. There is no `BlockingCollection` |
-| [`Uri`](https://learn.microsoft.com/en-us/dotnet/api/system.uri) and [`UriBuilder`](https://learn.microsoft.com/en-us/dotnet/api/system.uribuilder) | There is no `Uri.IdnHost` |
-| [`BigInteger`](https://learn.microsoft.com/en-us/dotnet/api/system.numerics.biginteger), which is `bigint` in F# | Each calculation makes a new array, which isn't freed by itself ([Calculate with large numbers](../how-to/memory/temporary-scopes-newer.html#count-the-digits-of-a-large-number)) |
-| [Generic math](https://learn.microsoft.com/en-us/dotnet/standard/generics/math), such as `INumber<T>` | The last digits of functions such as `Sin` and `Log` can differ |
-| [`Enum`](https://learn.microsoft.com/en-us/dotnet/api/system.enum): names, values, `Parse` and flags | Some targets print the number and not the name ([Limits](limits.html#the-language)) |
-| [Events](https://learn.microsoft.com/en-us/dotnet/csharp/programming-guide/events/) and delegates with several handlers | Some targets allow only one handler ([Limits](limits.html#the-language)) |
+| [Immutable](https://learn.microsoft.com/en-us/dotnet/api/system.collections.immutable) and [frozen](https://learn.microsoft.com/en-us/dotnet/api/system.collections.frozen) collections | Old versions stay in memory until you free them ([Keep a collection that nobody can change](../how-to/memory/choose-a-collection.html#keep-a-collection-that-nobody-can-change)). `ImmutableArray<T>` has no `AsMemory`, `As`, `CastArray` or `CastUp` |
+| [`ConcurrentDictionary`, `ConcurrentQueue`, `ConcurrentStack`, `ConcurrentBag`](https://learn.microsoft.com/en-us/dotnet/api/system.collections.concurrent) | Each has one lock, so its threads take turns. A `foreach` first copies all the items, and so do `Keys` and `Values`. The copy isn't freed by itself |
+| [`SortedDictionary`](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.sorteddictionary-2), [`SortedSet<T>`](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.sortedset-1) | They keep their items in an array. Adding or removing one moves all the items after it, which is slow in a very large collection. `SortedSet<T>` has no `GetViewBetween` or `RemoveWhere` |
+| [`PriorityQueue`](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.priorityqueue-2), [`LinkedList<T>`](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.linkedlist-1) | `PriorityQueue` has no `Remove` or `UnorderedItems` |
+| [`Uri`](https://learn.microsoft.com/en-us/dotnet/api/system.uri), [`UriBuilder`](https://learn.microsoft.com/en-us/dotnet/api/system.uribuilder) | `Uri` has no `Segments`, `GetLeftPart`, `IsBaseOf`, `IsWellFormedUriString` or `IdnHost`. In `Console.WriteLine($"...")`, write `{uri.ToString()}` |
+| [`BigInteger`](https://learn.microsoft.com/en-us/dotnet/api/system.numerics.biginteger), which is `bigint` in F# | Each calculation makes a new array, which isn't freed by itself ([Calculate with large numbers](../how-to/memory/temporary-scopes-newer.html#count-the-digits-of-a-large-number)). There is no `ModPow`, `GreatestCommonDivisor`, `Log` or `Log10` |
+| [Generic math](https://learn.microsoft.com/en-us/dotnet/standard/generics/math), such as `INumber<T>` | The last digits of functions such as `Sin` and `Log` can differ. There is no `Int128` or `UInt128`. Outside generic code, write `Math.Max(a, b)` and not `int.Max(a, b)` |
+| [`Enum`](https://learn.microsoft.com/en-us/dotnet/api/system.enum) | Only the generic methods are there: `Enum.Parse<Color>(text)`, not `Enum.Parse(typeof(Color), text)`. Some targets don't know the names ([Limits](limits.html#the-language)) |
+| [Events](https://learn.microsoft.com/en-us/dotnet/csharp/programming-guide/events/) and delegates with several handlers | Some targets allow only one handler ([Limits](limits.html#the-language)). F# can handle events, but has no `Event<'T>` to declare one |
 
-These collections aren't there, so using one is a compile error: `SortedList`, `OrderedDictionary`,
-`ReadOnlyCollection`, `ReadOnlyDictionary` and `ObservableCollection`.
+These collections aren't there at all: `SortedList`, `OrderedDictionary`, `ReadOnlyCollection`,
+`ReadOnlyDictionary`, `ObservableCollection` and `BlockingCollection`.
 
 ## Records
 

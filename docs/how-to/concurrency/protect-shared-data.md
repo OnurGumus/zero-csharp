@@ -229,8 +229,15 @@ here](../../concepts/what-works.html#same-types) is short.
 Each call is safe, but two calls in a row aren't one change. To add or change an entry, use
 `AddOrUpdate` and not a read followed by a write.
 
-Don't add an object that you made in a [temporary scope](../memory/temporary-scopes.html) or an arena
-which ends while the collection is still in use. The collection would then point to freed memory.
+Two things need care, because nothing collects garbage:
+
+- **Make the collection outside any arena or [temporary scope](../memory/temporary-scopes.html).** It
+  takes memory from the place where you made it. If that is an arena, several threads would use the
+  arena at once, which isn't safe. For the same reason, don't add objects from a scope that closes
+  while the collection is still in use.
+- **A `foreach` first copies all the items**, and so do `Keys` and `Values`. If you loop again and
+  again, open an [object scope](../memory/temporary-scopes.html#use-an-object-scope-instead) around the
+  loop, so that the copy is freed.
 
 <a id="lock-shared-data"></a>
 
@@ -353,7 +360,7 @@ This is what threads may and may not share:
 |---|---|
 | Arenas, `ArenaList`, `Dict`, `List<T>` and the other ordinary collections | No. Give each thread its own, or use a `lock`. |
 | `SemaphoreSlim`, tasks, `TaskCompletionSource`, channels, fibers | No. They belong to one thread. |
-| `ConcurrentDictionary`, `ConcurrentQueue`, `ConcurrentStack`, `ConcurrentBag` | Yes. |
+| `ConcurrentDictionary`, `ConcurrentQueue`, `ConcurrentStack`, `ConcurrentBag` | Yes, if they were made outside any arena or scope. |
 | `Console` output | It is buffered. Print the results after the loop, not inside it. |
 | Creating objects with `new`, calls through interfaces, `lock`, `Interlocked`, `Volatile` | Yes. |
 | Static constructors | Yes. The first thread runs the constructor, and the others wait until it is done. |
