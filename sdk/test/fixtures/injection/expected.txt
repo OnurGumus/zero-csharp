@@ -152,12 +152,18 @@ a factory's lambda: number 2, asked 3
 a lambda in it: number 2 once, number 2 twice
 a lambda in it: number 2 once, number 2 twice
 a lambda in it: number 2 once, number 2 twice
-wrapped: tenant number 9
-wrapped: tenant number 11
-also: tenant number 13, tenant number 13, tenant number 13
-details: tenant number 13, tenant number 13, key found True True, tenant number 13
-also: tenant number 20, tenant number 20, tenant number 20
-details: tenant number 20, tenant number 20, key found True True, tenant number 20
+a lambda it calls: number 2, from outside
+a lambda it calls: number 2, from outside
+a lambda it calls: number 2, from outside
+a loop's lambda: kept, 9
+closed late: tenant number 9
+closed late: tenant number 11
+wrapped: tenant number 13
+wrapped: tenant number 15
+also: tenant number 17, tenant number 17, tenant number 17
+details: tenant number 17, tenant number 17, key found True True, tenant number 17
+also: tenant number 24, tenant number 24, tenant number 24
+details: tenant number 24, tenant number 24, key found True True, tenant number 24
 repeats
   close the outer scope 
   close the work 
@@ -208,7 +214,7 @@ both: 2
 no numbers: 0
 lines: 3 1
 helpers: 0 9
-shared table: InvalidOperation: tenant number 27
+shared table: InvalidOperation: tenant number 31
 hashed again: 0
 late file: InvalidOperation: no report
 late
@@ -217,8 +223,8 @@ late
   report written 
 [late][late]
 two errors: One or more errors occurred. (two) (one)
-other scope's text: tenant number 28
-other scope's text: tenant number 30
+other scope's text: tenant number 32
+other scope's text: tenant number 34
 built in: False False 1 0
 lazy: InvalidOperation: no value
 lazy

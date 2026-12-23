@@ -217,6 +217,18 @@ namespace Microsoft.Extensions.DependencyInjection
             if (name != null) items.Name = name; // unknown in a generic method
             ServiceContract<IEnumerable<T>>.Instance.Items = items;
         }
+
+        /// <summary>
+        /// The SDK calls this before a delegate just made is kept in closure:
+        /// not if it is in a scope's memory, and closure isn't.
+        /// </summary>
+        public static bool KeepsDelegate(object closure)
+        {
+            Arena memory = Arena.Of(Arena.CurrentAllocator());
+            if (!Arena.TemporaryPool.Owns(memory)) return true;
+            // SAFETY: only the address is used.
+            unsafe { return memory.IsLive((void*)System.Runtime.CompilerServices.Unsafe.As<object, nint>(ref closure)); }
+        }
     }
 
     sealed class ServiceContract<T> : ServiceContract

@@ -63,7 +63,10 @@ sealed partial class Reflection
             instruction.Operand = replacement;
         }
         foreach (var (method, instruction, items) in openItems) NameItems(method, instruction, items);
-        foreach (var method in FactoryCode()) MakeDelegatesAnew(method);
+        var factories = FactoryCode();
+        foreach (var method in factories) MakeDelegatesAnew(method);
+        foreach (var method in module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody && !factories.Contains(m)))
+            CheckDelegates(method);
     }
 
     // The factories, and the lambdas and local functions inside them, at any
@@ -89,8 +92,7 @@ sealed partial class Reflection
     // which goes with that scope. So it isn't kept: each run makes its own.
     static void MakeDelegatesAnew(MethodDefinition factory)
     {
-        var stores = factory.Body.Instructions.Where(i => i.OpCode.Code == Code.Stfld && i.Operand is FieldReference field &&
-            field.Name.StartsWith("<>9__", StringComparison.Ordinal)).ToArray();
+        var stores = DelegateStores(factory);
         if (stores.Length == 0) return;
         factory.Body.SimplifyMacros(); // short jumps may get too far
         var il = factory.Body.GetILProcessor();
@@ -101,6 +103,39 @@ sealed partial class Reflection
             il.InsertAfter(store, il.Create(OpCodes.Pop));
         }
         factory.Body.OptimizeMacros();
+    }
+
+    static Mono.Cecil.Cil.Instruction[] DelegateStores(MethodDefinition method) =>
+        method.Body.Instructions.Where(i => i.OpCode.Code == Code.Stfld && i.Operand is FieldReference field &&
+            field.Name.StartsWith("<>9__", StringComparison.Ordinal)).ToArray();
+
+    // A factory can run any other code, too, through a delegate or an
+    // interface. There the delegate is kept only if that is safe, since a
+    // loop would otherwise make one each time round:
+    //     if (ServiceContract.KeepsDelegate(closure)) closure.<>9__N = made;
+    void CheckDelegates(MethodDefinition method)
+    {
+        var stores = DelegateStores(method);
+        if (stores.Length == 0) return;
+        var body = method.Body;
+        body.SimplifyMacros(); // short jumps may get too far
+        body.InitLocals = true;
+        var il = body.GetILProcessor();
+        foreach (var store in stores)
+        {
+            // One each: a Temporary scope's may not be used after it.
+            var made = new VariableDefinition(module.TypeSystem.Object);
+            body.Variables.Add(made);
+            var after = il.Create(OpCodes.Nop);
+            var keep = il.Create(OpCodes.Ldloc, made);
+            foreach (var instruction in (Mono.Cecil.Cil.Instruction[])[
+                il.Create(OpCodes.Stloc, made), il.Create(OpCodes.Dup),
+                il.Create(OpCodes.Call, InjectionMethod("ServiceContract", "KeepsDelegate")),
+                il.Create(OpCodes.Brtrue, keep), il.Create(OpCodes.Pop), il.Create(OpCodes.Br, after), keep])
+                il.InsertBefore(store, instruction);
+            il.InsertAfter(store, after);
+        }
+        body.OptimizeMacros();
     }
 
     // A helper of the program's or a library's, such as Resolve<T>(provider),

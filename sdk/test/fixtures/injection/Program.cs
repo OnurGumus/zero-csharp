@@ -841,6 +841,99 @@ static partial class Program
         }
     }
 
+    // The factory calls a lambda from outside, whose own inner lambda the
+    // compiler keeps there, too.
+    static void LambdaFromOutside()
+    {
+        string prefix = "number " + Common().Count;
+        Func<Shop.Asks> build = () => new Shop.Asks(() => prefix + ", from outside");
+        using var provider = new ServiceCollection().AddScoped<Shop.Asks>(_ => build()).BuildServiceProvider();
+        for (int i = 0; i < 3; i++)
+        {
+            using var scope = provider.CreateScope();
+            Console.WriteLine("a lambda it calls: " + scope.ServiceProvider.GetRequiredService<Shop.Asks>().Now);
+        }
+    }
+
+    // Outside the container's scopes such a lambda is kept as ever: a loop
+    // doesn't make one each time round.
+    static void LambdaInLoop()
+    {
+        string kept = "kept, 9";
+#if ZERO && !ZERO_DOTNET
+        string prefix = "number " + Common().Count;
+        Arena work = Arena.Create();
+        int length = 0;
+        nuint used = 0;
+        Arena.ObjectScope objects;
+        unsafe { objects = work.AllocateObjectsHere(); } // SAFETY: only delegates are made, as below
+        using (objects)
+            for (int i = 0; i < 1000; i++)
+            {
+                length += Apply(x => x + prefix.Length);
+                if (i == 0) used = work.Used;
+            }
+        kept = (work.Used == used && length == 8000 ? "kept, " : "made anew, ") + InRound("3");
+        unsafe { work.Destroy(); } // SAFETY: only the closure's field leads there, which isn't used anymore
+#endif
+        Console.WriteLine("a loop's lambda: " + kept);
+    }
+#if ZERO && !ZERO_DOTNET
+    static int Apply(Func<int, int> of) => of(0);
+    sealed class Asked(Func<string> ask)
+    {
+        public readonly Func<string> Ask = ask;
+    }
+    // The build checks this body after the container's own changes to it.
+    static int InRound(string name)
+    {
+        int length = 0, more = name.Length;
+        using (Temporary.Open())
+        {
+            string text = "n" + name; // in an object made here, after Open
+            var seen = new Dictionary<string, int>();
+            var keys = seen.GetAlternateLookup<ReadOnlySpan<char>>();
+            for (int i = 0; i < 3; i++)
+            {
+                ref int count = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(keys, name.AsSpan(), out _);
+                Func<string> ask = () => text;
+                count++;
+                if (new Asked(ask).Ask != null) length += 2;
+            }
+        }
+        for (int i = 0; i < 3; i++) length += Apply(x => x + more);
+        return length;
+    }
+#endif
+
+    // The scope is closed by a cleanup that another cleanup, which failed,
+    // had registered. The error has the scope's text.
+    static void LateDisposal()
+    {
+        using var provider = Common().AddScoped<Shop.Numbered>().BuildServiceProvider();
+        for (int i = 0; i < 2; i++)
+        {
+            var scope = provider.CreateScope();
+#if ZERO && !ZERO_DOTNET
+            Exception error = Catch.Run(() =>
+            {
+                Catch.Defer(() =>
+                {
+                    Catch.Defer(scope.Dispose);
+                    throw new InvalidOperationException("no cleanup");
+                });
+                throw new InvalidOperationException(scope.ServiceProvider.GetRequiredService<Shop.Numbered>().Name);
+            });
+#else
+            var error = new InvalidOperationException(scope.ServiceProvider.GetRequiredService<Shop.Numbered>().Name);
+            scope.Dispose();
+#endif
+            using var next = provider.CreateScope(); // in the memory that was freed
+            next.ServiceProvider.GetRequiredService<Shop.Numbered>();
+            Console.WriteLine("closed late: " + error.Message);
+        }
+    }
+
     // The inner exception is on the heap, and its text in the scope.
     static void HeapInner()
     {
@@ -1222,6 +1315,9 @@ static partial class Program
         RollsBackInFactories();
         DefersInService();
         LambdaInFactory();
+        LambdaFromOutside();
+        LambdaInLoop();
+        LateDisposal();
         HeapInner();
         Details();
         Repeats();
