@@ -52,8 +52,9 @@ compiler can't see through, so it can't calculate the example's result while it 
 ## Types that .NET's documentation describes
 
 These types have .NET's names and give .NET's results, so this site doesn't explain them again. The
-links go to .NET's documentation. The second column lists what is missing or different here. Using
-something that is missing is a compile error.
+links go to .NET's documentation. The second column says what is different here, and names the missing
+members that programs use most. A few rare ones are missing too. Using a missing member is a compile
+error.
 
 **All of them need a newer build than SDK 0.27.0.**
 
@@ -63,7 +64,7 @@ something that is missing is a compile error.
 | [`ConcurrentDictionary`, `ConcurrentQueue`, `ConcurrentStack`, `ConcurrentBag`](https://learn.microsoft.com/en-us/dotnet/api/system.collections.concurrent) | Each has one lock, so its threads take turns. A `foreach` first copies all the items, and so do `Keys` and `Values`. The copy isn't freed by itself |
 | [`SortedDictionary`](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.sorteddictionary-2), [`SortedSet<T>`](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.sortedset-1) | They keep their items in an array. Adding or removing one moves all the items after it, which is slow in a very large collection. `SortedSet<T>` has no `GetViewBetween` or `RemoveWhere` |
 | [`PriorityQueue`](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.priorityqueue-2), [`LinkedList<T>`](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.linkedlist-1) | `PriorityQueue` has no `Remove` or `UnorderedItems` |
-| [`Uri`](https://learn.microsoft.com/en-us/dotnet/api/system.uri), [`UriBuilder`](https://learn.microsoft.com/en-us/dotnet/api/system.uribuilder) | `Uri` has no `Segments`, `GetLeftPart`, `IsBaseOf`, `IsWellFormedUriString` or `IdnHost`. In `Console.WriteLine($"...")`, write `{uri.ToString()}` |
+| [`Uri`](https://learn.microsoft.com/en-us/dotnet/api/system.uri), [`UriBuilder`](https://learn.microsoft.com/en-us/dotnet/api/system.uribuilder) | `Uri` has no `Segments`, `GetLeftPart`, `IsBaseOf`, `IsWellFormedUriString` or `IdnHost`, and no `TryCreate` that joins two `Uri` values. In `Console.WriteLine($"...")`, write `{uri.ToString()}` |
 | [`BigInteger`](https://learn.microsoft.com/en-us/dotnet/api/system.numerics.biginteger), which is `bigint` in F# | Each calculation makes a new array, which isn't freed by itself ([Calculate with large numbers](../how-to/memory/temporary-scopes-newer.html#count-the-digits-of-a-large-number)). There is no `ModPow`, `GreatestCommonDivisor`, `Log` or `Log10` |
 | [Generic math](https://learn.microsoft.com/en-us/dotnet/standard/generics/math), such as `INumber<T>` | The last digits of functions such as `Sin` and `Log` can differ. There is no `Int128` or `UInt128`. Outside generic code, write `Math.Max(a, b)` and not `int.Max(a, b)` |
 | [`Enum`](https://learn.microsoft.com/en-us/dotnet/api/system.enum) | Only the generic methods are there: `Enum.Parse<Color>(text)`, not `Enum.Parse(typeof(Color), text)`. Some targets don't know the names ([Limits](limits.html#the-language)) |

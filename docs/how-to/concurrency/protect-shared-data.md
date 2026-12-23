@@ -235,9 +235,11 @@ Two things need care, because nothing collects garbage:
   takes memory from the place where you made it. If that is an arena, several threads would use the
   arena at once, which isn't safe. For the same reason, don't add objects from a scope that closes
   while the collection is still in use.
-- **A `foreach` first copies all the items**, and so do `Keys` and `Values`. If you loop again and
-  again, open an [object scope](../memory/temporary-scopes.html#use-an-object-scope-instead) around the
-  loop, so that the copy is freed.
+- **A `foreach` first copies all the items**, and so do `Keys` and `Values`. If you run such a loop
+  again and again, open an [object scope](../memory/temporary-scopes.html#use-an-object-scope-instead)
+  each time, around that one `foreach`, so that its copy is freed. Each thread needs [an arena of its
+  own](#give-each-thread-its-own-arena) for it. Don't call `AddOrUpdate` or `GetOrAdd` with a lambda
+  inside the scope: C# can keep the lambda for later calls, and the scope would free it.
 
 <a id="lock-shared-data"></a>
 
