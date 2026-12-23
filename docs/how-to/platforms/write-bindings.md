@@ -1,6 +1,6 @@
 ---
 title: Write bindings for a C library
-index: 15
+index: 16
 ---
 
 # Write bindings for a C library

@@ -54,6 +54,8 @@ writing a program, the [quiz tutorial](../tutorial/index.html) uses all three in
 - [How a project builds](how-a-project-builds.html) explains what `dotnet build` does, the
   difference between Debug and Release, and which editors work.
 - [SDK properties](sdk-properties.html) lists every property you can set in a project file.
+- [How each target is built](how-each-target-is-built.html) explains the compilers behind each target. You don't need it to use
+  one.
 
 ## More about arenas
 
