@@ -618,6 +618,8 @@ namespace Microsoft.Extensions.DependencyInjection
             for (Service? s = last; s != null; s = s.Earlier)
             {
                 items.Needs[--count] = s;
+                // Each scope has a provider of its own: the list isn't kept.
+                if (s.Kind == ServiceKind.Provider) items.Lifetime = ServiceLifetime.Transient;
                 if (s.Lifetime > items.Lifetime) items.Lifetime = s.Lifetime;
             }
             return items;

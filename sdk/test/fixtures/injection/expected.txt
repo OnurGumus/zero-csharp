@@ -226,6 +226,8 @@ two errors: One or more errors occurred. (two) (one)
 other scope's text: tenant number 32
 other scope's text: tenant number 34
 built in: False False 1 0
+listed: the registered one
+listed: the scope's True
 lazy: InvalidOperation: no value
 lazy
   rollback 

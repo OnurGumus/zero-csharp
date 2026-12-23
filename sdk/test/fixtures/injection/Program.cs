@@ -1093,6 +1093,13 @@ static partial class Program
         foreach (var item in provider.GetServices<IServiceProvider>()) none++;
         Console.WriteLine("built in: " + (provider.GetRequiredService<IServiceScopeFactory>() is Shop.OwnFactory) + " " +
             provider.GetRequiredService<Shop.UsesFactory>().Own + " " + count + " " + none);
+        // One that the program registers gives way to the scope's own, also in a list.
+        using var registered = new ServiceCollection().AddSingleton<IServiceProvider>(provider)
+            .AddSingleton<IServiceProvider>(provider).AddScoped<Shop.Tenant>().BuildServiceProvider();
+        using var scope = registered.CreateScope();
+        foreach (var item in scope.ServiceProvider.GetServices<IServiceProvider>())
+            Console.WriteLine("listed: " + (ReferenceEquals(item, provider) ? "the registered one" : "the scope's " +
+                ReferenceEquals(item.GetService<Shop.Tenant>(), scope.ServiceProvider.GetService<Shop.Tenant>())));
     }
 
     static int Both<A, B>(IServiceProvider provider) where A : class where B : class =>
