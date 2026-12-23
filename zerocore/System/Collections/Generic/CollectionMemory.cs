@@ -109,11 +109,6 @@ namespace System.Collections.Generic
         void Call(void* state);
     }
 
-    internal interface ICollectionConstructor
-    {
-        void Populate(object source);
-    }
-
     internal static unsafe class CollectionMemory
     {
         // Runs target.Call(state), and gives back what it threw, or null, for
@@ -138,27 +133,30 @@ namespace System.Collections.Generic
         // Nothing outside the constructor can reach the collection yet.
         // A mark lets it free just the storage it owns at the time of a
         // throw, even after many resizes. No bookkeeping in Add or Resize.
-        internal static Exception? Fill(ICollectionConstructor target, object source, CollectionHome home)
+        internal static bool NeedsMark(CollectionHome home) =>
+            home.IsHeap && System.Runtime.CatchFrames.s_throw != null;
+
+        // The instance method group makes a private delegate on the heap.
+        // Release it on both paths. The entry point passed to Run must be
+        // non-generic (a shared generic method needs its context as well).
+        internal static Exception? Fill(Action<object> populate, object source)
         {
-            if (!home.IsHeap || System.Runtime.CatchFrames.s_throw == null)
-            {
-                target.Populate(source);
-                return null;
-            }
-            var call = new Construction { Target = target, Source = source };
-            return Run(&Populate, System.Runtime.CompilerServices.Unsafe.AsPointer(ref call));
+            var call = new Construction { Populate = populate, Source = source };
+            Exception? error = Run(&Populate, System.Runtime.CompilerServices.Unsafe.AsPointer(ref call));
+            System.Runtime.ObjectAllocator.FreeFromHeap(populate);
+            return error;
         }
 
         private struct Construction
         {
-            internal ICollectionConstructor Target;
+            internal Action<object> Populate;
             internal object Source;
         }
 
         private static void Populate(void* state)
         {
             ref var call = ref System.Runtime.CompilerServices.Unsafe.AsRef<Construction>(state);
-            call.Target.Populate(call.Source);
+            call.Populate(call.Source);
         }
 
         private static Exception? Run(delegate*<void*, void> body, void* argument)

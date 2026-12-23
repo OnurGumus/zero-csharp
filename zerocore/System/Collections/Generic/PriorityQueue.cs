@@ -3,7 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 namespace System.Collections.Generic;
 
 /// <summary>A four-way min heap. The backing list owns its storage across arena changes.</summary>
-public class PriorityQueue<TElement, TPriority> : ICollectionConstructor
+public class PriorityQueue<TElement, TPriority>
 {
     private readonly List<(TElement Element, TPriority Priority)> _heap;
     public IComparer<TPriority> Comparer { get; }
@@ -20,13 +20,14 @@ public class PriorityQueue<TElement, TPriority> : ICollectionConstructor
     public PriorityQueue(IEnumerable<(TElement Element, TPriority Priority)> items,
         IComparer<TPriority>? comparer = null) : this(0, comparer)
     {
-        Exception? error = CollectionMemory.Fill(this, items, _heap.Home);
+        if (!CollectionMemory.NeedsMark(_heap.Home)) { Populate(items); return; }
+        Exception? error = CollectionMemory.Fill(Populate, items);
         if (error == null) return;
         _heap.Abandon();
         throw error;
     }
 
-    void ICollectionConstructor.Populate(object input)
+    private void Populate(object input)
     {
         var items = (IEnumerable<(TElement Element, TPriority Priority)>)input;
         if (items is ICollection<(TElement Element, TPriority Priority)> known) _heap.Capacity = known.Count;

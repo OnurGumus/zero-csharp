@@ -22,7 +22,7 @@ using System.Diagnostics.CodeAnalysis;
 namespace System.Collections.Generic
 {
     /// <summary>A map from keys to values, by hash.</summary>
-    public class Dictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOnlyDictionary<TKey, TValue>, IHasCollectionHome, ICollectionConstructor
+    public class Dictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOnlyDictionary<TKey, TValue>, IHasCollectionHome
     {
         private const int StartOfFreeList = -3;
 
@@ -118,14 +118,15 @@ namespace System.Collections.Generic
 
         private void AddRange(IEnumerable<KeyValuePair<TKey, TValue>> source)
         {
-            Exception? error = CollectionMemory.Fill(this, source, _home);
+            if (!CollectionMemory.NeedsMark(_home)) { Populate(source); return; }
+            Exception? error = CollectionMemory.Fill(Populate, source);
             if (error == null) return;
             CollectionMemory.Free(_entries, _home);
             CollectionMemory.Free(_buckets, _home);
             throw error;
         }
 
-        void ICollectionConstructor.Populate(object input)
+        private void Populate(object input)
         {
             var source = (IEnumerable<KeyValuePair<TKey, TValue>>)input;
             foreach (KeyValuePair<TKey, TValue> pair in source)

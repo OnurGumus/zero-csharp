@@ -4,7 +4,7 @@ namespace System.Collections.Generic;
 
 // Use compact ordered arrays. Lookup takes logarithmic time. Insertion
 // and removal move the suffix and need no per-entry object allocation.
-public class SortedSet<T> : ISet<T>, IReadOnlySet<T>, ICollectionConstructor
+public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
 {
     private readonly List<T> _items = new();
     public IComparer<T> Comparer { get; }
@@ -13,13 +13,14 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>, ICollectionConstructor
     public SortedSet(IEnumerable<T> collection, IComparer<T>? comparer = null) : this(comparer)
     {
         ArgumentNullException.ThrowIfNull(collection);
-        Exception? error = CollectionMemory.Fill(this, collection, _items.Home);
+        if (!CollectionMemory.NeedsMark(_items.Home)) { Populate(collection); return; }
+        Exception? error = CollectionMemory.Fill(Populate, collection);
         if (error == null) return;
         _items.Abandon();
         throw error;
     }
 
-    void ICollectionConstructor.Populate(object input)
+    private void Populate(object input)
     {
         var collection = (IEnumerable<T>)input;
         _items.AddRange(collection);
@@ -179,7 +180,7 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>, ICollectionConstructor
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }
 
-public class SortedDictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOnlyDictionary<TKey, TValue>, ICollectionConstructor where TKey : notnull
+public class SortedDictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOnlyDictionary<TKey, TValue> where TKey : notnull
 {
     private readonly List<KeyValuePair<TKey, TValue>> _items = new();
     public IComparer<TKey> Comparer { get; }
@@ -188,13 +189,14 @@ public class SortedDictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOn
     public SortedDictionary(IDictionary<TKey, TValue> dictionary, IComparer<TKey>? comparer = null) : this(comparer)
     {
         ArgumentNullException.ThrowIfNull(dictionary);
-        Exception? error = CollectionMemory.Fill(this, dictionary, _items.Home);
+        if (!CollectionMemory.NeedsMark(_items.Home)) { Populate(dictionary); return; }
+        Exception? error = CollectionMemory.Fill(Populate, dictionary);
         if (error == null) return;
         _items.Abandon();
         throw error;
     }
 
-    void ICollectionConstructor.Populate(object input)
+    private void Populate(object input)
     {
         var dictionary = (IDictionary<TKey, TValue>)input;
         foreach (var pair in dictionary) AddNew(pair);
