@@ -1129,6 +1129,9 @@ static partial class Program
         public IEnumerator<ReadOnlySpan<char>> GetEnumerator() => this;
         System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => this;
     }
+    sealed class Reader(IEnumerable<ReadOnlySpan<char>> lines) { public int Length => Characters(lines); }
+    static IServiceCollection AddLines<T>(IServiceCollection services, Func<IServiceProvider, IEnumerable<T>> make)
+        where T : allows ref struct => services.AddTransient<IEnumerable<T>>(make);
     static int Characters<T>(T lines)
     {
         int count = 0;
@@ -1157,6 +1160,10 @@ static partial class Program
         int none = 0;
         foreach (int item in Resolve<IEnumerable<int>>(provider)) none++;
         Console.WriteLine("no numbers: " + none);
+        using var spans = AddLines<ReadOnlySpan<char>>(new ServiceCollection(), _ => new Lines())
+            .AddTransient<Reader>().BuildServiceProvider();
+        Console.WriteLine("lines from services: " + Characters(spans.GetRequiredService<IEnumerable<ReadOnlySpan<char>>>()) + " " +
+            spans.GetRequiredService<Reader>().Length + " " + Characters(Resolve<IEnumerable<ReadOnlySpan<char>>>(spans)));
         Console.WriteLine("lines: " + Characters<IEnumerable<ReadOnlySpan<char>>>(new Lines()) + " " + Through<ReadOnlySpan<char>>(new Lines()));
         Console.WriteLine("helpers: " + count + " " + Resolve<Shop.IClock>(provider).Hour);
     }

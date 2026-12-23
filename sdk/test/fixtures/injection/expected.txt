@@ -212,6 +212,7 @@ repeats
 generic: 0
 both: 2
 no numbers: 0
+lines from services: 3 3 3
 lines: 3 1
 helpers: 0 9
 shared table: InvalidOperation: tenant number 31

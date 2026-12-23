@@ -846,6 +846,18 @@ test_injection() {
     if ! grep -q "error ZERO039: Cannot instantiate implementation type 'ShopClock' for service type 'IClock'" "$LOG"; then
         fail "$name" "no ZERO039 for an abstract class"; return
     fi
+    dir=$(fixture injectionguide injection-spans)
+    cat >> "$dir/Program.cs" <<'EOF'
+static class Lists
+{
+    public static System.Collections.Generic.IEnumerable<T>? All<T>(IServiceProvider provider)
+        where T : allows ref struct => provider.GetService<System.Collections.Generic.IEnumerable<T>>();
+}
+EOF
+    if run_in "$dir" injection-spans build; then fail "$name" "a list of what may be a span was accepted"; return; fi
+    if ! grep -q "error ZERO039: .*a list of services can't be of T, which 'allows ref struct'" "$LOG"; then
+        fail "$name" "no ZERO039 for a list of what may be a span"; return
+    fi
     # The rewritten program keeps its source lines: messages after it name one.
     dir=$(fixture injectionguide injection-lines)
     cat >> "$dir/Program.cs" <<'EOF'

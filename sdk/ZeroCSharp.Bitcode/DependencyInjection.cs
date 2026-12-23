@@ -42,6 +42,9 @@ sealed partial class Reflection
             if (owner is not ("ServiceCollectionServiceExtensions" or "ServiceProviderServiceExtensions" or
                               "Extensions.ServiceCollectionDescriptorExtensions")) continue;
             bool registers = call.Parameters.Count == 1 && call.Name.Contains("Add", StringComparison.Ordinal);
+            // Nothing can prepare that list: a span can't be a service.
+            if (call.Name is "GetService" or "GetRequiredService" && ListItem(call.GenericArguments[0]) is GenericParameter span && AllowsSpans(span))
+                throw InjectionError($"{method.FullName}: a list of services can't be of {span.Name}, which 'allows ref struct'. Remove that constraint");
             // GetService never names the type, but IEnumerable<T> needs T.
             if (!registers && call.Name == "GetService" && ItemsOf(call.GenericArguments[0]) == null) continue;
             bool open = call.GenericArguments.Any(a => a.ContainsGenericParameter);
@@ -144,7 +147,7 @@ sealed partial class Reflection
     {
         var arguments = (helper as GenericInstanceMethod)?.GenericArguments.AsEnumerable() ?? [];
         if (helper.DeclaringType is GenericInstanceType type) arguments = arguments.Concat(type.GenericArguments);
-        var items = arguments.Select(ItemsOf).OfType<TypeReference>().Where(CanBeService).ToArray();
+        var items = arguments.Select(ItemsOf).OfType<TypeReference>().ToArray();
         if (items.Length == 0) return items;
         // Making a delegate runs nothing, and belongs to the ldftn before it.
         if (helper.Name == ".ctor" && helper.DeclaringType.Resolve()?.BaseType?.FullName == "System.MulticastDelegate")
@@ -204,14 +207,17 @@ sealed partial class Reflection
         _ => type.FullName.Replace('/', '+')
     };
 
-    // Not a span, nor a type parameter that allows one (0x20: allows ref struct).
-    static bool CanBeService(TypeReference type) =>
-        type is GenericParameter parameter ? ((int)parameter.Attributes & 0x20) == 0 : Supported(type);
+    // where T : allows ref struct
+    static bool AllowsSpans(GenericParameter parameter) => ((int)parameter.Attributes & 0x20) != 0;
 
     // T of an IEnumerable<T>.
-    static TypeReference? ItemsOf(TypeReference type) =>
+    static TypeReference? ListItem(TypeReference type) =>
         type is GenericInstanceType { ElementType.FullName: "System.Collections.Generic.IEnumerable`1" } items
             ? items.GenericArguments[0] : null;
+
+    // The same, unless T is a span or may be one: that isn't a list of services.
+    static TypeReference? ItemsOf(TypeReference type) => ListItem(type) is { } item &&
+        (item is GenericParameter parameter ? !AllowsSpans(parameter) : Supported(item)) ? item : null;
 
     // Names the service, then makes the same call.
     MethodDefinition Naming(GenericInstanceMethod call)
