@@ -42,7 +42,7 @@ public static class SocketTestHooks
     static unsafe int FailThenWrite(void* fds, nuint count, int timeout)
     {
         // SAFETY: PollIO supplies at least the waiting fiber's pollfd.
-        *((short*)fds + 3) = 4;
+        unsafe { *(short*)fds + 3) = 4; }
         return ++s_polls == 1 ? -1 : 1;
     }
 
