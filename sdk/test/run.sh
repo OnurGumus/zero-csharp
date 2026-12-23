@@ -808,6 +808,156 @@ EOF
     fi
 }
 
+# The dependency injection container: its output is Microsoft's container's on
+# .NET 11, scopes free what they made, and a registration that can't work
+# stops the build.
+test_injection() {
+    local name="dependency injection in C# and F#" dir app kind line
+    can_build "$name" || return
+    for app in injection injectionguide injectionguidefs; do
+        dir=$(fixture "$app")
+        if ! run_in "$dir" "$app-build" build; then fail "$name" "$app failed to build"; return; fi
+        LOG=$WORK/$app-run.log
+        if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe "bin/Debug/$TFM/$app")"); then fail "$name" "$app failed to run"; return; fi
+        if ! same_output "$LOG" "$(injection_expected "$app")" "$WORK/$app.diff"; then
+            LOG=$WORK/$app.diff; fail "$name" "$app printed something else than on .NET"; return
+        fi
+    done
+    pass "$name"
+    test_package_apps "dependency injection in F# and in a server" injectionfs injectionhttp
+
+    name="dependency injection leaves nothing behind"
+    dir=$(fixture injectionleaks)
+    if ! run_in "$dir" injectionleaks-build build; then fail "$name" "injectionleaks failed to build"; return; fi
+    for kind in plain throws constructor dispose missing ambiguous captive cycle rebuild async nested \
+        fibers handed file filefails lazy lazyoutlives outlives deep fibercloses \
+        fibercatches threads shared race home writer; do
+        LOG=$WORK/injectionleaks-$kind.log
+        if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe "bin/Debug/$TFM/injectionleaks")" "$kind" 2000); then
+            fail "$name" "$kind"; return
+        fi
+    done
+    pass "$name"
+
+    name="dependency injection errors"
+    dir=$(fixture injectionguide injection-errors)
+    sed -i.bak 's/sealed class ShopClock/abstract class ShopClock/' "$dir/Program.cs"
+    if run_in "$dir" injection-abstract build; then fail "$name" "an abstract class was accepted"; return; fi
+    if ! grep -q "error ZERO039: Cannot instantiate implementation type 'ShopClock' for service type 'IClock'" "$LOG"; then
+        fail "$name" "no ZERO039 for an abstract class"; return
+    fi
+    # The rewritten program keeps its source lines: messages after it name one.
+    dir=$(fixture injectionguide injection-lines)
+    cat >> "$dir/Program.cs" <<'EOF'
+static class Round
+{
+    public static string s_saved = "";
+    public static void Save(int number)
+    {
+        using var round = Temporary.Open();
+        s_saved = "number " + number;
+    }
+}
+EOF
+    sed -i.bak 's/^Arena work = Arena.Create();/Round.Save(1);&/' "$dir/Program.cs"
+    if run_in "$dir" injection-lines build; then fail "$name" "a kept temporary text was accepted"; return; fi
+    line=$(grep -n 's_saved = "number' "$dir/Program.cs" | cut -d: -f1)
+    if ! grep -q "Program.cs($line[,)].*ZERO03[56]" "$LOG"; then fail "$name" "no line number after the rewriting"; return; fi
+    dir=$(fixture injectionguide injection-gpu)
+    if run_in "$dir" injection-gpu build -p:ZeroGpu=Metal || ! grep -q "error ZERO034: ZeroCSharp.DependencyInjection can't be used" "$LOG"; then
+        fail "$name" "a project with GPU kernels wasn't refused"; return
+    fi
+    pass "$name"
+
+    # Registrations are rewritten wherever native code is built.
+    name="dependency injection in a native library and a WinExe"
+    dir=$(fixture injectionguide injection-winexe)
+    sed -i.bak 's/>Exe</>WinExe</' "$dir/injectionguide.csproj"
+    if ! run_in "$dir" injection-winexe build; then fail "$name" "the WinExe failed to build"; return; fi
+    LOG=$WORK/injection-winexe-run.log
+    if ! run_limited 60 "$LOG" "$(exe "$dir/bin/Debug/$TFM/injectionguide")" ||
+        { [ "$HOST_OS" != Windows ] && ! same_output "$LOG" "$(injection_expected injectionguide)" "$WORK/injection-winexe.diff"; }; then
+        fail "$name" "the WinExe failed to run"; return
+    fi
+    # C#'s exports would be lost, which the build says. F# keeps them.
+    dir=$(fixture injectionlib)
+    if run_in "$dir" injectionlib build || ! grep -q "error ZERO034: .*DependencyInjection need a C# program .*no native exports" "$LOG"; then
+        fail "$name" "a C# native library wasn't refused"; return
+    fi
+    dir=$(fixture injectionlibfs)
+    if ! run_in "$dir" injectionlibfs build; then fail "$name" "the native library failed to build"; return; fi
+    # Its own folder: a project file next to it would take the build over.
+    mkdir -p "$WORK/injectionlib-host" && mv "$dir/host.cs" "$WORK/injectionlib-host/"
+    if ! run_in "$WORK/injectionlib-host" injectionlib-host run host.cs -- \
+            "$(native_path "$dir/bin/Debug/$TFM/native/injectionlibfs$HOST_LIB_EXT")" || ! grep -q '^total 49' "$LOG"; then
+        fail "$name" "the native library didn't answer"; return
+    fi
+    pass "$name"
+
+    # F#'s request loops keep their bounded memory next to the container:
+    # the program compares it after 10 and 10,000 requests.
+    name="dependency injection with F# request loops"
+    dir=$(fixture fstemporaryasync injection-loops)
+    if ! run_in "$dir" injection-loops build -p:Optimize=true -p:ZeroOptimizeFor=Speed \
+            -p:DefineConstants=MEASURE%3BINJECTION -p:ZeroGuardPages=false -p:ZeroDebugChecks=false; then
+        fail "$name" "failed to build"; return
+    fi
+    if grep "warning ZERO037:" "$LOG" | grep -qv "keep@"; then fail "$name" "a loop wasn't rewritten"; return; fi
+    LOG=$WORK/injection-loops-run.log
+    if ! run_limited 90 "$LOG" "$(exe "$dir/bin/Debug/$TFM/fstemporaryasync")"; then fail "$name" "a loop's memory grew"; return; fi
+    pass "$name"
+
+    name="dependency injection on WebAssembly"
+    if [ "$HOST_OS" = Darwin ] && ! docker info > /dev/null 2>&1; then
+        skip "$name" "WebAssembly needs Docker on macOS"
+    else
+        dir=$(fixture injectionguide injection-wasm)
+        if ! run_in "$dir" injection-wasm run -p:ZeroTarget=wasm || ! grep -q 'save: cake at 9:00' "$LOG"; then
+            fail "$name" "the WASI program failed"; return
+        fi
+        pass "$name"
+    fi
+
+    # The same programs with Microsoft's container.
+    name="dependency injection on .NET 11"
+    if ! has_dotnet_11; then skip "$name" "needs the .NET SDK 11"; return; fi
+    dir=$(fixture injection injection-net)
+    cat > "$dir/injection.csproj" <<EOF
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.0" />
+  </ItemGroup>
+</Project>
+EOF
+    if ! run_in "$dir" injection-net-build build; then fail "$name" "the .NET program failed to build"; return; fi
+    LOG=$WORK/injection-net-run.log
+    if ! run_limited 60 "$LOG" dotnet "$dir/bin/Debug/net11.0/injection.dll" ||
+        ! same_output "$LOG" "$(injection_expected injection)" "$WORK/injection-net.diff"; then
+        fail "$name" "expected.txt isn't what .NET prints"; return
+    fi
+    pass "$name"
+
+    name="dependency injection with ZeroTarget=dotnet"
+    if ! dotnet_target_usable; then skip "$name" "$DOTNET_TARGET_NEEDS"; return; fi
+    for app in injectionguide injectionguidefs; do
+        dir=$(fixture "$app" "$app-net")
+        if ! run_in "$dir" "$app-net" run -p:ZeroTarget=dotnet || ! grep -q '  save: cake at 9:00' "$LOG"; then
+            fail "$name" "$app failed"; return
+        fi
+    done
+    pass "$name"
+}
+
+# The guide's two programs print the same.
+injection_expected() {
+    case "$1" in injectionguidefs) set -- injectionguide ;; esac
+    echo "$ROOT/sdk/test/fixtures/$1/expected.txt"
+}
+
 test_pipelines() {
     test_package_apps "Pipelines package" pipelines
 }
@@ -5561,7 +5711,7 @@ test_fsharp_native_library_errors() {
 }
 
 ALL_TESTS=(temporary temporary_arena temporary_docs temporary_async temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
-    optional_libraries optional_wasm configuration
+    optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database
     fsharp_wasm

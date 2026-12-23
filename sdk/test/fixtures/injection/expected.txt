@@ -1,0 +1,246 @@
+db 1 at 9, audit db 1
+True False True
+db 2 at 9, audit db 2
+True False True
+True
+lifetimes
+  open db 1 
+  dispose orders with db 1 
+  close db 1 
+  open db 2 
+  dispose orders with db 2 
+  close db 2 
+clock, db
+True True 5 hi True True True 7 False 5 x
+9
+first; second at 9; 
+second at 9
+16
+True 9 db 4 at 9, audit db 4
+True
+second at 9
+True
+False
+factories
+  open db 3 
+  open db 4 
+  dispose orders with db 4 
+  close db 4 
+  close db 3 
+  open db 5 
+  dispose factory 
+  close db 5 
+factories, provider
+required: InvalidOperation: No service for type 'Shop.Missing' has been registered.
+missing: InvalidOperation: Unable to resolve service for type 'Shop.Missing' while attempting to activate 'Shop.NeedsMissing'.
+missing again: InvalidOperation: Unable to resolve service for type 'Shop.Missing' while attempting to activate 'Shop.NeedsMissing'.
+cycle: InvalidOperation: A circular dependency was detected for the service of type 'Shop.A'.
+Shop.A -> Shop.B -> Shop.IC(Shop.C) -> Shop.A
+cycle by interface: InvalidOperation: A circular dependency was detected for the service of type 'Shop.IC'.
+Shop.IC(Shop.C) -> Shop.A -> Shop.B -> Shop.IC
+ambiguous: InvalidOperation: Unable to activate type 'Shop.ByFirst'. The following constructors are ambiguous:
+Void .ctor(Shop.IClock)
+Void .ctor(Shop.IDb)
+no constructor: InvalidOperation: A suitable constructor for type 'Shop.Hidden' could not be located. Ensure the type is concrete and services are registered for all parameters of a public constructor.
+nested: InvalidOperation: Unable to resolve service for type 'Shop.Missing' while attempting to activate 'Shop.Outer+Nested'.
+generic: InvalidOperation: Unable to resolve service for type 'Shop.Missing' while attempting to activate 'Shop.Box`1[Shop.Missing]'.
+constructor throws: InvalidOperation: no luck with db 6
+after errors: no error
+True False
+errors
+  open db 6 
+  open db 7 
+  close db 6 
+  close db 7 
+captive: InvalidOperation: Cannot consume scoped service 'Shop.IDb' from singleton 'Shop.HoldsScoped'.
+scoped from root: InvalidOperation: Cannot resolve scoped service 'Shop.IDb' from root provider.
+through a transient: InvalidOperation: Cannot resolve 'Shop.IAudit' from root provider because it requires scoped service 'Shop.IDb'.
+scope after dispose: ObjectDisposed: Cannot access a disposed object.
+Object name: 'IServiceProvider'.
+provider after dispose: ObjectDisposed: Cannot access a disposed object.
+Object name: 'IServiceProvider'.
+scope of a disposed provider: ObjectDisposed: Cannot access a disposed object.
+Object name: 'IServiceProvider'.
+disposed
+  open db 8 
+  close db 8 
+handler: InvalidOperation: while serving db 9 at 9, audit db 9
+after the handler
+  open db 9 
+  dispose orders with db 9 
+  close db 9 
+handler: InvalidOperation: while serving db 10 at 9, audit db 10
+after the handler
+  open db 10 
+  dispose orders with db 10 
+  close db 10 
+constructor: InvalidOperation: no luck with db 11
+after the constructor
+  open db 11 
+  close db 11 
+True
+dispose throws: InvalidOperation: can't close with db 12
+after a failed dispose
+  open db 12 
+  bad close 
+  close db 12 
+clock 9
+request: InvalidOperation: request 0
+after the request
+  report written 
+[0][0]
+request: InvalidOperation: request 1
+after the request
+  report written 
+[1][1]
+request: InvalidOperation: request 2
+after the request
+  report written 
+[2][2]
+a service of it: InvalidOperation: no report userFalse
+after the scope
+  report written 
+[after][after]
+[0][1][2][user][after]
+a scope's text: InvalidOperation: tenant 0
+in an inner exception: InvalidOperation: outer (tenant 0)
+an object of it: InvalidOperation: order of tenant 0
+from Dispose: InvalidOperation: tenant 0 won't close
+a scope's text: InvalidOperation: tenant 0
+in an inner exception: InvalidOperation: outer (tenant 0)
+an object of it: InvalidOperation: order of tenant 0
+from Dispose: InvalidOperation: tenant 0 won't close
+one store
+  close the middle, reader True 
+  close the store 
+slow 36
+with a container: InvalidOperation: after True
+with a container: InvalidOperation: after True
+no container left
+  open db 13 
+  close db 13 
+  open db 14 
+  close db 14 
+opened
+request 0: InvalidOperation: at 9
+request 1: no error
+request 2: no error
+null from factories: scoped 2, singleton 1, transient 6
+TryAdd: 5 9 True False clock 9
+from a task: tenant number 1, then tenant number 2
+from a task: tenant number 3, then tenant number 4
+closed by cleanup: tenant number 5
+closed by cleanup: tenant number 7
+rolled back: InvalidOperation: no order
+work
+  close the store 
+  close the store 
+  rollback 
+  close the work 
+  close the outer scope 
+rolled back: InvalidOperation: no order 1
+rolled back: InvalidOperation: no order 1
+work in factories
+  rollback 
+  close the work 
+  rollback 
+  close the work 
+a service's callback: refused, 2 ran, 1 cancelled
+a factory's lambda: number 2, asked 1
+a factory's lambda: number 2, asked 2
+a factory's lambda: number 2, asked 3
+a lambda in it: number 2 once, number 2 twice
+a lambda in it: number 2 once, number 2 twice
+a lambda in it: number 2 once, number 2 twice
+wrapped: tenant number 9
+wrapped: tenant number 11
+also: tenant number 13, tenant number 13, tenant number 13
+details: tenant number 13, tenant number 13, key found True True, tenant number 13
+also: tenant number 20, tenant number 20, tenant number 20
+details: tenant number 20, tenant number 20, key found True True, tenant number 20
+repeats
+  close the outer scope 
+  close the work 
+repeats
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the outer scope 
+  close the work 
+generic: 0
+both: 2
+helpers: 0 9
+shared table: InvalidOperation: tenant number 27
+hashed again: 0
+late file: InvalidOperation: no report
+late
+  rollback 
+  close the work 
+  report written 
+[late][late]
+two errors: One or more errors occurred. (two) (one)
+other scope's text: tenant number 28
+other scope's text: tenant number 30
+built in: False False 1 0
+lazy: InvalidOperation: no value
+lazy
+  rollback 
+  close the work 
+unreadable: True
+  close the work 
+no plugins: 0
+validated on build: True
+request 0 served, 23
+async: InvalidOperation: request 1 failed at 23
+request 2 served, 23
+async: InvalidOperation: request 3 failed at 23
+async
+  close db 15 
+  close db 16 
+  close db 17 
+  close db 18 
+  dispose orders with db 15 
+  dispose orders with db 16 
+  dispose orders with db 17 
+  dispose orders with db 18 
+  open db 15 
+  open db 16 
+  open db 17 
+  open db 18 
+injection passed

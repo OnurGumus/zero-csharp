@@ -83,7 +83,9 @@
   <PropertyGroup>
     <!-- Command line properties also reach ProjectReferences. Libraries
          supply ordinary IL. Only the executable owns the reflection pass. -->
-    <_ZeroReflectionEnabled Condition="'$(OutputType)' == 'Exe' and ('$(ZeroReflection)' == 'Automatic' or '$(ZeroReflection)' == 'Full')">true</_ZeroReflectionEnabled>
+    <_ZeroReflectionApi Condition="'$(OutputType)' == 'Exe' and ('$(ZeroReflection)' == 'Automatic' or '$(ZeroReflection)' == 'Full')">true</_ZeroReflectionApi>
+    <!-- ZeroCSharp.DependencyInjection needs constructors: the same pass, without the API. -->
+    <_ZeroReflectionEnabled Condition="'$(_ZeroReflectionApi)' == 'true' or ('$(ZeroDependencyInjection)' == 'true' and '$(ZeroBuildsNative)' == 'true' and '$(_ZeroDotnet)' != 'true')">true</_ZeroReflectionEnabled>
   </PropertyGroup>
   <ItemGroup Condition="'$(ZeroLanguage)' == 'CSharp' and '$(_ZeroDotnet)' != 'true'">
     <Reference Include="$(ZeroRefDir)System.Private.CoreLib.dll" Private="false" ZeroFramework="true" />
@@ -112,17 +114,22 @@
     <_ZeroFSharpFramework Include="$(ZeroRefDir)Thoth.Json.dll" Private="false" ZeroFramework="true" />
     <Reference Include="@(_ZeroFSharpFramework)" Condition="'$(ZeroLanguage)' == 'FSharp'" />
     <!-- A normal reference so all backends see the opt-in descriptor types. -->
-    <Reference Include="$(ZeroRefDir)Zero.Reflection.dll" Private="false" Condition="'$(_ZeroReflectionEnabled)' == 'true'" />
+    <Reference Include="$(ZeroRefDir)Zero.Reflection.dll" Private="false" Condition="'$(_ZeroReflectionApi)' == 'true'" />
     <Reference Include="$(ZeroRefDir)BflatLib.dll" Private="false" ZeroFramework="true" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(_ZeroDotnet)' == 'true' and '$(_ZeroReflectionEnabled)' == 'true'">
+  <ItemGroup Condition="'$(_ZeroDotnet)' == 'true' and '$(_ZeroReflectionApi)' == 'true'">
     <Reference Include="$(ZeroSdkRoot)payload/dotnet/Zero.Reflection.dll" Private="true" />
   </ItemGroup>
 
   <Target Name="ZeroCheckReflection" BeforeTargets="CoreCompile" Condition="'$(OutputType)' != 'Library' and '$(ZeroReflection)' != '' and '$(ZeroReflection)' != 'None'">
-    <Error Code="ZERO034" Condition="'$(_ZeroReflectionEnabled)' != 'true' or '$(OutputType)' != 'Exe' or '$(ZeroGpu)' != ''"
+    <Error Code="ZERO034" Condition="'$(_ZeroReflectionApi)' != 'true' or '$(OutputType)' != 'Exe' or '$(ZeroGpu)' != ''"
            Text="ZeroReflection supports None (default), Automatic or Full for executables without GPU kernels." />
+  </Target>
+  <!-- The kernels would be built from another assembly than the host. -->
+  <Target Name="ZeroCheckInjection" BeforeTargets="CoreCompile" Condition="'$(ZeroDependencyInjection)' == 'true' and '$(ZeroBuildsNative)' == 'true' and '$(_ZeroDotnet)' != 'true'">
+    <Error Code="ZERO034" Condition="'$(ZeroGpu)' != ''"
+           Text="ZeroCSharp.DependencyInjection can't be used in a project with GPU kernels." />
   </Target>
 
   <!-- A C# caller can use F# types in a library's public API. Look at the
@@ -483,7 +490,7 @@
       <FileWrites Include="$(ZeroNativeArgsFile).temporary;$(_ZeroTemporaryInput);$([System.IO.Path]::ChangeExtension('$(_ZeroTemporaryInput)', 'pdb'))" />
     </ItemGroup>
     <PropertyGroup>
-      <_ZeroTemporaryInput Condition="'$(_ZeroReflectionEnabled)' == 'true'">$(_ZeroReflectOutput)</_ZeroTemporaryInput>
+      <_ZeroTemporaryInput Condition="'$(_ZeroReflectionEnabled)' == 'true' and '@(_ZeroCheckedLoops)' == ''">$(_ZeroReflectOutput)</_ZeroTemporaryInput>
       <_ZeroTemporaryInput Condition="'$(_ZeroTemporaryInput)' == ''">@(IntermediateAssembly)</_ZeroTemporaryInput>
     </PropertyGroup>
     <!-- Keep referenced projects' paths out of the shell, as in ZeroTemporaryCheck. -->
@@ -1468,7 +1475,7 @@
        build. On bitcode targets C# already goes through build-il below. -->
   <Target Name="ZeroReflectProgram" AfterTargets="ZeroNativeCommand"
           Condition="'$(_ZeroReflectionEnabled)' == 'true' and '$(_ZeroReflectBitcode)' != 'true'"
-          Inputs="@(IntermediateAssembly);@(Compile);@(ZeroNativeInput);@(ZeroLibraryReference);$(ZeroNativeArgsFile);$(_ZeroReflectArgs)"
+          Inputs="@(IntermediateAssembly);@(_ZeroCheckedLoops);@(Compile);@(ZeroNativeInput);@(ZeroLibraryReference);$(ZeroNativeArgsFile);$(_ZeroReflectArgs)"
           Outputs="$(_ZeroReflectOutput);$(_ZeroReflectEntry)">
     <MakeDir Directories="$(_ZeroReflectDir)input" />
     <Exec Condition="'$(ZeroLanguage)' == 'CSharp' and '$(OS)' != 'Windows_NT'" Command="test -x &quot;$(ZeroBflatExe)&quot; || chmod +x &quot;$(ZeroBflatExe)&quot;" />
@@ -1605,13 +1612,15 @@
       <_ZeroReflectOption>--entry</_ZeroReflectOption>
     </PropertyGroup>
     <PropertyGroup Condition="'$(_ZeroReflectionEnabled)' == 'true'">
-      <_ZeroReflectOption Condition="'$(ZeroLanguage)' == 'FSharp'">--fsharp</_ZeroReflectOption>
+      <!-- After the loops' rewriting, which has added F#'s registrations. -->
+      <_ZeroReflectInput Condition="'$(ZeroLanguage)' == 'FSharp' and '@(_ZeroCheckedLoops)' != ''">@(_ZeroCheckedLoops->'%(FullPath)')</_ZeroReflectInput>
+      <_ZeroReflectOption Condition="'$(ZeroLanguage)' == 'FSharp' and '@(_ZeroCheckedLoops)' == ''">--fsharp</_ZeroReflectOption>
       <_ZeroReflectOption Condition="'$(ZeroReflection)' == 'Full'">$(_ZeroReflectOption) --full</_ZeroReflectOption>
       <_ZeroReflectRefs>$(_ZeroReflectDir)references.rsp</_ZeroReflectRefs>
       <_ZeroReflectCommand>$(_ZeroBitcode) reflect &quot;$(_ZeroReflectInput)&quot; &quot;$(_ZeroReflectOutput)&quot; &quot;$(ZeroRefDir)Zero.Reflection.dll&quot; $(_ZeroReflectOption) @&quot;$(_ZeroReflectRefs)&quot;</_ZeroReflectCommand>
     </PropertyGroup>
     <ItemGroup>
-      <_ZeroFSharpProgram Include="@(_ZeroCheckedLoops)" />
+      <_ZeroFSharpProgram Include="@(_ZeroCheckedLoops)" Condition="'$(_ZeroReflectionEnabled)' != 'true'" />
       <_ZeroFSharpProgram Include="@(IntermediateAssembly)" Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroReflectionEnabled)' != 'true' and '@(_ZeroCheckedLoops)' == ''" />
       <_ZeroFSharpProgram Include="$(_ZeroReflectOutput)" Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroReflectionEnabled)' == 'true'" />
       <!-- Zero libraries: every resolved reference that isn't zerocore or lib/
@@ -2171,9 +2180,11 @@
       <_ZeroBuiltWithProps>$(IntermediateOutputPath)zero-pack/$(PackageId).props</_ZeroBuiltWithProps>
       <_ZeroPackLinkItems>@(_ZeroPackLinkName->'&lt;ZeroLinkLibrary Include=&quot;%(Identity)&quot; ZeroTarget=&quot;%(ZeroTarget)&quot; /&gt;', '')</_ZeroPackLinkItems>
       <_ZeroPackLinkItems>$(_ZeroPackLinkItems)@(_ZeroPackLinkFile->'&lt;ZeroLinkLibrary Include=&quot;%(Packed)&quot; DllImport=&quot;%(DllImport)&quot; ZeroTarget=&quot;%(ZeroTarget)&quot; RuntimeFile=&quot;%(PackedRuntime)&quot; /&gt;', '')</_ZeroPackLinkItems>
+      <!-- ZeroCSharp.DependencyInjection: programs using it get the rewriting pass. -->
+      <_ZeroPackProperties Condition="'$(ZeroDependencyInjection)' == 'true'">&lt;PropertyGroup&gt;&lt;ZeroDependencyInjection&gt;true&lt;/ZeroDependencyInjection&gt;&lt;/PropertyGroup&gt;</_ZeroPackProperties>
     </PropertyGroup>
     <WriteLinesToFile File="$(_ZeroBuiltWithProps)" Overwrite="true" WriteOnlyWhenDifferent="true"
-                      Lines="&lt;Project&gt;&lt;ItemGroup&gt;&lt;ZeroLibraryBuiltWith Include=&quot;$(PackageId)&quot; SdkVersion=&quot;$(ZeroSdkVersion)&quot; /&gt;$(_ZeroPackLinkItems)&lt;/ItemGroup&gt;&lt;/Project&gt;" />
+                      Lines="&lt;Project&gt;$(_ZeroPackProperties)&lt;ItemGroup&gt;&lt;ZeroLibraryBuiltWith Include=&quot;$(PackageId)&quot; SdkVersion=&quot;$(ZeroSdkVersion)&quot; /&gt;$(_ZeroPackLinkItems)&lt;/ItemGroup&gt;&lt;/Project&gt;" />
     <!-- Several frameworks: this is the outer build, and zero03's dll is the
          build for zero03's. -->
     <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="GetTargetPath" Properties="TargetFramework=$(ZeroSdkTfm)"
@@ -2366,7 +2377,7 @@
       <_ZeroTemporaryDotnet>$(DOTNET_HOST_PATH)</_ZeroTemporaryDotnet>
       <_ZeroTemporaryDotnet Condition="'$(_ZeroTemporaryDotnet)' == ''">dotnet</_ZeroTemporaryDotnet>
     </PropertyGroup>
-    <PropertyGroup Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroReflectionEnabled)' != 'true' and '$(ZeroBuildsNative)' == 'true'">
+    <PropertyGroup Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroReflectionApi)' != 'true' and '$(ZeroBuildsNative)' == 'true'">
       <_ZeroLoopAssembly>$(IntermediateOutputPath)zero-task-loops/$(TargetName).dll</_ZeroLoopAssembly>
     </PropertyGroup>
     <PropertyGroup Condition="'$(ZeroLanguage)' == 'FSharp' and '$(_ZeroBuildEachTarget)' != 'true'">

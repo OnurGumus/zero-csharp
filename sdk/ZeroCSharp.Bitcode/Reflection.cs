@@ -32,20 +32,34 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
 
         var options = new ReaderParameters { AssemblyResolver = resolver };
         using var program = ModuleDefinition.ReadModule(input, options);
+        // Lines, for the debugger and check-temporary: in the file from
+        // bflat, next to it from fsc.
+        try { program.ReadSymbols(); }
+        catch (SymbolsNotMatchingException) { }
+        catch (SymbolsNotFoundException) { }
         if (program.Assembly.Name.HasPublicKey)
             throw Error("signed programs are not supported");
         if (args.Contains("--entry") && (program.EntryPoint == null || GuardedLoops.HasNamedExports(program) ||
                                         !GuardedLoops.WriteEntry(program, dir)))
-            throw Error("expected a C# program with a standard entry point and no native exports");
+            throw Error("ZeroReflection and ZeroCSharp.DependencyInjection need a C# program with a standard entry point " +
+                "and no native exports ([UnmanagedCallersOnly(EntryPoint = ...)])");
 
         using var contract = ModuleDefinition.ReadModule(args[2], options);
         using var system = ModuleDefinition.ReadModule(Path.Combine(refs, "System.Private.CoreLib.dll"), options);
         try
         {
-            new Reflection(program, contract, system).Rewrite(args.Contains("--full"));
+            var rewriter = new Reflection(program, contract, system);
+            // The package's own reference, if the program has it.
+            string? library = args.Skip(3).FirstOrDefault(a => Path.GetFileName(a) == InjectionAssembly + ".dll");
+            using var services = library == null ? null : ModuleDefinition.ReadModule(library, options);
+            if (services != null) rewriter.RewriteInjection(services);
+            rewriter.Rewrite(args.Contains("--full"));
             if (args.Contains("--fsharp"))
                 FSharpInvocations.Add(program, Path.Combine(refs, "System.Private.CoreLib.dll"));
-            program.Write(output);
+            // Cecil takes the size of the symbols' header from this string,
+            // which is shorter in what bflat compiles: it would be cut off.
+            program.RuntimeVersion = "v4.0.30319";
+            program.Write(output, new WriterParameters { WriteSymbols = program.HasSymbols });
         }
         catch (AssemblyResolutionException e)
         {

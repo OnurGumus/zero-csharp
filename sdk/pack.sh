@@ -97,7 +97,7 @@ EOF
 rm -rf "$stage-packages"
 NUGET_PACKAGES=$PWD/$stage-packages dotnet pack "$stage/ZeroCSharp.Stories260K.csproj" -o sdk/feed -v:q -nologo
 # Pack Pipelines, Http, HttpServer and Authentication in dependency order.
-for library in Configuration Compression Logging MemoryCache Pipelines Http HttpServer Authentication Data Data.Sqlite Data.PostgreSql; do
+for library in Configuration Compression DependencyInjection Logging MemoryCache Pipelines Http HttpServer Authentication Data Data.Sqlite Data.PostgreSql; do
     id=ZeroCSharp.$library
     dest=sdk/$id/obj/stage
     rm -rf "$dest" && mkdir -p "$dest"

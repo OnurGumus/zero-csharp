@@ -3,6 +3,21 @@ open System
 open System.Threading
 open System.Threading.Tasks
 
+#if INJECTION
+type Injected() =
+    member _.Value = 3
+
+let injected () =
+    use provider =
+        Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions
+            .AddScoped<Injected>(Microsoft.Extensions.DependencyInjection.ServiceCollection())
+        |> Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider
+    use scope = provider.CreateScope()
+    (Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Injected>
+        scope.ServiceProvider)
+        .Value
+#endif
+
 #if LEAK || HELPER_LEAK
 let mutable saved = ResizeArray<int>()
 #endif
@@ -493,5 +508,8 @@ let main _ =
 #endif
     loops a
     groups ()
+#if INJECTION
+    if injected () <> 3 then failwith "injected"
+#endif
     0
 #endif

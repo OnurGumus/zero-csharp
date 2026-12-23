@@ -1,0 +1,6 @@
+open the store
+  save: tea at 9:00
+close the store
+open the store
+  save: cake at 9:00
+close the store

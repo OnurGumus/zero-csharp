@@ -51,12 +51,9 @@ static partial class TemporaryCheck
         bool registrations = output != null && FSharpInvocations.Needed(module);
         if (!registrations && !inspectLoops && !calls.Any(NeedsCheck))
             return 0;
-        if (File.Exists(Path.ChangeExtension(file, ".pdb")))
-        {
-            try { module.ReadSymbols(); }
-            catch (SymbolsNotMatchingException) { } // offsets still identify each use
-            catch (SymbolsNotFoundException) { }
-        }
+        try { module.ReadSymbols(); } // from a .pdb, or in the file itself
+        catch (SymbolsNotMatchingException) { } // offsets still identify each use
+        catch (SymbolsNotFoundException) { }
         int errors = 0;
         List<(Op, MethodReference)> loops = [];
         foreach (var method in module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody))
