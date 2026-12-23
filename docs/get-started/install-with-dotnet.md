@@ -253,7 +253,7 @@ On both you can still [run the samples in your browser](browser.html).
 
 Some arm64 Linux systems use memory pages of 16 KB or 64 KB, and the program doesn't start there. To check,
 run `getconf PAGESIZE`; it should print `4096`. For the other sizes the program has to be
-[built from the repository](../concepts/targets.html#in-the-zero-csharp-repository).
+[built from the repository](../concepts/how-each-target-is-built.html#in-the-zero-csharp-repository).
 
 ## What is in the project file
 

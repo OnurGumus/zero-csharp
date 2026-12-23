@@ -1,6 +1,6 @@
 ---
 title: What behaves differently
-index: 5
+index: 6
 ---
 
 # What behaves differently

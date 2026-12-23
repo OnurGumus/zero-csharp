@@ -1,6 +1,6 @@
 ---
 title: Make a game window
-index: 16
+index: 17
 ---
 
 # Make a game window

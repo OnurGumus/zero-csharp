@@ -83,5 +83,5 @@ A few numbers are used for two unrelated messages. The text of the message tells
 |---|---|
 | ZERO019 | A field is `volatile` on a target where that doesn't work yet. Use `Volatile.Read` and `Volatile.Write` instead. |
 | ZERO022 | `ZeroNameTrace`, which turns the numbers of a crash into method names, is missing the file with the numbers or the program's map ([Find where a program stopped](find-where-a-program-stopped.html#give-names-to-a-trace-you-saved)). |
-| ZERO024 | When building for .NET: a `[ThreadStatic]` field is separate for each [fiber](../../concepts/glossary.html#fiber), and not shared by the fibers of a thread as in zero mode ([What's different on .NET](../platforms/build-for-dotnet.html#whats-different-on.net)). |
+| ZERO024 | When building for .NET: a `[ThreadStatic]` field is separate for each [fiber](../../concepts/glossary.html#fiber), and not shared by the fibers of a thread as in zero mode ([What's different on .NET](../platforms/differences-on-dotnet.html#fields-with-threadstatic)). |
 | ZERO025 | In SDK 0.22.0 only: the message that is now ZERO029. |
