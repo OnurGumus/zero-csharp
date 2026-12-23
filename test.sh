@@ -49,8 +49,9 @@ set -euo pipefail
 # the targets bflat builds (native, --mac, --ios, --win, --android, --uefi).
 # The bitcode builds (WebAssembly, DOS, the C64, the microcontrollers) don't
 # take it, as they don't take SortingRoot's switch.
-# ZERO_TEST_HOOKS=1 (build.sh) enables the hooks- cases in Guards and Leaks and
-# the races in NetworkRaces. Without it only NetworkRaces' exit code is checked.
+# ZERO_TEST_HOOKS=1 (build.sh) enables the hooks- cases in Guards and Leaks,
+# the races in NetworkRaces, and FiberOrder's random orders. Without it only
+# the exit codes of NetworkRaces and FiberOrder are checked.
 # ZERO_GUARD_OVERRUNS=1 (build.sh) includes guard pages: the skips below for
 # ZERO_GUARD_PAGES apply to it too.
 [ -z "${ZERO_GUARD_OVERRUNS:-}" ] || export ZERO_GUARD_PAGES=1
@@ -142,6 +143,7 @@ SAMPLES=(
     ScratchCatches
     Network
     NetworkRaces
+    FiberOrder
     Processes
     Directories
     Dice
@@ -238,7 +240,7 @@ SAMPLES=(
 
 # As in build.sh: several exception tests also need fibers. The pure
 # Catch.Run tests work on both WASI and the browser page.
-NOT_WASM=" Fibers Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches ExceptionTraceOff ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches SortingRoot Leaks "
+NOT_WASM=" Fibers Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches ExceptionTraceOff ScratchCatches SmallFormatScope Network NetworkRaces FiberOrder Processes Catches SortingRoot Leaks "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
 NOT_UEFI=" Directories Network NetworkRaces Processes Leaks Faults "
@@ -750,7 +752,7 @@ run_all() {
             echo "$out" | grep -E '^ *(failed:|FAIL )' | head -10 | sed 's/^/       /' || true
             echo "$out" | tail -5 | sed 's/^/       /'
             failures=$((failures + 1))
-        elif { [ "$name" = NetworkRaces ] && [ -z "${ZERO_TEST_HOOKS:-}" ]; } || [[ "$TIMED" == *" $name "* ]] || { { [ "$target" = wasm ] || [ "$target" = page ] || [ "$target" = dos ] || [ "$target" = pico2 ] || [ "$target" = r4 ] || [ "$target" = riscv ]; } && [[ "$POINTER_SIZED" == *" $name "* ]]; }; then
+        elif { { [ "$name" = NetworkRaces ] || [ "$name" = FiberOrder ]; } && [ -z "${ZERO_TEST_HOOKS:-}" ]; } || [[ "$TIMED" == *" $name "* ]] || { { [ "$target" = wasm ] || [ "$target" = page ] || [ "$target" = dos ] || [ "$target" = pico2 ] || [ "$target" = r4 ] || [ "$target" = riscv ]; } && [[ "$POINTER_SIZED" == *" $name "* ]]; }; then
             echo "ok   $name (exit code only)"
         elif [ "$mode" = update ]; then
             mkdir -p "$EXPECTED"
@@ -814,6 +816,12 @@ run_all() {
         if [ -n "${ZERO_GUARD_OVERRUNS:-}" ] && [ "$name" = capacity-growth ]; then
             case "$target" in
                 native|mac|win|win-arm64|ios|android) continue ;;
+            esac
+        fi
+        # The hooks-fiber- cases need fibers, which WebAssembly doesn't run.
+        if [[ "$name" == hooks-fiber-* ]]; then
+            case "$target" in
+                wasm|page) continue ;;
             esac
         fi
         # The threads- cases need threads: two of them inside a list at once.

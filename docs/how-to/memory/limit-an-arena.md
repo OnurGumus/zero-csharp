@@ -1,6 +1,6 @@
 ---
 title: Limit how much memory an arena uses
-index: 7
+index: 8
 ---
 
 # Limit how much memory an arena uses

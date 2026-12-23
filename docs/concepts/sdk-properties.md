@@ -119,7 +119,7 @@ free all at once. All of these properties are `true` or `false`.
 
 | Property | What `true` does | Default |
 |---|---|---|
-| `ZeroDebugChecks` | Stops the program when it uses an arena or a collection in a wrong way, such as after it was freed ([Choose which arena checks run](../how-to/memory/arena-check-settings.html)). It sets `Arena.DebugChecks` before the first arena is made | `true` in Debug for Linux, macOS, Windows, the iOS simulator, Android and .NET |
+| `ZeroDebugChecks` | Stops the program when it uses an arena or a collection in a wrong way, such as after it was freed ([Choose which arena checks run](../how-to/memory/arena-check-settings.html)). It sets `Arena.DebugChecks` before the first arena is made. It also makes the library check its own lists of waiting [fibers](glossary.html#fiber) | `true` in Debug for Linux, macOS, Windows, the iOS simulator, Android and .NET |
 | `ZeroGuardPages` | Stops the program when it reads arena memory that was freed. It sets `Arena.PageProtection` to `UseAfterFree` before the first arena is made | `true` in Debug for Linux, macOS, Windows and the iOS simulator, but not in a native library |
 | `ZeroLeakReport` | When `Main` returns, lists the arenas, object scopes and `NativeMemory` blocks that weren't freed, if the same place made more than one ([Find leaks](../how-to/memory/find-memory-leaks.html#read-the-exit-report)) | `true` in Debug for arm64 Linux, macOS, the iOS simulator and Android |
 | `ZeroAllocationReport` | When the program ends, lists the places whose objects were never freed, the largest first ([Objects that pile up](../how-to/memory/find-heap-allocations.html)) | `false` |
