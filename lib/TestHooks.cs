@@ -101,7 +101,7 @@ public static class SocketTestHooks
     {
         stream.ReportError(read);
         stream.ReportWrite(SocketError.ConnectionReset, 0, 1);
-        if (stream.Usable() || stream.Writable()) return false;
+        if (stream.TryClearTimeout() || stream.Usable() || stream.Writable()) return false;
         stream.ReportError(SocketError.TimedOut);
         return stream.Error == SocketError.ConnectionReset &&
             stream.LastWriteError == SocketError.ConnectionReset;

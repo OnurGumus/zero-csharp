@@ -854,6 +854,12 @@ public partial class NetworkStream : Stream, ISocketWriteStatus
         if (error != SocketError.Success) TrySetError(error);
     }
 
+    // An HTTP server can reply to a stalled upload. Clear only that
+    // timeout, leaving any intervening connection failure in place.
+    internal bool TryClearTimeout() =>
+        Interlocked.CompareExchange(ref _error, (int)SocketError.Success,
+            (int)SocketError.TimedOut) == (int)SocketError.TimedOut;
+
     internal bool Usable() => TrySetError(SocketError.Success);
 
     bool TrySetError(SocketError next)
