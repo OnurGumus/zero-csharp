@@ -280,9 +280,10 @@ run_limited() {
 # ---- Tests -------------------------------------------------------------------
 
 test_zero_prove() {
-    local dir name="ZeroProve" stamp
+    local dir name="ZeroProve" stamp shared
     dir=$(fixture zeroprove)
-    stamp="$dir/obj/prove/Debug/wasm/$TFM/proved.stamp"
+    shared="$dir/obj/prove/Debug/$HOST_RID"
+    stamp="$shared/wasm/$TFM/proved.stamp"
     if ! (cd "$dir" && dotnet prove skill >/dev/null 2>&1); then
         LOG=$WORK/prove-install.log
         if ! (cd "$dir" && dotnet new tool-manifest && dotnet tool install DotNetProve --version 0.1.14) > "$LOG" 2>&1; then
@@ -295,7 +296,9 @@ test_zero_prove() {
     cp "$dir/bin/Debug/$TFM/zeroprove.dll" "$dir/plain.dll"
     if ! run_in "$dir" prove-ok build ||
        ! cmp -s "$dir/plain.dll" "$dir/bin/Debug/$TFM/zeroprove.dll" ||
-       ! grep -aq FirmwareOnly "$dir/obj/prove/Debug/uefi-x64/$TFM/zeroprove.dll" ||
+       [ ! -f "$shared/uefi-x64/$TFM/zeroprove.dll" ] ||
+       grep -aq FirmwareOnly "$shared/uefi-x64/$TFM/zeroprove.dll" ||
+       ! grep -q 'ZeroProve checking zeroprove for uefi-x64 (64 bits)' "$LOG" ||
        ! grep -q 'ZeroProve checking zeroprove for win-x64 (64 bits)' "$LOG" ||
        ! grep -q 'ZeroProve checking zeroprove for wasm (32 bits)' "$LOG" ||
        [ ! -f "$stamp" ]; then
@@ -303,14 +306,28 @@ test_zero_prove() {
     fi
     if [ ! -f "$dir/obj/Debug/$TFM/zeroprove.dll" ] ||
        grep -aq Ensures "$dir/obj/Debug/$TFM/zeroprove.dll" ||
-       ! grep -aq Ensures "$dir/obj/prove/Debug/wasm/$TFM/zeroprove.dll"; then
+       ! grep -aq Ensures "$shared/wasm/$TFM/zeroprove.dll"; then
         fail "$name" "contract assembly isolation"; return
     fi
     if ! run_in "$dir" prove-again build || grep -q 'ZeroProve checking' "$LOG"; then
         fail "$name" "an unchanged project was checked again"; return
     fi
+    # A single shared DLL truncates nint on 64-bit targets. Only an
+    # explicitly targeted UEFI build selects the non-truncating branch.
+    cp "$dir/Width.cs.in" "$dir/Width.cs"
+    if run_in "$dir" prove-width build -p:ZeroTargets=wasm%3Buefi-x64 ||
+       ! grep -q 'Widen (nint 32): proved' "$LOG" ||
+       [ -f "$shared/uefi-x64/$TFM/proved.stamp" ] ||
+       ! grep -Eq 'Width.cs\([0-9]+.*error PROVE001.*Widen .*64.*Ensures' "$LOG"; then
+        fail "$name" "missed truncation in the shared library"; return
+    fi
+    if ! run_in "$dir" prove-firmware build -p:ZeroTarget=uefi-x64 ||
+       ! grep -q 'Widen (nint 64): proved' "$LOG" ||
+       ! grep -aq FirmwareOnly "$dir/obj/prove/Debug/uefi-x64/uefi-x64/$TFM/zeroprove.dll"; then
+        fail "$name" "missed the explicit firmware build's symbols"; return
+    fi
     sed -i.bak 's/? 0 : value/? -1 : value/' "$dir/Proof.cs"
-    if run_in "$dir" prove-fail build -p:ZeroTarget=wasm ||
+    if run_in "$dir" prove-fail build ||
        ! grep -Eq 'Proof.cs\([0-9]+.*error' "$LOG" || [ -f "$stamp" ]; then
         fail "$name" "broken contract did not fail at its source"; return
     fi

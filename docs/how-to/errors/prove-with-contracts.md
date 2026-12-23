@@ -266,7 +266,12 @@ preconditions. Enable `ZeroProve` in the referenced project to check its
 implementation as well.
 
 With `ZeroTargets`, the SDK runs `dotnet prove` once per native target, using
-that target's zerocore and native integer width. WebAssembly, C64, X16 and
+that target's zerocore and native integer width. When targets share a
+library DLL, every proof uses the compilation symbols of that DLL. A
+library built explicitly with `-p:ZeroTarget=uefi-x64` uses `UEFI` in both
+the shipped DLL and its proof.
+
+WebAssembly, C64, X16 and
 the microcontrollers use 32 bits. The other native targets use 64 bits.
 The SDK skips `ZeroTarget=dotnet` because it uses the .NET runtime.
 

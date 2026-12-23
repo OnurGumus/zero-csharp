@@ -2,24 +2,24 @@
   <!-- Only native C# programs are compiled from source by bflat.
        build-il defines BFLAT alone. build also defines the target pair.
        F# and ordinary libraries use the IL emitted by the SDK compiler. -->
-  <PropertyGroup Condition="'$(_ZeroProofCompile)' == 'true'">
+  <PropertyGroup Condition="'$(_ZeroProofRuntime)' != ''">
     <DefineConstants>$(DefineConstants);CONTRACTS_FULL</DefineConstants>
     <DefineConstants Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroBuildsNative)' == 'true'">$(DefineConstants);BFLAT</DefineConstants>
     <DefineConstants Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroBuildsNative)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'">$(DefineConstants);$(_ZeroBflatOS);$(_ZeroBflatArch)</DefineConstants>
     <_ZeroProofWidth>64</_ZeroProofWidth>
     <_ZeroProofCore>$(ZeroRefDir)System.Private.CoreLib.dll</_ZeroProofCore>
-    <_ZeroProofCore Condition="'$(_ZeroWindows)' == 'true' or $(ZeroTarget.StartsWith('uefi-'))">$(ZeroSdkRoot)payload/native/llp64/System.Private.CoreLib.dll</_ZeroProofCore>
-    <_ZeroProofWidth Condition="'$(_ZeroBitcodeTarget)' == 'true'">32</_ZeroProofWidth>
-    <_ZeroProofCore Condition="'$(_ZeroBitcodeTarget)' == 'true'">$(ZeroSdkRoot)payload/native/$(ZeroTarget)/System.Private.CoreLib.dll</_ZeroProofCore>
-    <_ZeroProofCore Condition="'$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">$(ZeroSdkRoot)payload/native/arm/System.Private.CoreLib.dll</_ZeroProofCore>
+    <_ZeroProofCore Condition="$(_ZeroProofRuntime.StartsWith('win-')) or $(_ZeroProofRuntime.StartsWith('uefi-'))">$(ZeroSdkRoot)payload/native/llp64/System.Private.CoreLib.dll</_ZeroProofCore>
+    <_ZeroProofWidth Condition="$(_ZeroBitcodeTargets.Contains(';$(_ZeroProofRuntime);'))">32</_ZeroProofWidth>
+    <_ZeroProofCore Condition="'$(_ZeroProofWidth)' == '32'">$(ZeroSdkRoot)payload/native/$(_ZeroProofRuntime)/System.Private.CoreLib.dll</_ZeroProofCore>
+    <_ZeroProofCore Condition="'$(_ZeroProofRuntime)' == 'pico2' or '$(_ZeroProofRuntime)' == 'r4'">$(ZeroSdkRoot)payload/native/arm/System.Private.CoreLib.dll</_ZeroProofCore>
   </PropertyGroup>
 
-  <ItemGroup Condition="'$(_ZeroProofCompile)' == 'true' and '$(ZeroLanguage)' == 'FSharp'">
+  <ItemGroup Condition="'$(_ZeroProofRuntime)' != '' and '$(ZeroLanguage)' == 'FSharp'">
     <Reference Remove="$(ZeroRefDir)fsharp/System.Runtime.dll" />
     <Reference Include="$(IntermediateOutputPath)fsharp/System.Runtime.dll" Private="false" ZeroFramework="true" ZeroNative="false" />
   </ItemGroup>
   <Target Name="_ZeroFSharpProofReference" BeforeTargets="ResolveAssemblyReferences"
-          Condition="'$(_ZeroProofCompile)' == 'true' and '$(ZeroLanguage)' == 'FSharp'"
+          Condition="'$(_ZeroProofRuntime)' != '' and '$(ZeroLanguage)' == 'FSharp'"
           Inputs="$(ZeroRefDir)fsharp/System.Runtime.dll;$(_ZeroBitcodeTool)"
           Outputs="$(IntermediateOutputPath)fsharp/System.Runtime.dll">
     <MakeDir Directories="$(IntermediateOutputPath)fsharp" />
@@ -27,17 +27,19 @@
   </Target>
 
   <!-- Native executables already have a Build for each target. Libraries
-       share a single normal DLL, so dispatch just the proof for each. -->
+       share one DLL. Keep the original ZeroTarget for source selection and
+       compiler symbols, varying only the proof runtime, width and obj path. -->
   <Target Name="ZeroProveContracts" AfterTargets="Build"
-          Condition="'$(ZeroProve)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroOuterBuild)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true' and '$(_ZeroProofCompile)' != 'true'">
+          Condition="'$(ZeroProve)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroOuterBuild)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true' and '$(_ZeroProofRuntime)' == ''">
     <Message Condition="'$(_ZeroDotnet)' == 'true'" Importance="high" Text="ZeroProve skipped for ZeroTarget=dotnet. This build uses the .NET runtime instead of zerocore." />
     <ItemGroup Condition="'$(_ZeroDotnet)' != 'true'">
-      <_ZeroProofTarget Include="$(ZeroTargets)" Exclude="dotnet" Condition="'$(_ZeroNativeTargets)' != '' and '$(_ZeroTargetGiven)' != 'true'" />
+      <!-- A command-line list uses %3B between targets. -->
+      <_ZeroProofTarget Include="$([MSBuild]::Unescape('$(ZeroTargets)'))" Exclude="dotnet" Condition="'$(_ZeroNativeTargets)' != '' and '$(_ZeroTargetGiven)' != 'true'" />
       <_ZeroProofTarget Include="$(ZeroTarget)" Condition="'@(_ZeroProofTarget)' == ''" />
     </ItemGroup>
     <MSBuild Condition="'@(_ZeroProofTarget)' != ''" Projects="$(MSBuildProjectFullPath)" Targets="_ZeroProofAssembly"
              RemoveProperties="IntermediateOutputPath"
-             Properties="ZeroTarget=%(_ZeroProofTarget.Identity);_ZeroProofCompile=true;BuildProjectReferences=false" />
+             Properties="_ZeroProofRuntime=%(_ZeroProofTarget.Identity);BuildProjectReferences=false" />
   </Target>
 
   <!-- Project references have their own assembly names and obj roots.
@@ -73,7 +75,7 @@
     </Exec>
     <Error Condition="'$(_ZeroProofToolError)' != '0'"
            Text="ZeroProve requires DotNetProve. Run dotnet tool install --global DotNetProve or restore the project's local tool manifest with dotnet tool restore." />
-    <Message Importance="high" Text="ZeroProve checking $(AssemblyName) for $(ZeroTarget) ($(_ZeroProofWidth) bits)" />
+    <Message Importance="high" Text="ZeroProve checking $(AssemblyName) for $(_ZeroProofRuntime) ($(_ZeroProofWidth) bits)" />
     <Exec Command="dotnet prove &quot;@(IntermediateAssembly)&quot; --no-neighbours --widths $(_ZeroProofWidth) --report msbuild --corelib &quot;$(_ZeroProofCore)&quot; @(_ZeroProofReference->'--ref &quot;%(FullPath)&quot;', ' ')" />
     <Touch Files="$(IntermediateOutputPath)proved.stamp" AlwaysCreate="true" />
     <ItemGroup>
