@@ -16,6 +16,9 @@ should you choose?
   thousands of connections, or if your code is async already.
 - **Fibers** let you write ordinary code without `await`, but each one needs a stack of its own.
 
+On Windows, zero's sockets require [Windows 10 version 2004 or later](../../concepts/targets.html#windows-x64-and-arm64)
+to detect refused connections reliably.
+
 ## An async echo server
 
 `AcceptLoop` waits for clients and starts `ServeAsync` for each one. `ServeAsync` sends everything
