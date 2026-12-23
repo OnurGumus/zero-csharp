@@ -13,6 +13,20 @@ sealed class Box<T>(T value)
     }
 }
 
+sealed class ManualEnumerator : System.Collections.IEnumerator, IDisposable
+{
+    public object Current => this;
+    public bool MoveNext() => false;
+    public void Reset() { }
+    public bool Disposed;
+
+    public void Dispose()
+    {
+        try { throw new FormatException(); }
+        finally { Disposed = true; }
+    }
+}
+
 static class Program
 {
     static int order;
@@ -109,6 +123,9 @@ static class Program
         if (Resume().Result != 42 || order != 12 || deferred != 0) return 6;
         if (Catch.RunAsync(Fail).Result is not ArgumentException) return 7;
         if (order != 123 || deferred != 1) return 8;
+        var enumerator = new ManualEnumerator();
+        try { enumerator.Dispose(); return 14; }
+        catch (FormatException) { if (!enumerator.Disposed) return 15; }
         Console.WriteLine("PASS");
         return 0;
     }

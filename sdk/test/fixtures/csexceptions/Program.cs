@@ -115,6 +115,14 @@ sealed class Program
         catch (ArgumentException) { Step(4); }
     }
 
+#if ITERATOR
+    static System.Collections.Generic.IEnumerable<int> Iterator()
+    {
+        try { yield return 42; }
+        finally { Step(1); }
+    }
+#endif
+
 #if FILTER
     static bool Match() => order == 0;
     static void Filter()

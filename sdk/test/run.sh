@@ -522,6 +522,10 @@ test_exception_handling() {
         ! grep -q 'ZERO039.*Filter.*exception filters' "$LOG"; then
         fail "$name" "conditional filter needs a diagnostic"; return
     fi
+    if run_in "$dir" exceptions-iterator build -p:DefineConstants=ITERATOR ||
+        ! grep -q 'ZERO039.*iterator state machines' "$LOG"; then
+        fail "$name" "a suspended iterator needs a diagnostic"; return
+    fi
     pass "$name"
 }
 

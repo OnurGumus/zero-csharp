@@ -170,7 +170,12 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
 
         public void Run()
         {
-            if (method.DeclaringType.Interfaces.Any(i => i.InterfaceType.FullName == "System.Collections.IEnumerator"))
+            // Hand-written enumerators can use ordinary synchronous cleanup.
+            // A yield iterator can suspend inside a protected region.
+            var type = method.DeclaringType;
+            if (type.Interfaces.Any(i => i.InterfaceType.FullName == "System.Collections.IEnumerator") &&
+                type.CustomAttributes.Any(a => a.AttributeType.FullName ==
+                    "System.Runtime.CompilerServices.CompilerGeneratedAttribute"))
                 throw Unsupported("iterator state machines");
             if (IsAsync(method))
             {
