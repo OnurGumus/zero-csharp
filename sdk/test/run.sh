@@ -280,7 +280,7 @@ run_limited() {
 # ---- Tests -------------------------------------------------------------------
 
 test_zero_prove() {
-    local dir name="ZeroProve" stamp shared
+    local dir name="ZeroProve" stamp shared plain
     dir=$(fixture zeroprove)
     shared="$dir/obj/prove/Debug/$HOST_RID"
     stamp="$shared/wasm/$TFM/proved.stamp"
@@ -293,9 +293,10 @@ test_zero_prove() {
     if ! run_in "$dir" prove-plain build -p:ZeroProve=false; then
         fail "$name" "plain multi-target library"; return
     fi
-    cp "$dir/bin/Debug/$TFM/zeroprove.dll" "$dir/plain.dll"
-    if ! run_in "$dir" prove-ok build ||
-       ! cmp -s "$dir/plain.dll" "$dir/bin/Debug/$TFM/zeroprove.dll" ||
+    # The minimal Fedora image has od but no cmp. Compare every byte of the fixture.
+    if ! plain=$(od -An -v -tx1 "$dir/bin/Debug/$TFM/zeroprove.dll") ||
+       ! run_in "$dir" prove-ok build ||
+       [ "$plain" != "$(od -An -v -tx1 "$dir/bin/Debug/$TFM/zeroprove.dll")" ] ||
        [ ! -f "$shared/uefi-x64/$TFM/zeroprove.dll" ] ||
        grep -aq FirmwareOnly "$shared/uefi-x64/$TFM/zeroprove.dll" ||
        ! grep -q 'ZeroProve checking zeroprove for uefi-x64 (64 bits)' "$LOG" ||
