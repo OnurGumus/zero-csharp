@@ -275,9 +275,11 @@ There are eight more rules:
 - **Dispose a scope only when nothing uses it anymore.** `Dispose` gives the memory of its objects back at once. If
   other threads or tasks ask the scope for objects, wait for them first.
 - **Put values in an exception, not services.** An exception that leaves a scope keeps its text, and the
-  lists, arrays and objects that you give it. If one of those objects was made on the heap, a list inside it can still
-  point into the scope, so give the list to the exception itself. Don't give it a concurrent collection: other threads
-  may be changing it, so it isn't looked into.
+  lists, arrays and objects that you give it. Be careful with objects that were made on the heap before the scope:
+  text or objects that the scope stored in them are only kept if the exception holds such an object directly, not in a
+  new list or array. Even then it goes only three objects deep, and a list inside such an object isn't looked into.
+  Give what you need later to the exception itself. Don't give it a concurrent collection: other threads may be
+  changing it, so it isn't looked into either.
 - **Create a singleton that can fail before you need it.** If its constructor throws, for example because a database
   is down, what it had created so far stays in memory. The next request tries again, and leaves the same amount. Ask
   for it once when the program starts, and stop there if it fails.
