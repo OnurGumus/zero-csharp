@@ -70,9 +70,10 @@ These work inside a scope:
 
 - loops with `for` and `while`, and a loop over an array;
 - `if`, F#'s `match` on a number, and comparing numbers with `<` and `>`;
+- comparing two strings with `==` or `!=` in C#, or `=` or `<>` in F#;
 - calculating with `%`.
 
-A loop over a `List` or a `Dictionary` is still refused, and so is comparing two strings.
+A loop over a `List` or a `Dictionary` is still refused.
 [The table at the end](#what-is-still-refused) lists the most common cases.
 
 <a id="build-a-query-and-keep-its-length"></a>
