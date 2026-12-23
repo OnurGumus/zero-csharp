@@ -282,7 +282,7 @@ namespace System
     // (IComparable<T>), compared by EqualityComparer<T>.Default
     // (Comparer<T>.Default) or as a field of a struct compared by
     // ValueType's rules. A struct too big for a small stack (a C64's, a
-    // fiber's) is copied to memory from malloc instead, freed after the call.
+    // fiber's) is copied to held memory, freed on return or a caught throw.
     internal static unsafe class Boxes
     {
         private const int OnStack = 48;
@@ -326,10 +326,10 @@ namespace System
                 return Equal(type, ref a, Kept(type, ref b));
             int size = Size(type);
             byte* small = stackalloc byte[2 * OnStack];
-            byte* memory = size <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)(2 * size));
+            byte* memory = size <= OnStack ? small : (byte*)HeldMemory.Alloc(2, size);
             bool equal = Box(memory, type, ref a).Equals(Box(memory + size, type, ref b));
             if (memory != small)
-                NativeMemory.Free(memory);
+                HeldMemory.Free(memory);
             return equal;
         }
 
@@ -338,10 +338,10 @@ namespace System
         internal static bool Equal(MethodTable* type, ref byte data, object other)
         {
             byte* small = stackalloc byte[OnStack];
-            byte* memory = Size(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Size(type));
+            byte* memory = Size(type) <= OnStack ? small : (byte*)HeldMemory.Alloc(1, Size(type));
             bool equal = Box(memory, type, ref data).Equals(other);
             if (memory != small)
-                NativeMemory.Free(memory);
+                HeldMemory.Free(memory);
             return equal;
         }
 
@@ -349,10 +349,10 @@ namespace System
         internal static int Hash(MethodTable* type, ref byte data)
         {
             byte* small = stackalloc byte[OnStack];
-            byte* memory = Size(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Size(type));
+            byte* memory = Size(type) <= OnStack ? small : (byte*)HeldMemory.Alloc(1, Size(type));
             int hash = Box(memory, type, ref data).GetHashCode();
             if (memory != small)
-                NativeMemory.Free(memory);
+                HeldMemory.Free(memory);
             return hash;
         }
 
@@ -360,10 +360,10 @@ namespace System
         internal static int Hash(MethodTable* type, ref byte data, nint method)
         {
             byte* small = stackalloc byte[OnStack];
-            byte* memory = Size(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Size(type));
+            byte* memory = Size(type) <= OnStack ? small : (byte*)HeldMemory.Alloc(1, Size(type));
             int hash = ((delegate*<object, int>)method)(Box(memory, type, ref data));
             if (memory != small)
-                NativeMemory.Free(memory);
+                HeldMemory.Free(memory);
             return hash;
         }
 
@@ -371,10 +371,10 @@ namespace System
         internal static string Text(MethodTable* type, ref byte data)
         {
             byte* small = stackalloc byte[OnStack];
-            byte* memory = Size(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Size(type));
+            byte* memory = Size(type) <= OnStack ? small : (byte*)HeldMemory.Alloc(1, Size(type));
             string text = Box(memory, type, ref data).ToString();
             if (memory != small)
-                NativeMemory.Free(memory);
+                HeldMemory.Free(memory);
             return text;
         }
 
@@ -392,11 +392,11 @@ namespace System
             int size = Size(type);
             bool kept = !KeepsNoArgument(type);
             byte* small = stackalloc byte[2 * OnStack];
-            byte* memory = size <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)(2 * size));
+            byte* memory = size <= OnStack ? small : (byte*)HeldMemory.Alloc(2, size);
             object other = kept ? Kept(type, ref b) : Box(memory + size, type, ref b);
             int order = ((IComparable)Box(memory, type, ref a)).CompareTo(other);
             if (memory != small)
-                NativeMemory.Free(memory);
+                HeldMemory.Free(memory);
             return order;
         }
 

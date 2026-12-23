@@ -244,6 +244,27 @@ public static class Program
         return kept < 10_000_000;
     }
 
+    // Each call needs more than Boxes' stack space. Repetition makes
+    // a missed free visible in the native leak report.
+    public struct Big : IComparable
+    {
+        public long A, B, C, D, E, F, G, H;
+        public override int GetHashCode() => Fail();
+        public override bool Equals(object? other) => Fail() == 0;
+        public override string ToString() => throw new InvalidOperationException();
+        public int CompareTo(object? other) => Fail();
+    }
+
+    public struct Nested { public Big Value; }
+
+    static bool RefuseBoxes() =>
+        Catch.Run(static () => EqualityComparer<Big>.Default.Equals(default, default)) is InvalidOperationException &&
+        Catch.Run(static () => EqualityComparer<Big>.Default.GetHashCode(default)) is InvalidOperationException &&
+        Catch.Run(static () => EqualityComparer<Nested>.Default.GetHashCode(default)) is InvalidOperationException &&
+        Catch.Run(static () => EqualityComparer<Nested>.Default.Equals(default, default)) is InvalidOperationException &&
+        Catch.Run(static () => Comparer<Big>.Default.Compare(default, default)) is InvalidOperationException &&
+        Catch.Run(static () => { _ = $"{new Big()}"; }) is InvalidOperationException;
+
     static int Fail() => throw new InvalidOperationException();
 
     sealed class FailingComparer : IComparer<int>
@@ -316,7 +337,7 @@ public static class Program
         for (int i = 0; i < 2; i++)
             Interop();
         for (int i = 0; i < 3; i++)
-            if (!RefuseNumbers())
+            if (!RefuseNumbers() || !RefuseBoxes())
                 return 1;
         if (!RefuseItems())
             return 2;
