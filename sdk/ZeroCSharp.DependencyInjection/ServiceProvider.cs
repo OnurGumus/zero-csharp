@@ -185,7 +185,7 @@ namespace Microsoft.Extensions.DependencyInjection
         internal object? GetItems(Type serviceType, ServiceContract items) =>
             ResolveAsked(Root.Find(serviceType, items)!);
 
-        object? CheckOpen() => _closed || Root.Closed ? throw Disposed() : null;
+        object? CheckOpen() => Volatile.Read(ref _closed) || Root.Closed ? throw Disposed() : null;
 
         // From the program, not from another service's constructor.
         internal object? ResolveAsked(Service service)
@@ -387,7 +387,7 @@ namespace Microsoft.Extensions.DependencyInjection
         {
             _gate.Enter();
             bool first = !_closed;
-            _closed = true;
+            Volatile.Write(ref _closed, true);
             _gate.Exit();
             return first;
         }
@@ -534,7 +534,9 @@ namespace Microsoft.Extensions.DependencyInjection
         internal readonly ServiceScopeState State;
         internal readonly bool ValidateScopes;
         internal readonly int Slots;
-        internal bool Closed;
+        bool _closed;
+        // Read without the lock: another thread may dispose the provider.
+        internal bool Closed => Volatile.Read(ref _closed);
 
         internal ServiceProvider(IServiceCollection services, ServiceProviderOptions options)
         {
@@ -850,7 +852,7 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>Disposes the singletons, newest first.</summary>
         public void Dispose()
         {
-            Closed = true;
+            Volatile.Write(ref _closed, true);
             Exception? error = State.DisposeServices(report: true);
             if (error != null) throw error;
         }

@@ -349,6 +349,9 @@ measured on Linux.
   `GetServices<IRule>()` instead: the build doesn't change the calls in a library.
 - **A generic method or class with `where T : allows ref struct`** can't ask for an `IEnumerable<T>` of its own `T`.
   The build stops with ZERO039. Remove the constraint: a ref struct can't be a service.
+- **`CreateScope()` returns the struct `ServiceScope`**, and not an `IServiceScope`. Write `var`, as in the examples.
+  A variable of type `IServiceScope` works too, but leaves a small object behind for each scope. If you write your
+  own `IServiceScopeFactory`, its `CreateScope` must return `ServiceScope`.
 - **A `decimal` parameter** can't use its default value.
 - **Several errors at once** make one `InvalidOperationException` with all their messages. That happens with
   `ValidateOnBuild`, or when the `Dispose` of more than one object fails. .NET throws an `AggregateException`.
