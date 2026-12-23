@@ -424,7 +424,7 @@ public static class Program
                 thrown++;
             else if (error != null)
             {
-                Console.WriteLine($"comparing without memory threw {error.GetType().Name}: {error.Message}");
+                Console.WriteLine($"comparing without memory threw something else: {error.Message}");
                 wrong++;
             }
         }
