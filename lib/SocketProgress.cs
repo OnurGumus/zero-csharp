@@ -90,6 +90,11 @@ internal static class SocketProgress
     internal static int Received(int count) => count < 0 ? 0 : count;
 
     [NoAlloc, NoThrow]
+    internal static bool CanContinue(SocketError error, bool open) =>
+        error == SocketError.Success || error == SocketError.TimedOut ||
+        (error == SocketError.OperationAborted && open);
+
+    [NoAlloc, NoThrow]
     internal static bool CanWrite(SocketError failure) => failure == SocketError.Success;
 
     [NoAlloc, NoThrow]

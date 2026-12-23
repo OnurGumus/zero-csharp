@@ -815,7 +815,8 @@ public partial class NetworkStream : Stream, ISocketWriteStatus
     /// where the next write's bytes begin, so writing stays failed (Write
     /// drops its bytes and sets Error again), and reading goes on.
     /// </summary>
-    public SocketError Error { get; internal set; }
+    public SocketError Error => (SocketError)Volatile.Read(ref _error);
+    int _error;
 
     // Why a write was cut off part way (Success: none was): later writes
     // are dropped. .NET's Write throws IOException instead.
@@ -832,7 +833,7 @@ public partial class NetworkStream : Stream, ISocketWriteStatus
         if (Usable())
         {
             if (SocketProgress.CanWrite(WriteFailure)) return true;
-            Error = WriteFailure;
+            ReportError(WriteFailure);
         }
         LastWriteError = Error;
         return false;
@@ -841,22 +842,31 @@ public partial class NetworkStream : Stream, ISocketWriteStatus
     internal void ReportWrite(SocketError error, int sent, int length)
     {
         LastWriteError = SocketProgress.Result(error, sent, length);
-        if (Error == SocketError.Success) Error = LastWriteError;
+        ReportError(LastWriteError);
         WriteFailure = SocketProgress.AfterWrite(WriteFailure, LastWriteError, sent, length);
     }
 
-    // Whether the next call may go ahead: not on a broken connection. A
-    // timeout or a canceled async call leaves the connection as it was.
-    internal bool Usable()
+    // A read and a write can finish in either order. A successful call
+    // leaves the other call's error alone. A failure replaces a timeout
+    // or cancellation, but the first permanent error stays.
+    internal void ReportError(SocketError error)
     {
-        if (Error == SocketError.Success)
-            return true;
-        if (Error == SocketError.TimedOut || (Error == SocketError.OperationAborted && Socket.Handle >= 0))
+        if (error != SocketError.Success) TrySetError(error);
+    }
+
+    internal bool Usable() => TrySetError(SocketError.Success);
+
+    bool TrySetError(SocketError next)
+    {
+        while (true)
         {
-            Error = SocketError.Success;
-            return true;
+            SocketError previous = Error;
+            if (!SocketProgress.CanContinue(previous, Socket.Handle >= 0))
+                return false;
+            if (previous == next ||
+                Interlocked.CompareExchange(ref _error, (int)next, (int)previous) == (int)previous)
+                return true;
         }
-        return false;
     }
 
     /// <summary>True: a network stream's Read and Write can time out.</summary>
@@ -927,7 +937,7 @@ public partial class NetworkStream : Stream, ISocketWriteStatus
         int n = Socket.Receive(buffer, SocketFlags.None, out SocketError error);
         if (error != SocketError.Success)
         {
-            Error = error;
+            ReportError(error);
             return 0;
         }
         return n;

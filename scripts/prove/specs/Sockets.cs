@@ -65,6 +65,26 @@ static class SocketSpecs
         return SocketProgress.AfterWrite(failure, 0, 0, 0) == 0;
     }
 
+    // ReportError replaces only a recoverable result, and Usable clears
+    // only such a result before allowing another operation.
+    [Prove, NoAlloc]
+    static bool SocketErrorOrder(int previous, bool open)
+    {
+        var error = (SocketError)previous;
+        bool mayReplace = SocketProgress.CanContinue(error, open);
+        if (error == SocketError.Success || error == SocketError.TimedOut) return mayReplace;
+        if (error == SocketError.OperationAborted) return mayReplace == open;
+        return !mayReplace;
+    }
+
+    [ProveFails("returns false")]
+    static bool LoseWriteReset()
+    {
+        var error = SocketError.TimedOut;
+        if (error == SocketError.Success) error = SocketError.ConnectionReset;
+        return !SocketProgress.CanContinue(error, true);
+    }
+
     // One size digit, CRLF, one or two data bytes, CRLF, 0 CRLF CRLF.
     // Split is the end offset of the first buffer. Model HttpInput.Line's
     // retained prefix, then Payload's one or two reads. The result packs

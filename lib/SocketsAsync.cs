@@ -162,8 +162,7 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
 
     protected virtual void ReportTo(NetworkStream stream)
     {
-        if (stream.Error == SocketError.Success)
-            stream.Error = Error;
+        stream.ReportError(Error);
     }
 
     void Wait(int fd)

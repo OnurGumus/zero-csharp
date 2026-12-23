@@ -95,6 +95,18 @@ public static class SocketTestHooks
 
     public static void FailedCompletionPipe() => Fiber.CheckCompletionPipe(Fiber.PollFailure(22));
 
+    // The read finishes first, then a pending write fails before sending
+    // a byte. A later read completion must not hide the reset either.
+    public static bool KeepWriteError(NetworkStream stream, SocketError read)
+    {
+        stream.ReportError(read);
+        stream.ReportWrite(SocketError.ConnectionReset, 0, 1);
+        if (stream.Usable() || stream.Writable()) return false;
+        stream.ReportError(SocketError.TimedOut);
+        return stream.Error == SocketError.ConnectionReset &&
+            stream.LastWriteError == SocketError.ConnectionReset;
+    }
+
     public static bool RejectZeroSend() =>
         SocketProgress.Stalled(1, 0) && !SocketProgress.Stalled(0, 0);
 

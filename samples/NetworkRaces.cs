@@ -237,6 +237,15 @@ public static class Program
         WaitFor(ref s_go, 10000);           // the other thread closes the socket now
     }
 
+    static void ReadBeforeWriteError()
+    {
+        using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        Check("write reset after read timeout",
+            SocketTestHooks.KeepWriteError(new NetworkStream(socket), SocketError.TimedOut));
+        Check("write reset after read cancellation",
+            SocketTestHooks.KeepWriteError(new NetworkStream(socket), SocketError.OperationAborted));
+    }
+
     static void PermanentPollError()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -614,6 +623,7 @@ public static class Program
         });
         Fiber.Run();
         PermanentPollError();
+        ReadBeforeWriteError();
         Check("only an empty send may return zero", SocketTestHooks.RejectZeroSend());
         Section("Socket progress");
         TakenWhileACallFinishes();
