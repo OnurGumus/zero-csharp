@@ -244,21 +244,36 @@ jobs:
           ZERO_FIBER_WATCHDOG: 1
         run: ./test.sh
       # ZERO_TEST_HOOKS lets NetworkRaces force cross-thread closes and
-      # Guards fail a cleanup allocation without exhausting the machine.
-      - name: Test socket close races and cleanup allocation failure
+      # Guards fail a cleanup allocation without exhausting the machine and
+      # make mistakes in the fiber scheduler (Guards.fail's hooks- lines).
+      # FiberOrder runs fibers in random orders: the same 20000 seeds for a
+      # pull request, and on master 20000 new ones each run. When it stops,
+      # it runs again to name the check and the seed.
+      - name: Test socket close races, cleanup allocation failure, fiber lists and orders
         working-directory: zero-csharp
         env:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
           ZERO_TEST_HOOKS: 1
         run: |
-          ./build.sh NetworkRaces Guards
+          ./build.sh NetworkRaces Guards FiberOrder
           bin/NetworkRaces | tee bin/NetworkRaces.out
           diff bin/NetworkRaces.out tests/expected/NetworkRaces.txt
-          if bin/Guards hooks-catch-record > bin/Guards.out 2>&1; then
-            echo "Catch.Run continued without a cleanup record"
+          first=1
+          [ "$GITHUB_EVENT_NAME" = pull_request ] || first=$((GITHUB_RUN_NUMBER * 20000 + 1))
+          echo "FiberOrder: 20000 seeds from $first"
+          if ! timeout 300 bin/FiberOrder 20000 "$first" > bin/FiberOrder.out 2>&1; then
+            cat bin/FiberOrder.out
+            timeout 300 bin/FiberOrder 20000 "$first" trace 2>&1 | grep ', seed ' | tail -1 || true
             exit 1
           fi
-          sed -n 's/^hooks-catch-record|//p' tests/expected/Guards.fail | grep -Ff - bin/Guards.out
+          diff bin/FiberOrder.out tests/expected/FiberOrder.txt
+          grep '^hooks-' tests/expected/Guards.fail | while IFS='|' read -r name message; do
+            if bin/Guards "$name" < /dev/null > bin/Guards.out 2>&1; then
+              echo "Guards $name: the program wasn't stopped"
+              exit 1
+            fi
+            grep -F -- "$message" bin/Guards.out
+          done
       - name: Test with guard pages after every allocation
         if: matrix.arch == 'arm64'
         working-directory: zero-csharp
