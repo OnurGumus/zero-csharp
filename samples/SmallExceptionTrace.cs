@@ -157,6 +157,53 @@ public static class Program
         return ValidTrace(caught);
     }
 
+    // On Windows x64 a trace goes on past Catch.Run, into the code that called
+    // it: five more calls there are five more frames.
+    static bool PastCatchRun()
+    {
+#if !ZERO_DOTNET
+        if (OperatingSystem.IsWindows() && System.Runtime.Intrinsics.X86.X86Base.IsSupported)
+            return Frames(CatchDeep(6)) == Frames(CatchDeep(1)) + 5;
+#endif
+        return true;
+    }
+
+#if !ZERO_DOTNET
+    // win/runtime.c's walk.
+    [DllImport("*")]
+    static extern unsafe int ZeroBacktrace(void** frames, int max);
+#endif
+
+    // A walk that comes to memory it can't touch ends there, and the program
+    // goes on: here, no address can be written where the frames should go.
+    static bool FaultEndsWalk()
+    {
+#if !ZERO_DOTNET
+        if (OperatingSystem.IsWindows() && System.Runtime.Intrinsics.X86.X86Base.IsSupported)
+            unsafe { return ZeroBacktrace((void**)(nuint)0x8000_0000_0000_0000, 4) == 0; }
+#endif
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static Exception? CatchDeep(int depth)
+    {
+        Failure other = new Failure(12);
+        Exception? caught = depth > 0 ? CatchDeep(depth - 1)
+            : Catch.Run(ref other, static (ref Failure e) => ThrowDeep(e, 1));
+        other.Value = 0; // after the call, so that it isn't a jump
+        return caught;
+    }
+
+    static int Frames(Exception? exception)
+    {
+        int frames = 0;
+        foreach (char c in exception?.StackTrace ?? "")
+            if (c == '+')
+                frames++;
+        return frames;
+    }
+
     static bool FiberTraces()
     {
         Turn[] turns = [
@@ -260,6 +307,8 @@ public static class Program
             nullThrown is NullReferenceException
             && (nullThrown.StackTrace != null) == TraceSupported);
         Check("deep traces are bounded", !TraceSupported || DeepTrace());
+        Check("a trace goes on past Catch.Run", !TraceSupported || PastCatchRun());
+        Check("a walk that faults ends", !TraceSupported || FaultEndsWalk());
         Check("a caught throw keeps errno", !TraceSupported || ErrnoKept());
         Check("native threads capture independently",
             !TraceSupported || IntPtr.Size != 8 || ThreadTraces());

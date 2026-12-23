@@ -203,7 +203,8 @@ public sealed class WebApplication : IDisposable, IHasCollectionHome
         using var home = _home.Enter();
         BuildPipeline();
         // Retain only the bound socket, never the caller's address.
-        var listener = new TcpListener(address, port);
+        // IPv6Any takes IPv4 too, as ASP.NET Core's server does.
+        var listener = address.Equals(IPAddress.IPv6Any) ? TcpListener.Create(port) : new TcpListener(address, port);
         listener.Start();
         _server = listener.Server;
         Port = ((IPEndPoint)listener.LocalEndpoint).Port;

@@ -76,7 +76,8 @@ internal sealed class HttpConnection
         {
             token.ThrowIfCancellationRequested();
             // Publish the socket before TryConnect so a cancellation wakes its wait.
-            _client = new TcpClient(address.AddressFamily);
+            // For both families: a mapped address (::ffff:127.0.0.1) is IPv4.
+            _client = new TcpClient();
             if (_client.Client.TryConnect(new IPEndPoint(address, _port), out failure)) break;
             _client.Dispose();
         }
