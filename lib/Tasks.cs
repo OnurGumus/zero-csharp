@@ -1901,7 +1901,7 @@ namespace System.Runtime.CompilerServices
         internal static void FailStep(Task task, Exception exception)
         {
 #if ZERO_DOTNET
-            Catch.StepFailed();
+            Catch.StepFailed(exception);
 #endif
             task.Fail(exception);
         }

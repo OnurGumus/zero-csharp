@@ -110,6 +110,44 @@ public partial struct Arena
     }
 
 #if !ZERO_DOTNET
+    // CopyOut for an exception that leaves a dependency injection scope.
+    // Nobody can be told to make it in the scope: one outside this arena
+    // isn't refused, but gets the copies of the arena's objects it points at.
+    // So does what it holds, as far as that is safe to look at:
+    //
+    //   in the arena the exception goes to    everything: that arena serves
+    //                                         this thread only
+    //   elsewhere (the heap)                  exceptions, their arrays and
+    //                                         collections, and other objects,
+    //                                         three deep. A linked list's or
+    //                                         tree's cells count as one
+    //
+    // Never a collection inside such another object. It may be a cache that
+    // another thread adds to, and a collection on the heap frees the array
+    // it outgrows.
+    //
+    // Apart from CopyOut, so that only programs with scopes have it.
+    internal Exception CopyOutError(Exception error)
+    {
+        unsafe
+        {
+            if (CurrentAllocator().Context == _state)
+                Environment.FailFast("Arena.CopyOut: objects are being allocated in this arena; open AllocateObjectsHere on another one first");
+            // SAFETY: as in CopyOut. An outside object's fields get copies
+            // of what they pointed at, so of the same type.
+            GraphCopy copy = new GraphCopy(this);
+            copy._t->Home = Of(CurrentAllocator());
+            nint address = Unsafe.As<Exception, nint>(ref error);
+            if (!IsLive((void*)address))
+                copy.Follow(address);
+            nint result = copy.Translate(address);
+            copy.RunMending();
+            copy.Finish();
+            copy.Dispose();
+            return Unsafe.As<nint, Exception>(ref result);
+        }
+    }
+
     // The copy's bookkeeping, in one block of memory of its own (not in
     // either arena): which objects are copied already, the copies whose
     // references still point into the old arena (a list, not recursion, so
@@ -126,12 +164,21 @@ public partial struct Arena
         public nuint PendingCount, PendingCapacity;
         public nint* Collections; // copies implementing IHasCollectionHome
         public nuint CollectionCount, CollectionCapacity;
+        public nint* Later;   // when mending: outside objects one step further away
+        public nuint LaterCount, LaterCapacity;
+        public unsafe delegate*<ref GraphCopy, nint, nint, void> Mend; // CopyOutError's: told of each reference and its copy
+        public nint Outside;  // when mending: the outside object being translated, or the collection or exception it is part of; 0 for a copy
+        public bool Changed;  // that collection knows
+        public nint Current;  // the object being translated
+        public nint Holder;   // Outside, or the copy
+        public bool Direct;   // the holder is an exception, or a collection one holds
+        public Arena Home;    // where the exception goes, or none
     }
 
     struct GraphCopy
     {
         readonly Arena _source;
-        readonly Tables* _t;
+        internal readonly Tables* _t;
         readonly Catch.Ticket _ticket;
 
         public GraphCopy(Arena source)
@@ -160,6 +207,7 @@ public partial struct Arena
                 Tables* t = (Tables*)block;
                 NativeMemory.Free(t->Slots);
                 NativeMemory.Free(t->Pending);
+                NativeMemory.Free(t->Later);
                 NativeMemory.Free(t->Collections);
                 NativeMemory.Free(t);
             }
@@ -276,6 +324,49 @@ public partial struct Arena
             }
         }
 
+        // What the table has for address, or 0. For CopyOutError.
+        nint Find(nint address)
+        {
+            unsafe
+            {
+                // SAFETY: the tables are this copy's own, sized as allocated.
+                nint* slots = _t->Slots;
+                for (nuint slot = Slot(address); slots[slot] != 0; slot = (slot + 1) & _t->Mask)
+                    if (slots[slot] == address)
+                        return slots[_t->Mask + 1 + slot];
+                return 0;
+            }
+        }
+
+        // Run for CopyOutError, which goes on into outside objects.
+        public void RunMending()
+        {
+            unsafe
+            {
+                // SAFETY: the counts are of the entries written.
+                _t->Mend = &Mended;
+                for (int away = 0; ; away++)
+                {
+                    while (_t->PendingCount > 0)
+                    {
+                        nint next = _t->Pending[--_t->PendingCount];
+                        // Copies aren't in the table.
+                        _t->Outside = Find(next);
+                        _t->Changed = false;
+                        _t->Current = next;
+                        _t->Holder = _t->Outside != 0 ? _t->Outside : next;
+                        _t->Direct = Unsafe.As<nint, object>(ref _t->Holder) is Exception ||
+                            _t->Outside != 0 && IsCollection(_t->Outside) && !_t->Home.IsLive((void*)_t->Outside);
+                        Fields(next, translate: true);
+                    }
+                    if (_t->LaterCount == 0 || away == 3)
+                        return;
+                    while (_t->LaterCount > 0)
+                        Append(&_t->Pending, &_t->PendingCount, &_t->PendingCapacity, _t->Later[--_t->LaterCount]);
+                }
+            }
+        }
+
         // Once every reference is translated: each copied collection grows
         // in its new arena from now on, and Dictionary and HashSet hash
         // their copied keys again (an object's default hash is its address).
@@ -308,6 +399,67 @@ public partial struct Arena
                     if (Fields(_t->Pending[--_t->PendingCount], translate: false))
                         return true;
                 return false;
+            }
+        }
+
+        // For CopyOutError: an object outside the source, to look at its
+        // fields once.
+        public void Follow(nint address)
+        {
+            unsafe
+            {
+                // SAFETY: the tables are this copy's own.
+                if (Seen(address))
+                    return;
+                Remember(address, address);
+                Append(&_t->Pending, &_t->PendingCount, &_t->PendingCapacity, address);
+            }
+        }
+
+        static bool IsCollection(nint address) =>
+            Unsafe.As<nint, object>(ref address) is System.Collections.Generic.IHasCollectionHome;
+
+        // A field pointed at address, and has its copy now. If there was
+        // none to make, the object is outside: CopyOutError says when to
+        // mend it too.
+        static void Mended(ref GraphCopy graph, nint address, nint copy)
+        {
+            unsafe
+            {
+                // SAFETY: a field of an exception, or of what it reaches in
+                // the source, points at a live object.
+                Tables* t = graph._t;
+                if (copy != address)
+                {
+                    // Maybe a dictionary's key. Collections that didn't
+                    // change keep the buckets they have, which may be in
+                    // use on other threads.
+                    if (!t->Changed && t->Outside != 0 && IsCollection(t->Outside))
+                        Append(&t->Collections, &t->CollectionCount, &t->CollectionCapacity, t->Outside);
+                    t->Changed = true;
+                    return;
+                }
+                if (!(*(MethodTable**)address)->HasPointers || graph.Seen(address))
+                    return;
+                object value = Unsafe.As<nint, object>(ref address);
+                bool home = t->Home.IsLive((void*)address);
+                if (value is Exception)
+                    graph.Follow(address);
+                else if (!home && !t->Direct && t->Outside == 0)
+                    return; // held by an object of the scope's: not the exception's data
+                else if (value is Array or System.Collections.Generic.ICollectionNode)
+                {
+                    // Under its collection or exception, if that is whose it is.
+                    graph.Remember(address, t->Direct || t->Outside != 0 && IsCollection(t->Outside) ? t->Holder : address);
+                    Append(&t->Pending, &t->PendingCount, &t->PendingCapacity, address);
+                }
+                else if (home || t->Direct && IsCollection(address) || *(nint*)address == *(nint*)t->Current)
+                    graph.Follow(address);
+                else if (!IsCollection(address))
+                {
+                    graph.Remember(address, address);
+                    Append(&t->Later, &t->LaterCount, &t->LaterCapacity, address);
+                }
             }
         }
 
@@ -365,7 +517,14 @@ public partial struct Arena
                 // SAFETY: field is a reference field of a whole live object.
                 if (translate)
                 {
-                    *field = Translate(*field);
+                    nint old = *field;
+                    nint copy = Translate(old);
+                    // Another thread may be writing to an object outside:
+                    // storing what was there would undo that.
+                    if (copy != old)
+                        *field = copy;
+                    if (_t->Mend != null && old != 0)
+                        _t->Mend(ref this, old, copy);
                     return false;
                 }
                 nint value = *field;

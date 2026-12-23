@@ -1,4 +1,8 @@
 ok   a callback that returns gives null
+ok   callbacks from Lazy factories run once, newest first
+ok   a factory's callback runs without the factory's lock
+ok   a file opened in a factory is its owner's
+ok   they are forgotten if nothing fails, and the lock is free
 ok   a semaphore slot comes back once after failure or success
 ok   deferred cleanup runs newest first and preserves the original throw
 ok   cancellation is once only even after record reuse

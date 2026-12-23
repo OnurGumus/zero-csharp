@@ -3,7 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 namespace System.Collections.Generic;
 
 /// <summary>A four-way min heap. The backing list owns its storage across arena changes.</summary>
-public class PriorityQueue<TElement, TPriority>
+public class PriorityQueue<TElement, TPriority> : ICollectionNode
 {
     private readonly List<(TElement Element, TPriority Priority)> _heap;
     public IComparer<TPriority> Comparer { get; }

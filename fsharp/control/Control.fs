@@ -115,8 +115,16 @@ namespace Microsoft.FSharp.Control
 
         // Catch.Run's form with a state, so a guarded step makes no delegate
         // (an Action per step would be 48 bytes, outside any arena).
-        static member private Invoke(step: byref<unit -> unit>) = step ()
-        static member val private InvokeStep = CatchAction<unit -> unit>(fun step -> Runner.Invoke(&step))
+        //
+        // What a piece opened and not closed goes to the Catch.Run around
+        // it, the caller's, when the piece returns. But not a dependency
+        // injection scope when it returns to wait: the caller's failure
+        // would then free memory that the computation still uses. Its own
+        // `use` closes the scope, however it ends.
+        static member private Invoke(step: byref<GuardedStep>) =
+            step.Run ()
+            if not (isNull (box step.Runner.Next)) then Catch.KeepScopes()
+        static member val private InvokeStep = CatchAction<GuardedStep>(fun step -> Runner.Invoke(&step))
 
         /// Runs f, inside a try (Error set) under a Catch.Run, whose throw
         /// goes to Error as it is then.
@@ -124,7 +132,7 @@ namespace Microsoft.FSharp.Control
             if isNull (box r.Error) then
                 f ()
             else
-                let mutable step = f
+                let mutable step = GuardedStep(Runner = r, Run = f)
                 match Catch.Run(&step, Runner.InvokeStep) with
                 | null -> ()
                 | e ->
@@ -154,6 +162,10 @@ namespace Microsoft.FSharp.Control
             Arena.SetAllocator r.Resume
             r.Guard k
             Arena.SetAllocator dispatcher
+
+    and [<Struct>] internal GuardedStep =
+        [<DefaultValue(false)>] val mutable Runner: Runner
+        [<DefaultValue(false)>] val mutable Run: unit -> unit
 
     /// A Runner as lib's dispatcher sees it: what a task it waits for tells
     /// when it completes (Observer.Completed queues it), and what the
@@ -252,9 +264,8 @@ namespace Microsoft.FSharp.Control
                     c.OnCancel <- outerCancel
                 r.Error <- (fun e ->
                     restore ()
-                    r.Guard(fun () ->
-                        compensation ()
-                        r.Fail e))
+                    // Closing a scope copies e out of its memory.
+                    r.Guard(fun () -> r.Fail(Catch.CleanUp(e, Action compensation))))
                 c.OnCancel <- (fun () ->
                     restore ()
                     r.Guard(fun () ->
@@ -627,9 +638,8 @@ namespace Microsoft.FSharp.Control
                 let outer = r.Error
                 r.Error <- (fun e ->
                     r.Error <- outer
-                    r.Guard(fun () ->
-                        compensation ()
-                        r.Fail e))
+                    // Closing a scope copies e out of its memory.
+                    r.Guard(fun () -> r.Fail(Catch.CleanUp(e, Action compensation))))
                 r.Guard(fun () ->
                     body r (fun v ->
                         r.Error <- outer

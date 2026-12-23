@@ -86,9 +86,7 @@ namespace System
                         // throw again from.
                         object self = this;
                         CatchFrame mark;
-                        mark.Saved = null;
-                        mark.Handles = null;
-                        mark.Inner = true;
+                        CatchFrames.BeginInner(&mark, _home);
                         CatchFrames.RunInner(&mark, &LazyThread.RunFactory, Unsafe.AsPointer(ref self));
                         thrown = mark.Exception;
                     }
