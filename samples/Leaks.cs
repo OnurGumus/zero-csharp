@@ -405,7 +405,7 @@ public static class Program
             return 0;
         var job = new Job { Rules = CultureInfo.GetCultureInfo("fr-FR").CompareInfo, Text = new string('a', 1_000_000) };
         job.Rules.Compare("a", "b"); // makes the tables, which stay
-        int thrown = 0;
+        int thrown = 0, wrong = 0;
         for (int i = 0; i < 3 * 3 * 8; i++)
         {
             job.What = i % 3;
@@ -422,8 +422,13 @@ public static class Program
             Limit(0);
             if (error is OutOfMemoryException)
                 thrown++;
+            else if (error != null)
+            {
+                Console.WriteLine($"comparing without memory threw {error.GetType().Name}: {error.Message}");
+                wrong++;
+            }
         }
-        return thrown > 0 ? 0 : 1;
+        return thrown > 0 ? wrong : wrong + 1;
     }
 
     [DllImport("libc")] static unsafe extern int getrlimit(int resource, ulong* limits);
