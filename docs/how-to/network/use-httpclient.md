@@ -503,18 +503,17 @@ Three rules keep this safe:
 
 ### Read JSON again and again
 
-This function returns the name of an item, or `null` if there is no such item, no answer, or an answer that isn't the JSON
-we expect, such as the login page of a proxy. `CopyOut`, and `return` in F#,
-copy the name to memory outside the scope:
+This function prints the name of an item. It prints `not found` if there is no such item, no answer, or an answer that isn't
+the JSON we expect, such as the login page of a proxy:
 
 ```csharp no-sample
-static string NameOf(Arena work, HttpClient client, int id)
+static void PrintName(Arena work, HttpClient client, int id)
 {
     Arena.ObjectScope scope;
-    // SAFETY: only the copied name leaves the block.
+    // SAFETY: the name is printed here, and nobody keeps it.
     unsafe { scope = work.OpenObjectScope(); }
     using (scope)
-        return scope.CopyOut(ReadName(client, id));
+        Console.WriteLine(ReadName(client, id) ?? "not found");
 }   // the request, the answer and the document are freed here
 
 static string ReadName(HttpClient client, int id)
@@ -550,10 +549,12 @@ let readName (client: HttpClient) (id: int) =
     | Ok name -> name
     | Error _ -> null   // the answer wasn't the JSON we expect
 
-[<Safety "only the copied name leaves the scope">]
-let nameOf (work: Arena) (client: HttpClient) (id: int) =
+[<Safety "the name is printed here, and nobody keeps it">]
+let printName (work: Arena) (client: HttpClient) (id: int) =
     arena work {
-        return readName client id
+        match readName client id with
+        | null -> Console.WriteLine("not found")
+        | name -> Console.WriteLine(name)
     }   // the request, the answer and the document are freed here
 ```
 
@@ -564,7 +565,7 @@ scope. Create the client and the arena once, before your loop:
 var client = new HttpClient();
 Arena work = Arena.Create(64 * 1024);
 for (int id = 7; id <= 8; id++)
-    Console.WriteLine(NameOf(work, client, id) ?? "not found");
+    PrintName(work, client, id);
 ```
 
 <div class="fs-alt"></div>
@@ -573,9 +574,7 @@ for (int id = 7; id <= 8; id++)
 let client = new HttpClient()
 let work = Arena.Create(64un * 1024un)
 for id in 7 .. 8 do
-    match nameOf work client id with
-    | null -> Console.WriteLine("not found")
-    | name -> Console.WriteLine(name)
+    printName work client id
 ```
 
 If the server has only item 7, this prints:
@@ -585,9 +584,12 @@ Tea
 not found
 ```
 
-The function gets the number and builds the address itself, inside the scope. An address built in the loop would stay in
-memory after every call. So each call leaves only the copy of the name, 28 bytes for `Tea`. If you only print the name, print it inside the scope and
-copy nothing.
+A call leaves nothing in memory. The function gets the number and builds the address itself, inside the scope. An address built
+in the loop would stay in memory after every call.
+
+If the caller needs the name, copy it out of the scope. <span class="lang-text" data-lang="csharp">Let the function return
+`scope.CopyOut(ReadName(client, id))`.</span><span class="lang-text" data-lang="fsharp">Write `return readName client id` in
+`arena`, which copies it.</span> The copy stays in memory, 28 bytes for `Tea`.
 
 ### Send data again and again
 
