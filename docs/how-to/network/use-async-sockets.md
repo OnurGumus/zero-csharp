@@ -193,8 +193,8 @@ let canConnect (work: Arena) (address: IPAddress) (port: int) =
     }   // the timer, the task and the exception are freed here
 ```
 
-`address.AddressFamily` says whether the address is IPv4 or IPv6. Without it, `TcpClient` makes an IPv4 socket, which can't
-connect to an IPv6 address.
+`address.AddressFamily` says whether the address is IPv4 or IPv6. SDK 0.27.0 and earlier need it, because `new TcpClient()`
+can connect only to IPv4 addresses there. In newer builds it connects to both.
 
 Make the arena once, for example `Arena work = Arena.Create(16 * 1024);`, and pass it to every
 call. While one call waits, other tasks run, and none of them may use the same arena. Give each one

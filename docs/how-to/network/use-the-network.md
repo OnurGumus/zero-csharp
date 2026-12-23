@@ -186,13 +186,16 @@ static void Ask(Arena work, int port)
 let ask (work: Arena) (port: int) =
     arena work {
         use client = new TcpClient()
-        client.Connect(IPAddress.Loopback, port)
-        client.ReceiveTimeout <- 5000   // milliseconds
-        let stream = client.GetStream()
-        stream.Write(ReadOnlySpan<byte>("hello"B))
-        let reply: byte[] = Array.zeroCreate 5
-        stream.ReadExactly(Span<byte>(reply))
-        Console.WriteLine(Encoding.UTF8.GetString(reply))
+        let server = IPEndPoint(IPAddress.Loopback, port)
+        match client.Client.TryConnect(server) with
+        | false, _ -> Console.WriteLine("no connection")
+        | true, _ ->
+            client.ReceiveTimeout <- 5000   // milliseconds
+            let stream = client.GetStream()
+            stream.Write(ReadOnlySpan<byte>("hello"B))
+            let reply: byte[] = Array.zeroCreate 5
+            stream.ReadExactly(Span<byte>(reply))
+            Console.WriteLine(Encoding.UTF8.GetString(reply))
     }   // the client, the array and the text are freed here
 ```
 
@@ -213,9 +216,8 @@ for _ in 1 .. 3 do
 ```
 
 A call leaves nothing in memory. In a program with fibers or threads, each one that connects needs [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena),
-because the others run while this one waits. `ReadExactly` throws if the server closes the connection too early or is silent for 5 seconds, and so does
-`Connect`. If your program should go on then,
-write a method with a [`Catch.Run`](../errors/recover-from-errors.html) and
+because the others run while this one waits. `TryConnect` returns `false` if the server isn't running. But `ReadExactly` throws if the server closes the connection too early
+or is silent for 5 seconds. If your program should go on then, write a method with a [`Catch.Run`](../errors/recover-from-errors.html) and
 call it inside the scope. It must be a method of its own: C# makes the object for a lambda's variables at the start of the
 method, and here that would be before the scope opens.
 
