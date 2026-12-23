@@ -76,9 +76,9 @@ match Catch.Run(fun () ->
 ### Most of reflection is missing
 
 Code that looks at types while the program runs, such as `GetProperties()` or `Activator.CreateInstance`,
-doesn't compile. This also affects libraries that work this way inside, such as many serializers and
-dependency injection containers. The usual replacement is code that is generated during the build.
-`JsonSerializer`, for example, works with a generated context.
+doesn't compile. This also affects libraries that work this way inside, such as many serializers. The usual replacement is code that is generated during the build.
+`JsonSerializer`, for example, works with a generated context, and
+[dependency injection](../how-to/libraries/dependency-injection.html) finds the constructors at build time.
 
 ### Packages for .NET don't work
 

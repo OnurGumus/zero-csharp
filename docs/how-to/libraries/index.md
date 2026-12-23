@@ -21,6 +21,7 @@ These packages are made for zero programs. You add them to the project file, lik
 | Make a gzip or ZIP file, or read one | [Compress data](compress-data.html) |
 | Keep a result in memory for some time, so that you don't compute it again | [Cache values](cache-values.html) |
 | Read settings from a file, the environment and the command line | [Read settings](configuration.html) |
+| Let a container create your objects and close them | [Use dependency injection](dependency-injection.html) |
 | Write a log that you can search by field | [Write structured logs](structured-logging.html) |
 | Store records in a database and read them back | [Use SQLite or PostgreSQL](databases.html) |
 | Go through a long query result without using more and more memory | [Read many database rows](read-many-database-rows.html) |
