@@ -116,6 +116,54 @@ public static class Program
     static bool Narrow<T>(T x, byte native) where T : IFloatingPoint<T> =>
         T.ConvertToInteger<byte>(x) == 0 && T.ConvertToIntegerNative<byte>(x) == native;
 
+    // The same helpers, called on the types themselves.
+    static bool Direct()
+    {
+        if (int.Max(3, -7) != 3 || int.Min(3, -7) != -7 || int.Clamp(12, 0, 9) != 9 ||
+            byte.Max(3, 7) != 7 || sbyte.Min(-3, 7) != -3 || short.Clamp(-5, -2, 2) != -2 ||
+            ushort.Max(1, 2) != 2 || uint.Min(1, uint.MaxValue) != 1 ||
+            long.Max(long.MinValue, -1) != -1 || ulong.Clamp(5, 6, 7) != 6 ||
+            nint.Clamp(5, 1, 3) != 3 || nuint.Max(5, 1) != 5) return false;
+        if (int.Sign(int.MinValue) != -1 || long.Sign(long.MaxValue) != 1 || nint.Sign(-5) != -1 ||
+            sbyte.Sign(0) != 0 || short.Sign(-1) != -1 || byte.Sign(200) != 1 || ulong.Sign(0) != 0 ||
+            !int.IsNegative(-1) || sbyte.IsNegative(1) || !nint.IsNegative(-1)) return false;
+        if (int.CopySign(5, -1) != -5 || int.CopySign(-5, 0) != 5 || short.CopySign(0, -1) != 0 ||
+            long.CopySign(long.MinValue, -1) != long.MinValue || nint.CopySign(5, -2) != -5 ||
+            Catch.Run(() => sbyte.CopySign(sbyte.MinValue, 1)) is not OverflowException) return false;
+        if (int.Log10(0) != 0 || int.Log10(int.MaxValue) != 9 || byte.Log10(99) != 1 ||
+            uint.Log10(1000) != 3 || ulong.Log10(ulong.MaxValue) != 19 ||
+            long.Log10(9999999999) != 9 || nuint.Log10(10) != 1 ||
+            Catch.Run(() => short.Log10(-1)) is not ArgumentOutOfRangeException) return false;
+        return int.BigMul(int.MinValue, int.MinValue) == 1L << 62 &&
+            uint.BigMul(uint.MaxValue, uint.MaxValue) == 18446744065119617025;
+    }
+
+    static bool DirectFloating()
+    {
+        if (double.Max(1, double.NaN) is not double.NaN || double.MaxNumber(1, double.NaN) != 1 ||
+            float.MinNumber(float.NaN, 2) != 2 || !Half.IsNaN(Half.MaxNumber(Half.NaN, Half.NaN)) ||
+            !double.IsNegative(double.Min(0, -0d)) || float.Max(1, 2) != 2 ||
+            double.IsNegative(double.MaxNumber(-0d, 0)) || float.Clamp(5, 1, 3) != 3 ||
+            Half.Clamp((Half)5f, Half.One, (Half)2f) != (Half)2f) return false;
+        if (double.Abs(-1.5) != 1.5 || float.Abs(-0f) != 0 || double.Sign(-2) != -1 ||
+            float.Sign(0.5f) != 1 || Half.Sign(Half.NegativeZero) != 0 ||
+            Catch.Run(() => double.Sign(double.NaN)) is not ArithmeticException ||
+            double.IsRealNumber(double.NaN) || !float.IsRealNumber(1)) return false;
+        // Any estimate is close enough; how close depends on the processor.
+        if (double.Abs(double.ReciprocalEstimate(4) - 0.25) > 0.01 ||
+            float.Abs(float.ReciprocalSqrtEstimate(4) - 0.5f) > 0.01f ||
+            double.MultiplyAddEstimate(2, 3, 4) != 10 || float.MultiplyAddEstimate(2, 3, 4) != 10 ||
+            Half.MultiplyAddEstimate((Half)2f, (Half)3f, Half.One) != (Half)7f ||
+            Half.MultiplicativeIdentity != Half.One) return false;
+        return double.ConvertToInteger<byte>(300.7) == 255 &&
+            double.ConvertToIntegerNative<byte>(300.7) == 44 &&
+            float.ConvertToIntegerNative<sbyte>(300.7f) == 44 &&
+            Half.ConvertToIntegerNative<sbyte>((Half)300.7f) == 127 &&
+            decimal.ConvertToIntegerNative<sbyte>(-300.7m) == -128 &&
+            double.ConvertToIntegerNative<ulong>(-3.5) == 0 &&
+            decimal.ConvertToInteger<int>(-3.5m) == -3;
+    }
+
     public static int Main()
     {
         if (Sum(Parse<int>("41"), Bytes<int>("1"u8)) != 42) return 1;
@@ -163,6 +211,8 @@ public static class Program
             Half.CreateChecked(-2050.9999999999999m) != (Half)(-2050f)) return 19;
         // Zero with the scale that converting a double gives it.
         if (decimal.CreateSaturating(double.NaN).ToString(CultureInfo.InvariantCulture) != "0.0") return 20;
+        if (!Direct()) return 21;
+        if (!DirectFloating()) return 22;
         Console.WriteLine("PASS generic numbers");
         return 0;
     }

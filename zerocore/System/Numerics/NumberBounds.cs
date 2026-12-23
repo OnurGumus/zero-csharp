@@ -23,6 +23,22 @@ internal static class NumberBounds
         return a == b ? ((x & sign) == 0) == max : (a > b) == max;
     }
 
+    // Zero has one digit too, so its logarithm is 0, as in .NET.
+    internal static int Log10(uint value)
+    {
+        int digits = 0;
+        for (; value >= 10; value /= 10) digits++;
+        return digits;
+    }
+
+    // Leaves the slow 64-bit divisions as soon as the rest fits 32 bits.
+    internal static int Log10(ulong value)
+    {
+        int digits = 0;
+        for (; value > uint.MaxValue; value /= 10) digits++;
+        return digits + Log10((uint)value);
+    }
+
     // Input digits run most significant first, storage groups least first.
     internal static int DigitGroup(int length, int index, int perGroup) =>
         (length - 1 - index) / perGroup;

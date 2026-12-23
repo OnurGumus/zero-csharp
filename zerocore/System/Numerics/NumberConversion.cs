@@ -38,6 +38,15 @@ internal static class NumberConversion
     private static ulong Outside(Conversion mode, ulong limit) =>
         mode == Conversion.Checked ? throw new OverflowException() : limit;
 
+    // The native float and double casts to small types go through int.
+    // Half and decimal saturate at the destination width instead.
+    internal static TInteger Native<TInteger>(double value) where TInteger : IBinaryInteger<TInteger> =>
+        typeof(TInteger) == typeof(sbyte) || typeof(TInteger) == typeof(byte) ||
+        typeof(TInteger) == typeof(short) || typeof(TInteger) == typeof(ushort) ||
+        typeof(TInteger) == typeof(char)
+            ? TInteger.CreateTruncating(int.CreateSaturating(value))
+            : TInteger.CreateSaturating(value);
+
     // Return the low bits for the final unchecked cast. Only integer sources
     // wrap in truncating mode. Fractions always truncate toward zero first.
     internal static ulong Integer<T>(T value, long min, ulong max, Conversion mode)
