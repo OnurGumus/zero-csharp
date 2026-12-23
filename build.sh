@@ -1596,6 +1596,7 @@ c64_shadow_stack() {
     case "$1" in
         SmallDoubles) echo 512 ;; # uses 96; its soft stack needs the room
         SmallScratch | SmallFormats | SmallConsoleError | SmallCatches) echo 512 ;; # use 112, 164, 172, 200; their heaps need the room
+        SmallFormatScope) echo 512 ;; # uses 108; its fibers need the room
         SmallOrdering) echo 2048 ;; # uses 1420, also with ZERO_STACK_CHECK: Main's queries each keep their own room (1284 bytes)
         *) if [ -n "${ZERO_STACK_CHECK:-}" ]; then echo 1024; else echo 2048; fi ;;
     esac
