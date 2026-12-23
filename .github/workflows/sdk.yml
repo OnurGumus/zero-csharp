@@ -205,7 +205,7 @@ jobs:
   # Mac runner.
   bflat-macos:
     needs: [bflat, trim]
-    runs-on: macos-15
+    runs-on: macos-latest
     outputs:
       key: ${{ steps.key.outputs.key }}
     steps:
@@ -470,7 +470,7 @@ jobs:
   # ad hoc, and printing (or answering the .NET caller) what they should.
   mac-programs:
     needs: [test, windows]
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -495,7 +495,7 @@ jobs:
 
   macos:
     needs: pack
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
