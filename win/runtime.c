@@ -2176,8 +2176,10 @@ IMPORT void *RtlVirtualUnwind(u32 type, u64 image_base, u64 pc, void *function,
 #define CONTEXT_RSP(c) (*(u64 *)((c) + 0x98))
 #define CONTEXT_RIP(c) (*(u64 *)((c) + 0xF8))
 
-// Inlined, so its first step leaves ZeroBacktrace's frame for its caller's.
-static inline __attribute__((always_inline)) int walk_stack(void **frames, int max)
+// Not inlined: clang 14 drops the __try around code that it inlines there
+// (18 doesn't, and doesn't inline it). The first step leads to ZeroBacktrace,
+// which is left out.
+static __attribute__((noinline)) int walk_stack(void **frames, int max)
 {
     __attribute__((aligned(16))) unsigned char context[1232];
     // The stack's bounds from the thread information block: gs:[8] its top,
@@ -2188,7 +2190,7 @@ static inline __attribute__((always_inline)) int walk_stack(void **frames, int m
     __asm__ volatile("mov %%gs:8, %0" : "=r"(high));
     RtlCaptureContext(context);
     int count = 0;
-    for (int step = 0; count < max && step < max + 16; step++)
+    for (int step = 0; count < max && step < max + 17; step++)
     {
         u64 pc = CONTEXT_RIP(context), sp = CONTEXT_RSP(context);
         if (pc == 0 || sp < low || sp >= high)
@@ -2216,7 +2218,8 @@ static inline __attribute__((always_inline)) int walk_stack(void **frames, int m
         u64 next_pc = CONTEXT_RIP(context), next_sp = CONTEXT_RSP(context);
         if (next_pc == 0 || next_sp <= sp || next_sp < low || next_sp > high)
             break;
-        frames[count++] = (void *)next_pc;
+        if (step > 0)
+            frames[count++] = (void *)next_pc;
     }
     return count;
 }

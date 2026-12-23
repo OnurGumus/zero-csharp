@@ -503,6 +503,10 @@ static class Program
         app.MaxConcurrentRequests = 80;
         var running = app.RunAsync(0);
         await Client("ws://127.0.0.1:" + app.Port + "/ws?q=a%20b");
+        // The same server by its IPv4 address written as an IPv6 one.
+        using (var both = new System.Net.Sockets.TcpClient())
+            if (both.Client.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+                await Client("ws://[::ffff:127.0.0.1]:" + app.Port + "/ws?q=a%20b");
         using (var socket = new ClientWebSocket())
         {
             string url = "http://127.0.0.1:" + app.Port;

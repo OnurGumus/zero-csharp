@@ -518,6 +518,37 @@ public static class Program
         Section("Renew and the linger time");
     }
 
+    // ---- 9. Closed while it looks at an address of the other family ----
+
+    static Socket? s_looking;
+
+    static void CloseLooking() => s_looking!.Close();
+
+    // Without IPv6 in the system, the socket is an IPv4 one.
+    static IPEndPoint OtherFamily(Socket socket) => new IPEndPoint(
+        socket.AddressFamily == AddressFamily.InterNetwork ? IPAddress.IPv6Loopback : IPAddress.Loopback, 9);
+
+    static void ClosedBeforeDualMode()
+    {
+        s_looking = new Socket(SocketType.Stream, ProtocolType.Tcp);
+        IPEndPoint address = OtherFamily(s_looking);
+        unsafe { SocketTestHooks.OtherFamily = &CloseLooking; } // SAFETY: a static method, taken out again below
+        bool connected = true;
+        SocketError error = SocketError.Success;
+        Exception? thrown = Catch.Run(() => connected = s_looking.TryConnect(address, out error));
+        Check($"TryConnect says it's closed ({thrown?.Message}, {(int)error})", thrown == null && !connected && error == SocketError.OperationAborted);
+        // By name, an address that the socket can't use: here IPv6's.
+        s_looking = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        thrown = Catch.Run(() => connected = s_looking.TryConnect("::1", 9, out error));
+        Check($"and so by name ({thrown?.Message}, {(int)error})", thrown == null && !connected && error == SocketError.OperationAborted);
+        s_looking = new Socket(SocketType.Dgram, ProtocolType.Udp);
+        address = OtherFamily(s_looking);
+        thrown = Catch.Run(() => { s_looking.SendTo(new byte[1], address); });
+        Check($"SendTo throws that ({thrown?.Message})", thrown is ObjectDisposedException);
+        unsafe { SocketTestHooks.OtherFamily = null; } // SAFETY: no address is being looked at
+        Section("Closed as it looks at an address of the other family");
+    }
+
     static void CancelLookup()
     {
         Arena.PageProtection = PageProtection.UseAfterFree;
@@ -556,6 +587,7 @@ public static class Program
         RenewWhileClosing();
         RenewKeepsOwnership();
         RenewKeepsLinger();
+        ClosedBeforeDualMode();
         CancelLookup();
         return s_failures;
     }
