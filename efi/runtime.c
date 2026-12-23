@@ -836,16 +836,8 @@ int raise(int signal)
 
 int usleep(u32 microseconds)
 {
-    // Stall measures firmware time, while callers measure elapsed time
-    // with the calibrated processor counter. Honor both clocks.
-    u64 hz = uefi_counter_frequency();
-    u64 start = counter();
-    efi_system->boot_services->stall(microseconds);
-    u64 minimum = (hz / 1000000) * microseconds
-                + ((hz % 1000000) * microseconds + 999999) / 1000000;
-    while (counter() - start < minimum)
-        efi_system->boot_services->stall(50);
-    return 0;
+    return stall_elapsed(microseconds, uefi_counter_frequency(), counter,
+                         efi_system->boot_services->stall);
 }
 
 // ---- lib/FileSystem.cs ----------------------------------------------------
