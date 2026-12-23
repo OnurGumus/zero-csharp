@@ -273,7 +273,7 @@ public static class Program
         });
         opened.Value.WriteByte(1);
         opened.Value.Dispose();
-        Check(new FileInfo(path).Length == 1, "a file opened in a factory is its owner's");
+        Check(File.ReadAllBytes(path).Length == 1, "a file opened in a factory is its owner's");
         File.Delete(path);
         order = 0;
         error = Catch.Run(() =>
