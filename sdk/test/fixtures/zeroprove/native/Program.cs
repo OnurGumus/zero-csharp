@@ -1,7 +1,10 @@
 using System.Diagnostics.Contracts;
 
-static class Program
+static partial class Program
 {
+    [System.Runtime.InteropServices.LibraryImport("libc", EntryPoint = "abs")]
+    internal static partial int Abs(int value);
+
     public static int AboveFreezing(int value)
     {
         Contract.Ensures(Contract.Result<int>() >= 0);

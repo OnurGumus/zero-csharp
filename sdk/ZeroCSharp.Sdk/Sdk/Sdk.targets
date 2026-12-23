@@ -1444,8 +1444,10 @@
       <_ZeroGeneratedGlobs>$(_ZeroGeneratedFilesDir)**/*.cs</_ZeroGeneratedGlobs>
     </PropertyGroup>
   </Target>
+  <!-- Proofs compile generators in memory. Never prune the native build's
+       files when it supplies a custom CompilerGeneratedFilesOutputPath. -->
   <Target Name="ZeroGeneratedFilesStart" BeforeTargets="CoreCompile"
-          Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroBuildsNative)' == 'true'">
+          Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroBuildsNative)' == 'true' and '$(_ZeroProofRuntime)' == ''">
     <PropertyGroup>
       <_ZeroCompileStartTicks>$([System.DateTime]::UtcNow.Ticks)</_ZeroCompileStartTicks>
     </PropertyGroup>

@@ -335,6 +335,11 @@ test_zero_prove() {
        ! grep -Eq 'Program.cs\([0-9]+.*error PROVE001.*Ensures' "$LOG"; then
         fail "$name" "missed the native OS or architecture branch"; return
     fi
+    if [ -z "$(find "$dir/native/obj/native-generated" -name LibraryImports.g.cs -print -quit)" ] ||
+       run_in "$dir/native" prove-native-again build -p:ZeroTarget="$HOST_RID" ||
+       ! grep -Eq 'Program.cs\([0-9]+.*error PROVE001.*Ensures' "$LOG"; then
+        fail "$name" "proof removed a native source generator's output"; return
+    fi
     if run_in "$dir/caller" prove-caller build -p:ZeroTarget=wasm ||
        ! grep -Eq 'Caller.cs\([0-9]+.*error PROVE001.*Requires' "$LOG"; then
         fail "$name" "missed a referenced project's precondition"; return

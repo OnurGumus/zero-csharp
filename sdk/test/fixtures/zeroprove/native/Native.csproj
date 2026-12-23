@@ -2,5 +2,6 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroProve>true</ZeroProve>
+    <CompilerGeneratedFilesOutputPath>obj/native-generated</CompilerGeneratedFilesOutputPath>
   </PropertyGroup>
 </Project>
