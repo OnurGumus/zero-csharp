@@ -4,7 +4,7 @@ namespace System.Collections.Generic;
 
 // Use compact ordered arrays. Lookup takes logarithmic time. Insertion
 // and removal move the suffix and need no per-entry object allocation.
-public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
+public class SortedSet<T> : ISet<T>, IReadOnlySet<T>, ICollectionConstructor
 {
     private readonly List<T> _items = new();
     public IComparer<T> Comparer { get; }
@@ -13,19 +13,15 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
     public SortedSet(IEnumerable<T> collection, IComparer<T>? comparer = null) : this(comparer)
     {
         ArgumentNullException.ThrowIfNull(collection);
-        unsafe
-        {
-            Exception? error = CollectionMemory.Fill(this, collection, &Fill, _items.Home);
-            if (error == null) return;
-            _items.Abandon();
-            throw error;
-        }
+        Exception? error = CollectionMemory.Fill(this, collection, _items.Home);
+        if (error == null) return;
+        _items.Abandon();
+        throw error;
     }
 
-    private static void Fill(SortedSet<T> target, IEnumerable<T> source) => target.Populate(source);
-
-    private void Populate(IEnumerable<T> collection)
+    void ICollectionConstructor.Populate(object input)
     {
+        var collection = (IEnumerable<T>)input;
         _items.AddRange(collection);
         if (Count < 2 || (collection is SortedSet<T> set && SameOrder(set))) return;
         // As in .NET, the sort decides which of several equal items stays: the
@@ -183,7 +179,7 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }
 
-public class SortedDictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOnlyDictionary<TKey, TValue> where TKey : notnull
+public class SortedDictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOnlyDictionary<TKey, TValue>, ICollectionConstructor where TKey : notnull
 {
     private readonly List<KeyValuePair<TKey, TValue>> _items = new();
     public IComparer<TKey> Comparer { get; }
@@ -192,19 +188,15 @@ public class SortedDictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOn
     public SortedDictionary(IDictionary<TKey, TValue> dictionary, IComparer<TKey>? comparer = null) : this(comparer)
     {
         ArgumentNullException.ThrowIfNull(dictionary);
-        unsafe
-        {
-            Exception? error = CollectionMemory.Fill(this, dictionary, &Fill, _items.Home);
-            if (error == null) return;
-            _items.Abandon();
-            throw error;
-        }
+        Exception? error = CollectionMemory.Fill(this, dictionary, _items.Home);
+        if (error == null) return;
+        _items.Abandon();
+        throw error;
     }
 
-    private static void Fill(SortedDictionary<TKey, TValue> target, IDictionary<TKey, TValue> source) => target.Populate(source);
-
-    private void Populate(IDictionary<TKey, TValue> dictionary)
+    void ICollectionConstructor.Populate(object input)
     {
+        var dictionary = (IDictionary<TKey, TValue>)input;
         foreach (var pair in dictionary) AddNew(pair);
     }
     public int Count => _items.Count;

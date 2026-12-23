@@ -14,7 +14,7 @@ using System.Diagnostics.CodeAnalysis;
 namespace System.Collections.Generic
 {
     /// <summary>A set of distinct items, by hash.</summary>
-    public class HashSet<T> : ISet<T>, IReadOnlySet<T>, IHasCollectionHome
+    public class HashSet<T> : ISet<T>, IReadOnlySet<T>, IHasCollectionHome, ICollectionConstructor
     {
         private const int StartOfFreeList = -3;
         private const int ShrinkThreshold = 3;
@@ -91,20 +91,16 @@ namespace System.Collections.Generic
         {
             if (collection == null)
                 throw new ArgumentNullException("collection");
-            unsafe
-            {
-                Exception? error = CollectionMemory.Fill(this, collection, &Fill, _home);
-                if (error == null) return;
-                CollectionMemory.Free(_entries, _home);
-                CollectionMemory.Free(_buckets, _home);
-                throw error;
-            }
+            Exception? error = CollectionMemory.Fill(this, collection, _home);
+            if (error == null) return;
+            CollectionMemory.Free(_entries, _home);
+            CollectionMemory.Free(_buckets, _home);
+            throw error;
         }
 
-        private static void Fill(HashSet<T> target, IEnumerable<T> source) => target.Populate(source);
-
-        private void Populate(IEnumerable<T> collection)
+        void ICollectionConstructor.Populate(object input)
         {
+            var collection = (IEnumerable<T>)input;
             if (collection is HashSet<T> other && EqualityComparersAreEqual(this, other))
             {
                 ConstructFrom(other);

@@ -11,7 +11,7 @@ public sealed class LinkedListNode<T>
     public LinkedListNode<T>? Next { get; internal set; }
 }
 
-public class LinkedList<T> : ICollection<T>, IReadOnlyCollection<T>, IHasCollectionHome
+public class LinkedList<T> : ICollection<T>, IReadOnlyCollection<T>, IHasCollectionHome, ICollectionConstructor
 {
     private CollectionHome _home = CollectionHome.Here();
     void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
@@ -23,24 +23,20 @@ public class LinkedList<T> : ICollection<T>, IReadOnlyCollection<T>, IHasCollect
     public LinkedList(IEnumerable<T> collection)
     {
         ArgumentNullException.ThrowIfNull(collection);
-        unsafe
+        Exception? error = CollectionMemory.Fill(this, collection, _home);
+        if (error == null) return;
+        while (First != null)
         {
-            Exception? error = CollectionMemory.Fill(this, collection, &Fill, _home);
-            if (error == null) return;
-            while (First != null)
-            {
-                var node = First;
-                First = node.Next;
-                CollectionMemory.Free(node, _home);
-            }
-            throw error;
+            var node = First;
+            First = node.Next;
+            CollectionMemory.Free(node, _home);
         }
+        throw error;
     }
 
-    private static void Fill(LinkedList<T> target, IEnumerable<T> source) => target.Populate(source);
-
-    private void Populate(IEnumerable<T> collection)
+    void ICollectionConstructor.Populate(object input)
     {
+        var collection = (IEnumerable<T>)input;
         foreach (T item in collection) AddLast(item);
     }
     private LinkedListNode<T> NewNode(T value)

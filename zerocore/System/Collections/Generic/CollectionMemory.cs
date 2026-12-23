@@ -109,6 +109,11 @@ namespace System.Collections.Generic
         void Call(void* state);
     }
 
+    internal interface ICollectionConstructor
+    {
+        void Populate(object source);
+    }
+
     internal static unsafe class CollectionMemory
     {
         // Runs target.Call(state), and gives back what it threw, or null, for
@@ -133,29 +138,27 @@ namespace System.Collections.Generic
         // Nothing outside the constructor can reach the collection yet.
         // A mark lets it free just the storage it owns at the time of a
         // throw, even after many resizes. No bookkeeping in Add or Resize.
-        internal static Exception? Fill<TCollection, TSource>(TCollection target, TSource source,
-            delegate*<TCollection, TSource, void> fill, CollectionHome home)
+        internal static Exception? Fill(ICollectionConstructor target, object source, CollectionHome home)
         {
             if (!home.IsHeap || System.Runtime.CatchFrames.s_throw == null)
             {
-                fill(target, source);
+                target.Populate(source);
                 return null;
             }
-            var call = new Construction<TCollection, TSource> { Target = target, Source = source, Fill = fill };
-            return Run(&Construction<TCollection, TSource>.Invoke, System.Runtime.CompilerServices.Unsafe.AsPointer(ref call));
+            var call = new Construction { Target = target, Source = source };
+            return Run(&Populate, System.Runtime.CompilerServices.Unsafe.AsPointer(ref call));
         }
 
-        private struct Construction<TCollection, TSource>
+        private struct Construction
         {
-            internal TCollection Target;
-            internal TSource Source;
-            internal delegate*<TCollection, TSource, void> Fill;
+            internal ICollectionConstructor Target;
+            internal object Source;
+        }
 
-            internal static void Invoke(void* state)
-            {
-                ref var call = ref System.Runtime.CompilerServices.Unsafe.AsRef<Construction<TCollection, TSource>>(state);
-                call.Fill(call.Target, call.Source);
-            }
+        private static void Populate(void* state)
+        {
+            ref var call = ref System.Runtime.CompilerServices.Unsafe.AsRef<Construction>(state);
+            call.Target.Populate(call.Source);
         }
 
         private static Exception? Run(delegate*<void*, void> body, void* argument)
