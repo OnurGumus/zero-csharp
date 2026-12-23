@@ -428,6 +428,7 @@ sealed partial class ThreadInbox : Fiber.IoWaiter
 
     internal override void Ready(short revents)
     {
+        Fiber.CheckCompletionPipe(revents);
         unsafe
         {
             // SAFETY: only this thread reads the pipe. Consume the byte

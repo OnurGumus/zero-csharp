@@ -1481,9 +1481,10 @@ static class SocketNative
     static bool InProgress(int e) => e == (Mac ? 36 : 115);      // EINPROGRESS
     static bool Interrupted(int e) => e == 4;                    // EINTR
 
-    static SocketError LastError()
+    static SocketError LastError() => FromErrno(Errno);
+
+    internal static SocketError FromErrno(int e)
     {
-        int e = Errno;
         if (Mac)
         {
             return e switch
@@ -1589,6 +1590,8 @@ static class SocketNative
                 return SocketError.OperationAborted;
             if (revents == Fiber.TimedOut)
                 return SocketError.TimedOut;
+            if (revents < 0)
+                return FromErrno(-revents);
             if (revents != 0)
                 return SocketError.Success;
             // fd, and this thread's wake pipe: Close on another thread

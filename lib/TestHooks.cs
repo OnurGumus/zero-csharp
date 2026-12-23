@@ -42,7 +42,11 @@ public static class SocketTestHooks
     static unsafe int FailThenWrite(void* fds, nuint count, int timeout)
     {
         // SAFETY: PollIO supplies at least the waiting fiber's pollfd.
-        unsafe { *((short*)fds + 3) = 4; }
+        unsafe
+        {
+            *((short*)fds + 3) = 4;
+            *Fiber.__errno_location() = 4; // EINTR
+        }
         return ++s_polls == 1 ? -1 : 1;
     }
 
@@ -59,6 +63,37 @@ public static class SocketTestHooks
             return expired ? result == Fiber.TimedOut && s_polls == 1 : result == 4 && s_polls == 2;
         }
     }
+
+    static unsafe int InvalidPoll(void* fds, nuint count, int timeout)
+    {
+        unsafe
+        {
+            // SAFETY: one waiter and the calling thread's errno.
+            *((short*)fds + 3) = 4;
+            *Fiber.__errno_location() = 22; // EINVAL
+        }
+        if (++s_polls > 1) Environment.FailFast("poll retried after EINVAL");
+        return -1;
+    }
+
+    public static void FailPoll(bool start)
+    {
+        unsafe
+        {
+            // SAFETY: a single test scheduler and static methods.
+            if (start)
+            {
+                s_polls = 0;
+                s_saved = Fiber.Poll;
+                Fiber.Poll = &InvalidPoll;
+            }
+            else Fiber.Poll = s_saved;
+        }
+    }
+
+    static delegate*<void*, nuint, int, int> s_saved;
+
+    public static void FailedCompletionPipe() => Fiber.CheckCompletionPipe(Fiber.PollFailure(22));
 
     public static bool RejectZeroSend() =>
         SocketProgress.Stalled(1, 0) && !SocketProgress.Stalled(0, 0);

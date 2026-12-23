@@ -344,6 +344,7 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
     // A worker said some jobs are done (poll found its byte).
     internal override void Ready(short revents)
     {
+        Fiber.CheckCompletionPipe(revents);
         _waiting = false;
         unsafe
         {

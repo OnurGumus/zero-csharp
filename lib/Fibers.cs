@@ -49,6 +49,7 @@
 
 #nullable enable annotations
 using System;
+using System.Diagnostics.Contracts;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics.Mos;
@@ -349,6 +350,29 @@ public static partial class Fiber
     // C64 have none. Its array holds struct pollfd: { int fd; short events;
     // short revents; }.
     internal static delegate*<void*, nuint, int, int> Poll;
+    [DllImport("libc")] internal static unsafe extern int* __errno_location();
+
+    // revents uses the low bits only. Save a failed poll's errno in the
+    // record itself, since other fibers can change errno before it resumes.
+    // Only EINTR has no result. Fall back to EIO for an invalid errno.
+    [NoAlloc, NoThrow]
+    internal static short PollFailure(int error)
+    {
+        Contract.Ensures(error == 4 ? Contract.Result<short>() == 0 :
+            Contract.Result<short>() < 0);
+        Contract.Ensures(error < 1 || error > 32767 || error == 4 ||
+            Contract.Result<short>() == -error);
+        if (error == 4) return 0;
+        return error is > 0 and <= 32767 ? (short)-error : (short)-5;
+    }
+
+    // A worker still owns the job's buffers until it signals completion.
+    // Reading a blocking pipe or releasing those buffers would be unsafe.
+    internal static void CheckCompletionPipe(short revents)
+    {
+        if (revents < 0)
+            Environment.FailFast("Fiber.Run: poll failed on a worker completion pipe");
+    }
 
     // PollIO, set by the first WaitForIO. Run calls it through this pointer,
     // so a program that never waits on input or output doesn't carry its
@@ -702,6 +726,7 @@ public static partial class Fiber
     // POLLIN, POLLOUT...), letting the others run. Returns what poll said,
     // or 0 outside a fiber, where the caller waits by itself. With a
     // deadline (Clock.Monotonic; 0: none), TimedOut once it has passed.
+    // A permanent poll failure returns the negated errno.
     internal static short WaitForIO(int fd, short events, long deadline = 0)
     {
         Scheduler* s = This;
@@ -763,7 +788,7 @@ public static partial class Fiber
 
     // An async operation's record (r->Body its IoWaiter) waits for fd to be
     // ready for events, without a fiber: Ready is called, from Fiber.Run,
-    // when it is, or with TimedOut at the deadline, or Cancelled. The record
+    // when it is, or with TimedOut, Cancelled or a negative errno. The record
     // goes off the list before Ready is called, so Ready can wait again.
     internal static void WaitForIOAsync(Record* r, int fd, short events, long deadline = 0)
     {
@@ -959,10 +984,11 @@ public static partial class Fiber
             if (timeout == -1 && TryInbox != null && TryInbox(count > 1))
                 return;
             int ready = Poll(fds, (nuint)count, timeout);
+            short failure = ready < 0 ? PollFailure(*__errno_location()) : (short)0;
             if (wake >= 0 && ready > 0 && *(short*)(fds + n * 8 + 6) != 0)
                 Closing.Woken();
             bool closing = Closing.Any;
-            if (ready <= 0 && !deadlines && !closing)
+            if (ready <= 0 && failure == 0 && !deadlines && !closing)
                 return;
             long now = deadlines ? Clock.Monotonic : 0;
             Record* done = null;
@@ -975,6 +1001,8 @@ public static partial class Fiber
                 i++;
                 if (revents == 0 && f->WakeAt != 0 && f->WakeAt <= now)
                     revents = TimedOut;
+                if (revents == 0)
+                    revents = failure;
                 if (closing && Closing.Contains(f->Fd))
                     revents = Cancelled;
                 if (revents == 0)

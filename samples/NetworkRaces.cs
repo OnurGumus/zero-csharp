@@ -237,6 +237,31 @@ public static class Program
         WaitFor(ref s_go, 10000);           // the other thread closes the socket now
     }
 
+    static void PermanentPollError()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var near = Connected(listener, out TcpClient far);
+        listener.Stop();
+        using (far)
+        {
+            // Both wait forever for input. A failed poll must complete each
+            // once, without treating stale bits as permission to retry I/O.
+            var stream = far.GetStream();
+            var pending = stream.ReadAsync(new byte[1]);
+            SocketTestHooks.FailPoll(true);
+            Fiber.Spawn(near.Client!, static socket =>
+            {
+                int n = socket.Receive(new byte[1], SocketFlags.None, out SocketError error);
+                Check("sync poll failure", n == 0 && error == SocketError.InvalidArgument);
+            });
+            Fiber.Run();
+            SocketTestHooks.FailPoll(false);
+            Check("async poll failure", pending.IsCompleted && pending.Result == 0 &&
+                stream.Error == SocketError.InvalidArgument);
+        }
+    }
+
     static void ClosedBeforeFirstWait()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -588,6 +613,7 @@ public static class Program
             Check("deadline survives failed poll", SocketTestHooks.RetryFailedPoll(true));
         });
         Fiber.Run();
+        PermanentPollError();
         Check("only an empty send may return zero", SocketTestHooks.RejectZeroSend());
         Section("Socket progress");
         TakenWhileACallFinishes();

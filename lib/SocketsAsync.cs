@@ -199,6 +199,10 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
         {
             Error = SocketError.TimedOut;
         }
+        else if (revents < 0)
+        {
+            Error = SocketNative.FromErrno(-revents);
+        }
         else if (!Attempt(_fd))
         {
             Wait(_fd); // not ready after all
