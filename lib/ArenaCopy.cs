@@ -142,7 +142,7 @@ public partial struct Arena
                 copy.Follow(address);
             nint result = copy.Translate(address);
             copy.RunMending();
-            copy.Finish();
+            copy.FinishMending();
             copy.Dispose();
             return Unsafe.As<nint, Exception>(ref result);
         }
@@ -367,27 +367,41 @@ public partial struct Arena
             }
         }
 
-        // Once every reference is translated: each copied collection grows
-        // in its new arena from now on, and Dictionary and HashSet hash
-        // their copied keys again (an object's default hash is its address).
-        // An immutable one builds a new tree for that. If it is outside the
-        // arena the exception goes to, it may outlive that arena: its tree
-        // is made on the heap.
-        public void Finish()
+        // Finish for CopyOutError. An immutable collection builds a new tree
+        // to hash its keys again. If it is outside the arena the exception
+        // goes to, it may outlive that arena: its tree is made on the heap.
+        public void FinishMending()
         {
             unsafe
             {
                 nint source = (nint)_source._state;
                 AllocatorSetting current = CurrentAllocator();
+                // SAFETY: the list holds live collections, copies or not.
+                for (nuint i = 0; i < _t->CollectionCount; i++)
+                {
+                    nint address = _t->Collections[i];
+                    bool outlives = _t->Home._state != null && !_t->Home.IsLive((void*)address);
+                    SetAllocator(outlives ? default : current);
+                    ((System.Collections.Generic.IHasCollectionHome)Unsafe.As<nint, object>(ref address)).Copied(source);
+                }
+                SetAllocator(current);
+            }
+        }
+
+        // Once every reference is translated: each copied collection grows
+        // in its new arena from now on, and Dictionary and HashSet hash
+        // their copied keys again (an object's default hash is its address).
+        public void Finish()
+        {
+            unsafe
+            {
+                nint source = (nint)_source._state;
                 // SAFETY: the list holds copies of collections, made above.
                 for (nuint i = 0; i < _t->CollectionCount; i++)
                 {
                     nint copy = _t->Collections[i];
-                    bool outlives = _t->Home._state != null && !_t->Home.IsLive((void*)copy);
-                    SetAllocator(outlives ? default : current);
                     ((System.Collections.Generic.IHasCollectionHome)Unsafe.As<nint, object>(ref copy)).Copied(source);
                 }
-                SetAllocator(current);
             }
         }
 
