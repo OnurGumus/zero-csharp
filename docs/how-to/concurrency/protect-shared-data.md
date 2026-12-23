@@ -15,6 +15,7 @@ First find out who shares the data, because each case needs another tool:
 | Async methods or fibers on one thread, with no wait in the middle of the change | Nothing. They switch only where they wait. |
 | Async methods on one thread, with an `await` in the middle of the change | [`SemaphoreSlim`](#guard-state-across-an-await) |
 | Several threads, and the data is one number | [`Interlocked`](#share-a-result) |
+| Several threads, and the data is one dictionary, queue or stack | [A concurrent collection](#use-a-concurrent-collection) |
 | Several threads, and the data is anything else | [`lock`](#lock-shared-data) |
 | Several threads that each need memory to work with | [An arena for each thread](#give-each-thread-its-own-arena) |
 
@@ -214,6 +215,32 @@ program ends. So use this for data that changes now and then. For a counter, use
 make a new version inside a temporary scope or an arena that is freed while another thread can still
 read it.
 
+<a id="use-a-concurrent-collection"></a>
+
+## Use a concurrent collection
+
+**This needs a newer build than SDK 0.27.0.**
+
+`ConcurrentDictionary`, `ConcurrentQueue`, `ConcurrentStack` and `ConcurrentBag` take care of the
+locking themselves, and you use them as in .NET. [.NET's
+documentation](https://learn.microsoft.com/en-us/dotnet/api/system.collections.concurrent) describes them, and [what is different
+here](../../concepts/what-works.html#same-types) is short.
+
+Each call is safe, but two calls in a row aren't one change. To add or change an entry, use
+`AddOrUpdate` and not a read followed by a write.
+
+Two things need care, because nothing collects garbage:
+
+- **Make the collection outside any arena or [temporary scope](../memory/temporary-scopes.html).** It
+  takes memory from the place where you made it. If that is an arena, several threads would use the
+  arena at once, which isn't safe. For the same reason, don't add objects from a scope that closes
+  while the collection is still in use.
+- **A `foreach` first copies all the items**, and so do `Keys` and `Values`. If you run such a loop
+  again and again, open an [object scope](../memory/temporary-scopes.html#use-an-object-scope-instead)
+  each time, around that one `foreach`, so that its copy is freed. Each thread needs [an arena of its
+  own](#give-each-thread-its-own-arena) for it. Don't call `AddOrUpdate` or `GetOrAdd` with a lambda
+  inside the scope: C# can keep the lambda for later calls, and the scope would free it.
+
 <a id="lock-shared-data"></a>
 
 ## Lock data that several threads change
@@ -333,8 +360,9 @@ This is what threads may and may not share:
 
 | | May threads share it? |
 |---|---|
-| Arenas, `ArenaList`, `Dict` and the other collections | No. Give each thread its own, or use a `lock`. |
+| Arenas, `ArenaList`, `Dict`, `List<T>` and the other ordinary collections | No. Give each thread its own, or use a `lock`. |
 | `SemaphoreSlim`, tasks, `TaskCompletionSource`, channels, fibers | No. They belong to one thread. |
+| `ConcurrentDictionary`, `ConcurrentQueue`, `ConcurrentStack`, `ConcurrentBag` | Yes, if they were made outside any arena or scope. |
 | `Console` output | It is buffered. Print the results after the loop, not inside it. |
 | Creating objects with `new`, calls through interfaces, `lock`, `Interlocked`, `Volatile` | Yes. |
 | Static constructors | Yes. The first thread runs the constructor, and the others wait until it is done. |
