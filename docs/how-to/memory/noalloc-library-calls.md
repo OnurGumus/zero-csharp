@@ -1,6 +1,6 @@
 ---
 title: Use library calls in a method that never allocates
-index: 31
+index: 32
 ---
 
 # Use library calls in a method that never allocates

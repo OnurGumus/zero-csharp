@@ -5,27 +5,34 @@ index: 2
 
 # Keep temporary objects across an await
 
-A café takes an order, waits for a second item and adds it to the same
-list. A [synchronous temporary scope](temporary-scopes.html) must close
-before a wait. How can we keep the list alive until the order is complete?
+Your async function makes a list, waits for something, and goes on with the same list. When it has finished,
+you need only a number. In a native Zero program nothing removes the list afterwards, so a server or a loop
+that calls the function again and again uses more and more memory.
 
-Use `Temporary.AsyncHandler` for this small, experimental set of async
-operations. You'll need a [Zero SDK project](../../get-started/install-with-dotnet.html)
-using 0.27.0 or later and a native target with [fibers](../concurrency/use-fibers.html).
-If all the work on the list can happen after the wait, open an ordinary
-temporary scope in a helper after the wait instead.
+A [temporary scope](temporary-scopes.html) solves this for code that doesn't wait, but it must be closed
+before an `await`. For code that waits, use **`Temporary.AsyncHandler`**. You give it your async function.
+For each call, it keeps the function's objects until the function has finished, also during the waits, and
+then frees them all together. The build checks that nothing uses them later.
+
+<div class="lang-text" data-lang="csharp">
+
+If your function doesn't need the same objects before and after an `await`, a temporary scope is enough. Put it in an
+ordinary function, and call that from your async function. The build refuses a scope written directly in an `async`
+method, even if it closes before the `await`.
+
+</div>
+
+It needs SDK 0.27.0 or later, and a target that has [fibers](../concurrency/use-fibers.html), the light
+threads on which async code runs here. WebAssembly doesn't have them. The handler is still **experimental**:
+it accepts only a small set of operations, which this page lists. If all the work with the list can happen
+*after* the wait, you don't need it. Then wait first, and call a function with an ordinary temporary scope.
 
 ## Count one order in two steps
 
-Dishes have numeric IDs. Each customer orders two portions
-of the same dish. Add one portion, pause with `Task.Yield()`, then
-add the other. The pause lets us test that the list survives a wait.
-
-**You write `CountAsync`** (`countAsync` in F#). It's the function that
-does the work for one order. Zero supplies `Temporary.AsyncHandler`.
-You give it your function once, then call its `RunAsync` method for each
-order. Replace `Program.cs` or `Program.fs` with the program below and run
-`dotnet run`.
+In this program, a customer orders a dish, and a moment later a second portion of it. Dishes are numbers
+here, because a handler works with numbers. `Task.Yield()` stands for the wait: it lets other work run and
+then continues. Put the program in `Program.cs` or `Program.fs` of a [Zero SDK
+project](../../get-started/install-with-dotnet.html) and run `dotnet run`:
 
 <!-- sample: sdk/test/fixtures/temporarydocs/OrdersAsync.cs file -->
 ```csharp
@@ -83,203 +90,182 @@ let run () = task {
 (run ()).Wait()
 ```
 
+```text
+4
+```
+
 <div class="lang-text" data-lang="csharp">
 
-Read from `Main`. In `new Temporary.AsyncHandler(CountAsync)`, the name
-without parentheses passes the method itself. The constructor expects
-a `Func<int, Task<int>>` — a function taking an integer and returning a
-task whose result is an integer. That explains the signature
-`static async Task<int> CountAsync(int dish)`. Calling `CountAsync(7)`
-directly would skip the handler's temporary storage.
+There are three parts:
+
+- **`CountAsync`** is your function. It does the work for one order: it makes the list, waits, and returns
+  the count.
+- **`new Temporary.AsyncHandler(CountAsync)`** makes the **handler**. `CountAsync` has no parentheses,
+  because you give the handler the function itself and don't call it. Make the handler once, before the
+  loop.
+- **`await count.RunAsync(dish)`** runs your function for one order. The number you pass arrives as `dish`,
+  and you get back the number that your function returns.
+
+Always call the function through the handler. `await CountAsync(7)` gives the same number, but its list
+would be an ordinary object that stays in memory.
 
 </div>
 
 <div class="lang-text" data-lang="fsharp">
 
-Read from `(run ()).Wait()`. Inside `run`, the function
-`fun dish -> countAsync dish` tells the handler which work to run.
-It takes a dish number and returns a task whose result is an integer.
-Calling `countAsync 7` directly would skip the handler's temporary storage.
+There are three parts:
+
+- **`countAsync`** is your function. It does the work for one order: it makes the list, waits, and returns
+  the count.
+- **`Temporary.AsyncHandler(fun dish -> countAsync dish)`** makes the **handler**. You give it the function
+  that it will run. Make the handler once, before the loop.
+- **`let! n = count.RunAsync(dish)`** runs your function for one order. The number you pass arrives as
+  `dish`, and you get back the number that your function returns.
+
+Always call the function through the handler. `let! n = countAsync 7` gives the same number, but its list
+would be an ordinary object that stays in memory.
 
 </div>
 
+This is what happens to the list. It is still there after the wait, and it is freed before you get the
+result:
+
 ```text
-Caller            Handler calls your function         Back in the caller
-RunAsync(7)       [7] -> yield -> [7, 7] -> 2         total = 2
-RunAsync(8)       [8] -> yield -> [8, 8] -> 2         total = 4
+ your loop         in the handler                              your loop
+ RunAsync(7)       [7] ... waits ... [7, 7] -> 2   list gone   total = 2
+ RunAsync(8)       [8] ... waits ... [8, 8] -> 2   list gone   total = 4
 ```
 
-The program prints **4**. The function returns a `Task<int>`. The
-handler keeps the list and that task alive through the wait, saves
-the integer result, releases the order's storage and completes the
-`ValueTask<int>` that the caller awaits. It copies a supported exception
-out if the function fails.
+If your function throws an exception, the handler copies the exception out before it frees the objects, and
+you get it where you await the result.
 
-Await each result **once**, on the owning thread, before reusing the
-handler. For two simultaneous orders, prepare two handlers. The checked
-subset includes integer inputs and results, local lists of integers,
-`Task.Yield()` and static read-only `TaskCompletionSource<int>` gates.
-Use a direct static method or a noncapturing F# task function. The SDK
-rejects unknown calls, including `Task.Delay`, detached tasks, threads and fibers.
+## Await each result once, before the next call
 
-## Save an order and print the ticket
+One handler does one piece of work at a time. So await the result of `RunAsync` before you call it again. If
+you don't, the program stops:
 
-Suppose the till keeps getting orders like `apple, 3`. The kitchen needs
-a file containing `APPLE x 3`. The cashier wants a confirmation **after**
-the write finishes. The same label has to survive the wait.
+```text
+Unhandled exception: Await the previous request on the owning thread before
+reuse.
+```
 
-Use a native SDK build that includes checked async file calls. SDK 0.27.0
-rejects these calls with `ZERO036`. Run this example in an empty directory
-because it replaces `order.txt` and `ticket.txt`.
+The **owning thread** is the thread that made the handler. All calls and awaits must happen there.
 
-<!-- sample: sdk/test/fixtures/temporarydocs/SendOrder.cs file -->
-```csharp
-using System;
-using System.Threading.Tasks;
+To work on two orders at the same time, make two handlers:
 
-static class Program
-{
-    static async Task<int> SendOrder(int id)
-    {
-        string line = await File.ReadAllTextAsync("order.txt");
-        string[] fields = line.Trim().Split(',');
-        if (fields.Length != 2)
-            return 0;
-
-        string label = fields[0].ToUpper() + " x " + fields[1].Trim();
-        await File.WriteAllTextAsync("ticket.txt", label);
-        Console.WriteLine($"Sent order {id}: {label}");
-        return 1;
-    }
-
-    static async Task Main()
-    {
-        File.WriteAllText("order.txt", "  apple, 3 ");
-        var kitchen = new Temporary.AsyncHandler(SendOrder);
-        if (await kitchen.RunAsync(7) == 0)
-            Console.WriteLine("Expected an item and a quantity.");
-    }
-}
+```csharp no-sample
+var first = new Temporary.AsyncHandler(CountAsync);
+var second = new Temporary.AsyncHandler(CountAsync);
+var a = first.RunAsync(7);
+var b = second.RunAsync(8);
+total += await a + await b;
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: sdk/test/fixtures/temporarydocs/SendOrder.fs file -->
-```fsharp no-check reason="The temporary_docs SDK test builds and runs both programs"
-open System
-
-let sendOrder (id: int) = task {
-    let! (line: string) = File.ReadAllTextAsync("order.txt")
-    let fields = line.Trim().Split(',')
-    if fields.Length <> 2 then
-        return 0
-    else
-        let label = fields[0].ToUpper() + " x " + fields[1].Trim()
-        do! File.WriteAllTextAsync("ticket.txt", label)
-        Console.Write("Sent order ")
-        Console.Write(id)
-        Console.Write(": ")
-        Console.WriteLine(label)
-        return 1
-}
-
-let run () = task {
-    File.WriteAllText("order.txt", "  apple, 3 ")
-    let kitchen = Temporary.AsyncHandler(fun id -> sendOrder id)
-    let! sent = kitchen.RunAsync(7)
-    if sent = 0 then
-        Console.WriteLine("Expected an item and a quantity.")
-}
-
-(run ()).Wait()
+```fsharp no-sample no-check reason="a fragment, not a whole program"
+let first = Temporary.AsyncHandler(fun dish -> countAsync dish)
+let second = Temporary.AsyncHandler(fun dish -> countAsync dish)
+let a = first.RunAsync(7)
+let b = second.RunAsync(8)
+let! x = a
+let! y = b
+total <- total + x + y
 ```
 
-Open `ticket.txt` and compare it with the confirmation.
+Also await each result only once. The handler uses the same object for every result, so an old one means
+nothing after the next call. Awaiting it again then stops the program with
+`ValueTask: awaited after its operation was reused`.
+
+<a id="what-a-handler-may-contain"></a>
+
+## What the function may contain
+
+The build has to understand the whole function, or it can't promise that nothing is used too late. When it
+finds something it can't follow, it stops with `ZERO036`. With `Task.Delay` in the function, for example:
 
 ```text
-ticket.txt    APPLE x 3
-Console       Sent order 7: APPLE x 3
+error ZERO036: ... cannot verify temporary scope through Task.Delay. Move
+it outside the scope or use an explicit arena.
 ```
 
-Replace `"  apple, 3 "` with `"apple"` and run again. With no comma,
-`Split` gives one field. The handler returns `0`, the caller prints
-`Expected an item and a quantity.` and the previous ticket stays on disk.
+The function takes one `int` and returns a `Task<int>`. Inside it, SDK 0.27.0 accepts:
 
-The handler owns the text it reads, the split array and the label until
-it finishes. Only the integer reaches the caller. Reuse the handler for
-the next order. The [same string and console operations](temporary-scopes.html#process-text-inside-a-scope)
-work here as in a synchronous scope.
+<div class="lang-text" data-lang="csharp">
 
-Await each file operation directly. The I/O thread may still need the
-buffer until the operation finishes. Dropping the task, polling it or
-saving it to await later gives `ZERO036`. In F#, use `let!` for reads and
-`do!` for writes.
+- a `List<int>`, with `Add`, `Count` and `list[0]`. A list of strings or an array is refused;
+- `if`, and loops with `for` and `while`. These are allowed here, although a [temporary
+  scope](temporary-scopes.html#when-the-sdk-refuses-a-scope) without `await` refuses them. A `foreach` over the
+  list is refused: use `for`, with `list.Count` and `list[i]`;
+- `+`, `-`, `*` and comparisons of numbers. `/` and `%` are refused;
+- waiting with `await Task.Yield()`, or for the task of a `static readonly TaskCompletionSource<int>`. That
+  is an object with which another part of the program can send one number to the waiting function;
+- throwing an `InvalidOperationException`. Most other exception types are refused. The build also accepts `try` with
+  `catch`, but [a `catch` block never runs](../errors/recover-from-errors.html) in a native program. Handle the
+  exception where you call the handler;
+- [starting child functions](#wait-for-every-child) and waiting for them.
 
-| What you need | Calls the handler can await |
-|---|---|
-| Read a whole file | `File.ReadAllTextAsync`, `File.ReadAllBytesAsync` |
-| Replace a file | `File.WriteAllTextAsync`, `File.WriteAllBytesAsync` with a byte array |
-| Add text to the end | `File.AppendAllTextAsync` |
+The function must be a static method, and you must pass it by its name, as above. A lambda is refused with
+`an unresolved async handler. Use a static method`.
 
-Canceling the handler waits for its work to finish. A write can still
-reach disk even if the caller receives a cancellation error.
-For streaming, see [Read and write files](../system/read-files-with-async.html#read-a-large-file-in-pieces).
+</div>
 
-## Wait for a timer
+<div class="lang-text" data-lang="fsharp">
 
-This example requires a build of Zero that includes `Temporary.Delay`.
-SDK 0.27.0 users can run the counting example with `Task.Yield()`.
+- a `ResizeArray<int>`, with `Add`, `Count` and `list[0]`. An F# list, or a `ResizeArray<string>`, is
+  refused;
+- `if` and `match`. A `for` or `while` loop and `let mutable` are refused;
+- `+`, `-`, `*` and comparisons of numbers. `/` and `%` are refused;
+- waiting with `do! Task.Yield()`, or with `let!` for the task of a `TaskCompletionSource<int>` in a
+  top-level value. That is an object with which another part of the program can send one number to the
+  waiting function. The program then needs a main function marked `[<EntryPoint>]`;
+- raising an `InvalidOperationException`. Most other exception types are refused;
+- [starting child functions](#wait-for-every-child) and waiting for them.
 
-In the counting function above, replace the yield with
-`await Temporary.Delay(10);` in C# or `do! Temporary.Delay(10)` in F#.
-The list stays live until the handler finishes. The same wait works in
-a registered child.
+The function must be a top-level function, and must not use local values of the code that makes the handler.
+Otherwise the build says `an unresolved async handler. Use a static method`.
 
-`Temporary.Delay` describes a duration in milliseconds. Each await starts
-a fresh timer. Discarding the value schedules nothing. Zero milliseconds
-completes immediately. Negative durations, including `-1`, are rejected.
-Canceling the request waits for the timer and the rest of the handler to
-finish before releasing storage. Choose a short delay when cancellation
-needs to be responsive.
+</div>
 
-`Task.Delay` starts immediately, so ignoring its task could leave a timer
-pointing into a closed arena. The native checker still refuses `Task.Delay`
-and manual callback registration inside handlers.
+It refuses `Task.Run`, new threads and new fibers, because their work could go on after the objects are
+freed.
 
-## Read a buffered HTTP response
+<div class="lang-text" data-lang="csharp">
 
-This requires a build of the SDK and `ZeroCSharp.Http` that includes
-checked HTTP calls. SDK 0.27.0 rejects them with `ZERO036`.
+If you store a list in a static field, you get the other error, `ZERO035`, because the field would still point
+at the freed list.
 
-If you only need a status code or a body length, reuse an `HttpClient`
-from `ZeroCSharp.Http` and let each round reclaim its response. Create
-the client before the first round and dispose it after the last one.
-The client's connection pool and cookie storage survive between rounds.
+</div>
 
-- Inside `Temporary.Open()`, call `client.Get(url)` and read
-  `response.StatusCode` or `response.IsSuccessStatusCode` before leaving
-  the scope. You can also take the length of `GetString(url)` or
-  `GetByteArray(url)`. Returning the response or keeping it in a field
-  fails the lifetime check.
-- In a `Temporary.AsyncHandler`, keep the client in a static read-only
-  field or an immutable F# module binding. Await the call directly with
-  `var response = await Client.GetAsync(Url);` in C# or
-  `let! (response: HttpResponseMessage) = client.GetAsync(url)` in F#.
-  The checker also recognizes directly awaited `GetStringAsync` and
-  `GetByteArrayAsync`. Return an integer from the handler.
+<div class="lang-text" data-lang="fsharp">
 
-The SDK checks that the handler waits for the request before the round
-ends. Saving the task to await later, polling its awaiter or dropping
-the task fails with `ZERO036`. For streaming, use a separate scope that
-stays open until you have finished reading and disposed the stream.
+It also refuses to store a list in a `let mutable` at the top level, because that would still point at the freed
+list. For a value named `saved`, the message is `ZERO036` with `set_saved`. This is a real mistake in the
+program, and not only something that the build can't follow.
 
-## Wait for every child
+</div>
 
-Suppose two cooks each prepare one portion. The order must stay open
-until both cooks finish. You write two functions this time. The parent
-starts both jobs, and the child returns the number of portions it made.
-Zero passes a `Temporary.Group` to the parent and a cancellation token
-to each child.
+<a id="save-an-order-and-print-the-ticket"></a>
+<a id="wait-for-a-timer"></a>
+<a id="read-a-buffered-http-response"></a>
+
+### With a newer build: text, files, timers and web requests
+
+A build newer than SDK 0.27.0 also accepts strings and console output, calls that read or write a whole
+file, waiting for a time, and simple web requests. [Wait for files, timers and web
+requests](temporary-async-waits.html) shows each of them. It also accepts [calls to your own async
+functions](../concurrency/async-memory.html#await-a-helper-inside-a-request).
+
+If your function needs something else, you can manage the memory yourself: [Free the memory with an
+arena](../concurrency/async-memory.html#free-the-memory-with-an-arena) has the rules for that.
+
+<a id="wait-for-every-child"></a>
+
+## Run two jobs for one order
+
+Suppose two cooks each make one portion of the same order, at the same time. The order is ready only when
+both have finished. For this you write two functions. The **parent** starts the jobs, and the **child** does
+one job:
 
 <!-- sample: sdk/test/fixtures/temporarydocs/Group.cs file -->
 ```csharp
@@ -341,76 +327,208 @@ let portions = count.RunAsync(7).Result
 Console.WriteLine(portions)
 ```
 
-The program prints **2**. Each `group.Run(dish)` starts the child
-function with its own temporary storage and returns a `Task<int>`.
-Both jobs start before the parent waits for either result. They take
-turns on one scheduler thread. The F# example reads `.Result` once at
-the top level. Inside a task, use `let!` as in the first program.
-
 ```text
-Parent    open --- start A --- start B --- await A --- await B --- return
-Cook A               open --- yield --- return 1
-Cook B                           open --- yield --- return 1
-Caller    RunAsync(7) -------------------------------------------- 2
+2
 ```
 
-Returning or throwing seals the group. Even an ignored child task must
-finish before the parent closes. A fault requests cancellation of the
-other children. A fault takes precedence over cancellation. Cancellation
-before entry skips the round. Once work has started, cancellation waits
-for the handler and its children. A child that never finishes can hold
-the group open indefinitely.
+You give both functions to the handler, first the parent and then the child. The parent gets one more
+parameter, a **group**. Each call of `group.Run(dish)` starts the child function once and returns a task
+with its result. Both children are started before the parent waits for the first one. They take turns on the
+same thread: when one waits, the other runs. Every child has temporary memory of its own, which is freed
+when that child finishes.
+
+```text
+ parent    start --- run A --- run B --- wait for A --- wait for B --- 2
+ child A             start --- waits --- return 1
+ child B                       start --- waits --- return 1
+```
+
+<div class="lang-text" data-lang="fsharp">
+
+The F# program reads the result with `.Result`, because it is at the top level of the program and not inside
+a `task`. Inside a `task`, write `let! portions = count.RunAsync(7)`.
+
+</div>
+
+The handler always waits for all children, also when the parent doesn't. Only then does it free the parent's
+memory and give you the result. For this reason, a child that never finishes keeps the whole order waiting
+for ever.
+
+### When a child fails or you cancel
+
+- **If the parent or a child throws an exception**, the handler asks the other children to stop, waits for
+  them, and gives you the exception. The request to stop arrives through the `CancellationToken` that each
+  child gets. `token.ThrowIfCancellationRequested()` in the example is where a child notices it.
+- **You can cancel from outside** by passing a token of your own: `RunAsync(7, token)`. If it is canceled
+  before the call, your function doesn't run at all. If it is canceled later, the handler still waits until
+  the function and its children have finished, and you then get an `OperationCanceledException`.
+- **If both happen**, you get the exception and not the cancellation.
 
 <a id="await-requests-in-an-f-loop"></a>
+<a id="what-happens-in-the-callers-loop"></a>
 
-## What happens in the caller's loop?
+## Check the loop that calls the handler
 
-In the [first program](#count-one-order-in-two-steps), the handler owns
-the temporary storage for each order. The caller owns the handler and
-the running total. Creating a new handler on every turn would itself
-allocate outside the order. Keep it outside the loop in both languages.
+The handler frees what your function makes. The loop around it is ordinary code, so what the loop itself
+makes isn't freed. Make the handler *before* the loop, because a new handler in every round would be one
+more object that stays.
 
-<details class="lesson">
-<summary>Why an F# loop can trigger ZERO037</summary>
+<div class="lang-text" data-lang="fsharp">
 
-F# can allocate a function for the work remaining after each `let!`.
-That happens in the caller,
-outside the handler. In the first program the native SDK can give each
-iteration its own temporary storage for those functions.
+In F# there is something less visible. For the code after each `let!`, the compiler makes a small object,
+and this happens in your loop and not in the handler. In the program above that is no problem, because the
+build recognizes the loop and gives every round temporary memory of its own. It can do so if:
 
-The F# optimization applies to verified integer `for` and `while` loops in
-the native entry assembly with reflection disabled. Keep the handler
-and scalar counters in local variables. Integer arithmetic such as
-`total <- total + n % 2` can stay inside the loop.
+- the loop is a `for` over integers or a `while`, in the program itself and not in a library;
+- the loop uses only the handler, integers, `bool` values and a cancellation token;
+- reflection is off, which is the default.
 
-If an iteration saves a list in an outer collection, its storage must
-survive the iteration. The SDK leaves that loop alone. It reports
-`ZERO037` when it recognizes a request loop that will use ordinary caller
-storage, including in a native library. The caller's continuations can
-then accumulate even when every request finishes. Use
-`dotnet build -warnaserror:ZERO037` to fail the build on this warning.
-Indirect calls can hide a request from the checker.
+Suppose you collect the results in a list instead:
 
-</details>
+```fsharp no-sample no-check reason="a fragment, built by hand with SDK 0.27.0"
+let saved = ResizeArray<int>()
+for dish in 7 .. 8 do
+    let! n = count.RunAsync(dish)
+    saved.Add n
+```
 
-## Measure reuse after warm-up
+This list must live longer than one round, so the build leaves the loop as it is and warns you. Printing in the
+loop has the same effect:
 
-With normal pooling, the process can retain four first blocks for async
-work. One F# iteration, its request and two children can each use one.
-Synchronous scopes use only the first slot. More concurrent work can
-create additional arenas, which are destroyed when the pool is full.
-Larger requests can allocate additional blocks. Guard pages and debug
-checks disable reuse.
+```text
+warning ZERO037: F# request loop run@15-1 uses ordinary caller storage.
+Continuations may accumulate on each iteration. ...
+```
 
-On native builds, compare `Temporary.AsyncHandler.ArenasCreated` across batches to see
-whether async rounds still create arenas. Check `RetainedCapacity`
-when the pool is idle. Both counters cover the process. After draining
-the requests, each handler should report zero `Outstanding` and zero
-`LiveCapacity`. Compare `PeakUsed` and `PeakCapacity` for fixed inputs.
-Measure `GC.GetTotalAllocatedBytes()` separately for allocations outside arenas.
+A *continuation* is the small object for the code after `let!`. The program is still correct, but each round
+leaves a little memory behind. That doesn't matter for a hundred rounds, but it does for a server. Keep only
+integers in the loop if you can. To make the build fail on this warning, use
+`dotnet build -warnaserror:ZERO037`.
 
-The pooled tests measure C# `await` and F# `let!` across two batches of
-10,000 requests each, including the caller. Both reuse a prepared handler.
-Creating handlers or tasks outside the loop's temporary storage, retaining
-exceptions and holding disposable resources can still grow memory.
-Measure the actual request loop before relying on bounded memory.
+The build doesn't see a request that is hidden behind other calls, so no warning is no proof. Measure the
+loop as well.
+
+</div>
+
+<a id="measure-reuse-after-warm-up"></a>
+
+## Measure that memory stops growing
+
+Run the same number of orders several times and compare. The first batch may take some memory, because
+things are made that are used again later. After that, the numbers must stay the same however many orders
+there are:
+
+```csharp no-sample
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+static class Program
+{
+    static async Task<int> CountAsync(int dish)
+    {
+        var order = new List<int> { dish };
+        await Task.Yield();
+        order.Add(dish);
+        return order.Count;
+    }
+
+    static async Task Main()
+    {
+        var count = new Temporary.AsyncHandler(CountAsync);
+        for (int batch = 1; batch <= 3; batch++)
+        {
+            long before = GC.GetTotalAllocatedBytes();
+            for (int i = 0; i < 1000; i++)
+                await count.RunAsync(i);
+            long heap = GC.GetTotalAllocatedBytes() - before;
+            long arenas = Temporary.AsyncHandler.ArenasCreated;
+            Console.WriteLine($"batch {batch}: heap +{heap}, arenas {arenas}");
+        }
+    }
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+open System
+open System.Threading.Tasks
+
+let countAsync (dish: int) = task {
+    let order = ResizeArray<int>()
+    order.Add(dish)
+    do! Task.Yield()
+    order.Add(dish)
+    return order.Count
+}
+
+let runBatch (count: Temporary.AsyncHandler) = task {
+    let mutable total = 0
+    for i in 1 .. 1000 do
+        let! n = count.RunAsync(i)
+        total <- total + n
+    return total
+}
+
+let count = Temporary.AsyncHandler(fun dish -> countAsync dish)
+for batch in 1 .. 3 do
+    let before = GC.GetTotalAllocatedBytes()
+    (runBatch count).Wait()
+    let heap = GC.GetTotalAllocatedBytes() - before
+    let arenas = Temporary.AsyncHandler.ArenasCreated
+    printfn "batch %d: heap +%d, arenas %d" batch heap arenas
+```
+
+Run it as a Release build, `dotnet run -c Release`. On a Mac with an Arm processor and SDK 0.27.0, it
+prints:
+
+<div class="lang-text" data-lang="csharp">
+
+```text
+batch 1: heap +680, arenas 1
+batch 2: heap +0, arenas 1
+batch 3: heap +0, arenas 1
+```
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+```text
+batch 1: heap +1984, arenas 2
+batch 2: heap +1600, arenas 2
+batch 3: heap +1600, arenas 2
+```
+
+The 1,600 bytes come from starting a batch and waiting for it to end. With 4,000 orders in a batch the
+number is the same.
+
+</div>
+
+- `GC.GetTotalAllocatedBytes()` counts what was put on the ordinary heap, outside the handler.
+- `ArenasCreated` counts the pieces of memory that were made for handlers. A handler takes such an **arena**
+  for each order and gives it back, so the count stops when the same ones are used again.
+
+In a Debug build, `ArenasCreated` goes up with every order. That is normal. The checks for memory mistakes,
+which are on in Debug builds, need a fresh arena each time.
+
+A handler has more counters. When no work is running, `Outstanding` (arenas in use) and `LiveCapacity`
+(their size in bytes) must be 0. `PeakUsed` and `PeakCapacity` say how much memory the biggest order needed.
+`Temporary.AsyncHandler.RetainedCapacity` is the memory kept for the next orders. That one and
+`ArenasCreated` are for the whole program, and the others belong to one handler. The counters exist only in
+native builds.
+
+Handlers, tasks and exceptions that you keep in the loop, and objects that must be disposed, can still make
+memory grow. So measure your real loop. [Test memory usage](test-memory-usage.html) shows how to make a test
+of it.
+
+## In the zero-csharp repository
+
+This section is for people working on zero-csharp itself, not for SDK projects.
+
+The handler is in `lib/TemporaryAsync.cs`, and the checks are in
+`sdk/ZeroCSharp.Bitcode/TemporaryAsyncCheck.cs` and `TemporaryLoops.cs` (the F# loops). `lib/Temporary.cs`
+keeps up to four idle arenas for async work, because one round of an F# loop, its request and two children
+can each need one. `sdk/test/run.sh temporary_async temporary_docs` tests all this, also with two batches of
+10,000 requests in C# and F#.

@@ -1,6 +1,6 @@
 ---
 title: Free memory yourself
-index: 23
+index: 24
 ---
 
 # Free memory yourself

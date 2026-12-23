@@ -1,6 +1,6 @@
 ---
 title: Fix objects that outlive their scope
-index: 5
+index: 6
 ---
 
 # Fix objects that outlive their scope
