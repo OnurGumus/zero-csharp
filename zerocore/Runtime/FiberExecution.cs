@@ -48,7 +48,7 @@ namespace System.Runtime
             bool next = ObjectAllocator.TakeNextOnHeap();
             s_hooks!.Wait();
             if (next)
-                ObjectAllocator.PutBackNextOnHeap();
+                ObjectAllocator.MakeNextOnHeap();
         }
 
         // A microcontroller's interrupt mask belongs to each fiber: Fiber's

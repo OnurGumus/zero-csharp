@@ -261,29 +261,44 @@ public static class Program
         public static int Read() => Value;
     }
 
+    // Lets the others run itself.
+    static class PausingConstructor
+    {
+        public static readonly int Value = Compute();
+        static int Compute()
+        {
+            Fiber.Yield();
+            return 8;
+        }
+        public static int Read() => Value;
+    }
+
     // Not inlined: the compiler would put an object nobody else sees on the stack.
     [MethodImpl(MethodImplOptions.NoInlining)]
     static object Made(int length) => new int[length];
 
     // Allocates in an arena of its own, before and after the others' turns.
-    // Asks for the heap first if it's the one that waits for the constructor,
-    // as the code of a lambda that is made for the first time does.
-    static void AllocateBetween(bool waits)
+    // With a constructor to run or wait for, it asks for the heap first, as
+    // the code of a lambda that is made for the first time does.
+    static void AllocateBetween(int constructor)
     {
         Arena own = Arena.Create(1024);
         Arena.ObjectScope objects;
         unsafe { objects = own.OpenObjectScope(); } // SAFETY: nothing made inside is kept.
         using (objects)
         {
-            if (waits)
+            if (constructor != 0)
             {
                 System.Runtime.CompilerCache.NextObject();
-                int value = OuterConstructor.Read();
+                int value = constructor == 1 ? SlowConstructor.Read() + 1
+                    : constructor == 2 ? OuterConstructor.Read() : PausingConstructor.Read();
                 nuint before = own.Used;
                 object first = Made(4);
                 nuint between = own.Used;
                 object second = Made(4);
-                Check("the object asked for goes to the heap after a wait", value == 8 && between == before && own.Used > between && first != second);
+                Check(constructor == 1 ? "the object asked for goes to the heap after a wait"
+                    : constructor == 2 ? "and after a wait inside a constructor"
+                    : "and after a constructor that pauses", value == 8 && between == before && own.Used > between && first != second);
             }
             else
             {
@@ -326,8 +341,8 @@ public static class Program
         Fiber.Run();
 #if !ZERO_DOTNET
         Fiber.Spawn(0, static _ => Check("slow constructor", SlowConstructor.Read() == 7));
-        Fiber.Spawn(true, AllocateBetween);
-        Fiber.Spawn(false, AllocateBetween);
+        for (int constructor = 3; constructor >= 0; constructor--)
+            Fiber.Spawn(constructor, AllocateBetween);
         Fiber.Run();
 #endif
 

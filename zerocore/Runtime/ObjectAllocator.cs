@@ -237,8 +237,9 @@ namespace System.Runtime
 
         // The next object this thread makes goes to the heap, whatever
         // allocator is set, and the one after it to that allocator again.
-        // See CompilerCache. A static constructor in between keeps its own
-        // objects on the heap anyway and doesn't use this up.
+        // See CompilerCache. A static constructor that runs in between, or
+        // that a fiber waits for, doesn't use this up: RunStaticConstructor
+        // and FiberExecution.Wait put it aside.
         internal static void MakeNextOnHeap()
         {
             void* setting = CurrentSetting();
@@ -267,10 +268,6 @@ namespace System.Runtime
             void* setting = CurrentSetting();
             return setting != null && TakeNextOnHeap(setting);
         }
-
-        // After TakeNextOnHeap on this thread, also inside a static
-        // constructor, where no allocator is set until it ends.
-        internal static void PutBackNextOnHeap() => ((Setting*)CurrentSetting())->NextOnHeap = true;
 
         /// <summary>
         /// Makes objects that last for the whole program, even inside an object
@@ -348,9 +345,14 @@ namespace System.Runtime
             {
                 delegate*<void*, nuint, void*> allocate = setting->Allocate;
                 void* context = setting->Context;
+                // Not for an object of the constructor's, nor of a fiber that
+                // runs while the constructor pauses.
+                bool next = TakeNextOnHeap(setting);
                 Set(null, null);
                 ((delegate*<void>)constructor)();
                 Set(allocate, context);
+                if (next)
+                    setting->NextOnHeap = true;
             }
             if (swapMarks != null)
                 swapMarks(marks);
