@@ -96,9 +96,10 @@ packages that were made for zero mode, C libraries, or source code that you add 
 
 - [Check compatibility](check-compatibility.html) shows a tool that reads your project and lists what won't
   compile and what needs a closer look. It doesn't change your project.
-- [Port a .NET program](port-a-dotnet-program.html) goes through a port step by step, from the project file to
-  measuring memory. It also shows how to move a large application one part at a time while it still runs on
-  .NET.
+- [Port a .NET program](port-a-dotnet-program.html) goes through a port in five steps, from the project file to
+  testing the native program, and explains the usual build errors.
+- [Move a large application in parts](port-in-parts.html) shows how to move one part at a time while the
+  application still runs on .NET.
 
 **To look something up**
 

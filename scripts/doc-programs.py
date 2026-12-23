@@ -27,6 +27,10 @@ FENCE = re.compile(r'(?ms)^( *)```(csharp|fsharp) no-sample[^\n]*\n(.*?)^ *```')
 SKIP = {
     ('from-dotnet/check-compatibility.md', 'fsharp', 'GetProperties'):
         'an example of code that the compatibility check refuses',
+    ('from-dotnet/port-in-parts.md', 'csharp', 'using Shop;'):
+        'uses the library made earlier on the page',
+    ('from-dotnet/port-in-parts.md', 'fsharp', 'open Shop'):
+        'uses the library made earlier on the page',
     ('how-to/libraries/build-a-native-library.md', 'csharp', 'MathLib.'):
         "a .NET program that uses the library's generated bindings",
     ('how-to/libraries/build-a-native-library.md', 'csharp', '[DllImport("MathLib")]'):

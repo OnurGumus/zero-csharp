@@ -29,6 +29,10 @@ public static class SocketTestHooks
     // and before it takes the Catch.Run's record.
     public static delegate*<void> BetweenCloseSteps;
 
+    // Socket, given an address of another family than its own, before it looks
+    // whether it's in dual mode: a Close from another thread can come now.
+    public static delegate*<void> OtherFamily;
+
     // Keep the resolver pending even if the system answers immediately.
     public static bool HoldLookup;
 

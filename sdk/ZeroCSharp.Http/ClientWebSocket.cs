@@ -143,7 +143,8 @@ public sealed class ClientWebSocket : WebSocket
         foreach (var address in addresses)
         {
             CheckConnecting();
-            _tcp = new TcpClient(address.AddressFamily);
+            // For both families: a mapped address (::ffff:127.0.0.1) is IPv4.
+            _tcp = new TcpClient();
             if (_tcp.Client.TryConnect(new IPEndPoint(address, endpoint.Port), out failure)) break;
             _tcp.Dispose();
         }

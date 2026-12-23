@@ -1,6 +1,6 @@
 ---
 title: Build for Android and the iOS simulator
-index: 5
+index: 6
 ---
 
 # Build for Android and the iOS simulator

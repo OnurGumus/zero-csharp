@@ -1,6 +1,6 @@
 ---
 title: Use the Pico 2's second core
-index: 12
+index: 13
 ---
 
 # Use the Pico 2's second core
