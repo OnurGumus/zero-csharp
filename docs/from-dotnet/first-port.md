@@ -165,7 +165,7 @@ F#. It prints the same text as on .NET.
 
 On .NET, the garbage collector removes objects that the program doesn't use any more. Zero mode has no garbage
 collector. The text of the file, every word, the dictionary and the report all stay in memory until the program
-ends. In the C# program that is about 3.5 KB for one report. In F# the number is different.
+ends. For one report, that is a little more than 4 KB in C# and in F#.
 
 This program prints its report and ends. The operating system then takes back all of its memory. So there is
 nothing to fix, and if your own program works like this, your port may be finished here.
@@ -308,6 +308,112 @@ read it once, before the loop.
 [When the SDK refuses a scope](../how-to/memory/temporary-scopes.html#when-the-sdk-refuses-a-scope) lists what
 works inside a scope and what to do with the rest.
 
+### Free a whole report
+
+What if the file changes, and the program has to make a new report every minute? Then all of `Report` belongs in the
+scope, and a temporary scope can't do that. Use an **object scope**. It works in the same way, but the build doesn't check
+it, so it accepts any code. The objects go into an [arena](../concepts/glossary.html#arena), a block of memory that you
+make once:
+
+```csharp no-sample
+static void PrintReport(Arena work, string path)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: the report is printed here, and nothing keeps it.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+        Console.Write(Report(path, 3));
+}   // the text, the words and the report are freed here
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "the report is printed here, and nothing keeps it">]
+let printReport (work: Arena) (path: string) =
+    arena work {
+        Console.Write(report path 3)
+    }   // the text, the words and the report are freed here
+```
+
+Make the arena outside the loop and pass it in:
+
+```csharp no-sample
+Arena work = Arena.Create(16 * 1024);   // made once
+Console.Write(Report(Notes, 3));        // the first report, without a scope
+for (int i = 0; i < 100; i++)
+    PrintReport(work, Notes);
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let work = Arena.Create(16un * 1024un)   // made once
+for _ in 1 .. 100 do
+    printReport work notes
+```
+
+We measured 100 reports: the heap grew 0 bytes. Without the scope, each report left a little more than 4 KB.
+
+<div class="lang-text" data-lang="csharp">
+
+The first report is made without a scope for a reason. `Report` contains lambdas such as `p => p.Value`. The compiler
+makes each of these objects at its first use and keeps it for the whole program, so it must not be made inside a scope.
+If you forget this, a Release build crashes, and a Debug build stops with `a static field points at an object it is about to free`
+([why](../how-to/memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope)).
+
+</div>
+
+- **You check it, not the build.** Nothing made in the scope may be used after it. To return a string,
+  [copy it out](../how-to/memory/run-dotnet-code-in-an-arena.html#free-the-objects-of-every-round).
+- **Calls that use the same arena must run one after another.** Give each thread, and each task that can wait in the
+  middle, [an arena of its own](../how-to/concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+- **An exception must not leave the scope.** If the work can fail, call `Catch.Run` ([step 3](#step-3-recover-with-catch.run))
+  inside the scope, as below. If it is around the scope, what the failed report made stays in the arena.
+
+```csharp no-sample
+static void PrintOrExplain(Arena work, string path)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only text is printed here, and nothing is kept.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+        TryPrint(path);
+}
+
+static void TryPrint(string path)
+{
+    // Uses path, so the compiler doesn't keep this lambda.
+    Exception error = Catch.Run(() => Console.Write(Report(path, 3)));
+    if (error != null)
+        Console.WriteLine(error.Message);
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "only text is printed here, and nothing is kept">]
+let printOrExplain (work: Arena) (path: string) =
+    arena work {
+        let error = Catch.Run(fun () -> Console.Write(report path 3))
+        if not (isNull error) then
+            Console.WriteLine(error.Message)
+    }
+```
+
+<div class="lang-text" data-lang="csharp">
+
+Don't write this lambda as `static () => ...`, as in step 3. The compiler would make it once and keep it, like the
+lambdas in `Report`.
+
+The first report without a scope must also have **succeeded** before you call `PrintOrExplain`. If the file was missing,
+`Report` stopped at `File.ReadAllText`, before it came to its lambdas, so they don't exist yet. If the file can be
+missing at the start, make the lambdas yourself, outside every scope: put each one in a `static readonly` field, and
+give the field to `OrderByDescending` and `ThenBy`.
+
+</div>
+
 ### Try more copies
 
 The program takes the number of copies as an argument. With 2,000 copies, the second number must still be 0:
@@ -435,6 +541,7 @@ error. [Recover from errors](../how-to/errors/recover-from-errors.html) has the 
 
 - A program that does its work once can often be compiled as it is.
 - In a loop that runs for a long time, make the temporary objects inside a scope that opens and closes in every pass.
+- If the build refuses a temporary scope, use an object scope on an arena that you pass in.
 - `Catch.Run` takes the place of `try`/`catch`, and cleanup code goes after it.
 
 You can also build this program for .NET, to compare the results. There the garbage collector removes the strings,

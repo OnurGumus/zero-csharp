@@ -53,6 +53,14 @@ Start it with `dotnet run`. The number depends on the page. On the day this was 
 577 characters
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** A native Zero program has no garbage collector, so the answer and its text stay in
+memory, about 13 KB for this page. Make the client once, and make each request in a function that frees what it creates:
+[Requests that you repeat](../network/use-httpclient.html#requests-that-you-repeat).
+
+</div>
+
 Two parts of the project file need an explanation:
 
 - **`$(ZeroSdkVersion)`** is the version of the SDK that your project uses. The packages are released together with the

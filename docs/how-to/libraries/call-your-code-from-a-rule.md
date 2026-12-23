@@ -99,6 +99,37 @@ if vm.Compile(rule.AsSpan()) = ScriptStatus.Ready
 
 A rule that uses a field you didn't add, such as `order.note`, doesn't compile.
 
+### Run the rule for many orders
+
+Create the fields and the engine once, compile the rule once, and then run it for each order in a function like
+this. A zero program has no garbage collector, and an engine takes about 18 KB that stays until the program
+ends. `StartWith` and `Run` create no objects, so this function can run a million times:
+
+```csharp no-sample
+static int PriceOf(ScriptEngine vm, Order order)
+{
+    const uint readOrder = 1;
+    if (vm.StartWith(order, permissions: readOrder)
+            != ScriptStatus.Running ||
+        vm.Run() != ScriptStatus.Completed)
+        return order.Total;   // the rule failed: the full price
+    return vm.Value;
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let priceOf (vm: ScriptEngine) (order: Order) =
+    if vm.StartWith(order, permissions = readOrder) = ScriptStatus.Running
+       && vm.Run() = ScriptStatus.Completed then
+        vm.Value
+    else
+        order.Total   // the rule failed: the full price
+```
+
+An engine runs one rule at a time, so give each thread an engine of its own.
+
 <a id="call-a-function-from-a-rule"></a>
 
 ## Let a rule call a function
@@ -160,6 +191,9 @@ A function can take up to two integers and returns an integer. For one that retu
 valid name. Check that in a real program. Add everything before you make the engine, because after that the list
 can't be changed. A list can hold 16 functions, and an engine can have both fields and functions:
 `new ScriptEngine(fields, host)`.
+
+Here too, create the host and the engine once. Calling `Start` and `Run` again and again, with calls to `price` in
+the rule, creates no objects. What your own function creates is up to you.
 
 ## Decide what each run may use
 
@@ -246,6 +280,16 @@ let quote (item: int) = task {
 It needs `using System.Threading;` and `using System.Threading.Tasks;` as well (`open` in F#). To keep it short, the
 example returns -1 for every failure. In your program, look at the status to tell them apart.
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `Quote` makes a new host and a new engine each time, about 20 KB in all. Create
+them once and call only `Start` and `RunAsync` for each item. About 1.4 KB for each call is then left, for the tasks.
+An [object scope](../../concepts/glossary.html#object-scope) can't free that, because it must not stay open across an
+`await`. If you can get the price before the rule starts, do that and use a function without `await`, as in
+[the section above](#call-a-function-from-a-rule).
+
+</div>
+
 The difference from the last section is `RunAsync`. Only this method can start an async function. `Run` stops in
 front of the call and returns `AwaitingHost`. `RunAsync` has two limits of its own:
 
@@ -276,6 +320,14 @@ The rule calls it as `api.price(id)`, also inside a query:
 ```text
 return order.lines.Sum(id => await api.price(id));
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `Bind` and `TryAddAsync` belong at the start of the program, once. But each call of
+`api.price` makes the address, the answer and its text. If many orders have the same products, keep the prices in
+[a cache](cache-values.html), so that most calls make no request.
+
+</div>
 
 The rule can use only the functions that you added. It can't choose another address or change the client. The
 [HttpClient example](https://github.com/OnurGumus/zero-csharp/blob/master/libs/Script/README.md#bind-a-typed-host-object)

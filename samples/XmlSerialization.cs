@@ -100,6 +100,23 @@ public static class Program
         return text.ToString();
     }
 
+    // docs:free
+    static int CountItems(Arena work, XmlSerializer orders, string xml)
+    {
+        Arena.ObjectScope scope;
+        // SAFETY: only the number leaves the block.
+        unsafe { scope = work.OpenObjectScope(); }
+        using (scope)
+        {
+            var order = (Order)orders.Deserialize(new StringReader(xml))!;
+            int count = 0;
+            foreach (Line line in order.Lines)
+                count += line.Qty;
+            return count;
+        }   // the order, its lines and the reader are freed here
+    }
+    // docs:end
+
     // Zero mode's types have no names: the ones the errors here can be.
     static string Name(Exception e) => e switch
     {
@@ -143,6 +160,12 @@ public static class Program
         Console.WriteLine($"{back.Customer}: {back.Lines.Count} lines, {back.Total}");
         // docs:end
         Console.WriteLine($"{(int)back.Status} {back.Lines[1].Description} {back.Tags!.Length} {back.Discount.HasValue}");
+
+        // docs:free-use
+        Arena work = Arena.Create(32 * 1024);
+        int items = CountItems(work, serializer, text.ToString());
+        Console.WriteLine($"{items} items");
+        // docs:end
 
         // docs:namespaces
         var namespaces = new XmlSerializerNamespaces();

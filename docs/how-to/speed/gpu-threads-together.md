@@ -89,6 +89,15 @@ ms = Gpu.Run("Sum", launch, values, total);
 int got = total.Span[0];
 ```
 
+**Free the buffers when you have the result.** Neither the end of the method nor a garbage collector does it for you. A function that makes buffers and doesn't free them loses their whole size on every call:
+
+```csharp no-sample
+values.Free();
+total.Free();
+```
+
+If you launch the kernel again and again with the same amount of data, make the buffers once and fill them again.
+
 The kernel needs a group size that is a power of two, because it halves the number of threads in each step. It needs one `int` of memory for each thread. The library can't check such rules, so write them next to the
 kernel, as the comment above does.
 
@@ -215,6 +224,12 @@ static int CheckTensors()
 ```
 
 The kernel itself still gets plain pointers. Tensors are for the code on the CPU.
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `Free` gives the three buffers back, but `column` and `row` are ordinary objects, about 2.4 KB together. Make them once, or [free them with an object scope](use-tensors.html#free-the-temporaries). The `TensorSpan`s create nothing.
+
+</div>
 
 <a id="atomics"></a>
 

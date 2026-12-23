@@ -116,6 +116,15 @@ let addOne () =
 
 Now ten calls give 10. The calls get in one after the other, in the order in which they asked.
 
+<div class="leak-note">
+
+⚠️ **Each call of `AddOne` leaves its task in memory.** If you make such calls again and again, start them
+and wait for them in a function with an
+[object scope](async-memory.html#wait-inside-an-object-scope). The semaphore is made once and stays
+outside.
+
+</div>
+
 The code uses `SemaphoreSlim` and not `lock`, because C# doesn't allow an `await` inside a `lock`.
 
 - With a larger count, that many calls may be inside at once. For example, `new SemaphoreSlim(5)`
@@ -154,6 +163,13 @@ Parallel.For(0, 100_000, fun _ ->
 <div class="lang-text" data-lang="fsharp">
 
 `hits[0]` ends at exactly 100000. With `hits[0] <- hits[0] + 1` it could be less.
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The `fun` is an object, and each run makes a new one. Make it
+once at the top of a module, `let addHit = Action<int>(fun _ -> ...)`, and pass `addHit`.
+
+</div>
 
 </div>
 
@@ -371,8 +387,36 @@ Parallel.For(0, parts.Count, parts, sumPart);
 long heapGrowth = GC.GetTotalAllocatedBytes() - heapBefore;
 ```
 
-`Parts` is a struct with the three values that the steps need, and `TestData` is a helper of this
-sample that creates the array `sums` on the main thread. In detail:
+<div class="lang-text" data-lang="fsharp">
+
+In F#, the work of one step can look like this. Only the sum leaves the scope:
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+[<Safety "only a number leaves the scope, and the arena ends last">]
+let sumPart (perPart: int) =
+    let mine = Arena.Create(4096un)
+    let sum =
+        arena mine {
+            let mutable sum = 0L
+            for i in 0 .. perPart - 1 do
+                let scratch: int[] = Array.zeroCreate 8
+                scratch[i % 8] <- i
+                sum <- sum + int64 scratch[i % 8]
+            return sum
+        }   // the small arrays are freed here
+    mine.Destroy()
+    sum
+
+let sums: int64[] = Array.zeroCreate Parallel.ProcessorCount
+// Made once, used by every loop.
+let addPart = Action<int>(fun part -> sums[part] <- sumPart 500)
+Parallel.For(0, sums.Length, addPart) |> ignore
+```
+
+</div>
+
+About the C# example: `Parts` is a struct with the three values that the steps need, and `TestData` is
+a helper of this sample that creates the array `sums` on the main thread. In detail:
 
 - `arena.AllocateObjectsHere()` sends every `new` on this thread to the arena, until the end of
   the `using` block. So `new int[8]` takes its memory from there.
@@ -385,6 +429,21 @@ sample that creates the array `sums` on the main thread. In detail:
 
 Each sum is 124,750, and `heapGrowth` is 0. That means that all the small arrays went to the
 arenas, and none was left over.
+
+### Tasks and fibers that wait need one too
+
+Tasks and fibers share one thread, but they have the same problem if they **wait** while a scope is
+open. During the wait another one runs. If it opens a scope on the same arena, the first scope to close
+frees memory that the other still needs, and the program crashes. So:
+
+- Let a function that opens a scope take the arena as a parameter. Then its caller decides who shares it.
+- Calls that use the same arena must run one after another.
+- Give each task or fiber that can wait inside a scope an arena of its own, as in
+  [this example with fibers](use-fibers.html#free-what-a-fiber-makes) and
+  [this one with tasks](async-memory.html#wait-inside-an-object-scope).
+
+[`Temporary.Open()`](../memory/temporary-scopes.html) doesn't have this problem, because each scope takes
+an arena of its own from a pool.
 
 ## In the zero-csharp repository
 

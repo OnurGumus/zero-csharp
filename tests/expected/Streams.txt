@@ -1,7 +1,7 @@
 PASS MemoryStream (16 checks)
 PASS FileStream (10 checks)
 PASS File modes (6 checks)
-PASS Arena (2 checks)
+PASS Arena (4 checks)
 PASS Stream (3 checks)
 PASS StreamWriter (5 checks)
 PASS StringWriter (2 checks)

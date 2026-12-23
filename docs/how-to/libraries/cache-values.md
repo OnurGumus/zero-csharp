@@ -37,11 +37,12 @@ Console.WriteLine(PriceOf(cache, "tea"));
 Console.WriteLine(PriceOf(cache, "tea"));
 
 static int PriceOf(MemoryCache cache, string product) =>
-    cache.GetOrCreate(product, entry =>
+    cache.GetOrCreate(product, static entry =>
     {
+        string name = (string)entry.Key;    // the product
         entry.SetAbsoluteExpiration(TimeSpan.FromMinutes(10));
-        Console.WriteLine($"looking up {product}");
-        return product.Length * 100;    // a slow query in real life
+        Console.WriteLine($"looking up {name}");
+        return name.Length * 100;    // a slow query in real life
     });
 ```
 
@@ -53,11 +54,15 @@ open Microsoft.Extensions.Caching.Memory
 
 let cache = new MemoryCache(MemoryCacheOptions())
 
-let priceOf (product: string) =
-    cache.GetOrCreate(product, fun entry ->
+// Made once. It takes the product from the entry.
+let lookUp =
+    Func<ICacheEntry, int>(fun entry ->
+        let product = entry.Key :?> string
         entry.SetAbsoluteExpiration(TimeSpan.FromMinutes(10.0)) |> ignore
         printfn "looking up %s" product
         product.Length * 100)   // a slow query in real life
+
+let priceOf (product: string) = cache.GetOrCreate(product, lookUp)
 
 printfn "%d" (priceOf "tea")
 printfn "%d" (priceOf "tea")
@@ -72,6 +77,14 @@ looking up tea
 The first argument of `GetOrCreate` is the **key**, the name under which the value is stored. The cache looks for it. If it
 finds a value, you get that value. If not, the cache calls your function, stores the result under the key and returns it.
 That is why the second call prints no `looking up` line.
+
+**This `PriceOf` can run a million times.** When the value is in the cache, the call creates no object. That is why the
+function takes the product from `entry.Key`. If it used the variable `product` from outside, the program would make a new
+function object for each call, also when the value is there already. It is about 70 bytes, and a native Zero program has no
+garbage collector to free it. In C#, the word `static` makes the compiler refuse such a use. In F#, `lookUp` is made once,
+outside `priceOf`.
+
+The cache itself is made once, at the start of the program, and lives as long as the program does.
 
 `SetAbsoluteExpiration` says how long the value may be used. After ten minutes it counts as gone, and the next call
 computes it again. If you set no time, the value stays until you remove it.
@@ -116,6 +129,14 @@ coffee: 550
 
 There is also `cache.Get<int>("coffee")`. If the key isn't there, it returns 0 for a number and `null` for an object. If 0
 or `null` can also be a real answer, use `TryGetValue`.
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `Set` with a time makes a new options object each time, of 96 bytes, and one of 24
+bytes for the number. If you store values often, make the options once, as in the
+[server below](#use-a-cache-in-an-http-server). Reading creates nothing.
+
+</div>
 
 ## Choose how long a value stays
 
@@ -211,6 +232,9 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Caching.Memory;
 
 var cache = new MemoryCache(new MemoryCacheOptions());
+// Made once and used for every value.
+var tenMinutes = new MemoryCacheEntryOptions()
+    .SetAbsoluteExpiration(TimeSpan.FromMinutes(10));
 using var app = WebApplication.Create();
 app.MapGet("/price/{product}", ctx =>
 {
@@ -221,7 +245,7 @@ app.MapGet("/price/{product}", ctx =>
         // Copies that stay when this request's memory is freed.
         using (ObjectAllocator.Lasting())
             cache.Set(new string(product.AsSpan()),
-                new string(text.AsSpan()), TimeSpan.FromMinutes(10));
+                new string(text.AsSpan()), tenMinutes);
     }
     return Results.Text(text);
 });
@@ -238,12 +262,16 @@ open Microsoft.AspNetCore.Http
 open Microsoft.Extensions.Caching.Memory
 
 let cache = new MemoryCache(MemoryCacheOptions())
+// Made once and used for every value.
+let tenMinutes =
+    MemoryCacheEntryOptions()
+        .SetAbsoluteExpiration(TimeSpan.FromMinutes(10.0))
 
 let remember (key: string) (value: string) =
     // Copies that stay when this request's memory is freed.
     use _ = ObjectAllocator.Lasting()
-    cache.Set(String(key.AsSpan()), String(value.AsSpan()),
-              TimeSpan.FromMinutes(10.0)) |> ignore
+    cache.Set(String(key.AsSpan()), String(value.AsSpan()), tenMinutes)
+    |> ignore
 
 let app = WebApplication.Create()
 app.MapGet("/price/{product}", fun (ctx: HttpContext) ->
@@ -265,6 +293,8 @@ app.Run(5080)
 - **The key must be copied too.** It comes from the request, like the value.
 - **A number needs `Lasting()` as well.** It needs no copy, but the cache keeps it in a small object, and that object must not
   be in the request's memory either.
+- **`tenMinutes` is made once.** If you pass a `TimeSpan` to `Set` instead, it makes a new options object for each value, and
+  inside `Lasting()` that object stays too.
 - **Don't use `GetOrCreate` in a handler.** It stores the key that you give it, and that key comes from the request. If you make
   a copy first, inside `Lasting()`, every request leaves one more copy behind, even when the value is in the cache already. With
   `TryGetValue` and `Set`, as above, you make copies only when there is something new to store.
@@ -276,7 +306,8 @@ app.Run(5080)
 `Remove`, `Compact` and the time limits take a value out of the cache, but the memory of the value isn't freed. The cache
 can't know whether another part of the program still uses the object.
 
-In the server above, each copy therefore stays until the program ends. That is fine for a few hundred products that are looked
+In the server above, each copy therefore stays until the program ends. A new product left about 350 bytes, and a request
+for a product that is in the cache left none. That is fine for a few hundred products that are looked
 up again every ten minutes. It isn't fine for millions of different keys, because the server grows with each of them. For
 such data use a [database](databases.html).
 

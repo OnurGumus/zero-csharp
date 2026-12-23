@@ -90,6 +90,12 @@ let fruit = [| "apple"; "pear" |]
 File.WriteAllText("fruit.txt", String.Join("\n", fruit) + "\n")
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `Join` and `+` make new strings. If you write such a file often, do it in a function with an [object scope](#where-the-strings-and-arrays-live).
+
+</div>
+
 If you read bytes, you often need the numbers in them. `BinaryPrimitives` gets them out, for example with
 `BinaryPrimitives.ReadUInt32LittleEndian(bytes)`. See
 [Read and write numbers in a binary format](../../concepts/bits-and-bytes.html#binary-formats-hex-and-base64).
@@ -170,6 +176,12 @@ two
 three
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each writer leaves about 9 KB in memory, and the reader about 20 KB. Closing them doesn't free that. Keep one writer open for the whole run, or [add lines without a writer](#write-again-and-again). Read in a function with an [object scope](#where-the-strings-and-arrays-live).
+
+</div>
+
 `using` in C# and `use` in F# are important here. The writer collects text in memory and writes it out in larger
 pieces. At the end of the `using` block it writes the rest and closes the file. Without that, the last lines can
 be missing. Closing the writer or the reader also closes the file under it.
@@ -235,7 +247,8 @@ the exception if that can happen.
 ### Get true or false instead of an exception
 
 If you only want to know whether a write worked, use `TryWriteAllText`, `TryAppendAllText` or
-`TryWriteAllBytes`. They return `false` on failure and never throw:
+`TryWriteAllBytes`. They return `false` on failure and never throw. They also create no objects, so you can call them as often as you
+like:
 
 ```csharp no-sample
 if (!File.TryWriteAllText("settings.txt", "volume=7"))
@@ -363,7 +376,7 @@ let countLines (workspace: Arena) (path: string) =
 File.WriteAllText("words.txt", "one\ntwo\nthree\n")
 let fileArena = Arena.Create(4096un)
 for round in 1 .. 3 do
-    printfn "%d" (countLines fileArena "words.txt")
+    Console.WriteLine(countLines fileArena "words.txt")
 printfn "Arena bytes in use: %d" fileArena.Used
 ```
 
@@ -378,11 +391,48 @@ Do everything that needs the lines inside the scope, and let only the result out
 string out, you have to copy it first. [Run ordinary .NET code in an
 arena](../memory/run-dotnet-code-in-an-arena.html) shows how.
 
+The caller makes the arena once and passes it in. Calls that use the same arena must run one after another. Give each
+thread, and each task or fiber that can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+
+An exception must not leave the scope, or the objects stay in the arena. If the file may be missing, use
+`TryReadAllText`, as `MessageLength` [above](#get-true-or-false-instead-of-an-exception) does. It never throws, and it frees
+everything too.
+
 **`Temporary.Open()` doesn't work for this.** A [temporary scope](../../concepts/glossary.html#temporary-scope) also
 frees objects at the end of a block, but the SDK has to check the code in it, and it can't check these calls. The
 build stops with [`ZERO036`](../memory/temporary-scopes.html#when-the-sdk-refuses-a-scope) for `ReadAllText`,
 `ReadAllLines` and `ReadAllBytes`, and also for `Directory.GetFiles` and `Directory.GetDirectories`. You can still
 work on the text in a temporary scope: read the file before you open the scope.
+
+### Write again and again
+
+Writing leaves something behind too. `WriteAllText` and `AppendAllText` make strings with the full path of the file, for
+their error messages. That was about 500 bytes per call for a path of 75 characters (SDK 0.27.0, on a Mac).
+
+`TryWriteAllText`, `TryAppendAllText` and `TryWriteAllBytes` create nothing. So a program that runs for long can write its
+log like this:
+
+```csharp no-sample
+static void Log(string message)
+{
+    if (!File.TryAppendAllText("log.txt", message)
+        || !File.TryAppendAllText("log.txt", "\n"))
+        Console.WriteLine("Can't write the log.");
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let log (message: string) =
+    if not (File.TryAppendAllText("log.txt", message)
+            && File.TryAppendAllText("log.txt", "\n")) then
+        Console.WriteLine("Can't write the log.")
+```
+
+100 calls of `Log("three")` left 0 bytes behind. The two calls write the message and the line ending separately, because
+`message + "\n"` would make a new string each time. A message that you build with `+` or `$"..."` is a new string too.
+Build it inside an object scope, and call `Log` there.
 
 ## How text is stored in the file
 

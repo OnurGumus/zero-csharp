@@ -80,7 +80,96 @@ The types are in `System.Text.Json`. You can ask for the same value again at any
 order, because the document stays in memory.
 
 In C#, `using` calls `Dispose` at the end of the block. After that you can't use the document or its
-elements any more: they throw `ObjectDisposedException`.
+elements any more: they throw `ObjectDisposedException`. It doesn't free their memory. The next section
+does.
+
+### Free the document
+
+The program above reads one document and ends, so it needs nothing more. Most programs read many: one for
+each request, message or file. Zero has no garbage collector, so each document and each string from it
+would stay in memory until the program ends. Even a document with one name in it leaves about 340 bytes.
+
+So read a document in a function that opens an **object scope**. While the scope is open, new objects go into
+an [arena](../../concepts/glossary.html#arena), a block of memory that the caller made before. When it closes,
+they are all freed, and the next call uses the same memory:
+
+<!-- sample: samples/JsonDocuments.cs free -->
+```csharp
+static string City(Arena work, string json)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only the copied string leaves the block.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        using JsonDocument order = JsonDocument.Parse(json);
+        JsonElement address = order.RootElement.GetProperty("address");
+        return scope.CopyOut(address.GetProperty("city").GetString()!);
+    }   // the document and its strings are freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System
+open System.Text.Json
+
+[<Safety "only the copied string leaves the scope">]
+let city (work: Arena) (json: string) =
+    arena work {
+        use order = JsonDocument.Parse(json)
+        let address = order.RootElement.GetProperty("address")
+        return address.GetProperty("city").GetString()
+    }   // the document and its strings are freed here
+```
+
+Make the arena once, before the loop:
+
+<!-- sample: samples/JsonDocuments.cs free-use -->
+```csharp
+Arena work = Arena.Create(16 * 1024);
+string[] orders =
+{
+    "{\"id\":7,\"address\":{\"city\":\"Oslo\"}}",
+    "{\"id\":8,\"address\":{\"city\":\"Rome\"}}",
+};
+foreach (string order in orders)
+    Console.WriteLine(City(work, order));
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let work = Arena.Create(16un * 1024un)
+let orders =
+    [| """{"id":7,"address":{"city":"Oslo"}}"""
+       """{"id":8,"address":{"city":"Rome"}}""" |]
+for order in orders do
+    Console.WriteLine(city work order)
+```
+
+```text
+Oslo
+Rome
+```
+
+The document can't leave the function, because its memory is gone then. A number can. A string must be copied
+out first: `CopyOut` does that in C#, and `return` in F#. Only these copies stay in memory.
+
+**Calls that use the same arena must run one after another.** If two calls overlap, the first one to end frees
+memory that the other still needs, and the program crashes. So give each thread
+[an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena), and don't wait for
+anything, such as the network, while the scope is open.
+
+**An exception must not leave the scope.** `Parse` and `GetProperty` throw on bad input, and what the scope created
+then stays in the arena. If your program should go on after bad JSON, put the
+[`Catch.Run`](../errors/recover-from-errors.html) inside the scope and not around it.
+
+A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check `JsonDocument` in it yet
+and stops with `ZERO036`.
+
+The other examples on this page are only parts of such a function. A ⚠️ below an example says so.
 
 ### When a value may be missing
 
@@ -140,6 +229,12 @@ tags: array of 2
 parents: object
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `GetString`, `GetRawText` and the `$"..."` in `Kind` make a new string each time. Put the loop into a function with an [object scope](#free-the-document).
+
+</div>
+
 ### Keep one value and drop the document
 
 An element belongs to its document. If you need it after `Dispose`, make a copy with `Clone`:
@@ -153,6 +248,12 @@ Console.WriteLine(kept.GetProperty("a")[1].GetInt32());
 ```
 
 It prints `3`.
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `Dispose` doesn't free the document, and `Clone` makes a second one. To keep one value, copy it out of an [object scope](#free-the-document) instead.
+
+</div>
 
 ### Write a value out again
 
@@ -172,6 +273,12 @@ Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan));
 {"father":"Byron","mother":null}
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again**, because of the buffer, the writer and the text. Put it into a function with an [object scope](#free-the-document), and return the text with `CopyOut`.
+
+</div>
+
 ### Compare two values
 
 `JsonElement.DeepEquals` compares what the values mean, not how they are written. `10` equals `1e1`,
@@ -185,6 +292,12 @@ Console.WriteLine(JsonElement.DeepEquals(one.RootElement, two.RootElement));
 ```
 
 It prints `True`.
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Compare in a function with an [object scope](#free-the-document), and return the `bool`.
+
+</div>
 
 ### Comments, and other small options
 
@@ -223,6 +336,12 @@ Console.WriteLine(root.ToJsonString());
 `\u0027`, which means the same character. The writer does this so that the text is also safe inside a
 web page.
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** A `JsonNode` makes an object for every value, so it leaves more behind than a `JsonDocument`. Change the document in a function with an [object scope](#free-the-document), and return the text with `CopyOut`.
+
+</div>
+
 ### Read from nodes
 
 Convert a node to a .NET value with a cast, or with `GetValue<T>()`. A property that doesn't exist
@@ -248,6 +367,12 @@ $.home.street
 ```
 
 In a path, `$` is the whole document.
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The conversion to `string` and `GetPath` make new strings. Read the values in the function that parses the document, inside its [object scope](#free-the-document).
+
+</div>
 
 ### Build a document in code
 
@@ -282,6 +407,12 @@ Console.WriteLine(book.ToJsonString(indented));
   "sequel": null
 }
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Build the document in a function with an [object scope](#free-the-document), and return the text with `CopyOut`. Make `indented` once, outside the function.
+
+</div>
 
 ### Move a node to another place
 
