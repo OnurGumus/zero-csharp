@@ -556,10 +556,10 @@ FAIL Next (nint 64): fails a Contract.Assert: y > 0 at Examples::Next IL_0037 wh
 
 <div class="lang-text" data-lang="fsharp">
 
-In F#, this needs `DEBUG` in the `Proof` settings, next to `CONTRACTS_FULL`
-([as shown here](prove-with-contracts.html#keep-the-contracts-in-the-compiled-program)). Without it, the F#
-compiler removes `Contract.Assert` and `Contract.Assume`, and the tool reports the method as proved
-without checking them.
+For F#, [`ZeroProve`](prove-with-contracts.html#prove-on-every-build) keeps
+`Contract.Assert` and `Contract.Assume` in the proof assembly even in Release.
+The [manual configuration](prove-with-contracts.html#keep-the-contracts-in-the-compiled-program)
+uses `DEBUG` to retain those calls and therefore selects the debug branches.
 
 </div>
 

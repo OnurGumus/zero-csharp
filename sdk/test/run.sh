@@ -282,14 +282,20 @@ run_limited() {
 test_zero_prove() {
     local dir name="ZeroProve" stamp
     dir=$(fixture zeroprove)
-    stamp="$dir/obj/prove/Debug/wasm/proved.stamp"
+    stamp="$dir/obj/prove/Debug/wasm/$TFM/proved.stamp"
     if ! (cd "$dir" && dotnet prove skill >/dev/null 2>&1); then
         LOG=$WORK/prove-install.log
         if ! (cd "$dir" && dotnet new tool-manifest && dotnet tool install DotNetProve --version 0.1.14) > "$LOG" 2>&1; then
             fail "$name" "installing the local tool"; return
         fi
     fi
+    if ! run_in "$dir" prove-plain build -p:ZeroProve=false; then
+        fail "$name" "plain multi-target library"; return
+    fi
+    cp "$dir/bin/Debug/$TFM/zeroprove.dll" "$dir/plain.dll"
     if ! run_in "$dir" prove-ok build ||
+       ! cmp -s "$dir/plain.dll" "$dir/bin/Debug/$TFM/zeroprove.dll" ||
+       ! grep -aq FirmwareOnly "$dir/obj/prove/Debug/uefi-x64/$TFM/zeroprove.dll" ||
        ! grep -q 'ZeroProve checking zeroprove for win-x64 (64 bits)' "$LOG" ||
        ! grep -q 'ZeroProve checking zeroprove for wasm (32 bits)' "$LOG" ||
        [ ! -f "$stamp" ]; then
@@ -297,7 +303,7 @@ test_zero_prove() {
     fi
     if [ ! -f "$dir/obj/Debug/$TFM/zeroprove.dll" ] ||
        grep -aq Ensures "$dir/obj/Debug/$TFM/zeroprove.dll" ||
-       ! grep -aq Ensures "$dir/obj/prove/Debug/wasm/zeroprove.dll"; then
+       ! grep -aq Ensures "$dir/obj/prove/Debug/wasm/$TFM/zeroprove.dll"; then
         fail "$name" "contract assembly isolation"; return
     fi
     if ! run_in "$dir" prove-again build || grep -q 'ZeroProve checking' "$LOG"; then
@@ -308,7 +314,23 @@ test_zero_prove() {
        ! grep -Eq 'Proof.cs\([0-9]+.*error' "$LOG" || [ -f "$stamp" ]; then
         fail "$name" "broken contract did not fail at its source"; return
     fi
+    if run_in "$dir/native" prove-native build -p:ZeroTarget="$HOST_RID" ||
+       ! grep -Eq 'Program.cs\([0-9]+.*error PROVE001.*Ensures' "$LOG"; then
+        fail "$name" "missed the native OS or architecture branch"; return
+    fi
+    if run_in "$dir/caller" prove-caller build -p:ZeroTarget=wasm ||
+       ! grep -Eq 'Caller.cs\([0-9]+.*error PROVE001.*Requires' "$LOG"; then
+        fail "$name" "missed a referenced project's precondition"; return
+    fi
+    sed -i.bak '/Contract.Ensures/i\
+        Contract.Requires(value >= 0);
+' "$dir/caller/Caller.cs"
+    if ! run_in "$dir/caller" prove-caller-ok build -p:ZeroTarget=wasm ||
+       ! grep -q 'Measure (nint 32): proved' "$LOG"; then
+        fail "$name" "caller satisfying the referenced contract"; return
+    fi
     if run_in "$dir/fsharp" prove-fsharp build -c Release -p:ZeroTarget=wasm ||
+       ! grep -Eq 'Proof.fs\([0-9]+.*error PROVE001.*Ensures' "$LOG" ||
        ! grep -Eq 'Proof.fs\([0-9]+.*error PROVE001.*Assert' "$LOG"; then
         fail "$name" "missed the F# assertion in Release"; return
     fi

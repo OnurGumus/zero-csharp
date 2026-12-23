@@ -149,6 +149,12 @@
     <PackageDownload Include="ZeroCSharp.Bflat.$(ZeroHostRid)" Version="[$(ZeroSdkVersion)]" />
   </ItemGroup>
 
+  <!-- Set this before the .NET SDK derives the compiler's output paths.
+       Keep BaseIntermediateOutputPath so restore still finds project.assets.json. -->
+  <PropertyGroup Condition="'$(_ZeroProofCompile)' == 'true'">
+    <IntermediateOutputPath>$(BaseIntermediateOutputPath)prove/$(Configuration)/$(ZeroTarget)/</IntermediateOutputPath>
+    <EmitCompilerGeneratedFiles>false</EmitCompilerGeneratedFiles>
+  </PropertyGroup>
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
 
   <!-- A source generator as a project (OutputItemType="Analyzer") is a .NET

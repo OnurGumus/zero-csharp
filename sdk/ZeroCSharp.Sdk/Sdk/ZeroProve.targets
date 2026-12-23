@@ -1,18 +1,11 @@
-<Project>
-  <!-- fsc takes a separate switch for each symbol. Unescape the
-       outer build's list here, before the compiler splits it. -->
+<Project TreatAsLocalProperty="DefineConstants">
+  <!-- Only native C# programs are compiled from source by bflat.
+       build-il defines BFLAT alone. build also defines the target pair.
+       F# and ordinary libraries use the IL emitted by the SDK compiler. -->
   <PropertyGroup Condition="'$(_ZeroProofCompile)' == 'true'">
-    <DefineConstants>$([MSBuild]::Unescape('$(_ZeroProofDefines)'));CONTRACTS_FULL</DefineConstants>
-    <DefineConstants Condition="'$(ZeroLanguage)' == 'FSharp'">$(DefineConstants);DEBUG</DefineConstants>
-  </PropertyGroup>
-
-  <!-- The outer build has no target runtime. Each native inner build
-       checks its own core library, even when two widths are the same. -->
-  <PropertyGroup Condition="'$(ZeroProve)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroOuterBuild)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true'">
-    <_ZeroProofEnabled>true</_ZeroProofEnabled>
-    <!-- Libraries don't have a native link step to trigger ZeroBuildTargets. -->
-    <_ZeroProofEach Condition="'$(_ZeroNativeTargets)' != '' and '$(_ZeroDotnet)' != 'true' and '$(_ZeroTargetGiven)' != 'true'">true</_ZeroProofEach>
-    <_ZeroProofDir>$(BaseIntermediateOutputPath)prove/$(Configuration)/$(ZeroTarget)/</_ZeroProofDir>
+    <DefineConstants>$(DefineConstants);CONTRACTS_FULL</DefineConstants>
+    <DefineConstants Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroBuildsNative)' == 'true'">$(DefineConstants);BFLAT</DefineConstants>
+    <DefineConstants Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroBuildsNative)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'">$(DefineConstants);$(_ZeroBflatOS);$(_ZeroBflatArch)</DefineConstants>
     <_ZeroProofWidth>64</_ZeroProofWidth>
     <_ZeroProofCore>$(ZeroRefDir)System.Private.CoreLib.dll</_ZeroProofCore>
     <_ZeroProofCore Condition="'$(_ZeroWindows)' == 'true' or $(ZeroTarget.StartsWith('uefi-'))">$(ZeroSdkRoot)payload/native/llp64/System.Private.CoreLib.dll</_ZeroProofCore>
@@ -21,41 +14,70 @@
     <_ZeroProofCore Condition="'$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">$(ZeroSdkRoot)payload/native/arm/System.Private.CoreLib.dll</_ZeroProofCore>
   </PropertyGroup>
 
-  <Target Name="ZeroProveDotnet" AfterTargets="Build"
-          Condition="'$(_ZeroProofEnabled)' == 'true' and '$(_ZeroDotnet)' == 'true'">
-    <Message Importance="high" Text="ZeroProve skipped for ZeroTarget=dotnet. This build uses the .NET runtime instead of zerocore." />
+  <ItemGroup Condition="'$(_ZeroProofCompile)' == 'true' and '$(ZeroLanguage)' == 'FSharp'">
+    <Reference Remove="$(ZeroRefDir)fsharp/System.Runtime.dll" />
+    <Reference Include="$(IntermediateOutputPath)fsharp/System.Runtime.dll" Private="false" ZeroFramework="true" ZeroNative="false" />
+  </ItemGroup>
+  <Target Name="_ZeroFSharpProofReference" BeforeTargets="ResolveAssemblyReferences"
+          Condition="'$(_ZeroProofCompile)' == 'true' and '$(ZeroLanguage)' == 'FSharp'"
+          Inputs="$(ZeroRefDir)fsharp/System.Runtime.dll;$(_ZeroBitcodeTool)"
+          Outputs="$(IntermediateOutputPath)fsharp/System.Runtime.dll">
+    <MakeDir Directories="$(IntermediateOutputPath)fsharp" />
+    <Exec Command="dotnet &quot;$(_ZeroBitcodeTool)&quot; fsharp-proof-ref &quot;$(ZeroRefDir)fsharp/System.Runtime.dll&quot; &quot;$(IntermediateOutputPath)fsharp/System.Runtime.dll&quot;" />
   </Target>
 
-  <Target Name="ZeroProveLibraries" AfterTargets="Build" Condition="'$(_ZeroProofEach)' == 'true'">
-    <ItemGroup>
-      <_ZeroProofTarget Include="$(ZeroTargets)" Exclude="dotnet" />
-    </ItemGroup>
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Build" Properties="ZeroTarget=%(_ZeroProofTarget.Identity)" />
-  </Target>
-
+  <!-- Native executables already have a Build for each target. Libraries
+       share a single normal DLL, so dispatch just the proof for each. -->
   <Target Name="ZeroProveContracts" AfterTargets="Build"
-          Condition="'$(_ZeroProofEnabled)' == 'true' and '$(_ZeroDotnet)' != 'true' and '$(_ZeroProofEach)' != 'true'"
-          Inputs="@(IntermediateAssembly);@(Compile);@(ReferencePath);$(MSBuildAllProjects);$(_ZeroProofCore);$(MSBuildProjectFullPath)"
-          Outputs="$(_ZeroProofDir)proved.stamp">
-    <Delete Files="$(_ZeroProofDir)proved.stamp" />
+          Condition="'$(ZeroProve)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroOuterBuild)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true' and '$(_ZeroProofCompile)' != 'true'">
+    <Message Condition="'$(_ZeroDotnet)' == 'true'" Importance="high" Text="ZeroProve skipped for ZeroTarget=dotnet. This build uses the .NET runtime instead of zerocore." />
+    <ItemGroup Condition="'$(_ZeroDotnet)' != 'true'">
+      <_ZeroProofTarget Include="$(ZeroTargets)" Exclude="dotnet" Condition="'$(_ZeroNativeTargets)' != '' and '$(_ZeroTargetGiven)' != 'true'" />
+      <_ZeroProofTarget Include="$(ZeroTarget)" Condition="'@(_ZeroProofTarget)' == ''" />
+    </ItemGroup>
+    <MSBuild Condition="'@(_ZeroProofTarget)' != ''" Projects="$(MSBuildProjectFullPath)" Targets="_ZeroProofAssembly"
+             RemoveProperties="IntermediateOutputPath"
+             Properties="ZeroTarget=%(_ZeroProofTarget.Identity);_ZeroProofCompile=true;BuildProjectReferences=false" />
+  </Target>
+
+  <!-- Project references have their own assembly names and obj roots.
+       Ask each project for its proof DLL, including transitive references.
+       The normal build has already produced all inputs needed by Compile. -->
+  <Target Name="_ZeroProofAssembly" DependsOnTargets="Compile;_ZeroProofReferences;_ZeroCheckContracts"
+          Returns="@(_ZeroProofOutput)">
+    <ItemGroup>
+      <_ZeroProofOutput Include="@(IntermediateAssembly->'%(FullPath)');@(_ZeroProofDependency)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_ZeroProofReferences">
+    <ItemGroup>
+      <_ZeroProofProject Include="@(ReferencePath->'%(MSBuildSourceProjectFile)')" Condition="'%(ReferencePath.ReferenceSourceTarget)' == 'ProjectReference'" />
+    </ItemGroup>
+    <MSBuild Projects="@(_ZeroProofProject)" Targets="_ZeroProofAssembly" Condition="'@(_ZeroProofProject)' != ''">
+      <Output TaskParameter="TargetOutputs" ItemName="_ZeroProofDependency" />
+    </MSBuild>
+    <ItemGroup>
+      <_ZeroProofReference Include="@(ReferencePath)" Condition="'%(ReferencePath.Filename)' != 'System.Private.CoreLib' and '%(ReferencePath.Filename)' != 'System.Runtime'" />
+      <_ZeroProofReference Remove="@(_ZeroProofDependency)" MatchOnMetadata="Filename" />
+      <_ZeroProofReference Include="@(_ZeroProofDependency->Distinct())" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_ZeroCheckContracts" Condition="'$(ZeroProve)' == 'true'"
+          Inputs="@(IntermediateAssembly);@(Compile);@(_ZeroProofReference);$(MSBuildAllProjects);$(_ZeroProofCore);$(MSBuildProjectFullPath)"
+          Outputs="$(IntermediateOutputPath)proved.stamp">
+    <Delete Files="$(IntermediateOutputPath)proved.stamp" />
     <Exec Command="dotnet prove skill" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" StandardOutputImportance="low" StandardErrorImportance="low">
       <Output TaskParameter="ExitCode" PropertyName="_ZeroProofToolError" />
     </Exec>
     <Error Condition="'$(_ZeroProofToolError)' != '0'"
            Text="ZeroProve requires DotNetProve. Run dotnet tool install --global DotNetProve or restore the project's local tool manifest with dotnet tool restore." />
     <Message Importance="high" Text="ZeroProve checking $(AssemblyName) for $(ZeroTarget) ($(_ZeroProofWidth) bits)" />
-    <!-- Compile only. Never copy the proof assembly to bin or invoke the
-         native linker. The normal build has built the project references. -->
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Compile"
-             RemoveProperties="DefineConstants"
-             Properties="ZeroProve=false;_ZeroProofCompile=true;EmitCompilerGeneratedFiles=false;BuildProjectReferences=false;IntermediateOutputPath=$(_ZeroProofDir);_ZeroProofDefines=$([MSBuild]::Escape('$(DefineConstants)'))" />
+    <Exec Command="dotnet prove &quot;@(IntermediateAssembly)&quot; --no-neighbours --widths $(_ZeroProofWidth) --report msbuild --corelib &quot;$(_ZeroProofCore)&quot; @(_ZeroProofReference->'--ref &quot;%(FullPath)&quot;', ' ')" />
+    <Touch Files="$(IntermediateOutputPath)proved.stamp" AlwaysCreate="true" />
     <ItemGroup>
-      <_ZeroProofReference Include="@(ReferencePath)" Condition="'%(ReferencePath.Filename)' != 'System.Private.CoreLib' and '%(ReferencePath.Filename)' != 'System.Runtime'" />
-    </ItemGroup>
-    <Exec Command="dotnet prove &quot;$(_ZeroProofDir)$(TargetFileName)&quot; --no-neighbours --widths $(_ZeroProofWidth) --report msbuild --corelib &quot;$(_ZeroProofCore)&quot; @(_ZeroProofReference->'--ref &quot;%(FullPath)&quot;', ' ')" />
-    <Touch Files="$(_ZeroProofDir)proved.stamp" AlwaysCreate="true" />
-    <ItemGroup>
-      <FileWrites Include="$(_ZeroProofDir)proved.stamp" />
+      <FileWrites Include="$(IntermediateOutputPath)proved.stamp" />
     </ItemGroup>
   </Target>
 </Project>

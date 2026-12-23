@@ -72,6 +72,7 @@ static class Program
                zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
                zero-bitcode cx16-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
                zero-bitcode wasm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...] [--page] [--debug]
+               zero-bitcode fsharp-proof-ref INPUT OUTPUT
                zero-bitcode reflect INPUT OUTPUT API [--entry] [--full] [--fsharp] [@REFERENCES]
                zero-bitcode native-loops RID ASSEMBLY OUTDIR CLANG [--fsharp | BFLAT ARGS]
                zero-bitcode mac-loops OBJECT ASSEMBLY CLANG
@@ -151,6 +152,9 @@ static class Program
             args = Expand(args);
             switch (args.FirstOrDefault())
             {
+                case "fsharp-proof-ref" when args.Length == 3:
+                    ProofReference.Write(args[1], args[2]);
+                    return 0;
                 case "ll2mos" when args.Length >= 3:
                     Ll2Mos.Run(args[1], args[2..]);
                     return 0;
