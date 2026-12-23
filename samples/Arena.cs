@@ -296,8 +296,8 @@ public static class Program
 
         InBuffer();
         ObjectScopeEdges();
-        KeptLambdas();
-        KeptOtherwise();
+        bool lambdasKept = KeptLambdas();
+        lambdasKept &= KeptOtherwise();
         WithGuardPages();
         CheckDiagnostics();
 #if ZERO_DOTNET
@@ -325,7 +325,7 @@ public static class Program
         Console.WriteLine($"After Reset the stale pointer reads 0x{seen:X}, IsLive: {debug.IsLive(stale)}");
         unsafe { debug.Destroy(); } // SAFETY: stale is not used after this.
         Arena.DebugChecks = false;
-        return 0;
+        return lambdasKept ? 0 : 1; // where the output isn't compared, this is
     }
 
     static void CheckDiagnostics()
@@ -612,7 +612,7 @@ public static class Program
         }
     }
 
-    static void KeptLambdas()
+    static bool KeptLambdas()
     {
         Arena.DebugChecks = true;
         Arena frame = Arena.Create(1024, "frame");
@@ -648,6 +648,11 @@ public static class Program
 #endif
         unsafe { frame.Destroy(); inner.Destroy(); } // SAFETY: as above.
         Console.WriteLine($"Lambdas first run in a scope work after it: {works}, heap growth {grew}");
+#if ZERO_DOTNET // every object is on the heap there
+        return works;
+#else
+        return works && grew == 0;
+#endif
     }
 
     static Func<int, int>? s_change;
@@ -747,7 +752,7 @@ public static class Program
     }
 #nullable restore
 
-    static void KeptOtherwise()
+    static bool KeptOtherwise()
     {
         Arena.DebugChecks = true;
         Arena frame = Arena.Create(2048, "kept");
@@ -769,6 +774,7 @@ public static class Program
         works &= MadeInScope.Sum == 12 && MadeInScope.Again() == 4;
         unsafe { frame.Destroy(); } // SAFETY: nothing from it is used after this.
         Console.WriteLine($"What else the compiler keeps, first made in a scope: {works}");
+        return works;
     }
 
     static int[]? s_kept;
