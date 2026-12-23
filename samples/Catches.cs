@@ -227,7 +227,7 @@ public static class Program
     {
         int order = 0;
         object gate = new();
-        Exception error = Catch.Run(() =>
+        Exception? error = Catch.Run(() =>
         {
             Catch.Defer(() => order = order * 10 + 1);
             var ready = new Lazy<int>(() =>
