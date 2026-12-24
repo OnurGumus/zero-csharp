@@ -156,14 +156,17 @@ a lambda in it: number 2 once, number 2 twice
 a lambda it calls: number 2, from outside
 a lambda it calls: number 2, from outside
 a lambda it calls: number 2, from outside
-a loop's lambda: kept, 9
+a loop's lambda: made 1, in a service 1, 9
 in a helper: made 1
 in a round: number 2, number 2
 in a round: number 2, number 2
 in a round: number 2, number 2
-from the heap: number 2
-from the heap: number 2
-from the heap: number 2
+from outside the rounds: number 2
+from outside the rounds: number 2
+from outside the rounds: number 2
+from outside the rounds: number 2
+from outside the rounds: number 2
+from outside the rounds: number 2
 a factory waits: found 42
 without variables: 2, always the same
 without variables: 4, always the same

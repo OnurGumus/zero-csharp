@@ -234,6 +234,24 @@ namespace Shop
             + " " + (big == 1L << 40) + " " + on + " " + maybe.Value + " " + none.HasValue + " " + (int)day + " " + letter;
     }
 
+    // How many times a loop makes its lambda: once, also in a scope's memory.
+    public sealed class Loops(IClock clock)
+    {
+        public readonly int Made = Count(clock.Hour);
+        public static int Count(int hour)
+        {
+            int made = 0;
+            Func<int, int> last = null;
+            for (int i = 0; i < 3; i++)
+            {
+                Func<int, int> next = x => x + hour;
+                if (!ReferenceEquals(next, last)) made++;
+                last = next;
+            }
+            return made;
+        }
+    }
+
     // The constant is an int, the parameter an object.
     public class BoxedDefaults([Optional, DefaultParameterValue(42)] object number,
         [Optional, DefaultParameterValue("text")] object text, [Optional, DefaultParameterValue(1L << 40)] object big,
@@ -948,30 +966,41 @@ static partial class Program
     }
 
     // The factory calls a lambda from outside, which makes another one: that
-    // one goes with the round's memory, so the next round makes its own.
-    static void LambdaFromHeap()
+    // one goes with the round's memory, so the next round makes its own. The
+    // object that would hold it is on the heap, or in the arena since before.
+    static void LambdaFromOutsideRounds()
     {
         string prefix = "number " + Common().Count;
-        Func<Shop.Asks> build = () => new Shop.Asks(() => prefix);
-        int rounds = 0;
 #if ZERO && !ZERO_DOTNET
         Arena work = Arena.Create();
-        for (; rounds < 3; rounds++)
-        {
-            Arena.ObjectScope round;
-            unsafe { round = work.OpenObjectScope(); } // SAFETY: nothing made in a round is used after it
-            using (round) FromHeap(build);
-        }
+        InArena(work, Builds(prefix));
+        Arena.ObjectScope objects;
+        unsafe { objects = work.AllocateObjectsHere(); } // SAFETY: destroyed below, when nothing in it is used anymore
+        using (objects) InArena(work, Builds(prefix));
         unsafe { work.Destroy(); } // SAFETY: as above
 #else
-        for (; rounds < 3; rounds++) FromHeap(build);
+        for (int i = 0; i < 6; i++) FromOutside(Builds(prefix));
 #endif
     }
 
-    static void FromHeap(Func<Shop.Asks> build)
+    static Func<Shop.Asks> Builds(string prefix) => () => new Shop.Asks(() => prefix);
+
+#if ZERO && !ZERO_DOTNET
+    static void InArena(Arena work, Func<Shop.Asks> build)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            Arena.ObjectScope round;
+            unsafe { round = work.OpenObjectScope(); } // SAFETY: nothing made in a round is used after it
+            using (round) FromOutside(build);
+        }
+    }
+#endif
+
+    static void FromOutside(Func<Shop.Asks> build)
     {
         using var provider = new ServiceCollection().AddSingleton<Shop.Asks>(_ => build()).BuildServiceProvider();
-        Console.WriteLine("from the heap: " + provider.GetRequiredService<Shop.Asks>().Now);
+        Console.WriteLine("from outside the rounds: " + provider.GetRequiredService<Shop.Asks>().Now);
     }
 
     // A factory waits for an async method that asks for a transient, too.
@@ -1008,26 +1037,14 @@ static partial class Program
     // doesn't make one each time round.
     static void LambdaInLoop()
     {
-        string kept = "kept, 9";
+        using var provider = Common().AddScoped<Shop.Loops>().BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        int round = 9;
 #if ZERO && !ZERO_DOTNET
-        Arena work = Arena.Create();
-        int length = 0;
-        nuint used = 0;
-        Arena.ObjectScope objects;
-        unsafe { objects = work.AllocateObjectsHere(); } // SAFETY: only delegates are made, as below
-        using (objects)
-        {
-            string prefix = "number 2"; // the object that holds it is in work, too
-            for (int i = 0; i < 1000; i++)
-            {
-                length += Apply(x => x + prefix.Length);
-                if (i == 0) used = work.Used;
-            }
-        }
-        kept = (work.Used == used && length == 8000 ? "kept, " : "made anew, ") + InRound("3");
-        unsafe { work.Destroy(); } // SAFETY: nothing in it is used anymore
+        round = InRound("3");
 #endif
-        Console.WriteLine("a loop's lambda: " + kept);
+        Console.WriteLine("a loop's lambda: made " + Shop.Loops.Count(8) + ", in a service "
+            + scope.ServiceProvider.GetRequiredService<Shop.Loops>().Made + ", " + round);
     }
 #if ZERO && !ZERO_DOTNET
     static int Apply(Func<int, int> of) => of(0);
@@ -1576,7 +1593,7 @@ static partial class Program
         LambdaInLoop();
         LambdaInHelper();
         LambdaInRounds();
-        LambdaFromHeap();
+        LambdaFromOutsideRounds();
         FactoryWaits();
         LambdaWithoutVariables();
         LateDisposal();

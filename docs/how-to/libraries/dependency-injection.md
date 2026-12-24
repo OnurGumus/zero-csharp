@@ -280,6 +280,8 @@ There are eight more rules:
   lists, arrays and objects that you give it. Be careful with objects that were made on the heap before the scope:
   text or objects that the scope stored in them are only kept if the exception holds such an object directly, not in a
   new list or array. Even then it goes only three objects deep, and a list inside such an object isn't looked into.
+  If the exception holds a dictionary from before the scope, don't use a key in it whose hash code depends on an object
+  that the scope stored in the key, unless that object's class overrides `GetHashCode`: the key may not be found later.
   Give what you need later to the exception itself. Don't give it a concurrent collection: other threads may be
   changing it, so it isn't looked into either.
 - **Create a singleton that can fail before you need it.** If its constructor throws, for example because a database

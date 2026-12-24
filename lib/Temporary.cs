@@ -252,6 +252,14 @@ public partial struct Arena
             return memory;
         }
 
+        // Whether memory is one of the pool's: what is in it goes when its user is done.
+        internal static bool Owns(Arena memory)
+        {
+            string name = "temporary";
+            // SAFETY: a live arena's state, whose Name is compared only.
+            unsafe { return memory._state != null && memory._state->Name == System.Runtime.CompilerServices.Unsafe.As<string, nint>(ref name); }
+        }
+
         internal static Arena Take()
             => Claim(Interlocked.Exchange(ref s_idle, 0), out _);
 

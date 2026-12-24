@@ -220,14 +220,16 @@ namespace Microsoft.Extensions.DependencyInjection
 
         /// <summary>
         /// The SDK calls this before a delegate just made is kept in closure:
-        /// not if it is in a scope's memory or another arena, and closure
-        /// isn't in the same one.
+        /// not if it is in a scope's memory, and closure isn't. Never in an
+        /// arena of the program's: an object scope opened there after closure
+        /// was made frees the delegate sooner.
         /// </summary>
         public static bool KeepsDelegate(object closure)
         {
             Arena.AllocatorSetting current = Arena.CurrentAllocator();
             if (ServiceScopeState.Same(current, default)) return true; // nothing frees the heap
             Arena memory = Arena.Of(current);
+            if (!Arena.TemporaryPool.Owns(memory)) return false;
             // SAFETY: only the address is used.
             unsafe { return memory.IsLive((void*)System.Runtime.CompilerServices.Unsafe.As<object, nint>(ref closure)); }
         }
