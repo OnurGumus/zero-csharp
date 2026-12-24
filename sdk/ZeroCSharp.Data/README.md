@@ -8,7 +8,9 @@ Use one command or reader at a time per connection. Bind parameters with
 `AddWithValue`, pass `DBNull.Value` for a SQL null, and dispose readers before
 committing. Set `cmd.Transaction` to the transaction returned by
 `db.BeginTransaction(level)`. Commit explicitly. Disposal rolls back an
-unfinished transaction. Keep the connection, commands and transaction in
+unfinished transaction. If rollback fails during disposal while the transaction
+is still active, disposal detaches it and attempts to close the connection.
+Keep the connection, commands and transaction in
 scopes that outlive their use, including pending async calls.
 
 The subset includes DbConnection, DbTransaction, DbCommand, DbDataReader,
