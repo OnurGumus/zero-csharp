@@ -5,6 +5,10 @@
   <ItemGroup>
     <Compile Include="Program.fs" />
   </ItemGroup>
+  <!-- The container's rewriting keeps the loops' (test_injection). -->
+  <ItemGroup Condition="$(DefineConstants.Contains('INJECTION'))">
+    <PackageReference Include="ZeroCSharp.DependencyInjection" Version="$(ZeroSdkVersion)" />
+  </ItemGroup>
   <Target Name="FailJoin" BeforeTargets="ZeroNativeCommand" Condition="$(DefineConstants.Contains('HELPER_OOM')) or $(DefineConstants.Contains('FILE_OOM'))">
     <PropertyGroup>
       <_ZeroBflatNativeFeatures>--feature Zero.Test.FailTemporaryJoin=true</_ZeroBflatNativeFeatures>

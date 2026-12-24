@@ -4,7 +4,7 @@ namespace System.Collections.Generic;
 
 // Use compact ordered arrays. Lookup takes logarithmic time. Insertion
 // and removal move the suffix and need no per-entry object allocation.
-public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
+public class SortedSet<T> : ISet<T>, IReadOnlySet<T>, ICollectionNode
 {
     private readonly List<T> _items = new();
     public IComparer<T> Comparer { get; }
@@ -180,7 +180,7 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }
 
-public class SortedDictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOnlyDictionary<TKey, TValue> where TKey : notnull
+public class SortedDictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOnlyDictionary<TKey, TValue>, ICollectionNode where TKey : notnull
 {
     private readonly List<KeyValuePair<TKey, TValue>> _items = new();
     public IComparer<TKey> Comparer { get; }

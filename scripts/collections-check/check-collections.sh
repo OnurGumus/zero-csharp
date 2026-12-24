@@ -64,6 +64,8 @@ namespace ZeroCollections
 
     // Arena.CopyOut's hook; on .NET's heap nothing moves.
     internal interface IHasCollectionHome { void Copied(nint arena); }
+    internal interface ICollectionNode { }
+    internal interface ISharedNode : ICollectionNode { }
 
     internal static class CollectionMemory
     {

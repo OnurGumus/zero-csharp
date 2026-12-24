@@ -17,7 +17,7 @@ namespace System.Collections.Immutable;
 //
 // Freeze must come before anyone else can see the tree. A frozen node never
 // has an editable child, so Freeze stops at the first frozen one.
-internal sealed class ImmutableTree<K, V>
+internal sealed class ImmutableTree<K, V> : ISharedNode
 {
     internal K Key;
     internal V Value;

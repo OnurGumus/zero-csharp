@@ -94,6 +94,7 @@ To add another package, write one more `PackageReference` line in the same `Item
 | Store records in SQLite | `ZeroCSharp.Data.Sqlite` | 0.25.0 | [Use SQLite or PostgreSQL](databases.html) |
 | Store records in PostgreSQL | `ZeroCSharp.Data.PostgreSql` | 0.25.0 | [Use SQLite or PostgreSQL](databases.html) |
 | Read settings from a file, the environment and the command line | `ZeroCSharp.Configuration` | 0.26.0 | [Read settings](configuration.html) |
+| Let a container create your objects and close them | `ZeroCSharp.DependencyInjection` | 0.28.0 | [Use dependency injection](dependency-injection.html) |
 | Write a log that you can search by field | `ZeroCSharp.Logging` | 0.26.0 | [Write structured logs](structured-logging.html) |
 | Run a rule that is stored as text | `ZeroCSharp.Script` | 0.25.0 | [Let a script change your program's rules](run-zeroscript.html) |
 | Open a window, draw, and read the keyboard and mouse | `ZeroCSharp.SDL3` | 0.11.0 | [Make a game window](../platforms/make-a-game-window.html) |

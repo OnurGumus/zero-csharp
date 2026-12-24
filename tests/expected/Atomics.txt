@@ -1,4 +1,4 @@
-PASS References and generics (3 checks)
+PASS References and generics (4 checks)
 PASS Other number types (3 checks)
 PASS Small and packed variables (4 checks)
 PASS And and Or (2 checks)

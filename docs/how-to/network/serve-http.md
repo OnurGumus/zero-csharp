@@ -373,8 +373,8 @@ To send requests from a Zero program, use
 - The server runs on Linux, macOS and Windows. A program in a browser can send requests but can't
   be a server.
 - It speaks HTTP/1.0 and HTTP/1.1, without encryption.
-- Not included: automatic binding of parameters to values (you read them from `ctx.Request`) and
-  dependency injection.
+- Not included: automatic binding of parameters to values (you read them from `ctx.Request`).
+  For dependency injection, [open a scope in each handler](../libraries/dependency-injection.html#use-one-scope-for-each-request).
 
 ## In the zero-csharp repository
 

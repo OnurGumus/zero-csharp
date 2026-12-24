@@ -117,6 +117,7 @@ runs for a long time, put the work in a [temporary scope](../how-to/memory/tempo
 | `HttpClient` | The package `ZeroCSharp.Http`. HTTP/1.1. On a web page it uses the browser's `fetch` | [Send HTTP requests](../how-to/network/use-httpclient.html) |
 | `System.IO.Compression` | The package `ZeroCSharp.Compression`. DEFLATE, gzip, zlib and classic ZIP | [Compress data](../how-to/libraries/compress-data.html) |
 | `Microsoft.Extensions.Configuration` | The package `ZeroCSharp.Configuration`. Startup settings from memory, JSON, the environment and arguments | [Configuration](../how-to/libraries/configuration.html) |
+| `Microsoft.Extensions.DependencyInjection` | The package `ZeroCSharp.DependencyInjection`. Singleton, scoped and transient services with the same names. No open generics or keyed services | [Dependency injection](../how-to/libraries/dependency-injection.html) |
 | `Microsoft.Extensions.Logging` | The package `ZeroCSharp.Logging`. Its own API: one line of JSON per message, with typed fields and log levels | [Structured logging](../how-to/libraries/structured-logging.html) |
 | `Microsoft.Extensions.Caching.Memory` | The package `ZeroCSharp.MemoryCache`. Expiration, size limits and eviction | [Cache values](../how-to/libraries/cache-values.html) |
 | `SHA256.HashData`, `HMACSHA256.HashData`, `AesGcm`, `RandomNumberGenerator` | The same | [Use cryptography](../how-to/network/use-cryptography.html) |

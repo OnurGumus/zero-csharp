@@ -47,6 +47,17 @@ namespace System.Collections.Generic
         // copy's home is where objects go now, where the copy was made.
         internal CollectionHome MovedFrom(nint arena) => (nint)_context == arena ? Here() : this;
 
+        // From now on, this thread's objects come from here. Not for an
+        // interrupt (see Enter), which has none of its own to put back.
+        internal void Use()
+        {
+#if WASM && INTERRUPTS
+            if (System.Runtime.CatchFrames.InInterrupt)
+                return;
+#endif
+            System.Runtime.ObjectAllocator.Set(_allocate, _context);
+        }
+
         // Until Dispose, this thread's objects come from here.
         internal Scope Enter()
         {
@@ -101,6 +112,14 @@ namespace System.Collections.Generic
     {
         void Copied(nint arena);
     }
+
+    // An object a collection is made of, such as a tree's node: a changed key
+    // in one is the collection's. Or one around a collection, which isn't
+    // reached another way.
+    internal interface ICollectionNode { }
+
+    // One that several collections can have at once: the immutable ones'.
+    internal interface ISharedNode : ICollectionNode { }
 
     // For CollectionMemory.CallUnderMark: a call it can make, whatever the
     // collection's type parameters are.
@@ -162,9 +181,7 @@ namespace System.Collections.Generic
         private static Exception? Run(delegate*<void*, void> body, void* argument)
         {
             System.Runtime.CatchFrame mark;
-            mark.Saved = null;
-            mark.Handles = null;
-            mark.Inner = true;
+            System.Runtime.CatchFrames.BeginInner(&mark, CollectionHome.Here());
             System.Runtime.CatchFrames.RunInner(&mark, body, argument);
             return mark.Exception;
         }

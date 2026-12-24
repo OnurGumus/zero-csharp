@@ -133,6 +133,8 @@ public static class Program
             && (object)Interlocked.Exchange(ref held, "c") == (object)replacement && held == "c");
         DayOfWeek day = (DayOfWeek)Opaque((int)DayOfWeek.Monday);
         Check("an enum", Interlocked.CompareExchange(ref day, DayOfWeek.Friday, DayOfWeek.Monday) == DayOfWeek.Monday && day == DayOfWeek.Friday);
+        Volatile.Write(ref boxed, held);
+        Check("Volatile.Read<T> and Write<T>", (object?)Volatile.Read(ref boxed) == (object)held && Volatile.Read(ref held) == "c");
         Section("References and generics");
 
         uint unsigned = (uint)Opaque(3);

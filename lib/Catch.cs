@@ -227,9 +227,8 @@ public static partial class Catch
             return thrown;
         await start.Result.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         Exception? error = start.Result.Failure;
-        if (error != null)
-            StepFailed();
-        return error;
+        // What the callback opened closes now, and may own the text.
+        return error == null ? null : StepFailed(error);
 #endif
     }
 
@@ -248,7 +247,7 @@ public static partial class Catch
             {
                 // SAFETY: this Run is inside RunAsync's first MoveNext.
                 // Move its records to that step before Run can discard them.
-                HandOver(CatchFrames.Innermost, startingTask: true);
+                HandOver(CatchFrames.Innermost, keepCallbacks: true);
             }
         };
     }
@@ -388,9 +387,119 @@ public static partial class Catch
         }
     }
 
+#if !ZERO_DOTNET
+    // An exception on its way out while cleanup runs. That may close a
+    // dependency injection scope, whose memory the exception can be in: it
+    // is then copied to where it was going (PromoteLeaving).
+    struct Leaving
+    {
+        internal Exception? Error;
+        internal Arena.AllocatorSetting Home;
+        internal unsafe Leaving* Next; // under the same mark
+    }
+
+    struct Cleanup
+    {
+        internal Leaving Leaving;
+        internal Action Action;
+    }
+
+    sealed class CleanupInvoker : Invoker
+    {
+        public static readonly CleanupInvoker Instance = new CleanupInvoker();
+
+        public override unsafe void Invoke(void* frame)
+        {
+            unsafe
+            {
+                // SAFETY: RunCleanup's local, which outlives this mark.
+                Cleanup* cleanup = (Cleanup*)frame;
+                CatchFrames.Innermost->Leaving = CatchFrames.Innermost->Around = &cleanup->Leaving;
+                cleanup->Action();
+            }
+        }
+    }
+
+    // memory is about to go: whatever is on its way out leaves it first.
+    internal static void PromoteLeaving(Arena memory)
+    {
+        unsafe
+        {
+            // SAFETY: each record is in a frame further up the stack.
+            for (CatchFrame* mark = CatchFrames.Innermost; mark != null; mark = mark->Outer)
+                for (Leaving* leaving = (Leaving*)mark->Leaving; leaving != null; leaving = leaving->Next)
+                {
+                    if (leaving->Error == null)
+                        continue;
+                    var current = Arena.CurrentAllocator();
+                    if (!memory.Allocates(leaving->Home))
+                        Arena.SetAllocator(leaving->Home);
+                    leaving->Error = PromoteFromScope(memory, leaving->Error!);
+                    Arena.SetAllocator(current);
+                }
+        }
+    }
+#endif
+
+    // User code to run after mark's Run caught something. It has its own
+    // recovery point: its failure must not interrupt the rest, or replace
+    // the first one.
+    static unsafe void RunCleanup(CatchFrame* mark, Action action)
+    {
+#if ZERO_DOTNET
+        Run(action);
+#else
+        unsafe
+        {
+            // SAFETY: cleanup is this frame's, which outlives Invoke.
+            Cleanup cleanup = default;
+            cleanup.Action = action;
+            cleanup.Leaving.Error = mark->Exception;
+            cleanup.Leaving.Home = Arena.CurrentAllocator();
+            // mark was a cleanup's, which failed: the exception it cleaned
+            // up after is on its way out, too.
+            cleanup.Leaving.Next = (Leaving*)mark->Around;
+            Invoke(CleanupInvoker.Instance, &cleanup);
+            mark->Exception = cleanup.Leaving.Error;
+        }
+#endif
+    }
+
+    // For try ... finally in F#'s async and task, which has caught error:
+    // runs the finally part, and gives back what to pass on, error or its
+    // copy. A throw from cleanup goes on instead of it.
+    internal static Exception CleanUp(Exception error, Action cleanup)
+    {
+#if ZERO_DOTNET
+        cleanup();
+        return error;
+#else
+        unsafe
+        {
+            // SAFETY: the mark is of a frame further up, and lets go of the
+            // record before this returns. After a throw nobody reads it.
+            CatchFrame* mark = CatchFrames.Innermost;
+            if (mark == null)
+            {
+                cleanup();
+                return error;
+            }
+            Leaving leaving;
+            leaving.Error = error;
+            leaving.Home = Arena.CurrentAllocator();
+            leaving.Next = (Leaving*)mark->Leaving;
+            mark->Leaving = &leaving;
+            cleanup();
+            mark->Leaving = leaving.Next;
+            return leaving.Error!;
+        }
+#endif
+    }
+
     // RunAsync observed a failed task, or .NET's compiler-generated catch
     // in MoveNext handled the throw before the step's mark saw it.
-    internal static void StepFailed()
+    // Gives back the exception, or its copy if it was in what closed.
+    internal static Exception StepFailed(Exception error)
     {
         unsafe
         {
@@ -398,9 +507,15 @@ public static partial class Catch
             CatchFrame* mark = CatchFrames.Innermost;
 #if ZERO_DOTNET
             if (mark == null || !mark->AsyncStep)
-                return;
-#endif
+                return error;
             CloseAll(mark);
+#else
+            mark->Exception = error;
+            CloseAll(mark);
+            error = mark->Exception!;
+            mark->Exception = null;
+#endif
+            return error;
         }
     }
 
@@ -532,7 +647,7 @@ public static partial class Catch
     internal struct HeldLocks
     {
         public const int InMark = 4;
-        public int Count;
+        public int Count;               // first: CatchFrames.BeginInner reads it
         public int Capacity;            // of More
         public unsafe nint* More;       // entries past InMark
         public nint E0, E1, E2, E3;
@@ -605,11 +720,34 @@ public static partial class Catch
                     for (int j = i + 1; j < held->Count; j++)
                         *Slot(held, j - 1) = *Slot(held, j);
                     held->Count--;
+#if !ZERO_DOTNET
+                    // Taken before those inner marks: one less.
+                    for (CatchFrame* inner = CatchFrames.Innermost; inner != frame; inner = inner->Outer)
+                        if (inner->Locks == held && inner->LocksBefore > i)
+                            inner->LocksBefore--;
+#endif
                     return;
                 }
             }
         }
     }
+
+#if !ZERO_DOTNET
+    // An inner mark caught something: leaves the locks taken under it, newest
+    // first, before its callbacks and services' Dispose run, which may want
+    // them. One may also be in a scope's memory, which is about to go.
+    static unsafe void LeaveLocksOf(CatchFrame* mark)
+    {
+        unsafe
+        {
+            // SAFETY: the mark has ended; the list is the running Catch.Run's
+            // around it, or null if there is none.
+            var held = (HeldLocks*)mark->Locks;
+            while (held != null && held->Count > mark->LocksBefore)
+                s_leaveLock(*Slot(held, --held->Count));
+        }
+    }
+#endif
 
     // When a Run with a list ends: after a throw, leaves each lock, newest
     // first; after a return, hands the entries to the Catch.Run around.
@@ -700,9 +838,19 @@ public static partial class Catch
         {
             // SAFETY: Invoke owns this mark until the list is empty.
             if (failed)
+            {
+#if !ZERO_DOTNET
+                // Run has put its allocator back, an inner mark's owner not yet.
+                if (mark->Inner)
+                {
+                    mark->Home.Use();
+                    LeaveLocksOf(mark);
+                }
+#endif
                 CloseAll(mark);
+            }
             else
-                HandOver(mark);
+                HandOver(mark, keepCallbacks: mark->Inner);
         }
     }
 
@@ -729,6 +877,9 @@ public static partial class Catch
         internal abstract Exception NoMemory();
 #if !ZERO_DOTNET
         internal abstract Ticket TrackTemporary(Arena memory, Arena.Mark mark);
+        internal abstract void ClosesScope(Ticket ticket, Action close);
+        internal abstract void KeepOpened();
+        internal abstract bool HasCallbacks();
 #endif
         internal abstract bool Claim(Ticket ticket);
         internal abstract void Unlist(Ticket ticket);
@@ -793,9 +944,67 @@ public static partial class Catch
                 cleanup->Memory = memory;
                 cleanup->Mark = mark;
                 cleanup->Parent = Arena.CurrentAllocator();
+                cleanup->Before = 0;
+                cleanup->Scope = false;
                 s_closeTemporary = &CloseTemporary;
-                CatchFrames.s_innerCleanup = &HandlesAfter;
-                return Catch.Track((nint)cleanup, null, null, temporaryFrame: frame);
+                return Catch.Track((nint)cleanup, null, null, innerFrame: frame);
+            }
+        }
+
+        // The memory ticket tracks (TrackTemporary) is now a dependency
+        // injection scope's: after a throw, close runs before anything the
+        // failed Catch.Run opened is closed, then the memory goes. A
+        // service's Dispose may still need its files. Allocates nothing.
+        internal override void ClosesScope(Ticket ticket, Action close)
+        {
+            unsafe
+            {
+                // SAFETY: the caller's ticket, whose memory it still owns.
+                if (ticket.Handle == null)
+                    return;
+                s_closeScopes = &CloseScopes;
+                s_keepScopes = &UnlistScopes;
+                s_promoteFromScope = &PromoteFromScope;
+                Lock();
+                var cleanup = (TemporaryCleanup*)ticket.Handle->Value;
+                cleanup->Before = Unsafe.As<Action, nint>(ref close);
+                cleanup->Scope = true;
+                Unlock();
+            }
+        }
+
+        // Whether Catch.Defer registered something under the innermost mark
+        // that is still to run.
+        internal override bool HasCallbacks()
+        {
+            unsafe
+            {
+                // SAFETY: as in KeepOpened.
+                CatchFrame* mark = CatchFrames.Innermost;
+                bool found = false;
+                Lock();
+                for (var handle = (OpenHandle*)mark->Handles; handle != null; handle = handle->Next)
+                    found |= handle->Deferred;
+                Unlock();
+                return found;
+            }
+        }
+
+        // At the end of a Catch.Run's callback: what it opened belongs to
+        // an object that lives on, so no Catch.Run closes it.
+        internal override void KeepOpened()
+        {
+            unsafe
+            {
+                // SAFETY: the innermost mark is the callback's own Run's,
+                // and its list is changed under the lock.
+                CatchFrame* mark = CatchFrames.Innermost;
+                if (mark == null || mark->Handles == null)
+                    return;
+                Lock();
+                ReleaseAll((OpenHandle*)mark->Handles);
+                mark->Handles = null;
+                Unlock();
             }
         }
 #endif
@@ -888,14 +1097,14 @@ public static partial class Catch
     }
 
     static unsafe Ticket Track(nint value, delegate*<nint, void> close, delegate*<nint, void> wake,
-        OpenHandle* reserved = null, bool deferred = false, CatchFrame* temporaryFrame = null)
+        OpenHandle* reserved = null, bool deferred = false, CatchFrame* innerFrame = null)
     {
         unsafe
         {
             // SAFETY: the marks are in frames still running on this stack,
             // and Invoke empties a mark's list before its frame returns.
             // Records are calloc's, and never freed.
-            CatchFrame* frame = temporaryFrame != null ? temporaryFrame : Listing(CatchFrames.Innermost);
+            CatchFrame* frame = innerFrame != null ? innerFrame : Listing(CatchFrames.Innermost);
             if (frame == null)
                 return default;
             // The resource is already open. Throwing here would skip its
@@ -904,6 +1113,9 @@ public static partial class Catch
             if (handle == null)
                 Environment.FailFast("Catch.Run: out of memory tracking cleanup");
             s_handlesAfter = &HandlesAfter;
+#if !ZERO_DOTNET
+            CatchFrames.s_innerCleanup = &HandlesAfter;
+#endif
             handle->Close = close;
             handle->Wake = wake;
             handle->Taken = false;
@@ -923,7 +1135,8 @@ public static partial class Catch
     }
 
     // Ordinary resources and locks belong to the first public Catch.Run.
-    // Only temporary scopes must unwind before an inner handler runs.
+    // Only temporary scopes must unwind before an inner handler runs, and
+    // the callbacks of Catch.Defer, which may use what is in one.
     static unsafe CatchFrame* Listing(CatchFrame* frame)
     {
         unsafe
@@ -1163,10 +1376,60 @@ public static partial class Catch
 
     static void Unlock() => Volatile.Write(ref s_lock, 0);
 
+    // At the end of a step of an F# async or task, which goes on later: its
+    // own `use` closes the dependency injection scopes it has open, not the
+    // Catch.Run around this step. Files are still handed to that one.
+    internal static void KeepScopes()
+    {
+#if !ZERO_DOTNET
+        unsafe { if (s_keepScopes != null) s_keepScopes(); } // SAFETY: set by the first scope
+#endif
+    }
+
+#if !ZERO_DOTNET
+    static unsafe delegate*<void> s_keepScopes;
+
+    static void UnlistScopes()
+    {
+        unsafe
+        {
+            // SAFETY: the innermost mark is the step's own Run's.
+            CatchFrame* mark = CatchFrames.Innermost;
+            if (mark == null)
+                return;
+            Lock();
+            for (var handle = (OpenHandle*)mark->Handles; handle != null;)
+            {
+                OpenHandle* next = handle->Next;
+                if (IsScope(handle))
+                    Unlink(handle);
+                handle = next;
+            }
+            Unlock();
+        }
+    }
+#endif
+
+    // Under the lock: no list has these any more, only their owners.
+    static unsafe void ReleaseAll(OpenHandle* opened)
+    {
+        unsafe
+        {
+            // SAFETY: a list the caller has taken; records are never freed.
+            while (opened != null)
+            {
+                OpenHandle* next = opened->Next;
+                opened->Link = null;
+                opened->Next = null;
+                opened = next;
+            }
+        }
+    }
+
     // The callback returned: what it opened and left open is the Catch.Run
     // around's to close now, if there is one. With none, the records stay
     // out of any list until their owners close.
-    static unsafe void HandOver(CatchFrame* mark, bool startingTask = false)
+    static unsafe void HandOver(CatchFrame* mark, bool keepCallbacks = false)
     {
         unsafe
         {
@@ -1176,32 +1439,44 @@ public static partial class Catch
             // empty: no need for the lock to see that.)
             if (mark->Handles == null)
                 return;
-            CatchFrame* outer = Listing(mark->Outer);
+            CatchFrame* outer = mark->Outer;
+            CatchFrame* files = Listing(outer);
             Lock();
-            if (!startingTask && s_discard != null)
+            if (!keepCallbacks && s_discard != null)
                 s_discard(mark);
             OpenHandle* opened = (OpenHandle*)mark->Handles;
             mark->Handles = null;
             if (outer == null)
+                ReleaseAll(opened);
+            else
             {
+                // In the order they are in, before what outer has. Callbacks
+                // and scopes go to the next mark out, even an inner one:
+                // what they use may be in a scope that ends with it.
+                var place = (OpenHandle**)&outer->Handles;
+                OpenHandle** filePlace = files != null ? (OpenHandle**)&files->Handles : null;
                 while (opened != null)
                 {
                     OpenHandle* next = opened->Next;
-                    opened->Link = null;
-                    opened->Next = null;
+                    bool file = outer != files && opened->Close != null && !opened->Deferred;
+                    OpenHandle** link = file ? filePlace : place;
+                    opened->Link = link;
+                    if (link == null)
+                    {
+                        opened->Next = null; // no Catch.Run around: its owner's
+                        opened = next;
+                        continue;
+                    }
+                    opened->Next = *link;
+                    if (opened->Next != null)
+                        opened->Next->Link = &opened->Next;
+                    *link = opened;
+                    if (file)
+                        filePlace = &opened->Next;
+                    else
+                        place = &opened->Next;
                     opened = next;
                 }
-            }
-            else if (opened != null)
-            {
-                OpenHandle* last = opened;
-                while (last->Next != null)
-                    last = last->Next;
-                last->Next = (OpenHandle*)outer->Handles;
-                if (last->Next != null)
-                    last->Next->Link = &last->Next;
-                opened->Link = (OpenHandle**)&outer->Handles;
-                outer->Handles = opened;
             }
             Unlock();
         }
@@ -1210,7 +1485,87 @@ public static partial class Catch
 #if !ZERO_DOTNET
     // Only TrackTemporary records have a null Close. They may need to
     // replace the exception before releasing its backing storage.
-    static unsafe delegate*<nint, Exception?, bool, Exception?> s_closeTemporary;
+    static unsafe delegate*<nint, Exception?, CatchFrame*, Exception?> s_closeTemporary;
+
+    // Set by the first ClosesScope.
+    static unsafe delegate*<CatchFrame*, void> s_closeScopes;
+    static unsafe delegate*<Arena, Exception, Exception> s_promoteFromScope;
+
+    // Closes the scopes' services, newest first, and what Catch.Defer
+    // registered after a scope before that scope: it may use a service. All
+    // files stay open meanwhile: a service's Dispose writes to its own and
+    // closes it, as on .NET. CloseAll does the rest.
+    //
+    // The scopes are taken before any of them closes: one that another's
+    // service disposes then leaves its memory to CloseAll, which still has
+    // to copy the exception out of it.
+    static unsafe void CloseScopes(CatchFrame* mark)
+    {
+        unsafe
+        {
+            // SAFETY: as in CloseAll. A record without Close holds a
+            // TemporaryCleanup, whose memory CloseTaken frees.
+            Lock();
+            for (OpenHandle* handle = (OpenHandle*)mark->Handles; handle != null; handle = handle->Next)
+                if (IsScope(handle))
+                {
+                    handle->Uses++;
+                    handle->Taken = true;
+                }
+            Unlock();
+            while (true)
+            {
+                nint close = 0;
+                OpenHandle* next = null; // the newest callback or scope
+                Lock();
+                OpenHandle* scope = (OpenHandle*)mark->Handles;
+                for (; scope != null && !IsScope(scope); scope = scope->Next)
+                    if (scope->Deferred && next == null)
+                        next = scope;
+                if (scope != null && next != null)
+                {
+                    Unlink(next);
+                    Take(next);
+                }
+                else if (scope != null)
+                {
+                    var cleanup = (TemporaryCleanup*)scope->Value;
+                    close = cleanup->Before;
+                    cleanup->Before = 0;
+                }
+                Unlock();
+                if (scope == null)
+                    return;
+                if (next != null)
+                    CloseTaken(mark, next);
+                else
+                    RunCleanup(mark, Unsafe.As<nint, Action>(ref close));
+            }
+        }
+    }
+
+    // From a scope's close, run by CloseScopes: somebody else frees the
+    // scope's memory later. The exception must be out of it by now.
+    internal static void MemoryKept(Ticket ticket)
+    {
+        unsafe
+        {
+            // SAFETY: CloseScopes still has the record.
+            Lock();
+            ticket.Handle->Value = 0;
+            Unlock();
+        }
+    }
+
+    // Whose services aren't closed yet.
+    static unsafe bool IsScope(OpenHandle* handle)
+    {
+        unsafe
+        {
+            // SAFETY: a listed record, whose memory is still there.
+            return handle->Close == null && handle->Value != 0 && ((TemporaryCleanup*)handle->Value)->Before != 0;
+        }
+    }
 #endif
 
     // Something threw: close what's still open, newest first. The records
@@ -1226,20 +1581,43 @@ public static partial class Catch
             // only this function's.
             if (mark->Handles == null)
                 return;
+#if !ZERO_DOTNET
+            if (s_closeScopes != null)
+                s_closeScopes(mark);
+#endif
             Lock();
             OpenHandle* taken = (OpenHandle*)mark->Handles;
             mark->Handles = null;
-            for (OpenHandle* handle = taken; handle != null; handle = handle->Next)
-            {
-                handle->Link = null;
-                handle->Uses++;
-                handle->Taken = true;
-            }
+            Take(taken);
             Unlock();
 #if ZERO_TEST_HOOKS
             if (System.Net.Sockets.SocketTestHooks.AfterTake != null)
                 unsafe { System.Net.Sockets.SocketTestHooks.AfterTake(); } // SAFETY: a test's static method
 #endif
+            CloseTaken(mark, taken);
+        }
+    }
+
+    // Under the lock: off their owners' hands.
+    static unsafe void Take(OpenHandle* handle)
+    {
+        unsafe
+        {
+            // SAFETY: a list no longer reachable from its mark.
+            for (; handle != null; handle = handle->Next)
+            {
+                handle->Link = null;
+                handle->Uses++;
+                handle->Taken = true;
+            }
+        }
+    }
+
+    static unsafe void CloseTaken(CatchFrame* mark, OpenHandle* taken)
+    {
+        unsafe
+        {
+            // SAFETY: as in CloseAll.
             while (taken != null)
             {
                 OpenHandle* next = taken->Next;
@@ -1258,9 +1636,15 @@ public static partial class Catch
                 {
 #if !ZERO_DOTNET
                     if (taken->Close == null)
-                        mark->Exception = s_closeTemporary(taken->Value, mark->Exception, mark->Inner);
+                    {
+                        if (taken->Value != 0)
+                            mark->Exception = s_closeTemporary(taken->Value, mark->Exception, mark);
+                    }
                     else
 #endif
+                    if (taken->Deferred)
+                        s_runDeferred(mark, taken->Value);
+                    else
                         taken->Close(taken->Value);
                     Lock();
                     taken->Next = s_spare;

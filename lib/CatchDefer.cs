@@ -102,7 +102,12 @@ public static partial class Catch
                 value = Watch(value, cleanup.Target);
 #endif
             s_discard = &DiscardCallbacks;
-            ticket = new Deferred(Track(value, &RunDeferred, null, deferred: true));
+            s_runDeferred = &RunDeferred;
+#if ZERO_DOTNET
+            ticket = new Deferred(Track(value, &NotCalled, null, deferred: true));
+#else
+            ticket = new Deferred(Track(value, &NotCalled, null, deferred: true, innerFrame: CatchFrames.Innermost));
+#endif
             return true;
         }
     }
@@ -111,12 +116,16 @@ public static partial class Catch
     // leave the callback machinery out of the binary.
     static unsafe delegate*<CatchFrame*, void> s_discard;
 
-    static void RunDeferred(nint value)
+    static unsafe delegate*<CatchFrame*, nint, void> s_runDeferred;
+
+    // User code: outside the lock.
+    static unsafe void RunDeferred(CatchFrame* mark, nint value)
     {
-        // User code runs outside the lock, with its own recovery point.
-        // Its failure must not interrupt cleanup or replace the first one.
-        Run(ReleaseAction(value));
+        unsafe { RunCleanup(mark, ReleaseAction(value)); } // SAFETY: CloseTaken's mark
     }
+
+    // Close is null only for memory.
+    static void NotCalled(nint value) { }
 
     static Action ReleaseAction(nint value, bool locked = false)
     {

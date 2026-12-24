@@ -248,8 +248,16 @@ public partial struct Arena
             created = true;
             Arena memory = Create(getpagesize() <= 1024 ? 512u : 16384u,
                 "temporary", throwOnOutOfMemory: true);
+            unsafe { memory._state->Pooled = true; } // SAFETY: just created
             KeptForGood(memory);
             return memory;
+        }
+
+        // Whether memory is one of the pool's: what is in it goes when its
+        // user is done. (A program may call an arena "temporary", too.)
+        internal static bool Owns(Arena memory)
+        {
+            unsafe { return memory._state != null && memory._state->Pooled; } // SAFETY: a live arena's state
         }
 
         internal static Arena Take()
@@ -308,6 +316,8 @@ public static partial class Catch
         internal Arena Memory;
         internal Arena.Mark Mark;
         internal Arena.AllocatorSetting Parent;
+        internal nint Before; // an Action in Memory, or 0 (Catch.CloseScopes)
+        internal bool Scope;  // dependency injection's
     }
 
     struct Promotion
@@ -322,23 +332,38 @@ public static partial class Catch
             static (ref Promotion p) => p.Error = p.Source.CopyOut(p.Error);
     }
 
-    internal static Exception PromoteTemporary(Arena memory, Exception error)
+    // For the memory of a dependency injection scope. The class apart, so
+    // that programs without one don't have CopyOutError.
+    static class PromoteMending
+    {
+        internal static readonly CatchAction<Promotion> Copy =
+            static (ref Promotion p) => p.Error = p.Source.CopyOutError(p.Error);
+    }
+
+    internal static Exception PromoteTemporary(Arena memory, Exception error) =>
+        PromoteBy(Promote.Copy, memory, error);
+
+    internal static Exception PromoteFromScope(Arena memory, Exception error) =>
+        PromoteBy(PromoteMending.Copy, memory, error);
+
+    static Exception PromoteBy(CatchAction<Promotion> copy, Arena memory, Exception error)
     {
         var promotion = new Promotion { Source = memory, Error = error };
         // A bounded parent can run out of space. Still finish closing
         // every ticket on the original mark if the copy throws.
-        return Run(ref promotion, Promote.Copy) ?? promotion.Error;
+        return Run(ref promotion, copy) ?? promotion.Error;
     }
 
-    static unsafe Exception? CloseTemporary(nint value, Exception? error, bool inner)
+    static unsafe Exception? CloseTemporary(nint value, Exception? error, System.Runtime.CatchFrame* mark)
     {
         TemporaryCleanup cleanup;
         // SAFETY: copy the ticket before rewinding the storage that holds it.
-        bool borrowed;
+        bool borrowed, inner;
         unsafe
         {
             cleanup = *(TemporaryCleanup*)value;
             borrowed = cleanup.Mark.Owner != null;
+            inner = mark->Inner;
         }
         if (error != null)
         {
@@ -347,13 +372,22 @@ public static partial class Catch
             // parent would put the exception on the wrong side of the mark.
             bool same;
             unsafe { same = borrowed && cleanup.Parent.Context == cleanup.Mark.Owner; }
-            Arena.SetAllocator(same ? default : cleanup.Parent);
-            error = PromoteTemporary(cleanup.Memory, error);
+            // Rounds nest, but a dependency injection scope can outlive the
+            // one it was opened in. Only the allocator from before the mark
+            // is sure then: the current one, except under an inner mark.
+            if (!cleanup.Scope)
+                Arena.SetAllocator(same ? default : cleanup.Parent);
+            else if (inner)
+                unsafe { mark->Home.Use(); } // SAFETY: the caller's mark, set by who made it
+            if (cleanup.Scope)
+                unsafe { error = s_promoteFromScope(cleanup.Memory, error); } // SAFETY: set by ClosesScope
+            else
+                error = PromoteTemporary(cleanup.Memory, error);
             // Public Catch.Run already restored its entry allocator.
             // An inner mark still has the abandoned factory's allocator.
             // Leave each parent active as its child is reclaimed.
-            if (!inner || same)
-                Arena.SetAllocator(inner ? cleanup.Parent : current);
+            if (!inner || same || cleanup.Scope)
+                Arena.SetAllocator(inner && !cleanup.Scope ? cleanup.Parent : current);
         }
         if (borrowed)
         {

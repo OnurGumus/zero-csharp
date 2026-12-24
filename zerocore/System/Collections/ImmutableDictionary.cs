@@ -136,7 +136,7 @@ internal sealed class DictionaryItems<T>(T[] items, Func<T, bool> contains) : IC
 public sealed class ImmutableDictionary<TKey, TValue> :
     IImmutableDictionary<TKey, TValue>, IDictionary<TKey, TValue>, IHasCollectionHome where TKey : notnull
 {
-    [ScopeSafe("CopyOut creates the copy and its rebuilt tree under the same destination allocator.",
+    [ScopeSafe("CopyOut makes the tree under the copy's allocator, and that of an object it only mends in the same arena or on the heap.",
         "System.Collections.Generic.IHasCollectionHome.Copied")]
     private ImmutableTree<TKey, TValue>? _root;
     void IHasCollectionHome.Copied(nint arena) => _root = _root?.Rehash(KeyComparer);

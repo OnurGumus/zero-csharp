@@ -57,12 +57,9 @@ static partial class TemporaryCheck
         bool registrations = output != null && FSharpInvocations.Needed(module);
         if (!registrations && !inspectLoops && !calls.Any(NeedsCheck))
             return 0;
-        if (File.Exists(Path.ChangeExtension(file, ".pdb")))
-        {
-            try { module.ReadSymbols(); }
-            catch (SymbolsNotMatchingException) { } // offsets still identify each use
-            catch (SymbolsNotFoundException) { }
-        }
+        try { module.ReadSymbols(); } // from a .pdb, or in the file itself
+        catch (SymbolsNotMatchingException) { } // offsets still identify each use
+        catch (SymbolsNotFoundException) { }
         int errors = 0;
         List<(Op, MethodReference)> loops = [];
         foreach (var method in module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody))
@@ -515,6 +512,11 @@ static partial class TemporaryCheck
                     break;
                 case Code.Stloc: case Code.Stloc_S: case Code.Stloc_0: case Code.Stloc_1:
                 case Code.Stloc_2: case Code.Stloc_3:
+                    if (KeptDelegate(op) is { } store)
+                    {
+                        Follow(store, frame);
+                        continue;
+                    }
                     Assign(local, Pop());
                     break;
                 case Code.Ldarga: case Code.Ldarga_S:
@@ -809,6 +811,14 @@ static partial class TemporaryCheck
                     $"'{name}' may be used after disposal. Use it before closing the scope.");
         return returned ?? throw Unknown(method, body[^1], "a body without a verified exit");
     }
+
+    // The stfld that CheckDelegates (DependencyInjection.cs) put a condition
+    // around, from its first instruction: checked as the store alone, which
+    // is what the compiler wrote.
+    static Op? KeptDelegate(Op first) =>
+        first.Next is { OpCode.Code: Code.Dup, Next: { Operand: MethodReference
+            { Name: "KeepsDelegate" or "KeepsFactoryDelegate", DeclaringType.FullName: "Microsoft.Extensions.DependencyInjection.ServiceContract" },
+            Next.Operand: Op { Next: { OpCode.Code: Code.Stfld } store } } } ? store : null;
 
     static bool KnownConstructor(MethodReference ctor) =>
         IsList(ctor) && (ctor.Parameters.Count == 0 || (ctor.Parameters.Count == 1 &&
