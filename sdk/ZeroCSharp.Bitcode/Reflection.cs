@@ -34,7 +34,7 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
         }
 
         var options = new ReaderParameters { AssemblyResolver = resolver };
-        using var program = ModuleDefinition.ReadModule(input, options);
+        using var program = CompilerCaches.ReadWithSymbols(input, resolver);
         if (args.Contains("--exceptions") && !args.Contains("--fsharp"))
         {
             // Keep unmodified C# IL byte-for-byte, including the embedded
@@ -49,7 +49,7 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
             }
             if (direct)
             {
-                File.Copy(input, output, overwrite: true);
+                CompilerCaches.CopyWithSymbols(input, output);
                 return;
             }
         }
@@ -69,7 +69,7 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
                 ExceptionRegions.Rewrite(program, system, args.Contains("--fsharp"));
             if (args.Contains("--fsharp") && !args.Contains("--checked-loops"))
                 FSharpInvocations.Add(program, Path.Combine(refs, "System.Private.CoreLib.dll"));
-            program.Write(output);
+            CompilerCaches.WriteWithSymbols(program, output);
         }
         catch (AssemblyResolutionException e)
         {

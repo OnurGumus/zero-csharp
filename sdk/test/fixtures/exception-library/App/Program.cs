@@ -7,17 +7,26 @@ static class Program
 
     static void Handle()
     {
-        try { Dependency.Fail(); }
+        try
+        {
+#line 60101
+            Dependency.Fail();
+#line default
+        }
         catch (FormatException)
         {
             // Check before Catch.Run has a chance to release anything.
+#line 60102
             released = !Monitor.IsEntered(Dependency.Gate);
+#line default
         }
     }
 
     static int Main()
     {
+#line 60103
         Exception error = Catch.Run(Handle);
+#line default
         if (Monitor.IsEntered(Dependency.Gate)) return 1;
         if (error == null && released && Dependency.Cleanups == 1)
             Console.WriteLine("handled");

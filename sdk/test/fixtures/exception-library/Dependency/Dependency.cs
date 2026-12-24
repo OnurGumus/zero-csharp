@@ -9,8 +9,18 @@ public static class Dependency
     {
         lock (Gate)
         {
-            try { throw new FormatException(); }
-            finally { Cleanups++; }
+            try
+            {
+#line 60104
+                throw new FormatException();
+#line default
+            }
+            finally
+            {
+#line 60105
+                Cleanups++;
+#line default
+            }
         }
     }
 }

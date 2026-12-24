@@ -34,18 +34,18 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             string output = Path.Combine(directory, Path.GetFileName(path));
             if (!outputs.Add(output) || Path.GetFullPath(path) == Path.GetFullPath(output))
                 throw Error($"cannot create a separate native copy of {path}");
-            using var library = ModuleDefinition.ReadModule(path, options);
+            using var library = CompilerCaches.ReadWithSymbols(path, resolver);
             if (!NeedsRewrite(library))
             {
                 // Preserve signatures, resources and metadata for untouched libraries.
-                File.WriteAllBytes(output, File.ReadAllBytes(path));
+                CompilerCaches.CopyWithSymbols(path, output);
                 continue;
             }
             if (library.Assembly.Name.HasPublicKey)
                 throw Error($"cannot rewrite signed library {path}");
             bool fsharp = library.AssemblyReferences.Any(r => r.Name == "FSharp.Core");
             Rewrite(library, system, fsharp);
-            library.Write(output);
+            CompilerCaches.WriteWithSymbols(library, output);
         }
     }
 
@@ -121,6 +121,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         ExceptionRegions Runtime => pass;
         MethodDefinition Original => method;
         readonly MethodBody source = method.Body;
+        readonly IDictionary<Op, SequencePoint> points = method.DebugInformation.GetSequencePointMapping();
         readonly Dictionary<object, FieldDefinition> slots = new();
         readonly List<Region> regions = [];
         readonly TypeDefinition frame = new("", $"<ExceptionState{method.MetadataToken.RID}>",
@@ -242,6 +243,11 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             method.DeclaringType.NestedTypes.Add(frame);
             foreach (var v in source.Variables)
                 slots.Add(v, Field(v.VariableType));
+            // Old local slots become frame fields. Neither their scopes nor
+            // state machine offsets describe the replacement body.
+            method.DebugInformation.SequencePoints.Clear();
+            method.DebugInformation.Scope = null;
+            method.CustomDebugInformations.Clear();
             method.Body = new MethodBody(method) { InitLocals = true };
             var state = new VariableDefinition((TypeReference?)stateType ?? frame);
             method.Body.Variables.Add(state);
@@ -479,6 +485,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                         continue;
                     }
                     k++;
+                    int start = output.Instructions.Count;
                     switch (op.OpCode.Code)
                     {
                         case Code.Stfld when state == null && op.Operand is FieldReference target &&
@@ -546,6 +553,15 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                             else Emit(copy);
                             break;
                     }
+                    // Only the emitter that translated this instruction owns
+                    // its source location. Protected emits the try in a helper.
+                    if (owner.points.TryGetValue(op, out var point))
+                        output.Method.DebugInformation.SequencePoints.Add(
+                            new SequencePoint(output.Instructions[start], point.Document)
+                            {
+                                StartLine = point.StartLine, StartColumn = point.StartColumn,
+                                EndLine = point.EndLine, EndColumn = point.EndColumn
+                            });
                 }
             }
 

@@ -664,6 +664,23 @@ test_exception_state() {
     pass "$name"
 }
 
+# The #line directives mark the try helper, its caller, an unchanged
+# method and the nested try/finally in a referenced assembly.
+check_exception_symbols() {
+    local name="source lines after exception rewriting" dwarfdump=$1 dir line
+    dir=$(fixture exception-library wasm-exception-library)
+    if ! run_in "$dir/App" wasm-exception-debug build -p:ZeroTarget=wasm -p:ZeroWasmDebug=true ||
+        ! "$dwarfdump" --debug-line "$dir/App/bin/Debug/$TFM/wasm/App.wasm" > "$dir/lines.txt"; then
+        fail "$name" "could not inspect WebAssembly debug lines"; return
+    fi
+    for line in 60101 60102 60103 60104 60105; do
+        if ! grep -Eq "^0x[[:xdigit:]]+[[:space:]]+$line[[:space:]]" "$dir/lines.txt"; then
+            fail "$name" "missing line $line"; return
+        fi
+    done
+    pass "$name"
+}
+
 test_exception_library() {
     local name="exception cleanup across assemblies" dir binary mode expected out
     can_build "$name" || return
@@ -1246,6 +1263,7 @@ CS
         fail "$name" "the default build didn't strip DWARF"; return
     fi
     check_counter_page "$name" "$page" "$wasm"
+    check_exception_symbols "$dwarfdump"
 }
 
 check_counter_page() {
