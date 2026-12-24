@@ -5784,6 +5784,70 @@ test_temporary_json_writer() {
     pass "$name"
 }
 
+test_temporary_compression() {
+    local name="temporary compression and ZIP files" lang project dir opt guard code kind
+    local packages=${NUGET_PACKAGES:-$HOME/.nuget/packages}
+    local payload=$packages/zerocsharp.sdk/$VERSION_FOLDER/payload
+    local tools=$payload/tools/zero-bitcode
+    local lib=$packages/zerocsharp.compression/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.Compression.dll
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "compression-$lang")
+        cp "sdk/test/fixtures/temporarycompression/Program.$lang" "$dir/Program.$lang"
+        sed -i.bak 's|</Project>|<ItemGroup><PackageReference Include="ZeroCSharp.Compression" Version="$(ZeroSdkVersion)" /></ItemGroup></Project>|' \
+            "$dir/$project.${lang}proj"
+        for opt in true false; do
+            if ! run_in "$dir" "compression-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            # ZipArchiveMode.Create and ExtractToFile need fresh paths.
+            mkdir "$dir/$opt"
+            LOG=$dir/result
+            if ! (cd "$dir/$opt" && run_limited 90 "$LOG" "$(exe "../bin/Debug/$TFM/$project")"); then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if ! same_output "$LOG" "sdk/test/fixtures/temporarycompression/expected.txt" "$dir/diff"; then
+                fail "$name" "$lang output with Optimize=$opt: $(cat "$dir/diff")"; return
+            fi
+            if [ "$opt" = true ]; then
+                cp "$lib" "$dir/other.dll"
+                printf '\0' >> "$dir/other.dll"
+                LOG=$dir/conflict.log
+                if dotnet "$tools/zero-bitcode.dll" check-temporary "$dir/bin/Debug/$TFM/$project.dll" \
+                    --references "$payload/ref/BflatLib.dll" "$lib" "$dir/other.dll" > "$LOG" 2>&1 ||
+                   ! grep -q 'ZERO036: .*[Pp]ack ' "$LOG" || ! grep -q 'ZERO036: .*[Ll]istZip ' "$LOG"; then
+                    fail "$name" "$lang accepted conflicting compression libraries"; return
+                fi
+            fi
+            if run_in "$dir" "compression-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe code with Optimize=$opt"; return
+            fi
+            for guard in Save Name List Result Outer Copy Archive Entry Mixed; do
+                code=ZERO036
+                case "$guard" in Save|Name|List|Result) code=ZERO035 ;; esac
+                if ! grep -q "$code: .*[Bb]ad$guard " "$LOG"; then
+                    fail "$name" "$lang expected $code for $guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    LOG=$dir/modified.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec \
+        sdk/test/fixtures/temporarycompression/Retain.fsx "$lib" "$dir" > "$LOG" 2>&1; then
+        fail "$name" "could not modify compression library"; return
+    fi
+    for kind in CompressionStream ZipArchiveEntry; do
+        if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
+            "$dir/new.txt" "$dir/$kind.dll" > "$LOG" 2>&1 || ! grep -q 'ZERO035: .*saved' "$LOG"; then
+            fail "$name" "accepted a retaining $kind"; return
+        fi
+    done
+    pass "$name"
+}
+
 test_temporary_database() {
     local name="temporary database commands" lang project dir opt guard code cases lib
     local packages=${NUGET_PACKAGES:-$HOME/.nuget/packages}
@@ -7081,7 +7145,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_database temporary_tensors temporary_processes temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_compression temporary_database temporary_tensors temporary_processes temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

@@ -112,7 +112,8 @@ static partial class TemporaryCheck
         if (stream && call.FullName is CopyStream or CopyChunks &&
             inputs[1].Is(TemporaryReceiver.Stream) && contracts.Value.Contains(call.FullName))
             return nothing;
-        // Both exact stream implementations copy synchronously.
+        if (stream && call.FullName == ReadMinimum && contracts.Value.Contains(ReadMinimum)) return nothing;
+        // These checked streams copy synchronously.
         if (stream && type.FullName is StreamType or "System.IO.FileStream" or "System.IO.MemoryStream")
         {
             bool safe = call.Name switch

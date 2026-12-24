@@ -119,7 +119,7 @@ static class BclSpecs
             required == TemporaryReceiver.AlternateLookup || required == TemporaryReceiver.Http ||
             required == TemporaryReceiver.Stream || required == TemporaryReceiver.StreamReader ||
             required == TemporaryReceiver.StreamWriter || required == TemporaryReceiver.Process ||
-            required == TemporaryReceiver.Database ||
+            required == TemporaryReceiver.Database || required == TemporaryReceiver.Zip ||
             required == TemporaryReceiver.ByteBuffer || required == TemporaryReceiver.JsonWriter ||
             required == TemporaryReceiver.JsonReader || required == TemporaryReceiver.StringReader ||
             required == TemporaryReceiver.XmlSettings ||

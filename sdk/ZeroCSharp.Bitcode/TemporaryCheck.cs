@@ -922,6 +922,11 @@ static partial class TemporaryCheck
                         stack.Add(default);
                         break;
                     }
+                    if (contracts != null && CompressionConstructor(ctor, init, contracts))
+                    {
+                        stack.Add(init[0] with { Receiver = TemporaryReceiver.Stream });
+                        break;
+                    }
                     if (StreamConstructor(ctor, init, contracts) is { } stream)
                     {
                         stack.Add(stream);
@@ -1086,6 +1091,8 @@ static partial class TemporaryCheck
                         result = Fresh().Read();
                     else if (!library && IsString(call) && call.FullName == "System.String System.String::Concat(System.String[])")
                         result = Fresh().Read();
+                    else if (contracts != null && ArchiveCall(call, inputs, contracts, Fresh()) is { } archiveResult)
+                        result = archiveResult;
                     else if (contracts != null && StreamCall(call, inputs, method, op, contracts) is { } streamResult)
                         result = streamResult;
                     else if (contracts != null && WriterCall(call, inputs, contracts) is { } writeResult)

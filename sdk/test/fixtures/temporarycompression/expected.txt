@@ -1,0 +1,6 @@
+old/b.txt: 6 bytes
+c.txt: 15 bytes
+old/b.txt: 6 bytes
+c.txt: 15 bytes
+old/b.txt: 6 bytes
+c.txt: 15 bytes

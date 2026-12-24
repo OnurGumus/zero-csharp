@@ -25,7 +25,7 @@ static partial class TemporaryCheck
         string[] lines = File.ReadAllLines(path);
         bool found = false, local = true;
         bool core = false, matches = true;
-        bool dataMatches = true;
+        bool dataMatches = true, compression = false, compressionMatches = true;
         HashSet<string> providers = new(StringComparer.Ordinal);
         foreach (string file in references.Distinct())
         {
@@ -41,6 +41,11 @@ static partial class TemporaryCheck
                 if (!string.Equals(name, "BflatLib", StringComparison.OrdinalIgnoreCase))
                 {
                     local = false;
+                    if (string.Equals(name, CompressionPackage, StringComparison.OrdinalIgnoreCase))
+                    {
+                        compression = true;
+                        compressionMatches &= lines.Contains(CompressionPackage + " " + Fingerprint(file));
+                    }
                     if (name != null && (name.Equals(DataPackage, StringComparison.OrdinalIgnoreCase) ||
                         name.Equals(SqlitePackage, StringComparison.OrdinalIgnoreCase) ||
                         name.Equals(PgPackage, StringComparison.OrdinalIgnoreCase)))
@@ -63,6 +68,7 @@ static partial class TemporaryCheck
             throw new ToolFailure("temporary-contracts", "Cannot verify temporary contracts without a BflatLib reference.");
         var contracts = new HashSet<string>(lines.Skip(1), StringComparer.Ordinal);
         if (tensors && core && matches) contracts.Add(TensorCore);
+        if (compression && compressionMatches) contracts.Add(CompressionPackage);
         if (dataMatches) contracts.UnionWith(providers);
         if (local) contracts.Add(ClosedXmlProgram);
         return contracts;
@@ -72,7 +78,7 @@ static partial class TemporaryCheck
     // can carry references are potentially temporary, never trusted merely
     // because the API has an ownership annotation. Only the selected exact
     // receivers and signatures below may use these results.
-    internal static void WriteContracts(string library, string output, string[] databases)
+    internal static void WriteContracts(string library, string output, string[] packages)
     {
         using var module = ModuleDefinition.ReadModule(library);
         var signatures = new List<string> { Fingerprint(library) };
@@ -161,7 +167,8 @@ static partial class TemporaryCheck
             var core = Path.Combine(refs, layout, "System.Private.CoreLib.dll");
             if (File.Exists(core)) signatures.Add(TensorCore + Fingerprint(core));
         }
-        if (databases.Length != 0) DatabaseContracts(databases, signatures);
+        if (packages.Length >= 3) DatabaseContracts(packages, signatures);
+        if (packages.Length is 1 or 4) CompressionContracts(packages[^1], signatures);
         File.WriteAllLines(output, signatures);
     }
 

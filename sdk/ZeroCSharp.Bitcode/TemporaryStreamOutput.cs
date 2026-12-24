@@ -9,6 +9,7 @@ static partial class TemporaryCheck
     const string TextWriterType = "System.IO.TextWriter";
     const string TextDispose = "System.Void System.IO.TextWriter::Dispose()";
     const string CopyStream = "System.Void System.IO.Stream::CopyTo(System.IO.Stream)";
+    const string ReadMinimum = $"System.Int32 System.IO.Stream::ReadAtLeast({WriteBytes},System.Int32,System.Boolean)";
     const string CopyChunks = "System.Void System.IO.Stream::CopyTo(System.IO.Stream,System.Int32)";
 
     // The only encoding constants tracked by the application pass are
@@ -66,7 +67,7 @@ static partial class TemporaryCheck
                 m.Overrides.Any(o => o.Name == "CopyTo")))
                 throw new ToolFailure("temporary-contracts", $"Cannot verify {name}.CopyTo dispatch.");
         }
-        foreach (var m in stream.Methods.Where(m => m.FullName is CopyStream or CopyChunks))
+        foreach (var m in stream.Methods.Where(m => m.FullName is CopyStream or CopyChunks or ReadMinimum))
             Verify(m);
         Visit(writer.Methods.Single(m => m.FullName == "System.Void System.IO.StreamWriter::set_AutoFlush(System.Boolean)"));
         foreach (var m in writer.Methods.Where(m => m.IsConstructor && m.IsPublic ||
@@ -137,6 +138,7 @@ static partial class TemporaryCheck
                     "System.Boolean System.Char::IsLowSurrogate(System.Char)" or
                     "System.Boolean System.Char::IsHighSurrogate(System.Char)";
         return call is MethodDefinition && call.FullName is
+            "System.Void System.IO.EndOfStreamException::.ctor()" or
             "SystemKind FileSystem::get_System()" or
             $"{CharSpanName} System.MemoryExtensions::AsSpan(System.String)" or
             $"System.Int32 Utf8::Encode({CharSpanName},System.Int32&,{WriteBytes})" or
