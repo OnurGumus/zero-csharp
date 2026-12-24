@@ -46,6 +46,22 @@ public static class Program
         return true;
     }
 
+    // docs:arena
+    // Opens the file, adds one record and closes it. The stream and its
+    // buffer are in the arena, and are freed when the block ends.
+    static void AddRecord(Arena work, ReadOnlySpan<byte> record)
+    {
+        Arena.ObjectScope scope;
+        // SAFETY: the stream is closed, and nothing leaves the block.
+        unsafe { scope = work.OpenObjectScope(); }
+        using (scope)
+        {
+            using var file = new FileStream(Name, FileMode.Append);
+            file.Write(record);
+        }
+    }
+    // docs:end
+
     // docs:any-stream
     // Code that takes a Stream works with any of them.
     static long CountBytes(Stream stream)
@@ -257,7 +273,6 @@ public static class Program
             Check("append starts at the end, and can seek", appending.CanSeek && appending.Position == appending.Length && appending.Length == 1);
         Section("File modes");
 
-        // docs:arena
         // Inside an arena's AllocateObjectsHere scope a stream, and its
         // buffer, come from the arena. Dispose the stream before the arena
         // goes: what's still buffered is written then.
@@ -275,9 +290,17 @@ public static class Program
         }
         nuint used = arena.Used - before; // over 8192: the buffer
         unsafe { arena.Destroy(); } // SAFETY: nothing from it is used after this
-        // docs:end
         Check("the buffer came from the arena", used >= 8192 && used < 9000);
         Check("written out on Dispose", FileHolds(Name, "from the arena"u8));
+
+        File.Delete(Name);
+        // docs:arena-use
+        Arena work = Arena.Create(8 * 1024);   // made once
+        for (int i = 0; i < 3; i++)
+            AddRecord(work, "saved\n"u8);
+        // docs:end
+        Check("each record's stream is freed", work.Used == 0);
+        Check("every record is in the file", FileHolds(Name, "saved\nsaved\nsaved\n"u8));
         Section("Arena");
 
         Check("Null reads nothing", CountBytes(Stream.Null) == 0);

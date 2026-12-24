@@ -55,7 +55,8 @@ static partial class TemporaryCheck
         call.DeclaringType.FullName == "Microsoft.FSharp.Collections.ArrayModule" &&
         call.Name is "Initialize" or "Map" or "Filter" or "Where" or "Iterate" or "Exists" or "ForAll";
 
-    static Value Apply(MethodDefinition method, Op op, Value function, Value[] arguments, int depth)
+    static Value Apply(MethodDefinition method, Op op, Value function, Value[] arguments, int depth,
+        Lazy<HashSet<string>>? contracts)
     {
         if (function.Function is not { } callback || !callback.Target.HasBody ||
             callback.Target.Body.HasExceptionHandlers || depth >= 12 ||
@@ -65,6 +66,6 @@ static partial class TemporaryCheck
         var receiver = callback.Bound == TemporaryOrigin.Outside
             ? default : new Value(callback.Bound, function.Source);
         Value[] inputs = target.HasThis ? [receiver, .. arguments] : arguments;
-        return Analyze(target, target.Body.Instructions.ToArray(), inputs, depth + 1, -1);
+        return Analyze(target, target.Body.Instructions.ToArray(), inputs, depth + 1, -1, contracts);
     }
 }

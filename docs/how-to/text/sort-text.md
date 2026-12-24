@@ -47,6 +47,82 @@ With `de-DE` instead of `sv-SE`, the result is `öl ost zon`.
 `string.Compare` returns a negative number if `a` comes first, a positive number if `b` comes first,
 and 0 if the two are equal. The results are .NET's.
 
+### Sort in a function that runs often
+
+The comparison above uses the local variable `swedish`. For that, C# makes a new object each time the line runs.
+[Zero mode](../../concepts/glossary.html#zero-mode) has no garbage collector, so these objects stay in memory until
+the program ends. Put the culture and the comparison where they are made only once:
+
+```csharp no-sample
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+
+static class Program
+{
+    static readonly CultureInfo s_swedish =
+        CultureInfo.GetCultureInfo("sv-SE");
+
+    static readonly Comparison<string> s_bySwedish =
+        static (a, b) =>
+            string.Compare(a, b, s_swedish, CompareOptions.None);
+
+    static void SortNames(List<string> names) => names.Sort(s_bySwedish);
+
+    static void Main()
+    {
+        var names = new List<string> { "zon", "öl", "ost" };
+        SortNames(names);
+        Console.WriteLine($"{names[0]} {names[1]} {names[2]}");
+    }
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System
+open System.Collections.Generic
+open System.Globalization
+
+let swedish = CultureInfo.GetCultureInfo("sv-SE")
+let bySwedish =
+    Comparison<string>(fun a b ->
+        String.Compare(a, b, swedish, CompareOptions.None))
+
+let sortNames (names: List<string>) = names.Sort(bySwedish)
+
+let names = List<string>()
+names.Add("zon")
+names.Add("öl")
+names.Add("ost")
+sortNames names
+Console.WriteLine(String.Join(" ", names))
+```
+
+```text
+ost zon öl
+```
+
+<div class="lang-text" data-lang="csharp">
+
+`s_bySwedish` is a static field, so the comparison is made only once. `Sort` changes the list itself and makes no
+copy. So 100 calls leave nothing in memory. With the lambda from the first program, each call leaves 72 bytes.
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+`bySwedish` is a value of the module, so it is made only once. `Sort` changes the list itself and makes no copy. So
+100 calls leave nothing in memory. `List.sortWith` makes a new list, and leaves 192 bytes for each call with these
+three words.
+
+</div>
+
+This is so for short names. Comparing two texts of more than 64 letters in a culture's order takes memory that isn't
+freed, about 3,000 bytes for each comparison. With accents, that begins at about half the length. If you sort such
+texts often, call `SortNames` in an [object scope](../memory/run-dotnet-code-in-an-arena.html).
+
 ## Why a simple sort isn't enough
 
 Without a culture, text is compared by the codes of its characters. In that order all capital letters
@@ -94,6 +170,12 @@ for (int i = 0; i < words.Length; i++)
 new Span<string>(sorted).Sort((a, b) => compare.Compare(a, b, options));
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** It makes a copy of the array and a lambda, and `Sorted` then makes strings. Sort the array itself if you can, with a comparison that is [made only once](#sort-in-a-function-that-runs-often). If you need the copy, free it with an [object scope](../memory/run-dotnet-code-in-an-arena.html).
+
+</div>
+
 To sort an array, take a `Span<string>` over it, as here. A
 [span](../../concepts/glossary.html#span) is a view of the array, so this sorts the array itself.
 
@@ -121,6 +203,12 @@ var loose = CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreCase;
 Check("accents ignored",
     french.CompareInfo.IndexOf("Un résumé", "RESUME", loose) == 3);
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `IndexOf` with a culture leaves about 540 bytes here. `string.Compare` leaves nothing for short texts. Search in an [object scope](../memory/run-dotnet-code-in-an-arena.html), and return the number.
+
+</div>
 
 The first two lines show that ignoring case also depends on the language. The capital of `i` is `İ` in
 Turkish and `I` in English.
@@ -161,6 +249,12 @@ Check("leading zeros don't count",
     american.CompareInfo.Compare("file02", "file2", numeric) == 0);
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `Sorted` makes a copy and strings, as [above](#the-same-words-in-several-languages). `Compare` alone makes nothing here. Pass `NumericOrdering` to a comparison that is [made only once](#sort-in-a-function-that-runs-often).
+
+</div>
+
 Zeros in front don't count, and the digits can be from any script. A decimal point isn't part of a
 number, so `1.5` comes before `1.10`: 5 is less than 10.
 
@@ -186,6 +280,12 @@ Check("full width alike with IgnoreWidth",
 Check("half width katakana found",
     japanese.IndexOf("ファイル名", "ｲﾙ", CompareOptions.IgnoreWidth) == 2);
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `GetCultureInfo` leaves about 70 bytes and `IndexOf` about 320 here. Look up the culture once, and search in an [object scope](../memory/run-dotnet-code-in-an-arena.html).
+
+</div>
 
 ## Special rules of some languages
 

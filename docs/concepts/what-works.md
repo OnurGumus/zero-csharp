@@ -23,16 +23,17 @@ when a number or a struct is stored in a variable of type `object`.
 
 | Area | What works |
 |---|---|
-| Language | classes, structs, generics, [records](#records), [unions](#unions), [extension members](#extension-members), delegates and lambdas, `async` and `await`, [indices and ranges](#indices-and-ranges), [casts](#casts-and-variance) |
+| Language | classes, structs, generics, [records](#records), [unions](#unions), [extension members](#extension-members), delegates and lambdas, `async` and `await`, [indices and ranges](#indices-and-ranges), [casts](#casts-and-variance), [enum names and events](#same-types) |
 | Methods called through a type | virtual methods, interfaces, default interface methods, [static abstract members](#interfaces-and-static-abstract-members) |
 | Static fields | every type of field, and static constructors, which run once even when several threads reach them together |
 | Text | `string`, `StringBuilder`, format strings and parsing, `char`'s Unicode methods, `Encoding`, about 80 cultures with their sorting and upper and lower case ([Strings without a GC](strings.html)) |
-| Numbers | `Math`, `MathF`, `decimal`, `Half`, `BitOperations`, `BitArray` ([Bits and binary formats](bits-and-bytes.html)) |
+| Numbers | `Math`, `MathF`, `decimal`, `Half`, `BitOperations`, `BitArray` ([Bits and binary formats](bits-and-bytes.html)), [`BigInteger` and generic math](#same-types) |
 | Many numbers at once | `System.Numerics` and `TensorPrimitives` ([Vectors, matrices and tensor math](vectors-and-tensors.html)), `Vector128<T>` ([Use SIMD](../how-to/speed/use-simd.html)), `Tensor<T>` ([Work with tensors and matrices](../how-to/speed/use-tensors.html)) |
 | Bytes | `BinaryPrimitives`, hexadecimal and Base64 text ([Bits and binary formats](bits-and-bytes.html#binary-formats-hex-and-base64)) |
 | Comparing and hashing | `IEquatable<T>`, `IComparable<T>`, `HashCode`, [`EqualityComparer<T>.Default` and `Comparer<T>.Default`](#comparers) |
-| Collections | `List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>`, `Stack<T>` ([Choose a collection](../how-to/memory/choose-a-collection.html)) |
+| Collections | `List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>`, `Stack<T>` ([Choose a collection](../how-to/memory/choose-a-collection.html)), and [sorted, linked, immutable, frozen and concurrent collections](#same-types) |
 | Dates and times | `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`, `TimeZoneInfo.Local`, `Stopwatch`, and also `Guid` ([Work with dates and times](../how-to/system/work-with-dates-and-times.html)) |
+| Web addresses | [`Uri` and `UriBuilder`](#same-types) |
 | The system | files, paths, directories, streams, `Process`, sockets, `SslStream`, `Environment`, [`OperatingSystem` and `CLong`](#operatingsystem-and-clong) |
 | Threads and tasks | `Parallel.For`, `lock`, `Interlocked`, `Volatile`, `[ThreadStatic]`, `Task`, `ValueTask`, `CancellationToken`, `TimeProvider`, the timers |
 | JSON and XML | `Utf8JsonReader`, `Utf8JsonWriter`, `JsonSerializer` with a source-generated context, `XmlReader`, `XmlWriter`, `XmlDocument`, `XDocument`, `XmlSerializer` |
@@ -45,6 +46,32 @@ Files, sockets and threads aren't on every machine you can build for:
 The examples below come from the project's sample programs. Two small helpers appear in many of
 them. `Check` prints whether a condition is true. `Opaque(5)` returns 5 in a way that the
 compiler can't see through, so it can't calculate the example's result while it builds.
+
+<a id="same-types"></a>
+
+## Types that .NET's documentation describes
+
+These types have .NET's names and give .NET's results, so this site doesn't explain them again. The
+links go to .NET's documentation. The second column says what is different here, and names the missing
+members that programs use most. A few rare ones are missing too. Using a missing member is a compile
+error.
+
+**All of them need a newer build than SDK 0.27.0.**
+
+| Type | What is different here |
+|---|---|
+| [Immutable](https://learn.microsoft.com/en-us/dotnet/api/system.collections.immutable) and [frozen](https://learn.microsoft.com/en-us/dotnet/api/system.collections.frozen) collections | Old versions stay in memory until you free them ([Keep a collection that nobody can change](../how-to/memory/choose-a-collection.html#keep-a-collection-that-nobody-can-change)). `ImmutableArray<T>` has no `AsMemory`, `As`, `CastArray` or `CastUp` |
+| [`ConcurrentDictionary`, `ConcurrentQueue`, `ConcurrentStack`, `ConcurrentBag`](https://learn.microsoft.com/en-us/dotnet/api/system.collections.concurrent) | Each has one lock, so its threads take turns. A `foreach` first copies all the items, and so do `Keys` and `Values`. The copy isn't freed by itself |
+| [`SortedDictionary`](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.sorteddictionary-2), [`SortedSet<T>`](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.sortedset-1) | They keep their items in an array. Adding or removing one moves all the items after it, which is slow in a very large collection. `SortedSet<T>` has no `GetViewBetween` or `RemoveWhere` |
+| [`PriorityQueue`](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.priorityqueue-2), [`LinkedList<T>`](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.linkedlist-1) | `PriorityQueue` has no `Remove` or `UnorderedItems` |
+| [`Uri`](https://learn.microsoft.com/en-us/dotnet/api/system.uri), [`UriBuilder`](https://learn.microsoft.com/en-us/dotnet/api/system.uribuilder) | `Uri` has no `Segments`, `GetLeftPart`, `IsBaseOf`, `IsWellFormedUriString` or `IdnHost`, and no `TryCreate` that joins two `Uri` values |
+| [`BigInteger`](https://learn.microsoft.com/en-us/dotnet/api/system.numerics.biginteger), which is `bigint` in F# | Each calculation makes a new array, which isn't freed by itself ([Calculate with large numbers](../how-to/memory/temporary-scopes-newer.html#count-the-digits-of-a-large-number)). There is no `ModPow`, `GreatestCommonDivisor`, `Log` or `Log10` |
+| [Generic math](https://learn.microsoft.com/en-us/dotnet/standard/generics/math), such as `INumber<T>` | The last digits of functions such as `Sin` and `Log` can differ. There is no `Int128` or `UInt128`, and so no `long.BigMul` or `ulong.BigMul` |
+| [`Enum`](https://learn.microsoft.com/en-us/dotnet/api/system.enum) | Only the generic methods are there: `Enum.Parse<Color>(text)`, not `Enum.Parse(typeof(Color), text)`. Some targets don't know the names ([Limits](limits.html#the-language)) |
+| [Events](https://learn.microsoft.com/en-us/dotnet/csharp/programming-guide/events/) and delegates with several handlers | Some targets allow only one handler ([Limits](limits.html#the-language)). F# can handle events, but has no `Event<'T>` to declare one |
+
+These collections aren't there at all: `SortedList`, `OrderedDictionary`, `ReadOnlyCollection`,
+`ReadOnlyDictionary`, `ObservableCollection` and `BlockingCollection`.
 
 ## Records
 
@@ -71,6 +98,12 @@ Point moved = a with { Y = 5 };
 Console.WriteLine(a.ToString());     // Point { X = 1, Y = 2 }
 Console.WriteLine(moved.ToString()); // Point { X = 1, Y = 5 }
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `ToString` builds a new text each time, which leaves 290 bytes for each of these points. To print a point in a loop, print its fields: `Console.WriteLine($"({a.X}, {a.Y})")` makes no string at all.
+
+</div>
 
 Inside `Console.WriteLine($"...")`, write `{a.ToString()}` and not `{a}`. Without `ToString()`, a
 record gives the compile error `CS0315`.
@@ -347,6 +380,12 @@ Check("Index and Range print as written",
     last.ToString() == "^1" && middle.ToString() == "1..^1");
 Check("GetOffsetAndLength", middle.GetOffsetAndLength(5) == (1, 3));
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `numbers[1..3]` makes a new array and `text[6..]` a new string, 64 bytes together. The lines with a span make neither, so use those in a loop.
+
+</div>
 
 `ArenaList<T>`, the library's own list, has no indexer, so `list[^1]` doesn't compile. Write
 `list.AsSpan()[^1]`.

@@ -77,7 +77,7 @@ several requests without waiting for the answers. The server answers them in ord
 
 | What happened | Status |
 |---|---|
-| the request isn't valid HTTP, for example with two different lengths, a header that occurs twice, or a transfer coding other than `chunked` | 400 |
+| the request isn't valid HTTP, for example with two `Host` or `Content-Length` headers, or a transfer coding other than `chunked` | 400 |
 | the body for `ReadFromJson` isn't valid JSON | 400 |
 | no route has this path | 404 |
 | the path exists, but not for this method | 405 |
@@ -95,8 +95,17 @@ A valid request:
   brackets, and can have a port from 0 to 65535
 - says how long its body is, with `Content-Length` or, in HTTP/1.1, `Transfer-Encoding: chunked`
 
-`Sec-WebSocket-Protocol` is the only header that may occur more than once. The server joins the
-values.
+Other headers may occur more than once, which happens when a proxy adds its own. As in ASP.NET Core,
+you get one value with commas between the parts, such as `1.1.1.1,2.2.2.2` for `X-Forwarded-For`,
+and `ctx.Request.Cookies` has the cookies of all `Cookie` headers. Only `Host`, `Content-Length` and
+`Transfer-Encoding` must not be repeated, because another server could understand such a request
+differently.
+
+**Don't trust the first address in `X-Forwarded-For`.** The client can send that header itself, and your
+proxy adds the real address after it. Only the parts that your own proxies added, at the end, are
+reliable.
+
+SDK 0.27.0 and earlier refuse every repeated header except `Sec-WebSocket-Protocol` with 400.
 
 <a id="when-a-client-disconnects"></a>
 

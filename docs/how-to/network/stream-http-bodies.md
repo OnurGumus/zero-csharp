@@ -42,6 +42,10 @@ line 3
 Each line arrives as soon as it is written. (`WriteAsync` needs version 0.26.0. For bytes, use
 `ctx.Response.BodyWriter`, as in the last example on this page.)
 
+The server frees what a handler created when the answer is complete, so this route doesn't leak. During the answer, the texts
+of all lines stay in memory. For an answer with millions of lines, write bytes to `BodyWriter`, which uses the same buffer
+again.
+
 The first `WriteAsync` sends the status and the headers. So set `StatusCode`, `ContentType`, other
 headers and cookies before it. After that they can't change, and the result you return has no
 effect: `Results.Ok()` only ends the handler. `ctx.Response.HasStarted` tells you whether the

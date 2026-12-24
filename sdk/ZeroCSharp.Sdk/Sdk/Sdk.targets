@@ -499,7 +499,7 @@
     <ItemGroup>
       <FileWrites Include="$(ZeroNativeArgsFile).check-temporary" />
     </ItemGroup>
-    <Exec Command="$(_ZeroBitcode) check-temporary &quot;@$(ZeroNativeArgsFile).check-temporary&quot;" />
+    <Exec Command="$(_ZeroBitcode) check-temporary &quot;@$(ZeroNativeArgsFile).check-temporary&quot; &quot;@$(_ZeroTemporaryRefs)&quot;" />
     <!-- The arguments as a response file: cmd.exe (Exec on Windows) stops at
          8191 characters, which a project's full source paths can pass. -->
     <!-- bflat can resolve local calls before linking on Linux and Windows. Use
@@ -541,7 +541,7 @@
       <FileWrites Include="$(_ZeroLoopDir)**/*" />
     </ItemGroup>
     <Message Text="bflat arguments: $(ZeroNativeArgs)" />
-    <Exec Condition="'$(_ZeroGuardedLoops)' == 'true' and Exists('$(_ZeroGuardedObject)')" Command="$(_ZeroBitcode) check-temporary &quot;$(_ZeroLoopDir)$(_ZeroGuardedFile)&quot;" />
+    <Exec Condition="'$(_ZeroGuardedLoops)' == 'true' and Exists('$(_ZeroGuardedObject)')" Command="$(_ZeroBitcode) check-temporary &quot;$(_ZeroLoopDir)$(_ZeroGuardedFile)&quot; &quot;@$(_ZeroTemporaryRefs)&quot;" />
     <!-- The output is kept, to explain one failure ILC reports in its own
          terms (ZERO015) and for the [Comptime] check (ZERO017); bflat's errors
          are reported as they come either way. In optimized builds bflat runs
@@ -926,7 +926,7 @@
     <Message Text="bflat arguments: $(ZeroNativeArgs)" />
     <Exec Command="&quot;$(ZeroBflatExe)&quot; build-il @&quot;$(ZeroNativeArgsFile)&quot;" />
     <Exec Condition="'$(_ZeroReflectBitcode)' == 'true'" Command="$(_ZeroReflectCommand)" />
-    <Exec Command="$(_ZeroBitcode) check-temporary &quot;$(ZeroBitcodeIl)&quot; @(_ZeroFSharpProgram->'&quot;%(FullPath)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ')" />
+    <Exec Command="$(_ZeroBitcode) check-temporary &quot;$(ZeroBitcodeIl)&quot; @(_ZeroFSharpProgram->'&quot;%(FullPath)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') &quot;@$(_ZeroTemporaryRefs)&quot;" />
     <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) c64-bitcode &quot;$(ZeroBitcodeIl)&quot; &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$(ZeroNativeDir)System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') $(_ZeroIlcFeatures)" ConsoleToMSBuild="true" IgnoreExitCode="true">
       <Output TaskParameter="ExitCode" PropertyName="_ZeroIlcExitCode" />
       <Output TaskParameter="ConsoleOutput" ItemName="_ZeroIlcOutput" />
@@ -984,7 +984,7 @@
     <Message Text="bflat arguments: $(ZeroNativeArgs)" />
     <Exec Command="&quot;$(ZeroBflatExe)&quot; build-il @&quot;$(ZeroNativeArgsFile)&quot;" />
     <Exec Condition="'$(_ZeroReflectBitcode)' == 'true'" Command="$(_ZeroReflectCommand)" />
-    <Exec Command="$(_ZeroBitcode) check-temporary &quot;$(ZeroBitcodeIl)&quot; @(_ZeroFSharpProgram->'&quot;%(FullPath)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ')" />
+    <Exec Command="$(_ZeroBitcode) check-temporary &quot;$(ZeroBitcodeIl)&quot; @(_ZeroFSharpProgram->'&quot;%(FullPath)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') &quot;@$(_ZeroTemporaryRefs)&quot;" />
     <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) arm-bitcode &quot;$(ZeroBitcodeIl)&quot; &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$(ZeroNativeDir)System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') $(_ZeroIlcFeatures)" ConsoleToMSBuild="true" IgnoreExitCode="true">
       <Output TaskParameter="ExitCode" PropertyName="_ZeroIlcExitCode" />
       <Output TaskParameter="ConsoleOutput" ItemName="_ZeroIlcOutput" />
@@ -1055,7 +1055,7 @@
     <Message Condition="'$(ZeroLanguage)' == 'CSharp'" Text="bflat arguments: $(ZeroNativeArgs)" />
     <Exec Condition="'$(ZeroLanguage)' == 'CSharp'" Command="&quot;$(ZeroBflatExe)&quot; build-il @&quot;$(ZeroNativeArgsFile)&quot;" />
     <Exec Condition="'$(_ZeroReflectBitcode)' == 'true'" Command="$(_ZeroReflectCommand)" />
-    <Exec Command="$(_ZeroBitcode) check-temporary &quot;$(ZeroBitcodeIl)&quot; @(_ZeroFSharpProgram->'&quot;%(FullPath)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ')" />
+    <Exec Command="$(_ZeroBitcode) check-temporary &quot;$(ZeroBitcodeIl)&quot; @(_ZeroFSharpProgram->'&quot;%(FullPath)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') &quot;@$(_ZeroTemporaryRefs)&quot;" />
     <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) wasm-bitcode &quot;$(ZeroBitcodeIl)&quot; &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$(ZeroNativeDir)System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') $(_ZeroIlcFeatures) $(_ZeroWasmPage) $(_ZeroWasmDebug)" ConsoleToMSBuild="true" IgnoreExitCode="true">
       <Output TaskParameter="ExitCode" PropertyName="_ZeroIlcExitCode" />
       <Output TaskParameter="ConsoleOutput" ItemName="_ZeroIlcOutput" />
@@ -1880,6 +1880,18 @@
       <ZeroNativeInput Include="$(_ZeroLoopDir)clang.txt" />
       <FileWrites Include="$(_ZeroLoopDir)**/*" />
     </ItemGroup>
+    <!-- Bind every native lifetime check to the references used for this
+         target, including the explicit BflatLib argument on bitcode targets. -->
+    <PropertyGroup>
+      <_ZeroTemporaryRefs>$(ZeroNativeArgsFile).temporary-refs</_ZeroTemporaryRefs>
+    </PropertyGroup>
+    <ItemGroup>
+      <_ZeroTemporaryReference Include="@(_ZeroFrameworkPath);@(ZeroLibraryReference)" />
+      <_ZeroTemporaryReference Include="$(ZeroRefDir)BflatLib.dll" Condition="'$(_ZeroBitcodeTarget)' == 'true'" />
+      <FileWrites Include="$(_ZeroTemporaryRefs)" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_ZeroTemporaryRefs)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="--references;@(_ZeroTemporaryReference->'&quot;%(FullPath)&quot;')" />
     <WriteLinesToFile File="$(ZeroNativeArgsFile)" Lines="$(ZeroNativeArgs)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <WriteLinesToFile File="$(ZeroLinkArgsFile)" Lines="$([MSBuild]::Escape('$(ZeroLinkArgs)'))" Overwrite="true" WriteOnlyWhenDifferent="true"
                       Condition="'$(_ZeroSeparateLink)' == 'true'" />
@@ -2389,6 +2401,7 @@
     <PropertyGroup>
       <_ZeroTemporaryCommand>check-temporary</_ZeroTemporaryCommand>
       <_ZeroTemporaryCommand Condition="'$(_ZeroLoopOutput)' != ''">temporary-loops</_ZeroTemporaryCommand>
+      <_ZeroLoopArgs>--references @(ReferencePath->'&quot;%(FullPath)&quot;', ' ')</_ZeroLoopArgs>
       <_ZeroLoopArgs Condition="'$(_ZeroLoopOutput)' != ''">&quot;$(_ZeroLoopOutput)&quot; &quot;$(ZeroRefDir)FSharp.Control.dll&quot; @(ReferencePath->'&quot;%(FullPath)&quot;', ' ')</_ZeroLoopArgs>
     </PropertyGroup>
     <WriteLinesToFile File="$(IntermediateOutputPath)zero-temporary.rsp" Overwrite="true" WriteOnlyWhenDifferent="true"

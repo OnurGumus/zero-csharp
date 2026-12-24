@@ -716,10 +716,37 @@ static class Fmt
     /// <summary>
     /// value.TryFormat with the format ("X4", "F2", ... or null), or -1 if the
     /// text needs more than dest. A format .NET doesn't know, such as a
-    /// custom "0.00", throws FormatException.
+    /// custom "0.00", throws FormatException. A null has no text.
     /// </summary>
-    public static int Format<T>(T value, string? format, Span<char> dest) where T : ISpanFormattable
-        => value.TryFormat(dest, out int written, format.AsSpan(), null) ? written : -1;
+    public static int Format<T>(T value, string? format, Span<char> dest) where T : ISpanFormattable?
+        => value is null ? 0 : value.TryFormat(dest, out int written, format.AsSpan(), null) ? written : -1;
+
+    /// <summary>
+    /// Whether Long is for this type: its texts are often longer than MaxChars,
+    /// and its TryFormat writes straight into the buffer. JsonNode, XElement
+    /// and others make the whole text first, so each try would leave a copy.
+    /// Numbers get that long only with a format such as F100, and Long would
+    /// cost every program that formats one 1 KB on the Uno R4.
+    /// </summary>
+    // Ask RuntimeHelpers.IsReferenceOrContainsReferences<T>() first, in the
+    // caller's own condition. Then the compiler leaves Long out of programs
+    // that only format numbers. typeof(T) == typeof(Uri) would make an object.
+    internal static bool WritesLong<T>(T value) => value is Uri or System.Numerics.BigInteger;
+
+    /// <summary>
+    /// The text of a value that Format found too long for MaxChars. The caller
+    /// frees the memory it is in.
+    /// </summary>
+    internal static ReadOnlySpan<char> Long<T>(T value, string? format, scoped ref HeldRoom memory) where T : ISpanFormattable?
+    {
+        for (int size = 4 * MaxChars; ; size = checked(size * 2))
+        {
+            Span<char> room = memory.Chars(size);
+            int length = Format(value, format, room);
+            if (length >= 0)
+                return room.Slice(0, length);
+        }
+    }
 
     public static ReadOnlySpan<char> Bool(bool value) => value ? "True" : "False";
 }

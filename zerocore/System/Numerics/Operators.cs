@@ -191,13 +191,13 @@ namespace System
             unchecked((sbyte)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<sbyte>.Radix => 2;
         static bool INumberBase<sbyte>.IsZero(sbyte value) => value == 0;
-        static bool INumberBase<sbyte>.IsNegative(sbyte value) => value < 0;
+        public static bool IsNegative(sbyte value) => value < 0;
         static sbyte IUnaryPlusOperators<sbyte, sbyte>.operator +(sbyte value) => value;
         static sbyte IUnaryNegationOperators<sbyte, sbyte>.operator -(sbyte value) => unchecked((sbyte)(-value));
         static sbyte IUnaryNegationOperators<sbyte, sbyte>.operator checked -(sbyte value) => checked((sbyte)(-value));
-        static sbyte INumber<sbyte>.Min(sbyte x, sbyte y) => (sbyte)Math.Min(x, y);
-        static sbyte INumber<sbyte>.Max(sbyte x, sbyte y) => (sbyte)Math.Max(x, y);
-        static sbyte INumber<sbyte>.Clamp(sbyte value, sbyte min, sbyte max) => (sbyte)Math.Clamp(value, min, max);
+        public static sbyte Min(sbyte x, sbyte y) => (sbyte)Math.Min(x, y);
+        public static sbyte Max(sbyte x, sbyte y) => (sbyte)Math.Max(x, y);
+        public static sbyte Clamp(sbyte value, sbyte min, sbyte max) => (sbyte)Math.Clamp(value, min, max);
         static sbyte IAdditionOperators<sbyte, sbyte, sbyte>.operator +(sbyte a, sbyte b) => unchecked((sbyte)(a + b));
         static sbyte IAdditionOperators<sbyte, sbyte, sbyte>.operator checked +(sbyte a, sbyte b) => checked((sbyte)(a + b));
         static sbyte ISubtractionOperators<sbyte, sbyte, sbyte>.operator -(sbyte a, sbyte b) => unchecked((sbyte)(a - b));
@@ -245,9 +245,9 @@ namespace System
         static byte IUnaryPlusOperators<byte, byte>.operator +(byte value) => value;
         static byte IUnaryNegationOperators<byte, byte>.operator -(byte value) => unchecked((byte)(-value));
         static byte IUnaryNegationOperators<byte, byte>.operator checked -(byte value) => checked((byte)(-value));
-        static byte INumber<byte>.Min(byte x, byte y) => (byte)Math.Min(x, y);
-        static byte INumber<byte>.Max(byte x, byte y) => (byte)Math.Max(x, y);
-        static byte INumber<byte>.Clamp(byte value, byte min, byte max) => (byte)Math.Clamp(value, min, max);
+        public static byte Min(byte x, byte y) => (byte)Math.Min(x, y);
+        public static byte Max(byte x, byte y) => (byte)Math.Max(x, y);
+        public static byte Clamp(byte value, byte min, byte max) => (byte)Math.Clamp(value, min, max);
         static byte IAdditionOperators<byte, byte, byte>.operator +(byte a, byte b) => unchecked((byte)(a + b));
         static byte IAdditionOperators<byte, byte, byte>.operator checked +(byte a, byte b) => checked((byte)(a + b));
         static byte ISubtractionOperators<byte, byte, byte>.operator -(byte a, byte b) => unchecked((byte)(a - b));
@@ -290,13 +290,13 @@ namespace System
             unchecked((short)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<short>.Radix => 2;
         static bool INumberBase<short>.IsZero(short value) => value == 0;
-        static bool INumberBase<short>.IsNegative(short value) => value < 0;
+        public static bool IsNegative(short value) => value < 0;
         static short IUnaryPlusOperators<short, short>.operator +(short value) => value;
         static short IUnaryNegationOperators<short, short>.operator -(short value) => unchecked((short)(-value));
         static short IUnaryNegationOperators<short, short>.operator checked -(short value) => checked((short)(-value));
-        static short INumber<short>.Min(short x, short y) => (short)Math.Min(x, y);
-        static short INumber<short>.Max(short x, short y) => (short)Math.Max(x, y);
-        static short INumber<short>.Clamp(short value, short min, short max) => (short)Math.Clamp(value, min, max);
+        public static short Min(short x, short y) => (short)Math.Min(x, y);
+        public static short Max(short x, short y) => (short)Math.Max(x, y);
+        public static short Clamp(short value, short min, short max) => (short)Math.Clamp(value, min, max);
         static short IAdditionOperators<short, short, short>.operator +(short a, short b) => unchecked((short)(a + b));
         static short IAdditionOperators<short, short, short>.operator checked +(short a, short b) => checked((short)(a + b));
         static short ISubtractionOperators<short, short, short>.operator -(short a, short b) => unchecked((short)(a - b));
@@ -344,9 +344,9 @@ namespace System
         static ushort IUnaryPlusOperators<ushort, ushort>.operator +(ushort value) => value;
         static ushort IUnaryNegationOperators<ushort, ushort>.operator -(ushort value) => unchecked((ushort)(-value));
         static ushort IUnaryNegationOperators<ushort, ushort>.operator checked -(ushort value) => checked((ushort)(-value));
-        static ushort INumber<ushort>.Min(ushort x, ushort y) => (ushort)Math.Min(x, y);
-        static ushort INumber<ushort>.Max(ushort x, ushort y) => (ushort)Math.Max(x, y);
-        static ushort INumber<ushort>.Clamp(ushort value, ushort min, ushort max) => (ushort)Math.Clamp(value, min, max);
+        public static ushort Min(ushort x, ushort y) => (ushort)Math.Min(x, y);
+        public static ushort Max(ushort x, ushort y) => (ushort)Math.Max(x, y);
+        public static ushort Clamp(ushort value, ushort min, ushort max) => (ushort)Math.Clamp(value, min, max);
         static ushort IAdditionOperators<ushort, ushort, ushort>.operator +(ushort a, ushort b) => unchecked((ushort)(a + b));
         static ushort IAdditionOperators<ushort, ushort, ushort>.operator checked +(ushort a, ushort b) => checked((ushort)(a + b));
         static ushort ISubtractionOperators<ushort, ushort, ushort>.operator -(ushort a, ushort b) => unchecked((ushort)(a - b));
@@ -439,13 +439,13 @@ namespace System
             unchecked((int)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<int>.Radix => 2;
         static bool INumberBase<int>.IsZero(int value) => value == 0;
-        static bool INumberBase<int>.IsNegative(int value) => value < 0;
+        public static bool IsNegative(int value) => value < 0;
         static int IUnaryPlusOperators<int, int>.operator +(int value) => value;
         static int IUnaryNegationOperators<int, int>.operator -(int value) => unchecked((int)(-value));
         static int IUnaryNegationOperators<int, int>.operator checked -(int value) => checked(-value);
-        static int INumber<int>.Min(int x, int y) => Math.Min(x, y);
-        static int INumber<int>.Max(int x, int y) => Math.Max(x, y);
-        static int INumber<int>.Clamp(int value, int min, int max) => Math.Clamp(value, min, max);
+        public static int Min(int x, int y) => Math.Min(x, y);
+        public static int Max(int x, int y) => Math.Max(x, y);
+        public static int Clamp(int value, int min, int max) => Math.Clamp(value, min, max);
         static int IAdditionOperators<int, int, int>.operator +(int a, int b) => a + b;
         static int IAdditionOperators<int, int, int>.operator checked +(int a, int b) => checked(a + b);
         static int ISubtractionOperators<int, int, int>.operator -(int a, int b) => a - b;
@@ -493,9 +493,9 @@ namespace System
         static uint IUnaryPlusOperators<uint, uint>.operator +(uint value) => value;
         static uint IUnaryNegationOperators<uint, uint>.operator -(uint value) => unchecked((uint)(-value));
         static uint IUnaryNegationOperators<uint, uint>.operator checked -(uint value) => checked(0u - value);
-        static uint INumber<uint>.Min(uint x, uint y) => Math.Min(x, y);
-        static uint INumber<uint>.Max(uint x, uint y) => Math.Max(x, y);
-        static uint INumber<uint>.Clamp(uint value, uint min, uint max) => Math.Clamp(value, min, max);
+        public static uint Min(uint x, uint y) => Math.Min(x, y);
+        public static uint Max(uint x, uint y) => Math.Max(x, y);
+        public static uint Clamp(uint value, uint min, uint max) => Math.Clamp(value, min, max);
         static uint IAdditionOperators<uint, uint, uint>.operator +(uint a, uint b) => a + b;
         static uint IAdditionOperators<uint, uint, uint>.operator checked +(uint a, uint b) => checked(a + b);
         static uint ISubtractionOperators<uint, uint, uint>.operator -(uint a, uint b) => a - b;
@@ -538,13 +538,13 @@ namespace System
             unchecked((long)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<long>.Radix => 2;
         static bool INumberBase<long>.IsZero(long value) => value == 0;
-        static bool INumberBase<long>.IsNegative(long value) => value < 0;
+        public static bool IsNegative(long value) => value < 0;
         static long IUnaryPlusOperators<long, long>.operator +(long value) => value;
         static long IUnaryNegationOperators<long, long>.operator -(long value) => unchecked((long)(-value));
         static long IUnaryNegationOperators<long, long>.operator checked -(long value) => checked(-value);
-        static long INumber<long>.Min(long x, long y) => Math.Min(x, y);
-        static long INumber<long>.Max(long x, long y) => Math.Max(x, y);
-        static long INumber<long>.Clamp(long value, long min, long max) => Math.Clamp(value, min, max);
+        public static long Min(long x, long y) => Math.Min(x, y);
+        public static long Max(long x, long y) => Math.Max(x, y);
+        public static long Clamp(long value, long min, long max) => Math.Clamp(value, min, max);
         static long IAdditionOperators<long, long, long>.operator +(long a, long b) => a + b;
         static long IAdditionOperators<long, long, long>.operator checked +(long a, long b) => checked(a + b);
         static long ISubtractionOperators<long, long, long>.operator -(long a, long b) => a - b;
@@ -592,9 +592,9 @@ namespace System
         static ulong IUnaryPlusOperators<ulong, ulong>.operator +(ulong value) => value;
         static ulong IUnaryNegationOperators<ulong, ulong>.operator -(ulong value) => unchecked((ulong)(0UL - value));
         static ulong IUnaryNegationOperators<ulong, ulong>.operator checked -(ulong value) => checked(0UL - value);
-        static ulong INumber<ulong>.Min(ulong x, ulong y) => Math.Min(x, y);
-        static ulong INumber<ulong>.Max(ulong x, ulong y) => Math.Max(x, y);
-        static ulong INumber<ulong>.Clamp(ulong value, ulong min, ulong max) => Math.Clamp(value, min, max);
+        public static ulong Min(ulong x, ulong y) => Math.Min(x, y);
+        public static ulong Max(ulong x, ulong y) => Math.Max(x, y);
+        public static ulong Clamp(ulong value, ulong min, ulong max) => Math.Clamp(value, min, max);
         static ulong IAdditionOperators<ulong, ulong, ulong>.operator +(ulong a, ulong b) => a + b;
         static ulong IAdditionOperators<ulong, ulong, ulong>.operator checked +(ulong a, ulong b) => checked(a + b);
         static ulong ISubtractionOperators<ulong, ulong, ulong>.operator -(ulong a, ulong b) => a - b;
@@ -637,11 +637,11 @@ namespace System
             unchecked((nint)NumberConversion.Integer(value, (long)MinValue, (ulong)MaxValue, Conversion.Truncating));
         static int INumberBase<nint>.Radix => 2;
         static bool INumberBase<nint>.IsZero(nint value) => value == 0;
-        static bool INumberBase<nint>.IsNegative(nint value) => value < 0;
+        public static bool IsNegative(nint value) => value < 0;
         static nint IUnaryPlusOperators<nint, nint>.operator +(nint value) => value;
         static nint IUnaryNegationOperators<nint, nint>.operator -(nint value) => unchecked((nint)(-value));
         static nint IUnaryNegationOperators<nint, nint>.operator checked -(nint value) => checked(-value);
-        static nint INumber<nint>.Clamp(nint value, nint min, nint max) => min > max ? throw new ArgumentException() : value < min ? min : value > max ? max : value;
+        public static nint Clamp(nint value, nint min, nint max) => min > max ? throw new ArgumentException() : value < min ? min : value > max ? max : value;
         static nint IAdditionOperators<nint, nint, nint>.operator +(nint a, nint b) => a + b;
         static nint IAdditionOperators<nint, nint, nint>.operator checked +(nint a, nint b) => checked(a + b);
         static nint ISubtractionOperators<nint, nint, nint>.operator -(nint a, nint b) => a - b;
@@ -689,9 +689,9 @@ namespace System
         static nuint IUnaryPlusOperators<nuint, nuint>.operator +(nuint value) => value;
         static nuint IUnaryNegationOperators<nuint, nuint>.operator -(nuint value) => unchecked((nuint)((nuint)0 - value));
         static nuint IUnaryNegationOperators<nuint, nuint>.operator checked -(nuint value) => checked((nuint)0 - value);
-        static nuint INumber<nuint>.Min(nuint x, nuint y) => Math.Min(x, y);
-        static nuint INumber<nuint>.Max(nuint x, nuint y) => Math.Max(x, y);
-        static nuint INumber<nuint>.Clamp(nuint value, nuint min, nuint max) => min > max ? throw new ArgumentException() : value < min ? min : value > max ? max : value;
+        public static nuint Min(nuint x, nuint y) => Math.Min(x, y);
+        public static nuint Max(nuint x, nuint y) => Math.Max(x, y);
+        public static nuint Clamp(nuint value, nuint min, nuint max) => min > max ? throw new ArgumentException() : value < min ? min : value > max ? max : value;
         static nuint IAdditionOperators<nuint, nuint, nuint>.operator +(nuint a, nuint b) => a + b;
         static nuint IAdditionOperators<nuint, nuint, nuint>.operator checked +(nuint a, nuint b) => checked(a + b);
         static nuint ISubtractionOperators<nuint, nuint, nuint>.operator -(nuint a, nuint b) => a - b;
@@ -734,16 +734,16 @@ namespace System
             NumberConversion.Single(value);
         static int INumberBase<float>.Radix => 2;
         static bool INumberBase<float>.IsZero(float value) => value == 0;
-        static float INumberBase<float>.Abs(float value) => Math.Abs(value);
+        public static float Abs(float value) => Math.Abs(value);
         static float IUnaryPlusOperators<float, float>.operator +(float value) => value;
         static float IUnaryNegationOperators<float, float>.operator -(float value) => unchecked((float)(-value));
-        static float INumber<float>.Min(float x, float y) => Math.Min(x, y);
-        static float INumber<float>.Max(float x, float y) => Math.Max(x, y);
+        public static float Min(float x, float y) => Math.Min(x, y);
+        public static float Max(float x, float y) => Math.Max(x, y);
         public static float MaxNative(float x, float y) => x > y ? x : y;
         public static float MinNative(float x, float y) => x < y ? x : y;
         public static float ClampNative(float value, float min, float max) =>
             NumberBounds.ClampNative(value, min, max);
-        static float INumber<float>.Clamp(float value, float min, float max) =>
+        public static float Clamp(float value, float min, float max) =>
             // Unlike Math.Clamp, looks at NaN bounds and the sign of zero.
             min > max ? Math.Clamp(value, min, max) : Math.Min(Math.Max(value, min), max);
         static float IAdditionOperators<float, float, float>.operator +(float a, float b) => a + b;
@@ -778,16 +778,16 @@ namespace System
             NumberConversion.Double(value);
         static int INumberBase<double>.Radix => 2;
         static bool INumberBase<double>.IsZero(double value) => value == 0;
-        static double INumberBase<double>.Abs(double value) => Math.Abs(value);
+        public static double Abs(double value) => Math.Abs(value);
         static double IUnaryPlusOperators<double, double>.operator +(double value) => value;
         static double IUnaryNegationOperators<double, double>.operator -(double value) => unchecked((double)(-value));
-        static double INumber<double>.Min(double x, double y) => Math.Min(x, y);
-        static double INumber<double>.Max(double x, double y) => Math.Max(x, y);
+        public static double Min(double x, double y) => Math.Min(x, y);
+        public static double Max(double x, double y) => Math.Max(x, y);
         public static double MaxNative(double x, double y) => x > y ? x : y;
         public static double MinNative(double x, double y) => x < y ? x : y;
         public static double ClampNative(double value, double min, double max) =>
             NumberBounds.ClampNative(value, min, max);
-        static double INumber<double>.Clamp(double value, double min, double max) =>
+        public static double Clamp(double value, double min, double max) =>
             // Unlike Math.Clamp, looks at NaN bounds and the sign of zero.
             min > max ? Math.Clamp(value, min, max) : Math.Min(Math.Max(value, min), max);
         static double IAdditionOperators<double, double, double>.operator +(double a, double b) => a + b;
@@ -842,12 +842,12 @@ namespace System
         static int INumberBase<Half>.Radix => 2;
         static bool INumberBase<Half>.IsZero(Half value) => value == Zero;
         static Half IAdditiveIdentity<Half, Half>.AdditiveIdentity => Zero;
-        static Half IMultiplicativeIdentity<Half, Half>.MultiplicativeIdentity => One;
+        public static Half MultiplicativeIdentity => One;
         public static Half MaxNative(Half x, Half y) => x > y ? x : y;
         public static Half MinNative(Half x, Half y) => x < y ? x : y;
         public static Half ClampNative(Half value, Half min, Half max) =>
             NumberBounds.ClampNative(value, min, max);
-        static Half INumber<Half>.Clamp(Half value, Half min, Half max) =>
+        public static Half Clamp(Half value, Half min, Half max) =>
             min > max ? throw new ArgumentException() : Half.Min(Half.Max(value, min), max);
     }
 }

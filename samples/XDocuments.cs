@@ -15,6 +15,24 @@ namespace XDocumentsSample;
 
 public static class Program
 {
+    // docs:free
+    static int CountBefore(Arena work, string xml, int year)
+    {
+        Arena.ObjectScope scope;
+        // SAFETY: only the number leaves the block.
+        unsafe { scope = work.OpenObjectScope(); }
+        using (scope)
+        {
+            XDocument doc = XDocument.Parse(xml);
+            int count = 0;
+            foreach (XElement book in doc.Root!.Elements("book"))
+                if ((int)book.Attribute("year")! < year)
+                    count++;
+            return count;
+        }   // the document and its strings are freed here
+    }
+    // docs:end
+
     public static void Main()
     {
         // docs:parse
@@ -30,6 +48,13 @@ public static class Program
             int year = (int)book.Attribute("year")!;
             Console.WriteLine($"{title}: {year}");
         }
+        // docs:end
+
+        // docs:free-use
+        Arena work = Arena.Create(16 * 1024);
+        const string shelf =
+            "<library><book year='1965'/><book year='1949'/></library>";
+        Console.WriteLine(CountBefore(work, shelf, 1960));
         // docs:end
 
         // docs:change

@@ -194,6 +194,54 @@ The build checks the scope. If something temporary could be used after the scope
 you get error ZERO035. If you call something that the build can't check, you get ZERO036. [Free memory with a temporary
 scope](../how-to/memory/temporary-scopes.html) explains both, and what else you can use.
 
+In the example, the file stays the same. Read it and count the words
+once, outside the loop. Only the personalized copy needs a temporary
+scope. Putting the file reader and word counter inside it would cause
+ZERO036 because the checker can't follow all those calls.
+
+If each iteration reads a different file, the whole report has to be
+freed each time. An **object scope** does that. The build doesn't check
+it, so it accepts any code. You make one arena, a block of memory, and
+pass it to the function that does the work:
+
+```csharp no-sample
+static void PrintReport(Arena work, string path)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: the report is printed here, and nothing keeps it.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+        Console.Write(Report(path, 3));
+}   // the text, the words and the report are freed here
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "the report is printed here, and nothing keeps it">]
+let printReport (work: Arena) (path: string) =
+    arena work {
+        Console.Write(report path 3)
+    }   // the text, the words and the report are freed here
+```
+
+Without it, each report leaves a little more than 4 KB. With it, 100
+reports left nothing.
+
+<div class="lang-text" data-lang="csharp">
+
+**Make the first report without the scope**, with a plain
+`Console.Write(Report(path, 3))`. `Report` has lambdas such as
+`p => p.Value`. C# makes each one at its first use and keeps it for the
+whole program. If that happens in the scope, the lambda is freed with
+it, and a later report crashes. So the first report must also succeed:
+if the file is missing, `Report` stops before it makes them.
+
+</div>
+
+[Free a whole report](first-port.html#free-a-whole-report) shows how to
+call the function, and what else to watch out for.
+
 <a id="step-5-measure"></a>
 
 ## Step 5: test the native program
@@ -203,7 +251,9 @@ A program that builds isn't finished yet, because steps 3 and 4 are about things
 **Compare the results.** Run the old and the new program with the same input. Include input that fails, such as a missing file or
 wrong text. [What behaves differently](what-behaves-differently.html) lists the cases where code compiles but gives another result.
 
-**Look for memory that grows.** Build with a report, and run the program twice, the second time with twice as much work:
+**Look for memory that grows.** Measure the native program. On .NET the garbage collector owns the strings,
+and the allocation counter still includes them. Build with a report and run the program twice, doubling the work
+on the second run:
 
 ```bash
 dotnet run -c Release -p:ZeroAllocationReport=true -- 1000

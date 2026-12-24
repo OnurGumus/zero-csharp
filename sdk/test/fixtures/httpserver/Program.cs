@@ -35,7 +35,7 @@ static partial class Program
         if (!ok) throw new Exception(what);
     }
 
-    static void Raw(int port, string request, string status, string next = null)
+    static string Raw(int port, string request, string status, string next = null)
     {
         using var peer = new TcpClient("127.0.0.1", port);
         peer.ReceiveTimeout = 5000;
@@ -74,6 +74,37 @@ static partial class Program
         if (status == "500") Check(!response.Contains("private"), "error detail");
         if (request.StartsWith("HEAD ", StringComparison.Ordinal))
             Check(response.Contains("Content-Length: 3\r\n") && response.EndsWith("\r\n\r\n", StringComparison.Ordinal), "HEAD");
+        return response;
+    }
+
+    // What ASP.NET Core 11 answers, except that it joins cookies with a comma
+    // in Headers too, and takes a second Transfer-Encoding.
+    static void RepeatedHeaders(int port)
+    {
+        const string get = "GET /repeated HTTP/1.1\r\nHost: localhost\r\n";
+        foreach (var (fields, joined, cookies) in new[] {
+            ("X-A: one\r\nx-a: two\r\nX-A: three", "one,two,three", ""),
+            ("X-A:\r\nX-A: two\r\nX-A: ", "two", ""),
+            ("X-A:\r\nX-A:", "", ""),
+            ("X-A: 1.1.1.1, 2.2.2.2\r\nX-B: other\r\nX-A: 3.3.3.3\r\nX-B: b", "1.1.1.1, 2.2.2.2,3.3.3.3", ""),
+            ("Cookie: a=1; b=2\r\nX-A: x\r\ncookie: c=3\r\nCookie: a=4", "x", "a=4;b=2;c=3;") })
+        {
+            string response = Raw(port, get + fields + "\r\n\r\n", "200");
+            Check(response.EndsWith("\r\n\r\n[" + joined + "] " + cookies, StringComparison.Ordinal),
+                "repeated " + fields + " got " + response);
+        }
+        // Two servers that read these differently would disagree about where
+        // the next request starts, or whose it is.
+        foreach (string refused in new[] { "Host: localhost", "Content-Length: 0\r\nContent-Length: 0",
+            "Transfer-Encoding: chunked\r\ntransfer-encoding: chunked",
+            "Transfer-Encoding:\r\nTransfer-Encoding: chunked" })
+            Raw(port, get + refused + "\r\n\r\n", "400");
+
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+        client.DefaultRequestHeaders.Add("X-A", "one");
+        client.DefaultRequestHeaders.Add("X-A", "two");
+        string answer = client.GetStringAsync("http://127.0.0.1:" + port + "/repeated").Result;
+        Check(answer == "[one,two] ", "HttpClient's repeated header: " + answer);
     }
 
     static void BadRequests(int port)
@@ -478,6 +509,13 @@ static partial class Program
         app.MapGet("/optional/text", ctx => Results.Text(ctx.Request.Query["q"]));
         app.MapGet("/optional/cookie", ctx => Results.Text(ctx.Request.Cookies["q"]));
         app.MapGet("/optional/string", ctx => ctx.Request.Query["q"]);
+        app.MapGet("/repeated", ctx =>
+        {
+            var text = new StringBuilder().Append('[').Append(ctx.Request.Headers["X-A"]).Append("] ");
+            foreach (var cookie in ctx.Request.Cookies)
+                text.Append(cookie.Key).Append('=').Append(cookie.Value).Append(';');
+            return Results.Text(text.ToString());
+        });
         app.MapGet("/optional/header", ctx =>
         {
             ctx.Response.Headers["X-Copy"] = ctx.Request.Headers["X-Copy"];
@@ -543,6 +581,7 @@ static partial class Program
         Check((int)(await client.DeleteAsync(url + "/items/1")).StatusCode == 204, "delete");
         Check((int)(await client.GetAsync(url + "/missing")).StatusCode == 404, "missing");
         await Task.Run(() => BadRequests(app.Port));
+        await Task.Run(() => RepeatedHeaders(app.Port));
         Check(await client.GetStringAsync(url + "/slow") == "async", "recovery");
         app.Stop();
         await running;

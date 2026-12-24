@@ -66,6 +66,12 @@ For a file of three million bytes it prints:
 saved 3000000 bytes
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each download leaves about 22 KB, however large the file is. [Download many files](#download-many-files) shows a function that frees it.
+
+</div>
+
 `GetStream` returns as soon as the server has started to answer. The content is still on its way. Each `Read` waits for the next
 piece, puts it in `buffer`, and returns how many bytes it got. 0 means the end.
 
@@ -76,6 +82,167 @@ reached](use-httpclient.html#handle-a-server-that-cant-be-reached) shows how to 
 
 `GetStream` doesn't exist in .NET. If you also [build the program for .NET](../platforms/build-for-dotnet.html), use
 `GetStreamAsync` as in the next section.
+
+## Download many files
+
+A native Zero program has no garbage collector. For a program that downloads files all day, make the client once, and do
+each download inside an [object scope](../../concepts/glossary.html#object-scope). The buffer, the file and the stream then
+go into an [arena](../../concepts/glossary.html#arena), a block of memory that is freed when the scope closes:
+
+```csharp no-sample
+static long Download(
+    Arena work, Arena pieces, HttpClient client, string name)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only a number leaves the block.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+        return Save(pieces, client, name);
+}
+
+static long Save(Arena pieces, HttpClient client, string name)
+{
+    TimeSpan limit = TimeSpan.FromSeconds(30);
+    using var stop = new CancellationTokenSource();
+    string unfinished = name + ".part";
+    Stream stream = null;
+    long total = 0;
+    Exception error = Catch.Run(() =>
+    {
+        stream = client.GetStream("http://127.0.0.1:5080/" + name);
+        using (var file = File.Create(unfinished))
+        {
+            var buffer = new byte[16384];
+            while (true)
+            {
+                stop.CancelAfter(limit);   // start again for each piece
+                int count = ReadPiece(pieces, stream, buffer, stop.Token);
+                if (count == 0) break;
+                file.Write(buffer, 0, count);
+                total += count;
+            }
+        }
+        File.Move(unfinished, name, overwrite: true);
+    });
+    stream?.Dispose();   // after an error too
+    if (error != null)
+    {
+        Console.WriteLine(error.Message);
+        File.Remove(unfinished);   // unlike Delete, this never throws
+    }
+    // SAFETY: nobody uses the exception after this.
+    unsafe { pieces.Reset(); }
+    return error == null ? total : -1;
+}
+
+static int ReadPiece(Arena pieces, Stream stream, byte[] buffer,
+                     CancellationToken stop)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only a number leaves the block.
+    unsafe { scope = pieces.OpenObjectScope(); }
+    using (scope)
+        return stream.ReadAsync(buffer, stop).Result;
+}   // the small objects of this read are freed here
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "only a number leaves the scope">]
+let readPiece (pieces: Arena) (stream: Stream) (buffer: byte[])
+              (stop: CancellationToken) =
+    arena pieces {
+        return stream.ReadAsync(buffer.AsMemory(), stop).Result
+    }   // the small objects of this read are freed here
+
+[<Safety "nobody uses the exception after the Reset">]
+let save (pieces: Arena) (client: HttpClient) (name: string) =
+    let limit = TimeSpan.FromSeconds(30.0)
+    use stop = new CancellationTokenSource()
+    let unfinished = name + ".part"
+    let stream: Stream ref = ref null
+    let copy () =
+        stream.Value <- client.GetStream("http://127.0.0.1:5080/" + name)
+        use file = File.Create(unfinished)
+        let buffer: byte[] = Array.zeroCreate 16384
+        let read () =
+            stop.CancelAfter(limit)   // start again for each piece
+            readPiece pieces stream.Value buffer stop.Token
+        let mutable total = 0L
+        let mutable count = read ()
+        while count > 0 do
+            file.Write(buffer, 0, count)
+            total <- total + int64 count
+            count <- read ()
+        total
+    let work () =
+        let total = copy ()
+        File.Move(unfinished, name, true)
+        total
+    let saved = Catch.result work
+    if not (isNull stream.Value) then
+        stream.Value.Dispose()   // after an error too
+    let total =
+        match saved with
+        | Ok total -> total
+        | Error e ->
+            Console.WriteLine(e.Message)
+            // Unlike Delete, this never throws.
+            File.Remove(unfinished) |> ignore
+            -1L
+    pieces.Reset()
+    total
+
+[<Safety "only a number leaves the scope">]
+let download (work: Arena) (pieces: Arena) (client: HttpClient)
+             (name: string) =
+    arena work {
+        return save pieces client name
+    }
+```
+
+Create the client and the two arenas once, before the loop. `names` is an array or a list with the names of the files:
+
+```csharp no-sample
+var client = new HttpClient();
+Arena work = Arena.Create(64 * 1024);
+Arena pieces = Arena.Create(16 * 1024);
+foreach (string name in names)
+    Console.WriteLine(Download(work, pieces, client, name));
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let client = new HttpClient()
+let work = Arena.Create(64un * 1024un)
+let pieces = Arena.Create(16un * 1024un)
+for name in names do
+    Console.WriteLine(download work pieces client name)
+```
+
+A download now leaves nothing in memory. Two downloads at the same time need their own arenas: give each thread or task
+[an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+
+`GetStream` throws if there is no answer or the status is an error, and `File.Create` throws if it can't create the file.
+[`Catch.Run`](../errors/recover-from-errors.html) returns that exception, so your program can go on with the next file. A
+throw skips `using`, so it wouldn't close `stream`. That is why `stream` is declared outside, and closed after `Catch.Run`
+in every case. `Catch.Run` closes the file by itself. Keep the `Catch.Run` in a function of its own, called in the scope, so
+that everything it makes is freed too.
+
+The content goes to a file that ends in `.part`, which gets its real name only when it's complete. If a download fails in the
+middle, the last good copy is still there.
+
+The names here contain only letters, digits, `.`, `-` and `_`. In the address, write any other character escaped, for example `%20`
+for a space and `%23` for `#`. In a build newer than SDK 0.27.0, `Uri.EscapeDataString(name)` does that.
+
+`stop`, a `CancellationTokenSource` from `System.Threading`, ends the download if no new piece arrives for 30 seconds.
+Without it, a server that stops in the middle of a file would let the program wait for ever. It's declared outside `Catch.Run`
+for the same reason as `stream`: its timer must be stopped before the scope frees its memory, after an error too.
+
+`ReadAsync` makes small objects for each piece, so a large file would fill the memory before the download ends. `ReadPiece`
+frees them after each piece, in a second arena. In our test, the first arena held 24 KB after 40 MB, and the second one nothing.
 
 ## Let other tasks run during the download
 
@@ -130,6 +297,12 @@ let look (client: HttpClient) (url: string) = task {
     return stream.ReadByte()   // read the content here
 }
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** For many downloads, use the function in [Download many files](#download-many-files). Inside its scope, `client.Get` with the same `ResponseHeadersRead` returns the response without `await`, and `reply.Content.ReadAsStream()` opens the stream.
+
+</div>
 
 `SendAsync` accepts the same argument. Once you have opened the stream, don't also ask for the content as a string or an array.
 

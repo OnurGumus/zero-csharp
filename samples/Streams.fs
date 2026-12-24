@@ -84,26 +84,27 @@ let opened, _, error =
 // docs:end
 check "modes" (not opened && error = FileError.AlreadyExists)
 
+File.Delete(Name) |> ignore
+
 // docs:arena
-// Inside an arena's object scope a stream, and its buffer, come from the
-// arena. Dispose the stream before the arena goes: what's still buffered is
-// written then.
-let streams = Arena.Create(16un * 1024un)
-
-[<Safety "the stream is disposed before the scope closes">]
-let writeFromArena () =
-    use _ = streams.AllocateObjectsHere()
-    use file =
-        new FileStream(
-            Name, FileMode.Create, FileAccess.Write, FileShare.None, 8192)
-    file.Write(ReadOnlySpan<byte>("from the arena"B))
-
-let before = streams.Used
-writeFromArena ()
-let used = streams.Used - before // over 8192: the buffer
+// Opens the file, adds one record and closes it. The stream and its buffer
+// are in the arena, and are freed when the block ends.
+[<Safety "the stream is closed, and nothing leaves the block">]
+let addRecord (work: Arena) (record: byte[]) =
+    arena work {
+        use file = new FileStream(Name, FileMode.Append)
+        file.Write(ReadOnlySpan<byte>(record))
+    }
 // docs:end
-check "in the arena" (used > 8192un)
-check "written" (File.TryReadAllText(streams, Name) = (true, "from the arena"))
+
+// docs:arena-use
+let work = Arena.Create(8un * 1024un) // made once
+let record = "saved\n"B
+for _ in 1 .. 3 do
+    addRecord work record
+// docs:end
+check "each record's stream is freed" (work.Used = 0un)
+check "every record" (File.TryReadAllText(work, Name) = (true, "saved\nsaved\nsaved\n"))
 
 File.Delete(Name) |> ignore
 File.Delete(Log) |> ignore

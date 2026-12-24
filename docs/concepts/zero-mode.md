@@ -134,6 +134,12 @@ let copy (from: string) (``to``: string) =
         source.CopyTo(target))
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** A copy leaves about 8,500 bytes, mostly the buffers of the two files. For a few files that is fine. [Free the memory of each try](../how-to/errors/recover-from-errors.html#free-the-memory-of-each-try) shows what to do in a program that copies all day.
+
+</div>
+
 The code that calls `Copy` then looks at the result. Where .NET code has
 `catch (IOException)`, you test `if (error is IOException)`.
 

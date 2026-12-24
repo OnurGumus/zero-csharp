@@ -85,6 +85,68 @@ An async method starts with the values of its caller. When it sets a new value, 
 itself and the work it starts afterwards see that value. If nothing was ever set, `Value` is the
 default of its type, such as 0 or `null`.
 
+<a id="handle-requests-without-leaking"></a>
+
+### Handle requests again and again
+
+The program above handles two requests and ends. A server handles requests all day. Zero has no garbage
+collector, so the tasks of each pair of requests would stay in memory, about 500 bytes in C# and 1,100
+in F#.
+
+So handle them in an ordinary function that opens an
+[object scope](../../concepts/glossary.html#object-scope). While it is open, all new objects go into
+an [arena](../../concepts/glossary.html#arena), a block of memory that the caller made
+before. When it closes, they are freed:
+
+```csharp no-sample
+static void HandlePair(Arena work, int first, int second)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: both tasks end in the block, and nothing leaves it.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+        Task.WhenAll(Handle(first), Handle(second)).Wait();
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+[<Safety "both tasks end in the scope, and nothing leaves it">]
+let handlePair (work: Arena) first second =
+    arena work {
+        Task.WhenAll(handle first, handle second).Wait()
+    }
+```
+
+```csharp no-sample
+Arena work = Arena.Create(16 * 1024);     // once, before the loop
+for (int id = 2; id < 6; id += 2)
+    HandlePair(work, id, id + 1);     // request 2, 3, 4, 5
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+let work = Arena.Create(16un * 1024un)     // once, before the loop
+for id in 2 .. 2 .. 4 do
+    handlePair work id (id + 1)     // request 2, 3, 4, 5
+```
+
+A hundred calls leave nothing on the heap. `s_request` (`request` in F#) is made once and lives as long
+as the program, so it stays outside.
+
+- Wait for all the tasks inside the scope, with `Wait()`. A scope can't stay open across an `await`.
+- Calls that use the same arena must run one after another, or the program crashes. Give each task,
+  fiber or thread that calls the function
+  [an arena of its own](async-memory.html#wait-inside-an-object-scope).
+- Set only values such as numbers inside the scope. An object from the scope is freed with it.
+
+SDK 0.27.0 doesn't accept an `AsyncLocal` in a [temporary scope](../memory/temporary-async.html)
+(`ZERO036`), so this example uses an arena.
+
+### Which work gets the values
+
 This is what starts with the caller's values:
 
 | Work | Does it get the values? |
