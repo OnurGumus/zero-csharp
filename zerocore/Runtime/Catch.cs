@@ -59,7 +59,7 @@ namespace System.Runtime
         public void* Locks;          // lib/Catch.cs's: the locks taken under it and not yet left (Lock, Monitor)
         public void* Leaving;        // lib/Catch.cs's: exceptions kept while cleanup under this mark runs
         public void* Around;         // the one of them this mark was made for: still there if its cleanup throws
-        public int LocksBefore;      // an inner mark's: how many of its Locks (the Catch.Run's around) were taken before it
+        public int LocksBefore;      // locks already held when a repair mark borrowed the list
         public int Claims;           // lib/Arena.cs's DebugChecks claims this thread held when the mark was made
     }
 
@@ -196,8 +196,8 @@ namespace System.Runtime
             // A lib/Catch.cs HeldLocks starts with its Count.
             CatchFrame* outer = t_innermost;
 #if ZERO_SDK
-            // Regions leave locks with the enclosing public mark.
-            while (outer != null && outer->Kind == CatchKind.Region)
+            // A finally shares the enclosing catch's list.
+            while (outer != null && outer->Kind == CatchKind.Region && outer->Locks == null)
                 outer = outer->Outer;
 #endif
             frame->Locks = outer != null ? outer->Locks : null;

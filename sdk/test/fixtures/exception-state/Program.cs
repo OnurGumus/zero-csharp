@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 
 sealed class Box<T>(T value)
@@ -92,6 +95,35 @@ static class Program
         return saved[0] == 42 ? 0 : 3;
     }
 
+    static bool LockRecovery()
+    {
+        var gate = new Lock();
+        var dictionary = new ConcurrentDictionary<int, int>();
+        gate.Enter();
+        try
+        {
+            // A successful nested try hands its acquisitions to this catch.
+            // Exceed the inline list and leave the enclosing Enter intact.
+            try { for (int i = 0; i < 6; i++) gate.Enter(); }
+            catch (FormatException) { return false; }
+            lock (new object()) { _ = dictionary[1]; }
+            return false;
+        }
+        catch (KeyNotFoundException)
+        {
+            if (!gate.IsHeldByCurrentThread) return false;
+        }
+        gate.Exit();
+        if (gate.IsHeldByCurrentThread) return false;
+
+        // The current thread could re-enter a leaked dictionary lock.
+        // A fiber has a different owner and cannot.
+        int count = -1;
+        Fiber.Spawn(0, _ => count = dictionary.Count);
+        Fiber.Run();
+        return count == 0;
+    }
+
     static int Main()
     {
         // No Catch.Run or earlier throw may prime the temporary tracker.
@@ -115,6 +147,7 @@ static class Program
             if (order != 11 || InScope(0) != 42 || order != 22 || error.Message == null)
                 return 2;
         }
+        if (!LockRecovery()) return 14;
         var number = new Box<int>(42);
         if (number.Read(x => x + 1, 0) != 43 || number.Cleanups != 1) return 3;
         var text = new Box<string>("bad");

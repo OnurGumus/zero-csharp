@@ -639,11 +639,14 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     Emit(Op.Create(Call, owner.Runtime.scopeOrder));
                     Emit(Op.Create(Stloc, latest));
                 }
+                var handlers = region.Handlers;
+                bool finallyOnly = handlers[0].HandlerType == ExceptionHandlerType.Finally;
                 var error = owner.Field(owner.Runtime.protect.ReturnType);
                 Address();
                 Emit(Op.Create(Ldftn, owner.Bind(helper)));
                 Address();
                 Emit(Op.Create(Conv_U));
+                Emit(Op.Create(finallyOnly ? Ldc_I4_0 : Ldc_I4_1));
                 Emit(Op.Create(Call, owner.stateType == null ? owner.Runtime.protect : owner.Runtime.protectGeneric));
                 Emit(Op.Create(Stfld, owner.Bind(error)));
                 if (latest != null)
@@ -663,8 +666,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     Emit(normal);
                 }
                 var success = Op.Create(Nop);
-                var handlers = region.Handlers;
-                if (handlers[0].HandlerType == ExceptionHandlerType.Finally)
+                if (finallyOnly)
                 {
                     if (TemporaryCheck.IsScopeCleanup(handlers[0]))
                     {
