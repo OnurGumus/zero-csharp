@@ -550,7 +550,7 @@ static partial class TemporaryCheck
                     Pop(); Pop();
                     Follow((Op)op.Operand, frame.Copy());
                     break;
-                case Code.Leave or Code.Leave_S when scope >= 0:
+                case Code.Leave or Code.Leave_S when scope >= 0 || nested != null:
                     Leave(new Exit(op, 0, exit));
                     continue;
                 case Code.Endfinally when exit != null:
@@ -1117,7 +1117,7 @@ static partial class TemporaryCheck
                     else if (contracts != null && !call.HasThis && call.DeclaringType.Scope.Name == "BflatLib" &&
                         call.FullName == CatchAction && contracts.Value.Contains(CatchAction))
                     {
-                        Apply(method, op, inputs[0], [], depth, contracts);
+                        Apply(method, op, inputs[0], [], depth, contracts, catchAction: true);
                         // The exception and its message can belong to this scope.
                         result = Fresh().Read();
                     }

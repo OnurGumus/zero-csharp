@@ -185,11 +185,9 @@ skipped b.txt: Could not find file '/home/ann/Backup/b.txt'.
 copied c.txt
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** For three files that is fine. In a program that copies all day, the buffers of the files and the exceptions stay in memory. [Free the memory of each try](#free-the-memory-of-each-try) shows the fix.
-
-</div>
+For three files you can let the program end and give the memory back.
+If you copy files all day, [open a temporary scope for each file](#free-the-memory-of-each-try)
+to free the buffers and any exception before the next copy.
 
 <div class="lang-text" data-lang="csharp">
 
@@ -302,14 +300,38 @@ for text in [ "42"; "forty" ] do
 forty: The input string 'forty' was not in a correct format.
 ```
 
-<div class="leak-note">
+### When bad input is common
 
-⚠️ **This leaks if it runs again and again.** Each failure makes an exception and a message, and each call makes an object for the function. Check such text with `int.TryParse`, or [free the memory of each try](#free-the-memory-of-each-try).
+Each failure above makes an exception and a message. If all you need is a
+number or a fallback, `TryParse` avoids the exception and the callback.
+Here is a version you can call in a loop.
+
+<!-- sample: sdk/test/fixtures/temporaryrecovery/Program.cs parse -->
+```csharp
+static int ReadCount(string text, int fallback)
+{
+    return int.TryParse(text, out int count) ? count : fallback;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryrecovery/Program.fs parse -->
+```fsharp no-check reason="the temporary_recovery SDK test builds and runs it"
+let readCount (text: string) fallback =
+    let mutable count = 0
+    if Int32.TryParse(text, &count) then count else fallback
+```
+
+With a fallback of `-1`, the result is 42 for `"42"` and -1 for both `"forty"`
+and `"2147483648"`, which is too large for an `int`. Use the Boolean from
+`TryParse` directly if you need to distinguish invalid input from a valid -1.
+
+<div class="lang-text" data-lang="fsharp">
+
+Passing `&count` avoids allocating a tuple for the result when optimization is off.
 
 </div>
-
-When bad input is normal, as it is for text a person types, `int.TryParse` is simpler. It
-returns false and doesn't make an exception at all.
 
 ## Change existing try/catch code
 
@@ -387,10 +409,77 @@ the exception, its message, the objects for the open files. `using` closes a fil
 the memory of its object. On a Mac, `Copy` from the start of this page leaves about 8,500 bytes for each
 file that it copies, and about 1,000 when the file is missing.
 
-A program that copies files all day should free that. So call `Copy` from a function that opens an
-**object scope**. While the scope is open, new objects go into an
-[arena](../../concepts/glossary.html#arena), a block of memory that the caller made before. When the
-scope closes, they are all freed:
+If the caller only needs to know what happened, open a
+[temporary scope](../memory/temporary-scopes-newer.html) **before** calling
+`Catch.Run`. Decide what to report while the exception is still alive. Only the
+status leaves the scope.
+
+This version needs a newer build than SDK 0.27.0. Use `System` and `System.IO`.
+In C#, put these members in a class.
+
+<!-- sample: sdk/test/fixtures/temporaryrecovery/Program.cs backup -->
+```csharp
+enum BackupStatus { Copied, IoError, OtherError }
+
+static Exception? Copy(string name) => Catch.Run(() =>
+{
+    using var source = File.OpenRead(name);
+    using var target = File.Create(name + ".bak");
+    source.CopyTo(target);
+});
+
+static BackupStatus BackUp(string name)
+{
+    using var scope = Temporary.Open();
+    var error = Copy(name);
+    if (error == null) return BackupStatus.Copied;
+    if (error is IOException) return BackupStatus.IoError;
+    return BackupStatus.OtherError;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryrecovery/Program.fs backup -->
+```fsharp no-check reason="the temporary_recovery SDK test builds and runs it"
+type BackupStatus = Copied = 0 | IoError = 1 | OtherError = 2
+
+let backUp (name: string) =
+    use scope = Temporary.Open()
+    let error = Catch.Run(Action(fun () ->
+        use source = File.OpenRead(name)
+        use target = File.Create(name + ".bak")
+        source.CopyTo(target)))
+    match error with
+    | null -> BackupStatus.Copied
+    | :? IOException -> BackupStatus.IoError
+    | _ -> BackupStatus.OtherError
+```
+
+Call `BackUp(name)` in C# or `backUp name` in F# for each file. With the same
+three files as above, the results are `Copied`, `IoError`, `Copied`. Report
+`OtherError` separately or stop the loop so a programming mistake doesn't look
+like a missing file.
+
+- Make the new name inside the scope. Otherwise even the `.bak` strings add up.
+- On success, `using` or `use` closes both streams. If opening the destination
+  fails, [`Catch.Run` closes the source](clean-up-after-an-error.html#what-exactly-is-closed).
+  A failure during a write can leave a partial file.
+- In C#, the helper takes `name` so the compiler creates the callback and
+  the object holding `name` after the scope opens. In F#, pass an `Action`
+  directly to `Catch.Run` so the SDK can check its body.
+
+After warm-up, 100 rounds left the heap the same size in both languages.
+The test also tries a destination that cannot be opened and a null file name.
+
+<a id="print-the-original-message"></a>
+
+### When you need the original message
+
+`Exception.Message` can run code in a subclass, so the temporary checker
+refuses it. To print the message, use the original two-argument `Copy`
+and a manual [object scope](../../concepts/glossary.html#object-scope).
+Here the caller supplies the arena.
 
 ```csharp no-sample
 static bool TryBackUp(Arena work, string name)
@@ -445,11 +534,9 @@ The output is the same as before, and a call now leaves nothing behind, whether 
 new file name is made inside the scope too. If the loop passed `name + ".bak"`, each round would leave that
 string behind.
 
-The message is printed inside the scope, because the exception is gone when the scope has closed. Only
-`true` or `false` leaves the function. <span class="lang-text" data-lang="csharp">You promise that with
-`unsafe` and the `SAFETY` comment.</span><span class="lang-text" data-lang="fsharp">You promise that with
-`[<Safety "...">]`.</span> A [temporary scope](../memory/temporary-scopes.html) would be simpler, but
-the SDK refuses `Catch.Run` in it with error `ZERO036`.
+Print the message before the scope closes. Only `true` or `false` may leave
+this function. The safety annotation is your promise that nothing keeps the
+exception or any other object made in the scope.
 
 **Calls that use the same arena must run one after another.** If two overlap, the first one to end frees
 memory that the other still needs, and the program crashes. Give each thread, and each task or fiber that
@@ -577,3 +664,6 @@ This section is for people working on zero-csharp itself, not for SDK projects.
 `samples/Catches.cs` and `samples/Network.cs` run the examples on this page and the pages it
 links to (`./run.sh Catches`), and `tests/expected/Catches.txt` lists every case they check. The
 uncaught throw is the `throw` case of `samples/Guards.cs` (`./run.sh Guards throw`).
+
+`sdk/test/run.sh temporary_recovery` checks the backup, semaphore and parsing
+examples in C# and F#, with optimization on and off.

@@ -326,8 +326,11 @@ A [buffered HTTP request](../network/use-httpclient.html#handle-a-server-that-ca
 can use a client created before the scope opens. Make the request inside the scope.
 To [handle malformed JSON](../network/use-httpclient.html#read-json), you can call
 `Catch.Run` with a synchronous `Action` whose body the SDK can check. Keep the
-returned exception in the scope. An unknown callback or a callback with its own
-exception handlers is still refused.
+returned exception in the scope. The callback can now
+[open and copy files](../errors/recover-from-errors.html#free-the-memory-of-each-try)
+with `using` or `use`. The checker follows `finally` blocks on normal exits.
+A native throw skips those blocks. An unknown callback or one with a
+`catch` or filter is still refused.
 
 For a `JsonException`, you can read the [line and byte position](../text/read-and-write-json.html#when-the-text-isnt-json)
 or print the [property path](../text/serialize-json.html#when-the-json-doesnt-fit)

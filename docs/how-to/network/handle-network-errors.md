@@ -167,7 +167,9 @@ Exception? thrown = Catch.Run(() =>
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** The exception, the function and the socket stay in memory. `TryConnect` makes no exception. Where you need `Catch.Run`, put it inside an object scope: [Free the memory of each try](../errors/recover-from-errors.html#free-the-memory-of-each-try) shows how.
+⚠️ **A failed attempt leaves the exception, callback and socket in memory.**
+`TryConnect` avoids the exception. For repeated attempts, create the socket
+and run the callback inside [an object scope for each connection](use-the-network.html#connect-again-and-again).
 
 </div>
 

@@ -100,16 +100,26 @@ static partial class TemporaryCheck
         call.Name is "Initialize" or "Map" or "Filter" or "Where" or "Iterate" or "Exists" or "ForAll";
 
     static Value Apply(MethodDefinition method, Op op, Value function, Value[] arguments, int depth,
-        Lazy<HashSet<string>>? contracts)
+        Lazy<HashSet<string>>? contracts, bool catchAction = false)
     {
         if (function.Function is not { } callback || !callback.Target.HasBody ||
-            callback.Target.Body.HasExceptionHandlers || depth >= 12 ||
-            callback.Target.Parameters.Count != arguments.Length)
+            depth >= 12 || callback.Target.Parameters.Count != arguments.Length)
             throw Unknown(method, op, "an unresolved callback");
         var target = callback.Target;
+        List<ExceptionHandler>? nested = null;
+        if (target.Body.HasExceptionHandlers)
+        {
+            // Native Catch.Run skips finally on a throw. On normal exits,
+            // follow each leave through the same cleanup as a scoped using.
+            // A catch or filter has another entry path we cannot follow.
+            if (!catchAction || target.Body.ExceptionHandlers.Any(h =>
+                h.HandlerType != ExceptionHandlerType.Finally || h.HandlerEnd == null))
+                throw Unknown(method, op, "an unresolved callback");
+            nested = [.. target.Body.ExceptionHandlers];
+        }
         var receiver = callback.Bound == TemporaryOrigin.Outside
             ? default : new Value(callback.Bound, function.Source);
         Value[] inputs = target.HasThis ? [receiver, .. arguments] : arguments;
-        return Analyze(target, target.Body.Instructions.ToArray(), inputs, depth + 1, -1, contracts);
+        return Analyze(target, target.Body.Instructions.ToArray(), inputs, depth + 1, -1, contracts, nested);
     }
 }

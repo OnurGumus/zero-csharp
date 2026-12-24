@@ -70,7 +70,15 @@ let serveGuarded (client: TcpClient) =
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** After a bad request, the exception stays in memory, and in F# also the buffer and the function of every connection. In a server that runs for a long time, open an [object scope](#free-the-memory-of-each-call) around the call. A connection waits for data, so it needs an arena of its own: create it for the connection, and destroy it after the scope. In C#, also keep the `static` lambda in a `static readonly` field. Otherwise it is made in the first connection's scope, and the program [crashes](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope) when a later connection uses it.
+⚠️ **A failed connection leaves an exception behind.** The F# example also
+allocates a buffer and a callback per connection. The SDK cannot check
+`ServeGuarded` inside `Temporary.Open()`. In a long-running server, use a
+[manual object scope](../network/use-the-network.html#connect-again-and-again)
+around the call. Each connection needs its own arena because it can wait
+while other connections run.
+
+In C#, keep the `static` lambda in a `static readonly` field so the compiler
+doesn't [cache it in the first connection's scope](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope).
 
 </div>
 
@@ -127,17 +135,19 @@ Catch.Run( open scope -> make objects -> throw )    the objects stay in the aren
 open scope -> Catch.Run( make objects -> throw )    the end of the scope frees them
 ```
 
-In a server, every failed request would then leave a little more behind. In a small test, one
-exception with its message took 80 bytes each time. `Catch.Run` doesn't free these objects for you,
-because it can't know whether something still points to them. There are two ways to avoid it:
+In a server, every failed request would then leave a little more behind. In
+a small test, one exception with its message took 80 bytes each time. Where
+you open a temporary scope determines how long the exception lives.
 
-- **Open the scope first, and call `Catch.Run` inside it.** The same test then left nothing. The
-  exception is in the scope's memory too, so use its message before the scope ends.
-  [Recover from errors](recover-from-errors.html#free-the-memory-of-each-try) has a complete example.
-- **Use [`Temporary`](../memory/temporary-scopes.html) in place of the scope.** It frees its memory
-  after a throw too. Only the exception stays, because you still need it. The build must be able to
-  check everything inside, so this works for errors such as an index out of range, but not with a
-  `throw` statement of your own.
+- **Call [`Temporary.Open()`](recover-from-errors.html#free-the-memory-of-each-try)
+  before `Catch.Run`.** A newer build than SDK 0.27.0 can
+  check a callback that opens and copies files. Return a status and the
+  scope frees even the exception. If you need to print its message, use
+  [a manual object scope](recover-from-errors.html#print-the-original-message).
+- **If the temporary scope is inside the callback**, the runtime copies the
+  exception out before freeing the scope. The caller can still read it, but
+  each failure leaves a copy. The SDK must be able to check the callback's
+  scoped code. It still refuses an explicit `throw` there.
 
 <div class="lang-text" data-lang="csharp">
 
@@ -186,11 +196,9 @@ let withSlot (slots: System.Threading.SemaphoreSlim) (work: unit -> unit) =
         release.Cancel() |> ignore)
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Each call makes the functions and an object for what they use, and a failure makes an exception. [Free the memory of each call](#free-the-memory-of-each-call) shows the fix.
-
-</div>
+The callbacks and any exception take memory on each call. For work such
+as copying a file, [take the slot before the temporary scope](#free-the-memory-of-each-call)
+and release it when the copy returns a status.
 
 There are two ways through this code:
 
@@ -222,10 +230,49 @@ Some details:
 
 ### Free the memory of each call
 
-`WithSlot` gives the slot back, but not its memory. Each call leaves 136 bytes in C#, or 176 in F#, and
-about 450 when the work fails (measured in a Debug build on a Mac). If you call it all day, put an
-[object scope](../../concepts/glossary.html#object-scope) around it. What the call makes then goes into
-an arena, and is freed when the scope closes:
+If the caller can take the slot, put the work that can fail in a
+[temporary scope with `Catch.Run`](recover-from-errors.html#free-the-memory-of-each-try).
+The backup function there returns a status even when a file is missing, so
+the next line can release the slot. You need `System.Threading` and a target
+with fibers.
+
+<!-- sample: sdk/test/fixtures/temporaryrecovery/Program.cs slot -->
+```csharp
+static BackupStatus BackUpWithSlot(SemaphoreSlim slots, string name)
+{
+    slots.Wait();
+    var status = BackUp(name);
+    slots.Release();
+    return status;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryrecovery/Program.fs slot -->
+```fsharp no-check reason="the temporary_recovery SDK test builds and runs it"
+let backUpWithSlot (slots: SemaphoreSlim) name =
+    slots.Wait()
+    let status = backUp name
+    slots.Release() |> ignore
+    status
+```
+
+Make the semaphore once, before the loop. In the test, the slot was
+available on every call. The heap stayed the same size after warm-up.
+Waiting for a busy slot can allocate a waiter outside the scope.
+
+The backup function handles file errors itself. If you replace it with
+work that can throw past the call, the release line can be skipped.
+
+### When only the worker can take the slot
+
+Keep `Catch.Defer` if the worker has to register its own cleanup. The SDK
+cannot check an arbitrary `work` callback or a deferred release inside
+`Temporary.Open()`. For this version of `WithSlot`, use a manual
+[object scope](../../concepts/glossary.html#object-scope) around the call.
+Each unscoped call left 136 bytes in C#, 176 in F# and about 450 on
+failure in a Debug build on a Mac.
 
 ```csharp no-sample
 static bool TryWithSlot(Arena own, SemaphoreSlim slots, Action work)
