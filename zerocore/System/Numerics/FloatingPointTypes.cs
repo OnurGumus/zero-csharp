@@ -148,7 +148,7 @@ public partial struct Single : IFloatingPointIeee754<float>
     public static TInteger ConvertToInteger<TInteger>(float value) where TInteger : IBinaryInteger<TInteger> =>
         TInteger.CreateSaturating(value);
     public static TInteger ConvertToIntegerNative<TInteger>(float value) where TInteger : IBinaryInteger<TInteger> =>
-        NumberConversion.Native<TInteger>(value);
+        NumberConversion.Native<float, TInteger>(value);
 
     static float IFloatingPointConstants<float>.E => E;
     static float IFloatingPointConstants<float>.Pi => Pi;
@@ -250,7 +250,7 @@ public partial struct Double : IFloatingPointIeee754<double>
     public static TInteger ConvertToInteger<TInteger>(double value) where TInteger : IBinaryInteger<TInteger> =>
         TInteger.CreateSaturating(value);
     public static TInteger ConvertToIntegerNative<TInteger>(double value) where TInteger : IBinaryInteger<TInteger> =>
-        NumberConversion.Native<TInteger>(value);
+        NumberConversion.Native<double, TInteger>(value);
 
     static double IFloatingPointConstants<double>.E => E;
     static double IFloatingPointConstants<double>.Pi => Pi;

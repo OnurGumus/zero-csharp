@@ -39,8 +39,10 @@ internal static class NumberConversion
         mode == Conversion.Checked ? throw new OverflowException() : limit;
 
     // The native float and double casts to small types go through int.
-    // Half and decimal saturate at the destination width instead.
-    internal static TInteger Native<TInteger>(double value) where TInteger : IBinaryInteger<TInteger> =>
+    // Half and decimal saturate at the destination width instead. A user's own
+    // integer gets the source as it is: it may take a float but no double.
+    internal static TInteger Native<TFloat, TInteger>(TFloat value)
+        where TFloat : INumberBase<TFloat> where TInteger : IBinaryInteger<TInteger> =>
         typeof(TInteger) == typeof(sbyte) || typeof(TInteger) == typeof(byte) ||
         typeof(TInteger) == typeof(short) || typeof(TInteger) == typeof(ushort) ||
         typeof(TInteger) == typeof(char)
