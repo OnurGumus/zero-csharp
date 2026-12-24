@@ -111,6 +111,7 @@ static partial class TemporaryCheck
         Verify(entry, [reader]);
         VerifyJson(module, (method, args) => Verify(method, args));
         VerifyWriter(module, (method, args) => Verify(method, args));
+        VerifySerializer(module, signatures);
         File.WriteAllLines(output, signatures);
     }
 

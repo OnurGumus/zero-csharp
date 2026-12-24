@@ -352,7 +352,7 @@ static partial class TemporaryCheck
     }
 
     static Value Analyze(MethodDefinition method, Op[] body, Value[] args, int depth, int scope,
-        Lazy<HashSet<string>>? contracts, List<ExceptionHandler>? nested = null)
+        Lazy<HashSet<string>>? contracts, List<ExceptionHandler>? nested = null, bool codec = false)
     {
         bool library = contracts == null;
         if (body.Length == 0) throw Unknown(method, method.Body.Instructions.First(), "an empty body");
@@ -796,6 +796,10 @@ static partial class TemporaryCheck
                     }
                     else if (library && LibraryLeaf(op, call, inputs, Fresh()) is { } leaf)
                         result = leaf;
+                    else if (codec && CodecCall(call, inputs) is { } codecResult)
+                        result = codecResult;
+                    else if (contracts != null && SerializerCall(op, region, targets, depth, contracts) is { } serialized)
+                        result = serialized;
                     else if (contracts != null && StreamCall(call, inputs, method, op, contracts) is { } streamResult)
                         result = streamResult;
                     else if (contracts != null && WriterCall(call, inputs, contracts) is { } writeResult)
@@ -862,7 +866,8 @@ static partial class TemporaryCheck
                         // Return wraps the string. Only Finish copies it.
                         result = call.Name == "Return" ? inputs[^1] : default;
                     }
-                    else if (op.OpCode.Code == Code.Call && call is MethodDefinition helper &&
+                    else if (call is MethodDefinition helper &&
+                             (op.OpCode.Code == Code.Call || contracts != null && AccessorField(helper) != null) &&
                              helper.HasBody && !helper.Body.HasExceptionHandlers && depth < 12)
                     {
                         try

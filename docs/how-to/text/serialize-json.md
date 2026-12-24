@@ -69,9 +69,42 @@ The program above reads one person and ends, so it needs nothing more. Most prog
 request or file. In [zero mode](../../concepts/glossary.html#zero-mode) there is no garbage collector, so each
 person that `Deserialize` makes, with the strings in it, stays in memory until the program ends.
 
-So read in a function that opens an **object scope**. While the scope is open, new objects go into an
-[arena](../../concepts/glossary.html#arena), a block of memory that you made before. When it closes, they are all
-freed, and the next call uses the same memory:
+For a stream of messages, open a [temporary scope](../memory/temporary-scopes.html) for
+each one. With the `Person` and `AppJson` above, this function reads one person, prints the
+JSON and returns the age. It returns `-1` for the JSON value `null`.
+
+**This needs a newer build than SDK 0.27.0.** On 0.27.0, use
+[an explicit arena](#use-an-explicit-arena).
+
+<!-- sample: sdk/test/fixtures/temporaryserializer/Program.cs round-trip -->
+```csharp
+static int PrintPerson(string json)
+{
+    using var scope = Temporary.Open();
+    Person person = JsonSerializer.Deserialize(json, AppJson.Default.Person);
+    if (person == null) return -1;
+    string text = JsonSerializer.Serialize(person, AppJson.Default.Person);
+    Console.WriteLine(text);
+    return person.Age;
+}
+```
+
+Given `{"Name":"Ada","Age":36}`, the function prints the same JSON and returns `36`.
+When the function returns, the scope frees the person, the name and the output string.
+The age is an integer, so you can keep it. Returning the person, the name or the JSON
+text stops the build with `ZERO035`.
+
+Pass the context property directly, as in `AppJson.Default.Person`. The SDK checks the
+generated code and the constructor and properties it calls. Passing a `JsonTypeInfo<Person>`
+parameter instead leaves the implementation unknown and stops the build with `ZERO036`.
+These examples use the string overloads and classes with simple properties in the same
+project. For input that may be invalid, see [how to handle errors](#catch-the-error-and-free-the-objects).
+
+### Use an explicit arena
+
+Use an object scope if you need to copy a string out or the SDK cannot check the
+generated code for your type. You supply the [arena](../../concepts/glossary.html#arena)
+and can reuse it on the next call.
 
 <!-- sample: samples/JsonSerialization.cs free -->
 ```csharp
@@ -114,8 +147,6 @@ Without the scope, each call leaves about 360 bytes. With it, 100 calls leave no
   the arena.
 - Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
   can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
-- A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check
-  `JsonSerializer` in it yet and stops with error `ZERO036`.
 
 ### Why the context is needed
 
@@ -285,11 +316,23 @@ indented: {
 }
 ```
 
-<div class="leak-note">
+For repeated calls, create `options` and `custom` once. Pass `custom` and the text above to
+this function. It prints `Up` and the indented point. The [temporary scope](#free-the-objects)
+frees the person, the point and the JSON text. The context and its options stay available.
+Use the newer SDK build here too, and include `[JsonSerializable(typeof(Point))]` on
+`AppJson` if your context does not already include `Point`.
 
-⚠️ **This leaks if it runs again and again.** `new JsonSerializerOptions` and `new AppJson(options)` make new objects each time. Create `custom` once and keep it. Read and write with it in a function with an [object scope](#free-the-objects).
-
-</div>
+<!-- sample: sdk/test/fixtures/temporaryserializer/Program.cs custom -->
+```csharp
+static void PrintWithOptions(AppJson custom, string json)
+{
+    using var scope = Temporary.Open();
+    Person person = JsonSerializer.Deserialize(json, custom.Person);
+    if (person != null) Console.WriteLine(person.Name);
+    var point = new Point(1, 2);
+    Console.WriteLine(JsonSerializer.Serialize(point, custom.Point));
+}
+```
 
 The first text has the name in capitals, a comment, and a comma after the last value. Strict JSON
 refuses the last two, and the options allow them.
@@ -328,7 +371,7 @@ the second corner. Lines and bytes are counted from 0.
 
 ### Catch the error and free the objects
 
-This function reads a person from a text that may be wrong. The [object scope](#free-the-objects) also frees the
+This function reads a person from a text that may be wrong. The [object scope](#use-an-explicit-arena) also frees the
 exception:
 
 ```csharp no-sample
@@ -455,9 +498,10 @@ freed together, they come from its arena.
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-- `samples/JsonSerialization.cs` runs the examples above, except the first program, and
-  `samples/JsonSerializationErrors.cs` the errors. Their expected output is .NET 11's, with .NET's own
-  generator.
+- `samples/JsonSerialization.cs` runs the other serialization examples apart from the
+  opening program. `samples/JsonSerializationErrors.cs` checks errors. Their expected
+  output is .NET 11's, with .NET's own generator.
+- `sdk/test/fixtures/temporaryserializer/` checks the temporary scopes with both contexts.
 - The serializer is `lib/JsonSerializer.cs`. The generators are `sdk/ZeroCSharp.Json` (for
   `JsonSerializer`) and `sdk/ZeroCSharp.Xml` (for `XmlSerializer`).
 - `build.sh` can't have bflat run them, so it runs them itself first, through

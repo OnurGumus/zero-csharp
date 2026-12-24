@@ -324,16 +324,19 @@ freed.
 - **JSON writers** can [write one message per scope](../text/read-and-write-json.html#free-what-the-writer-made).
   Create the `ArrayBufferWriter<byte>` and the `Utf8JsonWriter` in that order inside the scope.
   Flush the writer before reading the bytes, and use the text before the scope closes.
+- **JSON serialization** can use [a generated C# context](../text/serialize-json.html#free-the-objects).
+  Pass the context property directly. In F#, you can [read and write a record](../fsharp/fsharp-json.html#process-one-point-at-a-time)
+  with a document and a writer.
 - **Streams** can live in a temporary scope. Create a `FileStream` or `MemoryStream` inside it,
   then use a `StreamReader` to [count lines](../system/use-streams.html#free-each-stream).
   Keep the reader, the stream and the text inside the scope. To keep the bytes,
   [pass in your own array](../system/use-streams.html#keep-data-in-memory).
 - **`System.Uri`:** you can make one in the scope and return a number from it, such as `Port`. Its strings, such as `Host`, are temporary. That is
   true even for a `Uri` from outside the scope, because reading a property can make a new string.
-- **Your own classes:** you can make an object and read its fields. The build follows simple constructors in the same project, but it
-  refuses to call a method of the object or to read a property, such as `dish.Price`. Use a public field, or a static function that
-  takes the object. If a constructor stores the new object in a static
-  field, or in an object from outside the scope, the build stops, because the object could then be used later.
+- **Your own classes** can use fields and simple, nonvirtual properties backed by a field.
+  The SDK checks constructors and property accesses in the same project. You can return a
+  number such as `person.Age`. Storing a temporary string in a property of an older object
+  stops the build.
 
 ## What is still refused
 
@@ -347,7 +350,7 @@ freed.
 | `text.Equals(other)`, and comparing strings with a `StringComparison` | `==` or `!=` in C#, `=` or `<>` in F# |
 | Reading one character of a string, `text[0]` | do it before or after the scope |
 | A lookup in a dictionary from outside the scope | read the value before the scope opens |
-| A method or a property of your own object | a field, or a static function that takes the object |
+| An instance method or a virtual property of your own object | a field, or a static function that takes the object |
 | LINQ; F# lists and their functions; `list.Sort()`; `HashSet` | an [object scope](temporary-scopes.html#use-an-object-scope-instead). In C#, first read what that section says about lambdas |
 | `$"{n} dishes"` with a number, `n.ToString()`; `sprintf` in F# | a `StringBuilder` with `Append(n)` |
 | `printfn` in F# | [`Console.Write`](temporary-scopes.html#process-text-inside-a-scope) with one value at a time |

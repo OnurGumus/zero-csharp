@@ -5184,6 +5184,59 @@ test_temporary_json() {
     pass "$name"
 }
 
+test_temporary_json_serializer() {
+    local name="temporary JSON serialization" lang project dir opt guard expect cases
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "serializer-$lang")
+        cp "sdk/test/fixtures/temporaryserializer/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "serializer-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! without_cr "$LOG"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            cases=SAVE
+            if [ "$lang" = cs ]; then
+                if [ "$(grep -Fxc '{"Name":"Ada","Age":36}' "$LOG")" != 11 ] ||
+                   [ "$(grep -Fxc '{"Name":"Alan","Age":41}' "$LOG")" != 11 ] ||
+                   [ "$(grep -Fxc 'Up' "$LOG")" != 11 ] ||
+                   [ "$(grep -Fxc '    "X": 1,' "$LOG")" != 11 ] ||
+                   [ "$(grep -Fxc '    "Y": 2' "$LOG")" != 11 ]; then
+                    fail "$name" "wrong object or options with Optimize=$opt"; return
+                fi
+                cases="$cases NAME TEXT CTOR SETTER GETTER INFORMATION MERGE OUTER READ_HOOK WRITE_HOOK"
+            elif [ "$(grep -Fxc '{"x":1,"y":2}' "$LOG")" != 11 ]; then
+                fail "$name" "wrong point with Optimize=$opt"; return
+            fi
+            for guard in $cases; do
+                case "$guard" in
+                    SAVE|CTOR|READ_HOOK|WRITE_HOOK) expect='ZERO035: .*saved' ;;
+                    NAME|TEXT) expect='ZERO035: .*after disposal' ;;
+                    SETTER) expect='ZERO036: .*Person.set_Name' ;;
+                    GETTER) expect='ZERO036: .*Point.get_X' ;;
+                    INFORMATION) expect='ZERO036: .*JsonSerializer.Deserialize' ;;
+                    MERGE) expect='ZERO036: .*JsonSerializer.Serialize' ;;
+                    OUTER) expect='ZERO035: .*Name.*BackingField' ;;
+                esac
+                if run_in "$dir" "serializer-$lang-$opt-$guard" build -p:ZeroBuildsNative=false \
+                    -p:Optimize="$opt" -p:DefineConstants="$guard" ||
+                   ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_json_contracts "$name" serializer temporaryserializer/RetainSerializer.fsx \
+        Serialize Write Deserialize Chars Bytes || return
+    pass "$name"
+}
+
 test_temporary_json_writer() {
     local name="temporary JSON writers" lang project dir opt guard expect
     can_build "$name" || return
@@ -6272,7 +6325,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_json_writer temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_json_writer temporary_json_serializer temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

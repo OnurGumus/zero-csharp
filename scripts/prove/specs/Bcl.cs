@@ -51,6 +51,25 @@ static class BclSpecs
     }
 
     [Prove, NoAlloc]
+    static bool TemporarySerializerLifetime(int left, int right, int owner, bool scalar)
+    {
+        // The generated reader may push a name into its own path stack.
+        // An unrelated state on either branch must lose that privilege.
+        var a = (TemporaryReceiver)left;
+        var b = (TemporaryReceiver)right;
+        var receiver = TemporaryFlow.JoinReceiver(a, b);
+        var value = TemporaryFlow.Read(TemporaryOrigin.Alias, scalar);
+        var target = (TemporaryOrigin)owner;
+        return (receiver == TemporaryReceiver.JsonState) ==
+                (a == TemporaryReceiver.JsonState && b == TemporaryReceiver.JsonState) &&
+            (receiver == TemporaryReceiver.JsonReader) ==
+                (a == TemporaryReceiver.JsonReader && b == TemporaryReceiver.JsonReader) &&
+            (receiver == TemporaryReceiver.JsonComparer) ==
+                (a == TemporaryReceiver.JsonComparer && b == TemporaryReceiver.JsonComparer) &&
+            TemporaryFlow.CanStore(target, value) == (scalar || target == TemporaryOrigin.Allocation);
+    }
+
+    [Prove, NoAlloc]
     static bool TemporaryCollectionReceiver(int first, int second, int left, int right, int expected)
     {
         var a = (TemporaryOrigin)first;
