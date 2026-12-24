@@ -127,7 +127,11 @@ public partial struct Arena
     // it outgrows.
     //
     // Apart from CopyOut, so that only programs with scopes have it.
+#if ZERO_SDK
+    internal Exception CopyOutError(Exception error, Mark since = default)
+#else
     internal Exception CopyOutError(Exception error)
+#endif
     {
         unsafe
         {
@@ -137,8 +141,15 @@ public partial struct Arena
             // of what they pointed at, so of the same type.
             GraphCopy copy = new GraphCopy(this);
             copy._t->Home = Of(CurrentAllocator());
+#if ZERO_SDK
+            // Restore releases only the tail of the marked block and
+            // subsequent blocks. Older objects keep their identity, even
+            // when one of their fields needs to be pointed at a copy.
+            copy._t->Since = (Block*)since.Block;
+            copy._t->Start = since.Ptr;
+#endif
             nint address = Unsafe.As<Exception, nint>(ref error);
-            if (!IsLive((void*)address))
+            if (!copy.InSource(address))
                 copy.Follow(address);
             nint result = copy.Translate(address);
             copy.RunMending();
@@ -173,6 +184,10 @@ public partial struct Arena
         public nint Holder;   // Outside, or the copy
         public bool Direct;   // the holder is an exception, or a collection one holds
         public Arena Home;    // where the exception goes, or none
+#if ZERO_SDK
+        public Block* Since;  // null for a whole arena
+        public byte* Start;
+#endif
     }
 
     struct GraphCopy
@@ -234,6 +249,31 @@ public partial struct Arena
             }
         }
 
+        internal bool InSource(nint address)
+        {
+            unsafe
+            {
+                // SAFETY: compare addresses only, walking the live chain
+                // rather than dereferencing a potentially expired mark.
+#if ZERO_SDK
+                if (_t->Since != null)
+                {
+                    State* state = _source._state;
+                    Block* block = state->First;
+                    while (block != null && block != _t->Since) block = block->Next;
+                    for (; block != null; block = block->Next)
+                    {
+                        byte* start = block == _t->Since ? _t->Start : block->Start;
+                        byte* end = block == state->Current ? state->Ptr : block->End;
+                        if ((byte*)address >= start && (byte*)address < end) return true;
+                    }
+                    return false;
+                }
+#endif
+                return _source.IsLive((void*)address);
+            }
+        }
+
         // The copy of the object at address: made now if it is in the source
         // arena and not copied yet, the object itself if it isn't there.
         public nint Translate(nint address)
@@ -241,7 +281,7 @@ public partial struct Arena
             unsafe
             {
                 // SAFETY: addresses are live objects or zero; the tables are this copy's own.
-                if (address == 0 || !_source.IsLive((void*)address))
+                if (address == 0 || !InSource(address))
                     return address;
                 nint* slots = _t->Slots;
                 nuint mask = _t->Mask;
@@ -501,6 +541,13 @@ public partial struct Arena
                     return;
                 }
                 bool home = t->Home.IsLive((void*)address);
+#if ZERO_SDK
+                // An object before the mark belongs to this thread too.
+                // Follow all its fields, even when the copy goes to the
+                // heap and the usual limit for shared objects would apply.
+                if (t->Since != null && graph._source.IsLive((void*)address))
+                    home = true;
+#endif
                 if (value is Exception)
                     graph.Follow(address);
                 else if (!home && !t->Direct && t->Outside == 0)
