@@ -328,7 +328,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             bool Check(TypeReference field, bool signature)
             {
                 if (field is ByReferenceType byref) field = byref.ElementType;
-                if (ObjectScope(field) || AllocatorOverride(field)) return true;
+                if (ObjectScope(field) || AllocatorOverride(field) || ServiceScope(field)) return true;
                 if (field is GenericParameter p)
                 {
                     // A field or parameter signature still names !0 or !!0
@@ -373,11 +373,12 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             var v = store.Operand;
             var type = originalTypes[slots[v]];
             bool service = ServiceScope(type);
-            if (!service && !ContainsScope(type)) return 0;
+            if (!ContainsScope(type)) return 0;
             // A ref local can already point at the destination when the
             // try starts. Reads via that alias never name the stored slot.
-            if (source.Variables.Any(v => v.VariableType is ByReferenceType alias && ContainsScope(alias)))
-                throw Unsupported("aliasing an allocator override or Arena.ObjectScope by reference " +
+            if (type is ByReferenceType ||
+                source.Variables.Any(v => v.VariableType is ByReferenceType alias && ContainsScope(alias)))
+                throw Unsupported("aliasing ServiceScope, an allocator override or Arena.ObjectScope by reference " +
                     "while assigning a scope inside a protected block. Use the scope local directly");
             int at = Index(store);
             int levels = 0;
@@ -395,12 +396,26 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     throw Unsupported("keeping an allocator override assigned inside a protected block " +
                         "for use after it. Open Lasting or GuardHeapAllocations before the try");
                 if (!ObjectScope(type))
-                    throw Unsupported("keeping a ref struct containing Arena.ObjectScope or an allocator override " +
+                    throw Unsupported("keeping a ref struct containing Arena.ObjectScope, ServiceScope or an allocator override " +
                         "across a protected block. Keep the scope in a separate local variable");
                 levels++;
                 if (!region.Retained.Contains(slots[v])) region.Retained.Add(slots[v]);
             }
             return levels;
+        }
+
+        // Async steps and closures can store a local in a generated
+        // field. A callback inside a using may capture the scope safely
+        // when the handler never needs that field after the block.
+        bool HoistedScopeLocal(Op store, FieldReference target)
+        {
+            if (store.OpCode != Stfld || !ServiceScope(target.FieldType)) return false;
+            var type = target.DeclaringType.Resolve();
+            if (type == null || !type.CustomAttributes.Any(a =>
+                    a.AttributeType.FullName == "System.Runtime.CompilerServices.CompilerGeneratedAttribute"))
+                return false;
+            int at = Index(store);
+            return !regions.Any(r => r.Begin <= at && at < r.End && LiveAfterExit(store, r));
         }
 
         // A handler can continue at a loop header before the assignment.
@@ -420,8 +435,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 if (!seen.Add((op, exited))) continue;
                 if (op.Operand == store.Operand)
                 {
-                    if (op.OpCode.Code is Code.Stloc or Code.Starg) continue;
-                    if (op.OpCode.Code is Code.Ldloca or Code.Ldarga && op.Next?.OpCode == Initobj)
+                    if (op.OpCode.Code is Code.Stloc or Code.Starg or Code.Stfld) continue;
+                    if (op.OpCode.Code is Code.Ldloca or Code.Ldarga or Code.Ldflda && op.Next?.OpCode == Initobj)
                         continue;
                     if (exited) return true;
                 }
@@ -521,22 +536,23 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     int start = output.Instructions.Count;
                     switch (op.OpCode.Code)
                     {
-                        case Code.Stfld when state == null && op.Operand is FieldReference target &&
-                            ContainsScope(target.FieldType, target.DeclaringType):
-                            throw owner.Unsupported("storing Arena.ObjectScope or an allocator override in a field " +
+                        case Code.Stfld or Code.Stsfld when state == null && op.Operand is FieldReference target &&
+                            ContainsScope(target.FieldType, target.DeclaringType) && !owner.HoistedScopeLocal(op, target):
+                            throw owner.Unsupported("storing ServiceScope, Arena.ObjectScope or an allocator override in a field " +
                                 "inside a protected block. Keep the scope in a local variable");
                         // A struct instance call can write through its implicit ref this.
                         case Code.Call or Code.Callvirt when state == null &&
                             op.Operand is MethodReference { HasThis: true } receiver &&
                             !ObjectScope(receiver.DeclaringType) && !AllocatorOverride(receiver.DeclaringType) &&
+                            !ServiceScope(receiver.DeclaringType) &&
                             ContainsScope(receiver.DeclaringType):
                             throw owner.Unsupported("calling a method by reference on a ref struct containing " +
-                                "Arena.ObjectScope or an allocator override inside a protected block. " +
+                                "Arena.ObjectScope, ServiceScope or an allocator override inside a protected block. " +
                                 "Keep the scope in a separate local variable");
                         case Code.Call or Code.Callvirt or Code.Calli or Code.Newobj
                             when state == null && ScopeByReference((IMethodSignature)op.Operand):
                         case Code.Stobj or Code.Cpobj when state == null && ContainsScope((TypeReference)op.Operand):
-                            throw owner.Unsupported("passing or assigning an allocator override or Arena.ObjectScope by reference " +
+                            throw owner.Unsupported("passing or assigning ServiceScope, an allocator override or Arena.ObjectScope by reference " +
                                 "inside a protected block. Return the scope by value instead");
                         case Code.Localloc when state == null:
                             // The pointer could outlive the outlined try body.

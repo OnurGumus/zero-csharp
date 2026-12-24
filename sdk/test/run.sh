@@ -1151,6 +1151,13 @@ test_injection() {
     if ! grep -q "error ZERO041: Cannot instantiate implementation type 'ShopClock' for service type 'IClock'" "$LOG"; then
         fail "$name" "no ZERO041 for an abstract class"; return
     fi
+    dir=$(fixture injection injection-lifetime)
+    for kind in SCOPE_OUT SCOPE_REF SCOPE_FIELD SCOPE_STATIC SCOPE_ALIAS; do
+        if run_in "$dir" "injection-$kind" build -p:Case="$kind" ||
+           ! grep -q 'ZERO039.*Indirect.*Recover.*ServiceScope' "$LOG"; then
+            fail "$name" "missing service scope lifetime diagnostic ($kind)"; return
+        fi
+    done
     dir=$(fixture injectionguide injection-boxed)
     cat >> "$dir/Program.cs" <<'EOF'
 static class Scopes

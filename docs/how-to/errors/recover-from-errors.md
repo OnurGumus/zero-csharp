@@ -68,6 +68,11 @@ This includes generic fields and `ref` arguments that can hold a scope.
 If a handler needs an `ObjectAllocator.Lasting()` scope or a heap guard,
 open it before the `try`. The SDK reports ZERO039 when a scope of either
 kind is assigned inside the protected block and used after it.
+For dependency injection, assign the result of `CreateScope()` directly
+to a `ServiceScope` local if a handler needs it. The SDK keeps that scope
+alive through the handler. Writing it to a field or through `ref` or
+`out` inside the protected block can hide its lifetime and gets ZERO039.
+Use the local directly instead of a `ref` alias.
 The check covers methods in referenced Zero libraries, even unused ones.
 F# supports the simple type test above. A desktop C# program that needs a
 handler rewrite must have a standard entry point and no named native exports.
