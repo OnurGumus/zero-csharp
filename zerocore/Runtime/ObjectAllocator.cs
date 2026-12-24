@@ -34,12 +34,13 @@ namespace System.Runtime
             private bool _guarded;
 
             internal static ulong Open() => Interlocked.Increment(ref s_sequence);
+            internal static ulong Current => Interlocked.Read(in s_sequence);
 
             internal void Capture()
             {
                 Get(out _allocate, out _context);
                 _guarded = HeapGuard.Enabled && HeapGuard.Active;
-                _openedThrough = Interlocked.Read(in s_sequence);
+                _openedThrough = Current;
             }
 
             internal void Restore()

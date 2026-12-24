@@ -1,4 +1,4 @@
-#if !ZERO_DOTNET
+#if ZERO_SDK
 #nullable enable annotations
 namespace System.Runtime.CompilerServices
 {
@@ -42,9 +42,7 @@ namespace System.Runtime.CompilerServices
             unsafe
             {
                 ScratchCheckpoint scratch = default;
-#if ZERO_SDK
                 recovery.Allocator = &mark.Allocator;
-#endif
                 recovery.Capture(&scratch);
                 CatchFrames.Run(&mark, body, state);
                 if (mark.Exception != null)
@@ -54,22 +52,20 @@ namespace System.Runtime.CompilerServices
             return mark.Exception;
         }
 
-        // The last still-open scope wins, even if different branches
-        // acquired the same locals in different orders.
-        public static void RestoreScope(ref Arena.ObjectScope scope, ulong order, ref ulong latest)
-        {
-            if (order > latest && Arena.RestoreScopeAllocator(ref scope))
-                latest = order;
-        }
+        // Copies share the opening order of their record. A later
+        // assignment never makes an older allocator the innermost one.
+        public static ulong ScopeOrder() => ObjectAllocator.Snapshot.Current;
 
-        public static void RetainScope(ref Arena.ObjectScope scope, int levels, ref ulong order, ref ulong next)
+        public static void RestoreScope(ref Arena.ObjectScope scope, ref ulong latest)
+            => Arena.RestoreScopeAllocator(ref scope, ref latest);
+
+        public static void RetainScope(ref Arena.ObjectScope scope, int levels)
         {
             // SAFETY: an open scope owns this generation of a permanent record.
             unsafe
             {
-                if (scope.Open && Arena.ScopeRecords.IsOpen(scope.Record, scope.Generation) &&
-                    Catch.RetainScope(scope.Record->Ticket, levels))
-                    order = ++next;
+                if (scope.Open && Arena.ScopeRecords.IsOpen(scope.Record, scope.Generation))
+                    Catch.RetainScope(scope.Record->Ticket, levels);
             }
         }
 
@@ -103,15 +99,16 @@ namespace System.Runtime.CompilerServices
 
 public partial struct Arena
 {
-    internal static bool RestoreScopeAllocator(ref ObjectScope scope)
+    internal static void RestoreScopeAllocator(ref ObjectScope scope, ref ulong latest)
     {
         // SAFETY: only the original, still-open generation keeps its
         // arena alive. Another copy may already have disposed the scope.
         unsafe
         {
-            if (!scope.Open || !ScopeRecords.IsOpen(scope.Record, scope.Generation)) return false;
+            if (!scope.Open || !ScopeRecords.IsOpen(scope.Record, scope.Generation) ||
+                scope.Record->Opened <= latest) return;
+            latest = scope.Record->Opened;
             System.Runtime.ObjectAllocator.Set(&AllocateObject, scope.State);
-            return true;
         }
     }
 

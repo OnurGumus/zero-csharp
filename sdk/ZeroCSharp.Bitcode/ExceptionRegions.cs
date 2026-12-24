@@ -89,6 +89,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
     readonly bool allowTypeFilter = fsharp;
     readonly MethodReference protect = Helper(module, lib, "Protect");
     readonly MethodReference protectGeneric = Helper(module, lib, "ProtectGeneric");
+    readonly MethodReference scopeOrder = Helper(module, lib, "ScopeOrder");
     readonly MethodReference restoreScope = Helper(module, lib, "RestoreScope");
     readonly MethodReference retainScope = Helper(module, lib, "RetainScope");
     readonly MethodReference preserveObjects = Helper(module, lib, "PreserveObjectError");
@@ -122,8 +123,6 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         readonly MethodBody source = method.Body;
         readonly Dictionary<object, FieldDefinition> slots = new();
         readonly List<Region> regions = [];
-        readonly Dictionary<FieldDefinition, FieldDefinition> scopeOrder = new();
-        FieldDefinition? nextScope;
         readonly TypeDefinition frame = new("", $"<ExceptionState{method.MetadataToken.RID}>",
             TypeAttributes.NestedPrivate | TypeAttributes.Sealed | TypeAttributes.SequentialLayout,
             new TypeReference("System", "ValueType", method.Module, method.Module.TypeSystem.CoreLibrary));
@@ -536,13 +535,6 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                                 Address();
                                 Emit(Op.Create(Ldflda, owner.Bind(field)));
                                 Emit(Op.Create(Ldc_I4, levels));
-                                var stamp = owner.module.TypeSystem.UInt64;
-                                if (!owner.scopeOrder.TryGetValue(field, out var order))
-                                    owner.scopeOrder.Add(field, order = owner.Field(stamp));
-                                Address();
-                                Emit(Op.Create(Ldflda, owner.Bind(order)));
-                                Address();
-                                Emit(Op.Create(Ldflda, owner.Bind(owner.nextScope ??= owner.Field(stamp))));
                                 Emit(Op.Create(Call, owner.Runtime.retainScope));
                             }
                             break;
@@ -610,7 +602,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 {
                     latest = new VariableDefinition(types.UInt64);
                     output.Variables.Add(latest);
-                    Read(owner.nextScope!);
+                    Emit(Op.Create(Call, owner.Runtime.scopeOrder));
                     Emit(Op.Create(Stloc, latest));
                 }
                 var error = owner.Field(owner.Runtime.protect.ReturnType);
@@ -631,7 +623,6 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     {
                         Address();
                         Emit(Op.Create(Ldflda, owner.Bind(field)));
-                        Read(owner.scopeOrder[field]);
                         Emit(Op.Create(Ldloca, latest));
                         Emit(Op.Create(Call, owner.Runtime.restoreScope));
                     }

@@ -120,6 +120,28 @@ static class Program
         }
     }
 
+    static bool CopiedScope(Arena first, Arena second, bool closeInner)
+    {
+        Arena.ObjectScope copy = default, inner = default;
+        try
+        {
+            var original = Open(first);
+            inner = Open(second);
+            copy = original;
+            if (closeInner) inner.Dispose();
+            Work(first);
+            return false;
+        }
+        catch (IndexOutOfRangeException)
+        {
+            var active = closeInner ? first : second;
+            nuint before = active.Used;
+            string text = "copy" + index;
+            return active.Used > before && text == "copy1";
+        }
+        finally { inner.Dispose(); copy.Dispose(); }
+    }
+
     static string AcrossLoop(Arena arena)
     {
         Arena.ObjectScope scope = default;
@@ -417,6 +439,8 @@ static class Program
         if (!CloseLasting(second, true)) return 14;
         if (!CloseGuard()) return 15;
         if (PlainSlot() != 3) return 16;
+        if (!CopiedScope(arena, second, false)) return 17;
+        if (!CopiedScope(arena, second, true)) return 18;
         Finish(second);
         Finish(arena);
         Console.WriteLine("PASS");
