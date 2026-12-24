@@ -281,53 +281,107 @@ Numbers are written as in .NET. A `double` gets as few digits as are needed to r
 
 ## Read
 
-The reader goes through the document from start to end. Each call to `Read()` moves to the next
-**token**, which is one piece of JSON: a bracket, a property name or a value. To find a value, read
-until you are at the right property name, and then read once more:
+Each call to `Read()` moves to the next **token**, a bracket, a property name or a value.
+When you find a property you want, call `Read()` once more to get to its value.
 
-<!-- sample: samples/Json.cs read -->
+To read one message after another in [zero mode](../../concepts/glossary.html#zero-mode),
+open a [temporary scope](../memory/temporary-scopes.html) for each message.
+Call `Show` for a string or `ShowBytes` if you already have UTF-8 bytes. Both call
+`ReadFields` while the scope is open.
+
+**These examples need a newer build than SDK 0.27.0.** Import `System`, `System.Text`
+and `System.Text.Json`.
+
+<!-- sample: sdk/test/fixtures/temporaryjsonreader/Program.cs read -->
 ```csharp
-byte[] document = Encoding.UTF8.GetBytes(
-    "{\"name\":\"Ada\",\"born\":1815,\"tags\":[\"math\",\"poetry\"]}");
-var reader = new Utf8JsonReader(document);
-while (reader.Read())
+static void ReadFields(byte[] document)
 {
-    if (reader.TokenType != JsonTokenType.PropertyName)
-        continue;
-    if (reader.ValueTextEquals("name"))
+    var reader = new Utf8JsonReader(document);
+    while (reader.Read())
     {
-        reader.Read();
-        Console.WriteLine($"name: {reader.GetString()}");
-    }
-    else if (reader.ValueTextEquals("born"))
-    {
-        reader.Read();
-        Console.WriteLine($"born: {reader.GetInt32()}");
-    }
-    else
-    {
-        reader.Skip(); // to the end of the value: here, the array
+        if (reader.TokenType != JsonTokenType.PropertyName)
+            continue;
+        if (reader.ValueTextEquals("name"))
+        {
+            reader.Read();
+            Console.Write("name: ");
+            Console.WriteLine(reader.GetString());
+        }
+        else if (reader.ValueTextEquals("born"))
+        {
+            reader.Read();
+            Console.Write("born: ");
+            Console.WriteLine(reader.GetInt32());
+        }
+        else
+            reader.Skip();
     }
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-let show (document: byte[]) =
+<!-- sample: sdk/test/fixtures/temporaryjsonreader/Program.fs read -->
+```fsharp no-check reason="the temporary_json_reader SDK test builds and runs it"
+let readFields (document: byte[]) =
     let mutable reader = Utf8JsonReader(document)
     while reader.Read() do
         if reader.TokenType = JsonTokenType.PropertyName then
             if reader.ValueTextEquals("name") then
                 reader.Read() |> ignore
-                printfn "name: %s" (reader.GetString())
+                Console.Write("name: ")
+                Console.WriteLine(reader.GetString())
             elif reader.ValueTextEquals("born") then
                 reader.Read() |> ignore
-                printfn "born: %d" (reader.GetInt32())
+                Console.Write("born: ")
+                Console.WriteLine(reader.GetInt32())
             else
-                reader.Skip() // past the whole value: here, the array
+                reader.Skip()
+```
 
-show ("""{"name":"Ada","born":1815,"tags":["math","poetry"]}"""B)
+<!-- sample: sdk/test/fixtures/temporaryjsonreader/Program.cs show -->
+```csharp
+static void Show(string json)
+{
+    using var scope = Temporary.Open();
+    ReadFields(Encoding.UTF8.GetBytes(json));
+}
+
+static void ShowBytes(byte[] document)
+{
+    using var scope = Temporary.Open();
+    ReadFields(document);
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryjsonreader/Program.fs show -->
+```fsharp no-check reason="the temporary_json_reader SDK test builds and runs it"
+let show (json: string) =
+    use scope = Temporary.Open()
+    readFields (Encoding.UTF8.GetBytes(json))
+
+let showBytes (document: byte[]) =
+    use scope = Temporary.Open()
+    readFields document
+```
+
+`Show` frees both the array made by `GetBytes` and the name made by `GetString` when it
+returns. `ShowBytes` reads your array directly and frees only the decoded name. In either
+case, print the name before the scope closes. A number read with `GetInt32` can also be
+returned to the caller.
+
+<!-- sample: sdk/test/fixtures/temporaryjsonreader/Program.cs input -->
+```csharp
+Show("""{"name":"Ada","born":1815,"tags":["math","poetry"]}""");
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryjsonreader/Program.fs input -->
+```fsharp no-check reason="the temporary_json_reader SDK test builds and runs it"
+show """{"name":"Ada","born":1815,"tags":["math","poetry"]}"""
 ```
 
 ```text
@@ -335,15 +389,10 @@ name: Ada
 born: 1815
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** `GetBytes` makes an array, and `GetString` a new string. The reader itself makes nothing, so read numbers directly, and compare names with `ValueTextEquals`, as [`BornIn`](#the-reader-uses-almost-no-memory) does.
-
-</div>
-
-The code asks for names and not for positions, so it still works when the sender changes the order of
-the properties. For a property it doesn't know, it calls `Skip`, which jumps over the whole value,
-even if that is a large array or object.
+The code looks up properties by name, so it still works when the sender changes their order.
+For a property it doesn't know, `Skip` jumps over the whole value, even a large array or object.
+The example expects valid JSON with a string for `name` and an integer for `born`.
+See [how to handle malformed input](#when-the-text-isnt-json) below.
 
 These are the tokens of the document, in the order in which `Read()` returns them. The depth says how
 many objects and arrays you are inside of:
@@ -445,7 +494,7 @@ at the end, so `1.50` stays `1.50`.
 
 Strict JSON has no comments and no comma after the last item. `JsonReaderOptions` allows them, and also
 several values one after another. It can also change how deep the document may be, which is 64 levels by
-default.
+default. The temporary scope check currently accepts only the default reader options.
 
 <a id="text-that-isnt-json"></a>
 
@@ -543,11 +592,48 @@ The helper creates the callback after the scope opens. The document,
 callback and any exception are freed together. The text `null` is valid JSON,
 so the function returns `true` for it.
 
-`JsonDocument` builds an index of the whole document. If you're already
-reading tokens with `Utf8JsonReader`, you don't need to parse the text a
-second time. The reader also throws `JsonException` and reports the same
-line and byte positions. To diagnose a value of the wrong type, see
-[the path to the property](serialize-json.html#when-the-json-doesnt-fit).
+If you only need to know whether a message is valid JSON, you can read to
+the end without building a `JsonDocument`. Create the reader inside the callback
+so it stays local to that call.
+
+<!-- sample: sdk/test/fixtures/temporaryjsonreader/Program.cs validate -->
+```csharp
+static bool Check(string json)
+{
+    using var scope = Temporary.Open();
+    return TryRead(Encoding.UTF8.GetBytes(json)) == null;
+}
+
+static Exception TryRead(byte[] document)
+{
+    return Catch.Run(() =>
+    {
+        var reader = new Utf8JsonReader(document);
+        while (reader.Read()) { }
+    });
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryjsonreader/Program.fs validate -->
+```fsharp no-check reason="the temporary_json_reader SDK test builds and runs it"
+let tryRead (document: byte[]) =
+    Catch.Run(Action(fun () ->
+        let mutable reader = Utf8JsonReader(document)
+        while reader.Read() do ()))
+
+let check (json: string) =
+    use scope = Temporary.Open()
+    match tryRead (Encoding.UTF8.GetBytes(json)) with
+    | null -> true
+    | _ -> false
+```
+
+`Check("[1,2]")` returns `true` and `Check("[1,x]")` returns `false`. If you're
+already reading fields, handle errors in the same pass. The reader reports
+the same line and byte positions as `JsonDocument`. To diagnose a value of the
+wrong type, see [the path to the property](serialize-json.html#when-the-json-doesnt-fit).
 
 <a id="dates"></a>
 
@@ -714,6 +800,8 @@ See also: [Read and write XML piece by piece](read-and-write-xml.html).
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
+- `sdk/test/run.sh temporary_json_reader` checks the C# and F# reader examples, malformed
+  input and memory use across 100 calls after warmup.
 - `sdk/test/run.sh temporary_json` checks the C# and F# error locations and memory use
   on valid and malformed inputs.
 - `sdk/test/fixtures/temporaryjsonwriter/` runs the temporary writer examples in C# and F#.

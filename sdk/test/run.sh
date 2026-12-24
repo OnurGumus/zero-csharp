@@ -5159,6 +5159,10 @@ test_temporary_sorting() {
     check_temporary_text sorting "temporary text sorting" Save Item Return Unknown Choice Outer
 }
 
+test_temporary_json_reader() {
+    check_temporary_text jsonreader "temporary UTF-8 JSON reader" Save Return Bytes Reader MixedReader Late Options Encoding
+}
+
 check_temporary_text() {
     local kind=$1 name=$2 lang project dir opt guard code expect
     shift 2
@@ -5190,6 +5194,9 @@ check_temporary_text() {
                     Save) code=035; expect=saved ;;
                     Provider|Date|Mixed) code=036; expect='unverified format provider' ;;
                     Unknown|Choice) code=036; expect='unresolved callback' ;;
+                    Reader|MixedReader) code=036; expect='JSON reader from outside the scope' ;;
+                    Options) code=036; expect='Utf8JsonReader.ctor' ;;
+                    Encoding) code=036; expect='Encoding.GetBytes' ;;
                     Outer) code=036; expect='sorting an outer list' ;;
                     Set) code=036; expect='set_CurrentCulture' ;;
                     *) code=035; expect='after disposal' ;;
@@ -5200,6 +5207,10 @@ check_temporary_text() {
             done
         done
     done
+    if [ "$kind" = jsonreader ]; then
+        check_temporary_contracts "$name" jsonreader temporaryjsonreader/RetainReader.fsx \
+            ValueTextEquals GetString Error JsonException || return
+    fi
     pass "$name"
 }
 
@@ -6755,7 +6766,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_regex temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_json_reader temporary_regex temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

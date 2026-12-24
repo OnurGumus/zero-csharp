@@ -33,7 +33,7 @@ internal static class TemporaryFlow
         required is TemporaryReceiver.Dictionary or TemporaryReceiver.StringBuilder or TemporaryReceiver.UriBuilder or
             TemporaryReceiver.AlternateLookup or TemporaryReceiver.Http or
             TemporaryReceiver.Stream or TemporaryReceiver.StreamReader or
-            TemporaryReceiver.ByteBuffer or TemporaryReceiver.JsonWriter or
+            TemporaryReceiver.ByteBuffer or TemporaryReceiver.JsonWriter or TemporaryReceiver.JsonReader or
             TemporaryReceiver.StringReader or TemporaryReceiver.XmlSettings or
             TemporaryReceiver.XmlReader or TemporaryReceiver.XmlWriter or
             TemporaryReceiver.XDocument or TemporaryReceiver.XElement or TemporaryReceiver.XAttribute or

@@ -475,7 +475,8 @@ static partial class TemporaryCheck
                                 $"'{source.Source}' may be used after disposal. Use it before closing the scope.");
                         if (method.Body.Instructions.Any(i => Local(i) == local &&
                             (i.OpCode.Code is Code.Ldloca or Code.Ldloca_S) && !DictionaryOutput(i) && !IsTrySendOut(i) &&
-                            BigIntegerRead(i, region, targets) == null && JsonRead(i, region, targets, contracts) == null))
+                            BigIntegerRead(i, region, targets) == null && JsonRead(i, region, targets, contracts) == null &&
+                            ReaderInitialization(i, region, targets, contracts) == null))
                             throw Unknown(method, op, "an address-taken temporary local");
                     }
                 }
@@ -606,6 +607,15 @@ static partial class TemporaryCheck
                         Follow(setting.Next, frame);
                         continue;
                     }
+                    if (ReaderInitialization(op, region, targets, contracts) is { } createReader)
+                    {
+                        CheckRead(op.Next);
+                        Assign(Local(createReader.Previous), default);
+                        Assign(local, Fresh() with { Receiver = TemporaryReceiver.JsonReader });
+                        if (mayBorrow) frame.EndDictionaryLoans();
+                        Follow(createReader.Next, frame);
+                        continue;
+                    }
                     if (DefaultJsonOptions(op, region, targets) || DefaultNodeOptions(op, region, targets))
                     {
                         Assign(local, default);
@@ -631,6 +641,9 @@ static partial class TemporaryCheck
                         CheckRead(op);
                         if (read != op.Next) CheckRead(op.Next);
                         var operation = (MethodReference)read.Operand;
+                        if (operation.DeclaringType.FullName == JsonReader &&
+                            (local < 0 || !frame.Locals[local].Value.Is(TemporaryReceiver.JsonReader)))
+                            throw Unknown(method, read, "a JSON reader from outside the scope");
                         if (operation.FullName == WriteElement)
                         {
                             int output = Local(op.Next);
@@ -641,7 +654,7 @@ static partial class TemporaryCheck
                         // document reference. Even a lasting input can produce
                         // temporary text or bytes. Only scalar results may leave.
                         if (operation.ReturnType.MetadataType != MetadataType.Void)
-                            stack.Add(Fresh().Read(CollectionScalar(operation.ReturnType) || operation.FullName == ValueKind));
+                            stack.Add(Fresh().Read(CollectionScalar(operation.ReturnType) || operation.FullName is ValueKind or TokenType));
                         Follow(read.Next, frame);
                         continue;
                     }
@@ -739,6 +752,14 @@ static partial class TemporaryCheck
                     // newobj consumes only explicit arguments. The implicit
                     // receiver is fresh even when all arguments came from outside.
                     var init = Inputs(ctor, construct: true);
+                    // F# uses newobj with a zero-initialized options local.
+                    if (contracts != null && ctor.DeclaringType.Scope.Name == "BflatLib" &&
+                        ctor.FullName == ReaderCtor && LocalJsonOptions(ReaderOptions, method, op, region, targets, contracts) &&
+                        contracts.Value.Contains(ReaderCtor))
+                    {
+                        stack.Add(init[0] with { Receiver = TemporaryReceiver.JsonReader });
+                        break;
+                    }
                     if (library && ctor is MethodDefinition { FullName: ElementCtor })
                     {
                         // Verified separately. A struct copy still borrows the document.

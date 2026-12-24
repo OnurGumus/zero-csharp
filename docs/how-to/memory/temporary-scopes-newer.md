@@ -336,6 +336,10 @@ refuses `Exception.Message` because a subclass can override it.
 - **Regular expressions** can [replace text one line at a time](../text/match-patterns.html#free-the-new-text).
   Compile the pattern before the loop. Pass the same arena parameter to `Temporary.Open` and
   `Regex.Replace`, then use the string before the scope closes.
+- **JSON readers** can [read one message per scope](../text/read-and-write-json.html#read).
+  Create the `Utf8JsonReader` inside the scope with the default options. You can pass in
+  a byte array or make one with `Encoding.UTF8.GetBytes` inside the scope. Use the string
+  from `GetString` there too. You can return a number from `GetInt32`.
 - **JSON documents** can be [read in a temporary scope](../text/use-json-documents.html#free-the-document).
   You can [enumerate properties and arrays](../text/use-json-documents.html#go-through-all-properties-or-elements),
   [write one value](../text/use-json-documents.html#write-a-value-out-again) or

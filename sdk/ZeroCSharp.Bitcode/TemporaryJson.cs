@@ -115,7 +115,7 @@ static partial class TemporaryCheck
     // C# emits ldloca/initobj for the optional JSON options argument.
     // Accept only the pair, with no jump into the initialization.
     static bool DefaultJsonOptions(Op op, HashSet<Op> region, HashSet<Op> targets) =>
-        op.Operand is VariableDefinition { VariableType: { FullName: Options or WriterOptions, Scope.Name: "BflatLib" } type } &&
+        op.Operand is VariableDefinition { VariableType: { FullName: Options or WriterOptions or ReaderOptions, Scope.Name: "BflatLib" } type } &&
         op.Next is { OpCode.Code: Code.Initobj, Operand: TypeReference { Scope.Name: "BflatLib" } init } &&
         init.FullName == type.FullName &&
         region.Contains(op.Next) && !targets.Contains(op.Next);
@@ -123,6 +123,10 @@ static partial class TemporaryCheck
     static Value? JsonCall(MethodReference call, Value[] inputs, Lazy<HashSet<string>> contracts)
     {
         var type = call.DeclaringType;
+        if (ByteSpanConversion(call)) return inputs[0].Read();
+        if (call.HasThis && FromCore(type) && inputs[0].Receiver == TemporaryReceiver.Constant &&
+            call.FullName == "System.Byte[] System.Text.Encoding::GetBytes(System.String)")
+            return new Value(TemporaryOrigin.Allocation, "Encoding.UTF8.GetBytes");
         if (type.Scope.Name == "BflatLib" && !call.HasThis && call.FullName == CompareElements &&
             contracts.Value.Contains(CompareElements)) return default(Value);
         if (type.Scope.Name == "BflatLib" && call.HasThis &&
@@ -165,7 +169,7 @@ static partial class TemporaryCheck
             ParameterDefinition arg => arg.ParameterType,
             _ => null
         };
-        if (type is not { FullName: Element or Property or ObjectCursor or ArrayCursor, Scope.Name: "BflatLib" })
+        if (type is not { FullName: Element or Property or ObjectCursor or ArrayCursor or JsonReader, Scope.Name: "BflatLib" })
             return null;
         var next = address.Next;
         if (!region.Contains(next) || targets.Contains(next)) return null;
@@ -177,7 +181,8 @@ static partial class TemporaryCheck
         if (argument) next = next.Next;
         return region.Contains(next) && !targets.Contains(next) && next.OpCode.Code == Code.Call &&
             next.Operand is MethodReference { HasThis: true, DeclaringType.Scope.Name: "BflatLib" } call &&
-            call.DeclaringType.FullName == type.FullName && (ElementRead(call) || JsonViewOperation(call)) &&
+            call.DeclaringType.FullName == type.FullName &&
+            (ElementRead(call) || JsonViewOperation(call) || ReaderOperation(call)) &&
             call.HasParameters == argument && contracts.Value.Contains(call.FullName) ? next : null;
     }
 }

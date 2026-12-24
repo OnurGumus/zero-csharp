@@ -84,17 +84,18 @@ static partial class TemporaryCheck
     // A custom encoder could run user code. Require a zero-initialized
     // local whose only writes set known options inside this scope. F#
     // can simply load an untouched local for the default argument.
-    static bool LocalWriterOptions(MethodDefinition method, Op create, HashSet<Op> region,
+    static bool LocalJsonOptions(string type, MethodDefinition method, Op create, HashSet<Op> region,
         HashSet<Op> targets, Lazy<HashSet<string>> contracts)
     {
         static bool Load(Op op) => op.OpCode.Code is Code.Ldloc or Code.Ldloc_S or >= Code.Ldloc_0 and <= Code.Ldloc_3;
         var load = create.Previous;
         int slot = Local(load);
         return slot >= 0 && method.Body.InitLocals && region.Contains(load) && !targets.Contains(create) && Load(load) &&
-            method.Body.Variables[slot].VariableType is { FullName: WriterOptions, Scope.Name: "BflatLib" } &&
+            method.Body.Variables[slot].VariableType is { Scope.Name: "BflatLib" } options && options.FullName == type &&
             method.Body.Instructions.All(i => Local(i) != slot || Load(i) ||
                 (i.OpCode.Code is Code.Ldloca or Code.Ldloca_S &&
-                 (DefaultJsonOptions(i, region, targets) || WriterSetting(i, region, targets, contracts) != null)));
+                 (DefaultJsonOptions(i, region, targets) ||
+                  type == WriterOptions && WriterSetting(i, region, targets, contracts) != null)));
     }
 
     static Value? WriterConstructor(MethodDefinition method, Op op, MethodReference ctor, Value[] init,
@@ -104,7 +105,7 @@ static partial class TemporaryCheck
             (Takes(ctor) || Takes(ctor, "System.Int32")))
             return init[0] with { Receiver = TemporaryReceiver.ByteBuffer };
         if (ctor.DeclaringType.Scope.Name != "BflatLib" || ctor.FullName != WriterCtor) return null;
-        if (!init[1].Is(TemporaryReceiver.ByteBuffer) || !LocalWriterOptions(method, op, region, targets, contracts) ||
+        if (!init[1].Is(TemporaryReceiver.ByteBuffer) || !LocalJsonOptions(WriterOptions, method, op, region, targets, contracts) ||
             !contracts.Value.Contains(WriterCtor)) return null;
         return init[0] with { Receiver = TemporaryReceiver.JsonWriter };
     }
