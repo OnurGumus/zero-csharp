@@ -56,7 +56,7 @@ static class Caches
     }
 
     // A lambda that captures nothing: the compiler caches it in a static,
-    // which the user can't move; Arena.DebugChecks finds it at run time.
+    // which the user can't change. The build keeps it out of arenas.
     public static int Twice(int x)
     {
         Func<int, int> twice = y => y * 2;

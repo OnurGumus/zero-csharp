@@ -97,6 +97,16 @@ public static class Program
     // Opaque to the compiler, so the checks happen when the program runs.
     [MethodImpl(MethodImplOptions.NoInlining)]
     static int Opaque(int value) => value;
+
+    static Exception Make(Func<string, Exception> make) => make("refused");
+
+    static void Refuse(Arena frame)
+    {
+        Arena.ObjectScope scope;
+        unsafe { scope = frame.OpenObjectScope(); } // SAFETY: the exception is used before the Reset
+        using (scope)
+            throw Make(static text => new InvalidOperationException(text));
+    }
     [MethodImpl(MethodImplOptions.NoInlining)]
     static object Boxed(object value) => value;
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1369,6 +1379,21 @@ public static class Program
         nuint usedAfter = gone.Frame.Used;
         gone.Scope.Dispose();
         Check(abandoned != null && gone.Frame.Used == usedAfter, "a throw out of an object scope closes it");
+        // The lambda in Refuse first runs in a scope that ends by a throw.
+        bool refused = true;
+        for (int i = 0; i < 3; i++)
+        {
+            Exception? refusal = Catch.Run(ref gone.Frame, static (ref Arena frame) => Refuse(frame));
+            refused &= refusal is InvalidOperationException && refusal.Message == "refused";
+            unsafe
+            {
+                // SAFETY: nothing from the arena is used after this. The fill
+                // is where the scope's objects were.
+                gone.Frame.Reset();
+                gone.Frame.AllocSpan<byte>(900).Fill(0xDD);
+            }
+        }
+        Check(refused, "a lambda first run in a scope that ends by a throw works after it");
         unsafe { gone.Frame.Destroy(); } // SAFETY: nothing from it is used after this
         unsafe { attempts.Destroy(); } // SAFETY: nothing from it is used after this
 

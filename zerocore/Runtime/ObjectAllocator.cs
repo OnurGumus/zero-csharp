@@ -29,6 +29,7 @@ namespace System.Runtime
             public void* Context;
             public nint WaitingFor;
             public void* Claims;     // lib/Arena.cs's, under DebugChecks: the claims this thread holds
+            public bool NextOnHeap;  // MakeNextOnHeap waits for its object
         }
 
         private static nuint s_key;      // pthread_key_t, once s_keyState is Ready
@@ -234,6 +235,50 @@ namespace System.Runtime
                 System.Threading.Interlocked.Decrement(ref s_threadsWithSetting);
         }
 
+        // The next object this thread makes goes to the heap, whatever
+        // allocator is set, and the one after it to that allocator again.
+        // See CompilerCache. A static constructor that runs in between, or
+        // that a fiber waits for, doesn't use this up: RunStaticConstructor
+        // and FiberExecution.Wait put it aside.
+        internal static void MakeNextOnHeap()
+        {
+            void* setting = CurrentSetting();
+            if (!HasAllocate(setting))
+                return;
+            ((Setting*)setting)->NextOnHeap = true;
+            CompilerCache.s_asked = true;
+        }
+
+        // Whether MakeNextOnHeap was meant for the object that is being made
+        // now, for a thread with an allocator.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool TakeNextOnHeap(void* setting)
+        {
+            if (!CompilerCache.Asked || !((Setting*)setting)->NextOnHeap)
+                return false;
+            ((Setting*)setting)->NextOnHeap = false;
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool TakeNextOnHeap()
+        {
+            if (!CompilerCache.Asked)
+                return false;
+            void* setting = CurrentSetting();
+            return setting != null && TakeNextOnHeap(setting);
+        }
+
+        // After TakeNextOnHeap gave true. Doesn't set s_asked, which is set
+        // already: a write here would keep the marks in programs that open
+        // scopes but never call MakeNextOnHeap.
+        internal static void PutBackNextOnHeap()
+        {
+            void* setting = CurrentSetting();
+            if (HasAllocate(setting))
+                ((Setting*)setting)->NextOnHeap = true;
+        }
+
         /// <summary>
         /// Makes objects that last for the whole program, even inside an object
         /// scope: until the returned scope is disposed, this thread's
@@ -310,9 +355,14 @@ namespace System.Runtime
             {
                 delegate*<void*, nuint, void*> allocate = setting->Allocate;
                 void* context = setting->Context;
+                // Not for an object of the constructor's, nor of a fiber that
+                // runs while the constructor pauses.
+                bool next = TakeNextOnHeap(setting);
                 Set(null, null);
                 ((delegate*<void>)constructor)();
                 Set(allocate, context);
+                if (next)
+                    setting->NextOnHeap = true;
             }
             if (swapMarks != null)
                 swapMarks(marks);

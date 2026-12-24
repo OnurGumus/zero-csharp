@@ -83,6 +83,7 @@ static class Program
                zero-bitcode arm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...]
                zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR pico2|r4 QEMU.elf [BOARD.elf BOARD.uf2] [--arm DIR]
                zero-bitcode arm-ir FILE.ll...
+               zero-bitcode compiler-caches CORE.dll OUTDIR ASSEMBLY.dll...
                zero-bitcode temporary-contracts BflatLib.dll OUTPUT
                zero-bitcode check-temporary ASSEMBLY.dll... [--references REFERENCE.dll...]
                zero-bitcode temporary-loops ASSEMBLY.dll OUTPUT.dll|--diagnose-only CONTROL.dll [REFERENCE.dll...]
@@ -239,6 +240,9 @@ static class Program
                     string[] references = split < 0 ? [] : args[(split + 1)..];
                     return args[1..(split < 0 ? args.Length : split)].Distinct()
                         .Any(file => TemporaryCheck.Run(file, references: references) != 0) ? 1 : 0;
+                case "compiler-caches":
+                    CompilerCaches.Command(args[1..]);
+                    return 0;
                 case "check-volatile" when args.Length >= 2:
                     VolatileFields.Check(args[1..]);
                     return 0;
