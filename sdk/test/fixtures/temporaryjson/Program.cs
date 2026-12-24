@@ -85,6 +85,66 @@ static class Program
     }
 #endif
 
+    // docs:check
+    static bool CheckJson(string json)
+    {
+        using var scope = Temporary.Open();
+        Exception error = Parse(json);
+        if (error == null) return true;
+        if (error is JsonException problem)
+        {
+            var line = problem.LineNumber;
+            var offset = problem.BytePositionInLine;
+            if (line.HasValue && offset.HasValue)
+            {
+                Console.Write("Invalid JSON at line ");
+                Console.Write(line.Value);
+                Console.Write(", byte ");
+                Console.WriteLine(offset.Value);
+                return false;
+            }
+        }
+        Console.WriteLine("Could not read JSON");
+        return false;
+    }
+
+    static Exception Parse(string json)
+    {
+        return Catch.Run(() => JsonDocument.Parse(json).Dispose());
+    }
+    // docs:end
+
+    static bool CheckInputs()
+    {
+        // docs:bad-input
+        bool valid = CheckJson("[1,\n 2,\n x]");
+        // docs:end
+        return !valid && !CheckJson("[\"é\",x]") &&
+            CheckJson("null") && CheckJson("[1,2,3]");
+    }
+
+#if REJECT
+    static string savedPath;
+    static void BadPath(string json)
+    {
+        using var scope = Temporary.Open();
+        if (Parse(json) is JsonException problem) savedPath = problem.Path;
+    }
+
+    static Exception BadException(string json)
+    {
+        using var scope = Temporary.Open();
+        return Parse(json);
+    }
+
+    static void BadMessage(string json)
+    {
+        using var scope = Temporary.Open();
+        if (Parse(json) is JsonException problem)
+            Console.WriteLine(problem.Message);
+    }
+#endif
+
     static int Main()
     {
         const string order = """{"id":7,"address":{"city":"Oslo"}}""";
@@ -93,10 +153,13 @@ static class Program
         const string array = """[1, {"a": [2, 3]}]""";
         if (PrintCity(order) != 7 || SecondNumber(array) != 3 ||
             Inspect(data, "tags") != 2) return 1;
+        if (!CheckInputs()) return 4;
         long before = GC.GetTotalAllocatedBytes();
         for (int i = 0; i < 10; i++)
             if (PrintCity(other) != 8 || SecondNumber(array) != 3 ||
                 Inspect(data, "tags") != 2) return 2;
+        for (int i = 0; i < 100; i++)
+            if (!CheckInputs()) return 4;
         return GC.GetTotalAllocatedBytes() == before ? 0 : 3;
     }
 }

@@ -612,6 +612,13 @@ static partial class TemporaryCheck
                         Follow(op.Next.Next, frame);
                         continue;
                     }
+                    if (!library && IsPositionRead(op, region, targets))
+                    {
+                        CheckRead(op);
+                        stack.Add(default);
+                        Follow(op.Next.Next, frame);
+                        continue;
+                    }
                     if (library && JsonLibraryRead(op, region, targets) is { } accessor)
                     {
                         if (accessor.HasParameters) Pop(); // TryGetInt32 receiver
@@ -798,7 +805,7 @@ static partial class TemporaryCheck
                     { MetadataType: MetadataType.String } or TypeReference { FullName: JNode, Scope.Name: "BflatLib" }: break;
                 // F# emits unbox.any for a cast to these reference types.
                 case Code.Unbox_Any when op.Operand is TypeReference
-                    { Scope.Name: "BflatLib", FullName: Node or DomElement }:
+                    { Scope.Name: "BflatLib", FullName: Node or DomElement or JsonError }:
                 case Code.Castclass: case Code.Isinst: break;
                 case Code.Add: case Code.Sub: case Code.Mul: case Code.Div:
                 case Code.And: case Code.Or: case Code.Xor:

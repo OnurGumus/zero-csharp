@@ -135,6 +135,60 @@ static class Program
         PrintWithOptions(custom, "{\"NAME\":\"Up\",/*c*/\"age\":5,}");
     }
 
+    // docs:greet
+    static bool TryGreet(string json)
+    {
+        using var scope = Temporary.Open();
+        Exception error = Greet(json);
+        if (error == null) return true;
+        if (error is JsonException problem && problem.Path != null)
+            Console.WriteLine("Invalid value at " + problem.Path);
+        else
+            Console.WriteLine("Could not read the person");
+        return false;
+    }
+
+    static Exception Greet(string json)
+    {
+        return Catch.Run(() =>
+        {
+            Person person = JsonSerializer.Deserialize(
+                json, AppJson.Default.Person);
+            if (person == null)
+                Console.WriteLine("There is no person in the text.");
+            else
+                Console.WriteLine("Hello " + person.Name);
+        });
+    }
+    // docs:end
+
+    static void CheckInputs()
+    {
+        // docs:greet-calls
+        bool first = TryGreet("{\"Name\":\"Ada\",\"Age\":36}");
+        bool second = TryGreet("{\"Name\":\"Ada\",\"Age\":\"x\"}");
+        bool third = TryGreet("null");
+        // docs:end
+        if (!first || second || !third) Environment.Exit(3);
+    }
+
+#if REJECT
+    static string BadPath(string json)
+    {
+        using var scope = Temporary.Open();
+        if (Greet(json) is JsonException problem) return problem.Path;
+        return null;
+    }
+
+    static Person savedPerson;
+    static void BadPerson(string json)
+    {
+        using var scope = Temporary.Open();
+        Catch.Run(() => savedPerson = JsonSerializer.Deserialize(
+            json, AppJson.Default.Person));
+    }
+#endif
+
     static int Main()
     {
         var custom = new AppJson(new JsonSerializerOptions
@@ -146,8 +200,11 @@ static class Program
             ReadCommentHandling = JsonCommentHandling.Skip,
         });
         Run(custom);
+        CheckInputs();
         long before = GC.GetTotalAllocatedBytes();
         for (int i = 0; i < 10; i++) Run(custom);
+        for (int i = 0; i < 100; i++)
+            CheckInputs();
         return GC.GetTotalAllocatedBytes() == before ? 0 : 2;
     }
 }

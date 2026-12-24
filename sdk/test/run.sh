@@ -5504,6 +5504,23 @@ test_temporary_xml() {
     pass "$name"
 }
 
+check_temporary_json_errors() {
+    local name=$1 dir=$2 label=$3 opt=$4
+    if run_in "$dir" "$label-reject" build -p:ZeroBuildsNative=false -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+        fail "$name" "$label accepted escaping JSON data"; return 1
+    fi
+    if [[ $label == json-* ]]; then
+        if ! grep -q 'ZERO035: .*[Bb]adPath.*savedPath' "$LOG" ||
+           ! grep -q 'ZERO035: .*[Bb]adException.*after disposal' "$LOG" ||
+           ! grep -q 'ZERO036: .*[Bb]adMessage.*get_Message' "$LOG"; then
+            fail "$name" "$label missed a saved path, escaped exception or virtual getter"; return 1
+        fi
+    elif ! grep -q 'ZERO035: .*BadPath.*after disposal' "$LOG" ||
+         ! grep -q 'ZERO035: .*savedPerson' "$LOG"; then
+        fail "$name" "$label missed an escaped path or saved person"; return 1
+    fi
+}
+
 test_temporary_json() {
     local name="temporary JSON documents" lang project dir opt guard expect
     can_build "$name" || return
@@ -5521,6 +5538,11 @@ test_temporary_json() {
                [ "$(grep -c '^Oslo$' "$LOG")" != 1 ] || [ "$(grep -c '^Rome$' "$LOG")" != 10 ]; then
                 fail "$name" "$lang execution with Optimize=$opt"; return
             fi
+            if [ "$(grep -Fxc 'Invalid JSON at line 2, byte 1' "$LOG")" != 101 ] ||
+               [ "$(grep -Fxc 'Invalid JSON at line 0, byte 6' "$LOG")" != 101 ]; then
+                fail "$name" "$lang wrong UTF-8 error location with Optimize=$opt"; return
+            fi
+            check_temporary_json_errors "$name" "$dir" "json-$lang-$opt" "$opt" || return
             for guard in DOC SAVE MERGE TEXT LATE STREAM; do
                 case "$guard" in
                     DOC|SAVE|MERGE|TEXT) expect='ZERO035: .*saved' ;;
@@ -5535,7 +5557,8 @@ test_temporary_json() {
             done
         done
     done
-    check_temporary_contracts "$name" json temporaryjson/RetainDocument.fsx Parse get_RootElement Dispose GetString || return
+    check_temporary_contracts "$name" json temporaryjson/RetainDocument.fsx Parse get_RootElement Dispose GetString \
+        get_Path get_LineNumber get_BytePositionInLine || return
     pass "$name"
 }
 
@@ -5565,6 +5588,12 @@ test_temporary_json_serializer() {
                    [ "$(grep -Fxc '    "Y": 2' "$LOG")" != 11 ]; then
                     fail "$name" "wrong object or options with Optimize=$opt"; return
                 fi
+                if [ "$(grep -Fxc 'Hello Ada' "$LOG")" != 101 ] ||
+                   [ "$(grep -Fxc 'Invalid value at $.Age' "$LOG")" != 101 ] ||
+                   [ "$(grep -Fxc 'There is no person in the text.' "$LOG")" != 101 ]; then
+                    fail "$name" "wrong greeting or JSON path with Optimize=$opt"; return
+                fi
+                check_temporary_json_errors "$name" "$dir" "serializer-$lang-$opt" "$opt" || return
                 cases="$cases NAME TEXT CTOR SETTER GETTER INFORMATION MERGE OUTER READ_HOOK WRITE_HOOK"
             elif [ "$(grep -Fxc '{"x":1,"y":2}' "$LOG")" != 11 ]; then
                 fail "$name" "wrong point with Optimize=$opt"; return

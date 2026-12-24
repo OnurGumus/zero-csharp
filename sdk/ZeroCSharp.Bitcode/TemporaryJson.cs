@@ -10,6 +10,11 @@ static partial class TemporaryCheck
     const string Element = "System.Text.Json.JsonElement";
     const string Options = "System.Text.Json.JsonDocumentOptions";
     const string JsonReader = "System.Text.Json.Utf8JsonReader";
+    const string JsonError = "System.Text.Json.JsonException";
+    const string OptionalLong = "System.Nullable`1<System.Int64>";
+    const string ErrorPath = $"System.String {JsonError}::get_Path()";
+    const string ErrorLine = $"{OptionalLong} {JsonError}::get_LineNumber()";
+    const string ErrorByte = $"{OptionalLong} {JsonError}::get_BytePositionInLine()";
     const string ParseText = $"{Document} {Document}::Parse(System.String,{Options})";
     const string DocumentDispose = $"System.Void {Document}::Dispose()";
     const string ElementCtor = $"System.Void {Element}::.ctor({Document},System.Int32)";
@@ -40,6 +45,16 @@ static partial class TemporaryCheck
             throw new ToolFailure("temporary-contracts", "Cannot verify JsonElement layout.");
 
         Value borrowed = new(TemporaryOrigin.Alias, "JSON input");
+        // JsonException is open to subclasses. Verify nonvirtual accessors
+        // only. Exception.Message can dispatch to arbitrary user code.
+        var error = module.GetType(JsonError);
+        foreach (var name in new[] { ErrorPath, ErrorLine, ErrorByte })
+        {
+            var getter = error.Methods.Single(m => m.FullName == name);
+            if (!getter.HasThis || !getter.IsPublic || getter.IsVirtual)
+                throw new ToolFailure("temporary-contracts", $"Cannot verify dispatch of {name}.");
+            verify(getter, [borrowed]);
+        }
         verify(dispose, [borrowed]);
         verify(element.Methods.Single(m => m.FullName == ElementCtor),
             [new Value(TemporaryOrigin.Allocation, "element"), borrowed, default]);
@@ -110,6 +125,9 @@ static partial class TemporaryCheck
         var type = call.DeclaringType;
         if (type.Scope.Name == "BflatLib" && !call.HasThis && call.FullName == CompareElements &&
             contracts.Value.Contains(CompareElements)) return default(Value);
+        if (type.Scope.Name == "BflatLib" && call.HasThis &&
+            call.FullName is ErrorPath or ErrorLine or ErrorByte && contracts.Value.Contains(call.FullName))
+            return call.FullName == ErrorPath ? new Value(TemporaryOrigin.Alias, "JsonException.Path") : default(Value);
         if (type.Scope.Name == "BflatLib" && type.FullName == Document)
         {
             if (!call.HasThis && call.FullName == ParseText && contracts.Value.Contains(ParseText))
@@ -123,6 +141,17 @@ static partial class TemporaryCheck
             contracts.Value.Contains(DocumentDispose)) return default(Value);
         return null;
     }
+
+    // Read a nullable line or byte position without passing its address on.
+    static bool IsPositionRead(Op address, HashSet<Op> region, HashSet<Op> targets) =>
+        address.Operand is VariableDefinition
+            { VariableType: { Scope.Name: "System.Private.CoreLib", FullName: OptionalLong } } &&
+        address.Next is { OpCode.Code: Code.Call, Operand: MethodReference
+            { HasThis: true, HasParameters: false, DeclaringType.Scope.Name: "System.Private.CoreLib",
+              DeclaringType.FullName: OptionalLong } call } next &&
+        region.Contains(next) && !targets.Contains(next) &&
+        (call.Name == "get_HasValue" && call.ReturnType.MetadataType == MetadataType.Boolean ||
+         call.Name == "get_Value" && call.ReturnType.FullName == "!0");
 
     // Never push a managed pointer to a JSON value. Consume the address
     // with the operation. Only a simple key, index or writer load can

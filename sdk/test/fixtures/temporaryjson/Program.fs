@@ -72,12 +72,64 @@ let parseStream (input: System.IO.Stream) =
     ()
 #endif
 
+// docs:check
+let parse (json: string) =
+    Catch.Run(Action(fun () -> JsonDocument.Parse(json).Dispose()))
+
+let checkJson (json: string) =
+    use scope = Temporary.Open()
+    match parse json with
+    | null -> true
+    | :? JsonException as problem ->
+        let line = problem.LineNumber
+        let offset = problem.BytePositionInLine
+        if line.HasValue && offset.HasValue then
+            Console.Write("Invalid JSON at line ")
+            Console.Write(line.Value)
+            Console.Write(", byte ")
+            Console.WriteLine(offset.Value)
+        else Console.WriteLine("Could not read JSON")
+        false
+    | _ ->
+        Console.WriteLine("Could not read JSON")
+        false
+// docs:end
+
+let checkInputs () =
+    // docs:bad-input
+    let valid = checkJson "[1,\n 2,\n x]"
+    // docs:end
+    not valid && not (checkJson "[\"é\",x]") &&
+        checkJson "null" && checkJson "[1,2,3]"
+
+#if REJECT
+let mutable savedPath: string = null
+let badPath (json: string) =
+    use scope = Temporary.Open()
+    match parse json with
+    | :? JsonException as problem -> savedPath <- problem.Path
+    | _ -> ()
+
+let badException (json: string) =
+    use scope = Temporary.Open()
+    parse json
+
+let badMessage (json: string) =
+    use scope = Temporary.Open()
+    match parse json with
+    | :? JsonException as problem -> Console.WriteLine(problem.Message)
+    | _ -> ()
+#endif
+
 let order = """{"id":7,"address":{"city":"Oslo"}}"""
 let other = """{"id":8,"address":{"city":"Rome"}}"""
 let data = """{"id":7,"ok":true,"tags":["a","b"]}"""
 let array = """[1, {"a": [2, 3]}]"""
 if printCity order <> 7 || secondNumber array <> 3 || inspect data "tags" <> 2 then exit 1
+if not (checkInputs ()) then exit 4
 let before = GC.GetTotalAllocatedBytes()
 for i in 1 .. 10 do
     if printCity other <> 8 || secondNumber array <> 3 || inspect data "tags" <> 2 then exit 2
+for i in 1 .. 100 do
+    if not (checkInputs ()) then exit 4
 if GC.GetTotalAllocatedBytes() <> before then exit 3

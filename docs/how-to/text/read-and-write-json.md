@@ -451,33 +451,103 @@ default.
 
 ## When the text isn't JSON
 
-The reader throws a `JsonException`, whose message says what is wrong and where. In zero mode, an
-exception ends the program unless you run the code with [`Catch.Run`](../errors/recover-from-errors.html).
-It takes the place of `try`/`catch` and gives you the exception as a value:
+A missing quote or a stray letter can stop a whole batch. In a native Zero
+program, [`Catch.Run`](../errors/recover-from-errors.html) lets you report the
+bad input and continue with the next one. It returns the exception on failure
+and `null` on success.
 
-<!-- sample: samples/JsonErrors.cs catch -->
+If you have a string and want to check the whole document, parse it once
+inside a [temporary scope](../memory/temporary-scopes-newer.html). Print the
+location before the scope closes and return just a Boolean. This example
+needs a **native SDK build newer than 0.27.0**.
+
+<!-- sample: sdk/test/fixtures/temporaryjson/Program.cs check -->
 ```csharp
-byte[] broken = Encoding.UTF8.GetBytes("[1,\n 2,\n x]");
-Exception? error = Catch.Run(() =>
+static bool CheckJson(string json)
 {
-    var reader = new Utf8JsonReader(broken);
-    while (reader.Read()) { }
-});
-if (error is JsonException json)
-    Console.WriteLine(json.Message);
+    using var scope = Temporary.Open();
+    Exception error = Parse(json);
+    if (error == null) return true;
+    if (error is JsonException problem)
+    {
+        var line = problem.LineNumber;
+        var offset = problem.BytePositionInLine;
+        if (line.HasValue && offset.HasValue)
+        {
+            Console.Write("Invalid JSON at line ");
+            Console.Write(line.Value);
+            Console.Write(", byte ");
+            Console.WriteLine(offset.Value);
+            return false;
+        }
+    }
+    Console.WriteLine("Could not read JSON");
+    return false;
+}
+
+static Exception Parse(string json)
+{
+    return Catch.Run(() => JsonDocument.Parse(json).Dispose());
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryjson/Program.fs check -->
+```fsharp no-check reason="the temporary_json SDK test builds and runs it"
+let parse (json: string) =
+    Catch.Run(Action(fun () -> JsonDocument.Parse(json).Dispose()))
+
+let checkJson (json: string) =
+    use scope = Temporary.Open()
+    match parse json with
+    | null -> true
+    | :? JsonException as problem ->
+        let line = problem.LineNumber
+        let offset = problem.BytePositionInLine
+        if line.HasValue && offset.HasValue then
+            Console.Write("Invalid JSON at line ")
+            Console.Write(line.Value)
+            Console.Write(", byte ")
+            Console.WriteLine(offset.Value)
+        else Console.WriteLine("Could not read JSON")
+        false
+    | _ ->
+        Console.WriteLine("Could not read JSON")
+        false
+```
+
+Try a letter where the third number should be.
+
+<!-- sample: sdk/test/fixtures/temporaryjson/Program.cs bad-input -->
+```csharp
+bool valid = CheckJson("[1,\n 2,\n x]");
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryjson/Program.fs bad-input -->
+```fsharp no-check reason="the temporary_json SDK test builds and runs it"
+let valid = checkJson "[1,\n 2,\n x]"
 ```
 
 ```text
-'x' is an invalid start of a value. LineNumber: 2 | BytePositionInLine: 1.
+Invalid JSON at line 2, byte 1
 ```
 
-<div class="leak-note">
+The function returns `false`. Both numbers start at zero. The `x` is on the
+third line, one byte after the start of that line. The offset counts UTF-8
+bytes. In `["é",x]` the `x` is at byte 6 because `é` takes two bytes.
 
-⚠️ **This leaks if it runs again and again.** The lambda, the exception and its message are new objects each time. Run `Catch.Run` [in a function that frees them](serialize-json.html#catch-the-error-and-free-the-objects), and use the message there.
+The helper creates the callback after the scope opens. The document,
+callback and any exception are freed together. The text `null` is valid JSON,
+so the function returns `true` for it.
 
-</div>
-
-Both numbers count from 0. So line 2 is the third line, and position 1 is its second byte.
+`JsonDocument` builds an index of the whole document. If you're already
+reading tokens with `Utf8JsonReader`, you don't need to parse the text a
+second time. The reader also throws `JsonException` and reports the same
+line and byte positions. To diagnose a value of the wrong type, see
+[the path to the property](serialize-json.html#when-the-json-doesnt-fit).
 
 <a id="dates"></a>
 
@@ -644,6 +714,8 @@ See also: [Read and write XML piece by piece](read-and-write-xml.html).
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
+- `sdk/test/run.sh temporary_json` checks the C# and F# error locations and memory use
+  on valid and malformed inputs.
 - `sdk/test/fixtures/temporaryjsonwriter/` runs the temporary writer examples in C# and F#.
 - `samples/Json.cs` runs the other C# examples, and `samples/JsonErrors.cs` checks the exceptions.
 - `scripts/json-check` compares the reader, the writer and `JsonDocument` with .NET 11's over millions of

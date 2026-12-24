@@ -328,6 +328,11 @@ To [handle malformed JSON](../network/use-httpclient.html#read-json), you can ca
 returned exception in the scope. An unknown callback or a callback with its own
 exception handlers is still refused.
 
+For a `JsonException`, you can read the [line and byte position](../text/read-and-write-json.html#when-the-text-isnt-json)
+or print the [property path](../text/serialize-json.html#when-the-json-doesnt-fit)
+inside the scope. Check `HasValue` before reading either position. The checker
+refuses `Exception.Message` because a subclass can override it.
+
 - **Regular expressions** can [replace text one line at a time](../text/match-patterns.html#free-the-new-text).
   Compile the pattern before the loop. Pass the same arena parameter to `Temporary.Open` and
   `Regex.Replace`, then use the string before the scope closes.

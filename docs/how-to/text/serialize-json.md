@@ -142,8 +142,8 @@ Without the scope, each call leaves about 360 bytes. With it, 100 calls leave no
 - To return one string, copy it out of the scope: `return scope.CopyOut(person.Name);`. For a whole object, see
   [Keep a result with `CopyOut`](../memory/run-dotnet-code-in-an-arena.html#keep-a-result-with-copyout). Numbers
   need no copy.
-- If the text may be wrong, call `Catch.Run` inside the scope, as
-  [`TryGreet`](#catch-the-error-and-free-the-objects) does. If an exception leaves the scope, the scope's objects stay in
+- If the text may be wrong, call [`Catch.Run`](../errors/recover-from-errors.html) inside
+  the object scope. If an exception leaves an explicit object scope, its objects stay in
   the arena.
 - Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
   can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
@@ -342,89 +342,78 @@ with a small letter, and reading ignores case.
 
 ## When the JSON doesn't fit
 
-`Deserialize` throws a `JsonException` when the text isn't JSON, when a value has the wrong type, or
-when a number is too large. In zero mode, an exception ends the program unless you run the code with
-[`Catch.Run`](../errors/recover-from-errors.html). It takes the place of `try`/`catch`: it gives you the exception as a
-value, or null if nothing went wrong. Use it for every JSON text that comes from outside your
-program. Here the second corner has a string where a number should be:
+A person has an integer age. The text `{"Name":"Ada","Age":"x"}` is valid
+JSON, but `Deserialize` can't turn `"x"` into an integer. It throws a
+`JsonException`. Its `Path` tells you which value failed. Here `$.Age` means
+the `Age` property of the root object. In a nested document, `$.Corners[1].X`
+would mean the `X` property of the second corner.
 
-<!-- sample: samples/JsonSerializationErrors.cs catch -->
-```csharp
-Exception? error = Catch.Run(() => JsonSerializer.Deserialize(
-    "{\"Corners\":[{\"X\":1,\"Y\":2},\n {\"X\":\"3\"}]}",
-    ErrorsJson.Default.Shape));
-Console.WriteLine(error?.Message);
-```
-
-```text
-The JSON value could not be converted to System.Int32. Path: $.Corners[1].X | LineNumber: 1 | BytePositionInLine: 9.
-```
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The lambda, the objects, and the exception with its message are new each time. The [next section](#catch-the-error-and-free-the-objects) frees them.
-
-</div>
-
-The path tells you which value is wrong: `$` is the whole document, and `$.Corners[1].X` is the `X` of
-the second corner. Lines and bytes are counted from 0.
+Malformed text and numbers outside the target type's range can also throw
+`JsonException`. For a syntax error you can
+[print the line and byte position](read-and-write-json.html#when-the-text-isnt-json).
 
 ### Catch the error and free the objects
 
-This function reads a person from a text that may be wrong. The [object scope](#use-an-explicit-arena) also frees the
-exception:
+Use [`Catch.Run`](../errors/recover-from-errors.html) inside a temporary scope
+for each input. It returns the exception if the callback fails and `null` if
+the callback succeeds. Handle the error while the scope is open. The SDK
+checks the callback and refuses to let the person, exception or path escape.
 
-```csharp no-sample
-static void TryGreet(Arena work, string json)
+This uses the [first example's](#save-an-object-and-load-it-again) `Person` and
+`AppJson`. It needs a **native SDK build newer than 0.27.0**. With 0.27.0,
+use [an explicit arena](#use-an-explicit-arena).
+
+<!-- sample: sdk/test/fixtures/temporaryserializer/Program.cs greet -->
+```csharp
+static bool TryGreet(string json)
 {
-    Arena.ObjectScope scope;
-    // SAFETY: nothing made in the block is used after it.
-    unsafe { scope = work.OpenObjectScope(); }
-    using (scope)
+    using var scope = Temporary.Open();
+    Exception error = Greet(json);
+    if (error == null) return true;
+    if (error is JsonException problem && problem.Path != null)
+        Console.WriteLine("Invalid value at " + problem.Path);
+    else
+        Console.WriteLine("Could not read the person");
+    return false;
+}
+
+static Exception Greet(string json)
+{
+    return Catch.Run(() =>
     {
-        string text = json;     // for the lambda: see below
-        Person person = null;
-        Exception error = Catch.Run(() =>
-        {
-            person = JsonSerializer.Deserialize(
-                text, AppJson.Default.Person);
-        });
-        if (error != null)
-            Console.WriteLine(error.Message);
-        else if (person == null)
+        Person person = JsonSerializer.Deserialize(
+            json, AppJson.Default.Person);
+        if (person == null)
             Console.WriteLine("There is no person in the text.");
         else
-            Console.WriteLine($"Hello {person.Name}");
-    }   // the person, the lambda and the exception are freed here
+            Console.WriteLine("Hello " + person.Name);
+    });
 }
 ```
 
-It uses the first program's `Person` and `AppJson`. Call it with one arena for all texts:
+Call the function once for each text.
 
-```csharp no-sample
-Arena work = Arena.Create(16 * 1024);
-TryGreet(work, "{\"Name\":\"Ada\",\"Age\":36}");
-TryGreet(work, "{\"Name\":\"Ada\",\"Age\":\"x\"}");
-TryGreet(work, "null");
+<!-- sample: sdk/test/fixtures/temporaryserializer/Program.cs greet-calls -->
+```csharp
+bool first = TryGreet("{\"Name\":\"Ada\",\"Age\":36}");
+bool second = TryGreet("{\"Name\":\"Ada\",\"Age\":\"x\"}");
+bool third = TryGreet("null");
 ```
 
 ```text
 Hello Ada
-The JSON value could not be converted to System.Int32. Path: $.Age | LineNumber: 0 | BytePositionInLine: 23.
+Invalid value at $.Age
 There is no person in the text.
 ```
 
-100 calls leave nothing, whether the text is right or wrong. Four details matter:
+The results are `true`, `false` and `true`. The JSON value `null` is a
+successful read that gives you a null reference. Check it before reading
+`person.Name`.
 
-- **The text `null` is valid JSON**, so it gives no error, but `person` is `null`. Without the test, reading
-  `person.Name` would stop the program.
-- **`Catch.Run` is inside the scope.** If it is around the scope, the exception jumps over the end of the scope, and
-  the scope's objects stay in the arena.
-- **The lambda uses `text`, which is declared inside the scope.** C# makes the object for a lambda where its variables
-  are declared. For the parameter `json`, that is before the scope opens, and each call would leave 24 bytes.
-- **The lambda uses a local variable at all.** C# makes a lambda that uses none only once and keeps it. If that happens
-  inside the scope, the kept lambda is freed too, and the program crashes
-  ([more about this](../memory/fix-objects-that-outlive-a-scope.html)).
+Why put the lambda in `Greet`? C# can allocate the object that holds the
+captured `json` parameter as soon as the method starts. Calling `Greet`
+after `Temporary.Open()` puts that object inside the scope too. When
+`TryGreet` returns, the scope frees it along with the person or the error.
 
 ## When the build fails: ZERO019
 
@@ -498,6 +487,8 @@ freed together, they come from its arena.
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
+- `sdk/test/run.sh temporary_json_serializer` checks the generated context, including
+  wrong types, JSON paths and the `null` case, over repeated calls.
 - `samples/JsonSerialization.cs` runs the other serialization examples apart from the
   opening program. `samples/JsonSerializationErrors.cs` checks errors. Their expected
   output is .NET 11's, with .NET's own generator.
