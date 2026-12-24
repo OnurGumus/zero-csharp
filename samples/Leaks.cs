@@ -489,7 +489,16 @@ public static class Program
         var builder = ImmutableArray.CreateBuilder<int>();
         // Enough runs for one lost array of a bool, or of an int, per item.
         const int bools = 250, ints = 60;
-        return Frees("ImmutableArray.RemoveAll", bools, () => numbers.RemoveAll(static n => n == Items - 1 && Fail() == 0))
+        return Frees("List", ints, static () => new List<int>(Broken(1)))
+            & Frees("Stack", ints, static () => new Stack<int>(Broken(1)))
+            & Frees("Queue", ints, static () => new Queue<int>(Broken(1)))
+            & Frees("SortedSet", ints, static () => new SortedSet<int>(Broken(1)))
+            & Frees("SortedSet.Compare", ints, () => new SortedSet<int>(numbers, FailingComparer.Instance))
+            & Frees("PriorityQueue", 30, static () => new PriorityQueue<int, int>(Broken(1).Select(static i => (i, i))))
+            & Frees("Dictionary", 16, static () => new Dictionary<int, int>(Broken(1).Select(static i => new KeyValuePair<int, int>(i, i))))
+            & Frees("HashSet", 18, static () => new HashSet<int>(Broken(1)))
+            & Frees("LinkedList", 10, static () => new LinkedList<int>(Broken(1)))
+            & Frees("ImmutableArray.RemoveAll", bools, () => numbers.RemoveAll(static n => n == Items - 1 && Fail() == 0))
             & Frees("ImmutableArray.RemoveRange", ints, () => numbers.RemoveRange(Broken(Items / 5)))
             & Frees("ImmutableArray.Sort", ints, () => numbers.Sort(DisorderThenFail))
             & Frees("ToImmutableArray", 2 * ints, static () => Broken(1).ToImmutableArray())
@@ -528,6 +537,27 @@ public static class Program
             Console.WriteLine(name + " kept " + kept + " bytes");
         return kept < 10_000_000;
     }
+
+    // Each call needs more than Boxes' stack space. Repetition makes
+    // a missed free visible in the native leak report.
+    public struct Big : IComparable
+    {
+        public long A, B, C, D, E, F, G, H;
+        public override int GetHashCode() => Fail();
+        public override bool Equals(object? other) => Fail() == 0;
+        public override string ToString() => throw new InvalidOperationException();
+        public int CompareTo(object? other) => Fail();
+    }
+
+    public struct Nested { public Big Value; }
+
+    static bool RefuseBoxes() =>
+        Catch.Run(static () => EqualityComparer<Big>.Default.Equals(default, default)) is InvalidOperationException &&
+        Catch.Run(static () => EqualityComparer<Big>.Default.GetHashCode(default)) is InvalidOperationException &&
+        Catch.Run(static () => EqualityComparer<Nested>.Default.GetHashCode(default)) is InvalidOperationException &&
+        Catch.Run(static () => EqualityComparer<Nested>.Default.Equals(default, default)) is InvalidOperationException &&
+        Catch.Run(static () => Comparer<Big>.Default.Compare(default, default)) is InvalidOperationException &&
+        Catch.Run(static () => { _ = $"{new Big()}"; }) is InvalidOperationException;
 
     static int Fail() => throw new InvalidOperationException();
 
@@ -605,7 +635,7 @@ public static class Program
         for (int i = 0; i < 2; i++)
             Interop();
         for (int i = 0; i < 3; i++)
-            if (!RefuseNumbers())
+            if (!RefuseNumbers() || !RefuseBoxes())
                 return 1;
         if (!RefuseItems())
             return 2;

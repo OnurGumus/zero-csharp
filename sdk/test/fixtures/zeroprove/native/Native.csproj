@@ -1,0 +1,7 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ZeroProve>true</ZeroProve>
+    <CompilerGeneratedFilesOutputPath>obj/native-generated</CompilerGeneratedFilesOutputPath>
+  </PropertyGroup>
+</Project>

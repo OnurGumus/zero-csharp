@@ -97,13 +97,80 @@ static class Program
         // The object overload can invoke arbitrary ToString implementations.
         Console.WriteLine(items);
 #elif REGISTER
-        Temporary.Delay(1).GetAwaiter().OnCompleted(null);
+        Temporary.Delay(1, Provider).GetAwaiter().OnCompleted(null);
 #elif IGNORE
         _ = Task.Delay(10);
 #endif
         await Task.Yield();
         var copy = new List<int> { items[0] };
         return copy[0] + items.Count;
+    }
+
+    sealed class ManualClock : ITimeProvider
+    {
+        // Prepared outside the handlers. One outstanding wait at a time.
+        readonly TaskCompletionSource[] _ticks = [new(), new(), new(), new()];
+        int _left;
+        public int Started, Fired;
+        public Task Schedule(int milliseconds)
+        {
+            if (_left != 0 || milliseconds != 10) throw new InvalidOperationException();
+            _left = milliseconds;
+            return _ticks[Started++].Task;
+        }
+        public void Advance(int milliseconds)
+        {
+            if (_left == 0) return;
+            _left -= milliseconds;
+            if (_left <= 0)
+            {
+                _left = 0;
+                _ticks[Fired++].SetResult();
+            }
+        }
+    }
+
+    static readonly ITimeProvider Provider = new ManualClock();
+
+    static async Task<int> Twice(int id)
+    {
+        _ = Temporary.Delay(10, Provider).GetAwaiter();
+        await Temporary.Delay(0, Provider);
+        var delay = Temporary.Delay(10, Provider);
+        await delay;
+        await delay;
+        return id;
+    }
+
+    static int VirtualTime()
+    {
+        var clock = (ManualClock)Provider;
+        var handler = new Temporary.AsyncHandler(Twice);
+        var pending = handler.RunAsync(47);
+        for (int i = 0; i < 2; i++)
+        {
+            clock.Advance(9);
+            Fiber.Run();
+            if (pending.IsCompleted || clock.Started != i + 1 || clock.Fired != i) return 41;
+            clock.Advance(1);
+            Fiber.Run();
+        }
+        if (pending.Result != 47 || clock.Fired != 2) return 42;
+        var parent = new Temporary.AsyncHandler(Parent, Child);
+        var cancel = new CancellationTokenSource();
+        var waiting = parent.RunAsync(-7, cancel.Token);
+        cancel.Cancel();
+        Fiber.Run();
+        if (waiting.IsCompleted || clock.Started != 3) return 43;
+        clock.Advance(10);
+        if (!(Catch.Run(() => { _ = waiting.Result; }) is OperationCanceledException)) return 44;
+        clock.Advance(100);
+        Fiber.Run();
+#if NATIVE_TEST || MEASURE
+        if (parent.Outstanding != 0 || parent.ChildrenCompleted != 1 || parent.Completed != 1) return 45;
+#endif
+        if (clock.Fired != 3 || !(Catch.Run(() => { _ = Temporary.Delay(-1, Provider); }) is ArgumentOutOfRangeException)) return 46;
+        return 0;
     }
 
     static async Task<int> Timed(int id)
@@ -192,6 +259,11 @@ static class Program
     {
         var items = new List<int> { id };
         if (id == -4) throw new InvalidOperationException("launch");
+        if (id == -7)
+        {
+            await Temporary.Delay(10, Provider);
+            return id;
+        }
         if (id == -6)
         {
             await Temporary.Delay(1);
@@ -322,6 +394,8 @@ static class Program
 #if MACHINE_CTOR || MACHINE_STEP
         _ = new Temporary.AsyncHandler(ManualHandler);
 #endif
+        int manual = VirtualTime();
+        if (manual != 0) return manual;
         int timers = Timers();
         if (timers != 0) return timers;
         var order = new Temporary.AsyncHandler(CountOrderAsync);

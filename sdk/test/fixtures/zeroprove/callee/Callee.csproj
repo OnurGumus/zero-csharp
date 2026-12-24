@@ -1,0 +1,7 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <AssemblyName>Thermometer</AssemblyName>
+    <ZeroProve>true</ZeroProve>
+  </PropertyGroup>
+</Project>

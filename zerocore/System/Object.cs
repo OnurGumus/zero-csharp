@@ -282,7 +282,7 @@ namespace System
     // (IComparable<T>), compared by EqualityComparer<T>.Default
     // (Comparer<T>.Default) or as a field of a struct compared by
     // ValueType's rules. A struct too big for a small stack (a C64's, a
-    // fiber's) is copied to memory from malloc instead, freed after the call.
+    // fiber's) is copied to held memory, freed on return or a caught throw.
     internal static unsafe class Boxes
     {
         private const int OnStack = 48;
@@ -290,6 +290,26 @@ namespace System
         // Room for the method table pointer, the bytes, and moving them to
         // an 8-byte boundary.
         private static int Size(MethodTable* type) => sizeof(nint) + (int)type->ValueTypeSize + 7;
+
+        // Only calls under a catch mark need cleanup on a throw. Remember
+        // the choice across the call: it could install the first mark.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static byte* Allocate(byte* small, int count, int size, out bool held)
+        {
+            held = false;
+            if (size <= OnStack) return small;
+            held = CatchFrames.s_throw != null;
+            return held ? (byte*)HeldMemory.Alloc(count, size)
+                : (byte*)NativeMemory.Alloc(checked((nuint)count * (nuint)size));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void Release(byte* small, byte* memory, bool held)
+        {
+            if (memory == small) return;
+            if (held) HeldMemory.Free(memory);
+            else NativeMemory.Free(memory);
+        }
 
         private static object Box(byte* memory, MethodTable* type, ref byte data)
         {
@@ -326,10 +346,9 @@ namespace System
                 return Equal(type, ref a, Kept(type, ref b));
             int size = Size(type);
             byte* small = stackalloc byte[2 * OnStack];
-            byte* memory = size <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)(2 * size));
+            byte* memory = Allocate(small, 2, size, out bool held);
             bool equal = Box(memory, type, ref a).Equals(Box(memory + size, type, ref b));
-            if (memory != small)
-                NativeMemory.Free(memory);
+            Release(small, memory, held);
             return equal;
         }
 
@@ -338,10 +357,9 @@ namespace System
         internal static bool Equal(MethodTable* type, ref byte data, object other)
         {
             byte* small = stackalloc byte[OnStack];
-            byte* memory = Size(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Size(type));
+            byte* memory = Allocate(small, 1, Size(type), out bool held);
             bool equal = Box(memory, type, ref data).Equals(other);
-            if (memory != small)
-                NativeMemory.Free(memory);
+            Release(small, memory, held);
             return equal;
         }
 
@@ -349,10 +367,9 @@ namespace System
         internal static int Hash(MethodTable* type, ref byte data)
         {
             byte* small = stackalloc byte[OnStack];
-            byte* memory = Size(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Size(type));
+            byte* memory = Allocate(small, 1, Size(type), out bool held);
             int hash = Box(memory, type, ref data).GetHashCode();
-            if (memory != small)
-                NativeMemory.Free(memory);
+            Release(small, memory, held);
             return hash;
         }
 
@@ -360,10 +377,9 @@ namespace System
         internal static int Hash(MethodTable* type, ref byte data, nint method)
         {
             byte* small = stackalloc byte[OnStack];
-            byte* memory = Size(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Size(type));
+            byte* memory = Allocate(small, 1, Size(type), out bool held);
             int hash = ((delegate*<object, int>)method)(Box(memory, type, ref data));
-            if (memory != small)
-                NativeMemory.Free(memory);
+            Release(small, memory, held);
             return hash;
         }
 
@@ -371,10 +387,9 @@ namespace System
         internal static string Text(MethodTable* type, ref byte data)
         {
             byte* small = stackalloc byte[OnStack];
-            byte* memory = Size(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Size(type));
+            byte* memory = Allocate(small, 1, Size(type), out bool held);
             string text = Box(memory, type, ref data).ToString();
-            if (memory != small)
-                NativeMemory.Free(memory);
+            Release(small, memory, held);
             return text;
         }
 
@@ -392,11 +407,10 @@ namespace System
             int size = Size(type);
             bool kept = !KeepsNoArgument(type);
             byte* small = stackalloc byte[2 * OnStack];
-            byte* memory = size <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)(2 * size));
+            byte* memory = Allocate(small, 2, size, out bool held);
             object other = kept ? Kept(type, ref b) : Box(memory + size, type, ref b);
             int order = ((IComparable)Box(memory, type, ref a)).CompareTo(other);
-            if (memory != small)
-                NativeMemory.Free(memory);
+            Release(small, memory, held);
             return order;
         }
 

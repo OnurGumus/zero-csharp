@@ -1,0 +1,10 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <ZeroTargets>wasm;win-x64;uefi-x64</ZeroTargets>
+    <ZeroProve>true</ZeroProve>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="native/**/*.cs;caller/**/*.cs;callee/**/*.cs" />
+  </ItemGroup>
+</Project>

@@ -178,9 +178,8 @@ internal static class Http11
             if (n == 0)
             {
                 // A client that stalls its upload is still there for a reply.
-                _timedOut = Stream.Error == SocketError.TimedOut;
-                if (_timedOut) Stream.Error = SocketError.Success;
-                else Disconnected();
+                _timedOut = Stream.TryClearTimeout();
+                if (!_timedOut) Disconnected();
             }
             if (n != 0 && Remaining() == 0) throw Fail(408);
             return n;

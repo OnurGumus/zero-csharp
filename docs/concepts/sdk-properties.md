@@ -129,6 +129,12 @@ free all at once. All of these properties are `true` or `false`.
 Where the table names only Debug or some targets, the default is `false` everywhere else. The
 reports go to standard error.
 
+## Prove contracts during a build
+
+Set [`ZeroProve`](../how-to/errors/prove-with-contracts.html#prove-on-every-build)
+to `true` to check contracts for each native target with DotNetProve. The default
+is `false`. The SDK in this checkout includes this option.
+
 ## Warnings while you build
 
 The build also looks for some mistakes in the code. Set the property to `false` to skip a check.

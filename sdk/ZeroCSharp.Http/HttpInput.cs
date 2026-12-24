@@ -50,7 +50,7 @@ internal abstract class HttpInput(PipeReader reader, int limit, byte[] lineBuffe
             }
             if (data.Length > lineBuffer.Length + 1) throw Invalid();
             if (read.IsCompleted) throw Incomplete();
-            scanned = Math.Max(0, (int)data.Length - 1);
+            scanned = ChunkSize.ResumeScan((int)data.Length);
             reader.AdvanceTo(data.Start, data.End);
         }
     }
@@ -108,9 +108,7 @@ internal abstract class HttpInput(PipeReader reader, int limit, byte[] lineBuffe
         int at = 0, n = 0;
         while (at < line.Length)
         {
-            int c = line[at];
-            int digit = c >= '0' && c <= '9' ? c - '0' :
-                (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1;
+            int digit = ChunkSize.Digit(line[at]);
             if (digit < 0) break;
             n = ChunkSize.AppendChunkDigit(n, digit, Streaming || Decoding ? int.MaxValue : Budget);
             if (n < 0) throw TooLarge();

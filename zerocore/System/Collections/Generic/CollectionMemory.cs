@@ -127,11 +127,45 @@ namespace System.Collections.Generic
             MarkedCall call;
             call.Target = target;
             call.State = state;
+            return Run(&RunMarked, System.Runtime.CompilerServices.Unsafe.AsPointer(ref call));
+        }
+
+        // Nothing outside the constructor can reach the collection yet.
+        // A mark lets it free just the storage it owns at the time of a
+        // throw, even after many resizes. No bookkeeping in Add or Resize.
+        internal static bool NeedsMark(CollectionHome home) =>
+            home.IsHeap && System.Runtime.CatchFrames.s_throw != null;
+
+        // The instance method group makes a private delegate on the heap.
+        // Release it on both paths. The entry point passed to Run must be
+        // non-generic (a shared generic method needs its context as well).
+        internal static Exception? Fill(Action<object> populate, object source)
+        {
+            var call = new Construction { Populate = populate, Source = source };
+            Exception? error = Run(&Populate, System.Runtime.CompilerServices.Unsafe.AsPointer(ref call));
+            System.Runtime.ObjectAllocator.FreeFromHeap(populate);
+            return error;
+        }
+
+        private struct Construction
+        {
+            internal Action<object> Populate;
+            internal object Source;
+        }
+
+        private static void Populate(void* state)
+        {
+            ref var call = ref System.Runtime.CompilerServices.Unsafe.AsRef<Construction>(state);
+            call.Populate(call.Source);
+        }
+
+        private static Exception? Run(delegate*<void*, void> body, void* argument)
+        {
             System.Runtime.CatchFrame mark;
             mark.Saved = null;
             mark.Handles = null;
             mark.Kind = System.Runtime.CatchKind.Cleanup;
-            System.Runtime.CatchFrames.RunInner(&mark, &RunMarked, System.Runtime.CompilerServices.Unsafe.AsPointer(ref call));
+            System.Runtime.CatchFrames.RunInner(&mark, body, argument);
             return mark.Exception;
         }
 
