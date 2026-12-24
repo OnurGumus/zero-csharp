@@ -48,7 +48,11 @@ void CompareText(Uri expected, ZeroTest.Uri actual)
         $"URI text {expected.OriginalString}: [{text}] vs [{actual}]");
     if (text.Length == 0) return;
     var small = new char[text.Length - 1];
-    Check(expected.TryFormat(small, out int a) == actual.TryFormat(small, out int b) && a == b,
+    var same = new char[text.Length - 1];
+    Array.Fill(small, '#');
+    Array.Fill(same, '#');
+    Check(expected.TryFormat(small, out int a) == actual.TryFormat(same, out int b) && a == b &&
+        small.AsSpan().SequenceEqual(same),
         $"URI text without room {expected.OriginalString}: {a} vs {b}");
 }
 foreach (string text in new[] { "http://h", "https://u:p@h:8443/a%20b/%CE%BB?q=%2B%41#%F0%9F%98%80",

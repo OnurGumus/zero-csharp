@@ -268,7 +268,8 @@ public static class Program
         string text = uri.ToString();
         Span<char> room = stackalloc char[text.Length];
         if (!uri.TryFormat(room, out int n) || n != text.Length ||
-            !room.SequenceEqual(text) || uri.TryFormat(room.Slice(1), out n) || n != 0)
+            !room.SequenceEqual(text) || uri.TryFormat(room.Slice(1), out n) || n != 0 ||
+            !room.SequenceEqual(text)) // too small: left as it was
             return false;
         // Longer than the buffers on the stack.
         string path = "/" + new string('p', 150);

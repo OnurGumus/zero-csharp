@@ -100,12 +100,11 @@ public partial class Uri : IEquatable<Uri>, ISpanFormattable
     /// <summary>Writes the text of ToString, without making a string. False if it doesn't fit.</summary>
     public unsafe bool TryFormat(Span<char> destination, out int charsWritten)
     {
-        fixed (char* chars = destination)
-        {
-            int length = Format(chars, destination.Length);
-            charsWritten = length <= destination.Length ? length : 0;
-            return length <= destination.Length;
-        }
+        // Measured first: as in .NET, a buffer that is too small stays as it was.
+        charsWritten = 0;
+        if (Format(null, 0) > destination.Length) return false;
+        fixed (char* chars = destination) charsWritten = Format(chars, destination.Length);
+        return true;
     }
 
     // Writes what fits and returns the length of the whole text. It makes no
