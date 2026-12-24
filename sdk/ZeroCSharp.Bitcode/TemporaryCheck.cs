@@ -476,6 +476,15 @@ static partial class TemporaryCheck
             switch (op.OpCode.Code)
             {
                 case Code.Nop: case Code.Tail: break;
+                // Atomizing a name or replacing the default writer settings
+                // leaves the parameter's lifetime and receiver unchanged.
+                case Code.Starg_S or Code.Starg when library && method.DeclaringType.FullName is XR or XW &&
+                    op.Operand is ParameterDefinition parameter:
+                    var old = args[parameter.Index + (method.HasThis ? 1 : 0)];
+                    var replacement = Pop();
+                    if (old.Origin != replacement.Origin || old.Receiver != replacement.Receiver)
+                        throw Unknown(method, op, "an XML argument with a different lifetime");
+                    break;
                 case Code.Starg_S or Code.Starg when library && op.Operand is ParameterDefinition argument &&
                     CollectionScalar(argument.ParameterType) && Pop().Origin == TemporaryOrigin.Outside:
                     break;
@@ -697,6 +706,11 @@ static partial class TemporaryCheck
                         stack.Add(init[0]);
                         break;
                     }
+                    if (XmlConstructor(ctor, init, contracts) is { } xml)
+                    {
+                        stack.Add(xml);
+                        break;
+                    }
                     if (contracts != null && WriterConstructor(method, op, ctor, init, region, targets, contracts) is { } writer)
                     {
                         stack.Add(writer);
@@ -794,6 +808,11 @@ static partial class TemporaryCheck
                         Apply(method, op, inputs[initialize ? 1 : 0], [element], depth, contracts);
                         result = call.Name is "Initialize" or "Map" or "Filter" or "Where" ? Fresh() : default;
                     }
+                    else if (library && method.DeclaringType.FullName is XR or XW or XRSettings or XWSettings &&
+                             XmlLibraryCall(call, inputs) is { } xmlLeaf)
+                        result = xmlLeaf;
+                    else if (contracts != null && XmlCall(call, inputs, contracts, Fresh()) is { } xmlResult)
+                        result = xmlResult;
                     else if (library && LibraryLeaf(op, call, inputs, Fresh()) is { } leaf)
                         result = leaf;
                     else if (codec && CodecCall(call, inputs) is { } codecResult)

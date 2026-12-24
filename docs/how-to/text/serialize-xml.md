@@ -105,9 +105,48 @@ The example above handles one order. Most programs handle many, one for each req
 [zero mode](../../concepts/glossary.html#zero-mode) there is no garbage collector, so each order that
 `Deserialize` makes, with its lines and strings, stays in memory until the program ends.
 
-So read in a function that opens an **object scope**. While the scope is open, new objects go into an
-[arena](../../concepts/glossary.html#arena), a block of memory that you made before. When it closes, they are all
-freed, and the next call uses the same memory:
+If you only need the number of items, you can read the quantities directly with
+[`XmlReader`](read-and-write-xml.html#read-one-book-per-call). Open a temporary scope
+per message. This needs a newer build than SDK 0.27.0.
+
+<!-- sample: sdk/test/fixtures/temporaryxml/Program.cs count -->
+```csharp
+static int CountItems(string xml)
+{
+    using var scope = Temporary.Open();
+    using var reader = XmlReader.Create(new StringReader(xml));
+    int count = 0;
+    while (reader.ReadToFollowing("line", "urn:shop"))
+        count += XmlConvert.ToInt32(reader.GetAttribute("Qty")!);
+    return count;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryxml/Program.fs count -->
+```fsharp no-check reason="the temporary_xml SDK test builds and runs it"
+let countItems (xml: string) =
+    use scope = Temporary.Open()
+    use reader = XmlReader.Create(new StringReader(xml))
+    let mutable count = 0
+    while reader.ReadToFollowing("line", "urn:shop") do
+        count <- count + XmlConvert.ToInt32(reader.GetAttribute("Qty"))
+    count
+```
+
+For the order above, the function returns `3` and frees the reader and strings.
+It counts every `line` in the `urn:shop` namespace anywhere in the document. Use it
+when each such element is an order line with an integer `Qty`. It doesn't check the
+order's structure. The types are in `System.IO` and `System.Xml`.
+
+### Deserialize the whole order
+
+For the full `Order` object, use an object scope. `XmlSerializer` looks up its generated
+code in a registry. The SDK cannot verify which implementation a serializer argument
+will call, so it refuses `Deserialize` inside `Temporary.Open()` with `ZERO036`.
+An object scope lets you choose the [arena](../../concepts/glossary.html#arena) and
+take responsibility for what leaves it.
 
 <!-- sample: samples/XmlSerialization.cs free -->
 ```csharp
@@ -151,8 +190,7 @@ nothing. The same works for `Serialize`.
   scope's objects stay in the arena.
 - Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
   can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
-- A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check
-  `XmlSerializer` in it yet and stops with error `ZERO036`.
+
 ## What each attribute does
 
 | In the class | In the XML | |
@@ -216,7 +254,7 @@ Console.WriteLine($"{read.Id} {read.Customer} {read.Total} {(int)read.Status}");
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** `Deserialize` makes a new order with its strings, and a reader. Read in a function with an [object scope](#free-the-objects).
+⚠️ **This leaks if it runs again and again.** `Deserialize` makes a new order with its strings, and a reader. Read in a function with an [object scope](#deserialize-the-whole-order).
 
 </div>
 
@@ -332,7 +370,7 @@ circle 1.5
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** The drawings, the text and the reader are new objects. Create the serializer once, and do the rest in a function with an [object scope](#free-the-objects).
+⚠️ **This leaks if it runs again and again.** The drawings, the text and the reader are new objects. Create the serializer once, and do the rest in a function with an [object scope](#deserialize-the-whole-order).
 
 </div>
 
@@ -379,7 +417,7 @@ Console.WriteLine(compact.ToString());
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** The writer keeps its buffers until the program ends. Create `namespaces` and `settings` once, and write in a function with an [object scope](#free-the-objects).
+⚠️ **This leaks if it runs again and again.** The writer keeps its buffers until the program ends. Create `namespaces` and `settings` once, and write in a function with an [object scope](#deserialize-the-whole-order).
 
 </div>
 
@@ -463,7 +501,8 @@ table of all cases.
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-- `samples/XmlSerialization.cs` runs the examples on this page.
+- `sdk/test/fixtures/temporaryxml/` checks the item count in C# and F#.
+- `samples/XmlSerialization.cs` runs the examples that use the serializer.
 - `scripts/xml-check` writes random objects and reads random documents, right and broken, with this
   serializer and with .NET 11's. The XML, the objects and the messages must be the same.
 - The generator is `sdk/ZeroCSharp.Xml`.

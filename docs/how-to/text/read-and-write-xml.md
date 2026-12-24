@@ -92,9 +92,63 @@ The writer, its settings and the text are objects. In [zero mode](../../concepts
 no garbage collector, and `Dispose` doesn't free memory, so they stay until the program ends. That is fine if you
 write one document. A program that writes one for each request or message must free them.
 
-So write in a function that opens an **object scope**. While the scope is open, new objects go into an
-[arena](../../concepts/glossary.html#arena), a block of memory that you made before. When it closes, they are all
-freed, and the next call uses the same memory:
+Open a [temporary scope](../memory/temporary-scopes.html) for each book. Create the
+`StringBuilder`, settings and writer inside the function. Print the finished text before
+the scope closes. Then the buffers and text are freed together.
+
+**The XML examples with `Temporary.Open()` need a newer build than SDK 0.27.0.**
+With 0.27.0, use [an explicit arena](#use-an-explicit-arena).
+
+<!-- sample: sdk/test/fixtures/temporaryxml/Program.cs write -->
+```csharp
+static void PrintBook(string id, string title)
+{
+    using var scope = Temporary.Open();
+    var text = new StringBuilder();
+    var settings = new XmlWriterSettings { OmitXmlDeclaration = true };
+    using (XmlWriter xml = XmlWriter.Create(text, settings))
+    {
+        xml.WriteStartElement("book");
+        xml.WriteAttributeString("id", id);
+        xml.WriteElementString("title", title);
+        xml.WriteEndElement();
+    }
+    Console.WriteLine(text.ToString());
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryxml/Program.fs write -->
+```fsharp no-check reason="the temporary_xml SDK test builds and runs it"
+let printBook (id: string) (title: string) =
+    use scope = Temporary.Open()
+    let text = StringBuilder()
+    let settings = XmlWriterSettings(OmitXmlDeclaration = true)
+    use xml = XmlWriter.Create(text, settings)
+    xml.WriteStartElement("book")
+    xml.WriteAttributeString("id", id)
+    xml.WriteElementString("title", title)
+    xml.WriteEndElement()
+    xml.Flush()
+    Console.WriteLine(text.ToString())
+```
+
+With `"7"` and `"Dune & Children <1>"`, the function prints this line.
+
+```text
+<book id="7"><title>Dune &amp; Children &lt;1&gt;</title></book>
+```
+
+The C# block closes the writer before you read the text. In F#, `use` keeps the writer
+open until the function returns, so call `Flush()` first. Passing in a builder from
+outside the scope stops the build with `ZERO036` because it could keep a new buffer.
+
+### Use an explicit arena
+
+To keep the finished text, use an object scope and copy the string out. You supply the
+[arena](../../concepts/glossary.html#arena) and can reuse it on the next call. Here is
+the same function with an arena.
 
 <!-- sample: samples/XmlWriting.cs free -->
 ```csharp
@@ -166,40 +220,39 @@ calls leave nothing.
   `return text.ToString()` in F#, where `arena { }` makes the copy. Only the copy then stays in memory.
 - Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
   can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
-- A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check
-  `XmlWriter` or `XmlReader` in it yet and stops with error `ZERO036`.
 
 ### Write names in a namespace
 
 Many XML formats put their names in a **namespace**, which is a text, usually a web address, that keeps
 the names of one format apart from the same names in another. Give it with each name, and the writer
-adds the `xmlns` declarations. `text` is the `StringBuilder` from above:
+adds the `xmlns` declarations. For repeated messages, give each one a fresh builder in a
+[temporary scope](#free-what-the-writer-made).
 
-<!-- sample: samples/XmlWriting.cs namespaces -->
+<!-- sample: sdk/test/fixtures/temporaryxml/Program.cs feed -->
 ```csharp
-text.Clear();
-var oneLine = new XmlWriterSettings { OmitXmlDeclaration = true };
-using (XmlWriter xml = XmlWriter.Create(text, oneLine))
+static void PrintFeed(string title)
 {
-    xml.WriteStartElement("feed", "http://www.w3.org/2005/Atom");
-    xml.WriteStartElement("m", "entry", "urn:media");
-    xml.WriteAttributeString("lang", "urn:meta", "en");
-    xml.WriteElementString("title", "http://www.w3.org/2005/Atom", "Hi");
-    xml.WriteEndElement();
-    xml.WriteEndElement();
+    using var scope = Temporary.Open();
+    var text = new StringBuilder();
+    var settings = new XmlWriterSettings { OmitXmlDeclaration = true };
+    using (var xml = XmlWriter.Create(text, settings))
+    {
+        xml.WriteStartElement("feed", "http://www.w3.org/2005/Atom");
+        xml.WriteStartElement("m", "entry", "urn:media");
+        xml.WriteAttributeString("lang", "urn:meta", "en");
+        xml.WriteElementString("title", "http://www.w3.org/2005/Atom", title);
+        xml.WriteEndElement();
+        xml.WriteEndElement();
+    }
+    Console.WriteLine(text.ToString());
 }
-Console.WriteLine(text);
 ```
+
+Calling `PrintFeed("Hi")` prints this XML.
 
 ```text
 <feed xmlns="http://www.w3.org/2005/Atom"><m:entry p2:lang="en" xmlns:p2="urn:meta" xmlns:m="urn:media"><title>Hi</title></m:entry></feed>
 ```
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Each `XmlWriter` keeps its buffers until the program ends. Write in a function with an [object scope](#free-what-the-writer-made).
-
-</div>
 
 In `WriteStartElement("m", "entry", "urn:media")`, `m` is the **prefix**, a short name for the
 namespace. The attribute `lang` has a namespace but no prefix. An attribute needs one, so the writer
@@ -212,8 +265,8 @@ itself needs the same small amount of memory for a document of any size.
 
 The strings that you take from it are extra. `Value`, `GetAttribute` and `ReadElementContentAsString` make a
 new string each time, and in [zero mode](../../concepts/glossary.html#zero-mode) a string stays in memory
-until the program ends, unless you free it with an
-[object scope](#free-what-the-writer-made). Reading 200,000 short titles took about 13 MB,
+until the program ends, unless you free it with a
+[temporary scope](#read-one-book-per-call) or an [explicit arena](#use-an-explicit-arena). Reading 200,000 short titles took about 13 MB,
 measured on a Mac with SDK 0.27.0. `ReadElementContentAsInt` and the other number methods
 also make a string first, and leave about 40 bytes for each number. So take only the values you need.
 
@@ -271,12 +324,6 @@ now on ProcessingInstruction index
 after Skip: Element m:cover
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The reader, its settings and each string that you take from it are new objects. Read in a function with an [object scope](#free-what-the-writer-made). It can return the numbers, and a string through `CopyOut`.
-
-</div>
-
 - The settings leave out the comments and the spaces between elements. Without `IgnoreWhitespace`, the
   reader also stops at every line break between two elements.
 - `ReadToFollowing("book")` moves forward to the next `book` element. While the reader is on it, you can
@@ -289,6 +336,58 @@ after Skip: Element m:cover
 
 `Kind` is a function in the sample that gives the name of a `NodeType`. It is there because some
 targets, such as microcontrollers, print an enum as its number.
+
+### Read one book per call
+
+For many messages like the one above, put the reader in a [temporary scope](#free-what-the-writer-made).
+The following function prints the first book's ID and title, then returns the year.
+It expects the title and year in that order. If there is no book it returns `-1`.
+
+<!-- sample: sdk/test/fixtures/temporaryxml/Program.cs read -->
+```csharp
+static int PrintTitle(string library)
+{
+    using var scope = Temporary.Open();
+    var settings = new XmlReaderSettings
+    {
+        IgnoreWhitespace = true,
+        IgnoreComments = true
+    };
+    using var input = new StringReader(library);
+    using var reader = XmlReader.Create(input, settings);
+    if (!reader.ReadToFollowing("book")) return -1;
+    Console.WriteLine(reader.GetAttribute("id"));
+    reader.ReadStartElement("book");
+    Console.WriteLine(reader.ReadElementContentAsString());
+    return reader.ReadElementContentAsInt();
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryxml/Program.fs read -->
+```fsharp no-check reason="the temporary_xml SDK test builds and runs it"
+let printTitle (library: string) =
+    use scope = Temporary.Open()
+    let settings =
+        XmlReaderSettings(IgnoreWhitespace = true, IgnoreComments = true)
+    use input = new StringReader(library)
+    use reader = XmlReader.Create(input, settings)
+    if reader.ReadToFollowing("book") then
+        Console.WriteLine(reader.GetAttribute("id"))
+        reader.ReadStartElement("book")
+        Console.WriteLine(reader.ReadElementContentAsString())
+        reader.ReadElementContentAsInt()
+    else -1
+```
+
+`StringReader` is in `System.IO`. Create it and the settings inside the scope. A reader
+supplied by a caller could keep a reference to the temporary buffer. The SDK also refuses
+an outside settings object because its name table could keep strings from the document.
+
+With the example above, the function prints `7` and `Dune & Children <1> ☺`. The number
+`1965` can leave the scope. Returning the title stops the build with `ZERO035`.
+To keep a string, use [an explicit arena](#use-an-explicit-arena) and `CopyOut`.
 
 ## Read every piece
 
@@ -329,12 +428,6 @@ using (XmlReader reader = XmlReader.Create(new StringReader(library)))
 }
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** It makes a reader, and several strings for each node. Read in a function with an [object scope](#free-what-the-writer-made).
-
-</div>
-
 The output starts like this:
 
 ```text
@@ -354,6 +447,26 @@ Element library at 3:2
 Attributes aren't nodes of their own in this loop. You reach them from their element with
 `MoveToNextAttribute`, and go back to the element with `MoveToElement`. `Depth` tells you how many
 elements you are inside of. `Show` is another function of the sample. It prints a line break as `\n`.
+
+If you only need a count, each call to `Read()` gives you one more node. This version
+doesn't build a string for each line. It uses the same [temporary scope](#read-one-book-per-call)
+as the book reader.
+
+<!-- sample: sdk/test/fixtures/temporaryxml/Program.cs nodes -->
+```csharp
+static int CountNodes(string xml)
+{
+    using var scope = Temporary.Open();
+    using var reader = XmlReader.Create(new StringReader(xml));
+    int count = 0;
+    while (reader.Read()) count++;
+    return count;
+}
+```
+
+For `<a><b/>text</a>` the count is four. The empty element `<b/>` is one node.
+For the full listing above, use [an explicit arena](#use-an-explicit-arena) to free the
+formatted strings after printing.
 
 ## When the document is wrong
 
@@ -396,6 +509,7 @@ See also: [Read and write JSON piece by piece](read-and-write-json.html).
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-- `samples/XmlWriting.cs` and `samples/XmlReading.cs` run the C# examples. The F# one has no sample.
+- `sdk/test/fixtures/temporaryxml/` runs the temporary scope examples in C# and F#.
+- `samples/XmlWriting.cs` and `samples/XmlReading.cs` run the other C# examples.
 - Both types are made from .NET's own code. `scripts/xml-check` compares what they write and read, and the
   messages of their exceptions, with .NET 11 over random calls and random documents, right and broken.

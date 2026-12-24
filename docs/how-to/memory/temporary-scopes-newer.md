@@ -327,6 +327,10 @@ freed.
 - **JSON serialization** can use [a generated C# context](../text/serialize-json.html#free-the-objects).
   Pass the context property directly. In F#, you can [read and write a record](../fsharp/fsharp-json.html#process-one-point-at-a-time)
   with a document and a writer.
+- **XML readers and writers** can [process one message per scope](../text/read-and-write-xml.html#free-what-the-writer-made).
+  Create the `StringReader` or `StringBuilder` and settings inside the scope. You can
+  [count the items in an XML order](../text/serialize-xml.html#free-the-objects) and return the number.
+  `XmlSerializer` still needs an explicit arena for repeated calls.
 - **Streams** can live in a temporary scope. Create a `FileStream` or `MemoryStream` inside it,
   then use a `StreamReader` to [count lines](../system/use-streams.html#free-each-stream).
   Keep the reader, the stream and the text inside the scope. To keep the bytes,

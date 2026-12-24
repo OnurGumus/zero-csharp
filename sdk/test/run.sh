@@ -5130,7 +5130,7 @@ test_temporary_docs() {
 
 # Inject static stores into a copy of the SDK library. Even with the
 # original signatures, the packaging pass must refuse the changed IL.
-check_json_contracts() {
+check_temporary_contracts() {
     local name=$1 kind=$2 script=$3 method
     shift 3
     local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
@@ -5139,7 +5139,7 @@ check_json_contracts() {
     LOG=$WORK/$kind-contracts.log
     if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec "sdk/test/fixtures/$script" \
         "$payload/ref/BflatLib.dll" "$copy" > "$LOG" 2>&1; then
-        fail "$name" "could not build retaining JSON methods"; return 1
+        fail "$name" "could not build retaining $kind methods"; return 1
     fi
     for method in "$@"; do
         if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$copy/$method.dll" "$copy/new.txt" > "$LOG" 2>&1 ||
@@ -5147,6 +5147,59 @@ check_json_contracts() {
             fail "$name" "generated a contract for retaining $method"; return 1
         fi
     done
+}
+
+test_temporary_xml() {
+    local name="temporary XML" lang project dir opt guard expect cases
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "xml-$lang")
+        cp "sdk/test/fixtures/temporaryxml/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "xml-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! without_cr "$LOG" ||
+               [ "$(grep -Fxc '<book id="7"><title>Dune &amp; Children &lt;1&gt;</title></book>' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc '7' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc 'Dune & Children <1>' "$LOG")" != 11 ]; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            cases="SAVE WRITER TEXT INPUT SETTINGS OUTER"
+            if [ "$lang" = cs ]; then
+                cases="$cases TABLE MERGE SERIALIZER LATE"
+                if [ "$(grep -Fxc '<feed xmlns="http://www.w3.org/2005/Atom"><m:entry p2:lang="en" xmlns:p2="urn:meta" xmlns:m="urn:media"><title>Hi</title></m:entry></feed>' "$LOG")" != 11 ]; then
+                    fail "$name" "wrong namespaces with Optimize=$opt"; return
+                fi
+            fi
+            for guard in $cases; do
+                case "$guard" in
+                    SAVE|WRITER) expect='ZERO035: .*saved' ;;
+                    TEXT|LATE) expect='ZERO035: .*after disposal' ;;
+                    INPUT|SETTINGS) expect='ZERO036: .*XmlReader.Create' ;;
+                    TABLE) expect='ZERO036: .*XmlReaderSettings.set_NameTable' ;;
+                    OUTER) expect='ZERO036: .*XmlWriter.Create' ;;
+                    MERGE) expect='ZERO036: .*XmlReader.Read' ;;
+                    SERIALIZER) expect='ZERO036: .*XmlSerializer.Deserialize' ;;
+                esac
+                if run_in "$dir" "xml-$lang-$opt-$guard" build -p:ZeroBuildsNative=false \
+                    -p:Optimize="$opt" -p:DefineConstants="$guard" ||
+                   ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" xml temporaryxml/RetainXml.fsx \
+        XmlReaderCreateTextReader XmlReaderReadToFollowingString XmlTextReaderImplRead \
+        XmlReaderDispose XmlReaderDisposeBoolean XmlTextReaderImplClose \
+        XmlWriterCreateStringBuilder XmlWriterWriteElementStringString XmlWellFormedWriterWriteEndElement \
+        XmlWriterDispose XmlWriterDisposeBoolean XmlWellFormedWriterClose || return
+    pass "$name"
 }
 
 test_temporary_json() {
@@ -5180,7 +5233,7 @@ test_temporary_json() {
             done
         done
     done
-    check_json_contracts "$name" json temporaryjson/RetainDocument.fsx Parse get_RootElement Dispose GetString || return
+    check_temporary_contracts "$name" json temporaryjson/RetainDocument.fsx Parse get_RootElement Dispose GetString || return
     pass "$name"
 }
 
@@ -5232,7 +5285,7 @@ test_temporary_json_serializer() {
             done
         done
     done
-    check_json_contracts "$name" serializer temporaryserializer/RetainSerializer.fsx \
+    check_temporary_contracts "$name" serializer temporaryserializer/RetainSerializer.fsx \
         Serialize Write Deserialize Chars Bytes || return
     pass "$name"
 }
@@ -5277,7 +5330,7 @@ test_temporary_json_writer() {
             done
         done
     done
-    check_json_contracts "$name" json-writer temporaryjsonwriter/RetainWriter.fsx \
+    check_temporary_contracts "$name" json-writer temporaryjsonwriter/RetainWriter.fsx \
         .ctor SetOptions WriteString Flush Dispose || return
     pass "$name"
 }
@@ -6325,7 +6378,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_json_writer temporary_json_serializer temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_json_writer temporary_json_serializer temporary_xml temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

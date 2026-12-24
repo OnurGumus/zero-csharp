@@ -12,7 +12,8 @@ internal enum TemporaryOrigin { Outside, Allocation, Alias }
 internal enum TemporaryReceiver
 {
     Unknown, Dictionary, StringBuilder, UriBuilder, AlternateLookup, DictionarySlot, Http, Constant,
-    Stream, StreamReader, JsonDocument, ByteBuffer, JsonWriter, JsonState, JsonReader, JsonComparer, Null
+    Stream, StreamReader, JsonDocument, ByteBuffer, JsonWriter, JsonState, JsonReader, JsonComparer, Null,
+    StringReader, XmlSettings, XmlReader, XmlWriter, XmlOutput, XmlRawWriter, XmlNameTable
 }
 
 internal static class TemporaryFlow
@@ -30,7 +31,9 @@ internal static class TemporaryFlow
         required is TemporaryReceiver.Dictionary or TemporaryReceiver.StringBuilder or TemporaryReceiver.UriBuilder or
             TemporaryReceiver.AlternateLookup or TemporaryReceiver.Http or
             TemporaryReceiver.Stream or TemporaryReceiver.StreamReader or
-            TemporaryReceiver.ByteBuffer or TemporaryReceiver.JsonWriter;
+            TemporaryReceiver.ByteBuffer or TemporaryReceiver.JsonWriter or
+            TemporaryReceiver.StringReader or TemporaryReceiver.XmlSettings or
+            TemporaryReceiver.XmlReader or TemporaryReceiver.XmlWriter;
 
     // An address belongs to the current entries array, not to a future
     // replacement. A call that could edit the dictionary ends this loan.

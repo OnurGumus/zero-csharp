@@ -54,7 +54,7 @@ static partial class TemporaryCheck
         var signatures = new List<string> { Fingerprint(library) };
         Value stream = new(TemporaryOrigin.Allocation, "stream", TemporaryReceiver.Stream);
         Value reader = new(TemporaryOrigin.Allocation, "reader", TemporaryReceiver.StreamReader);
-        void Verify(MethodDefinition method, Value[] args, bool factory = false)
+        void Verify(MethodDefinition method, Value[] args, TemporaryReceiver? factory = null)
         {
             if (!method.HasBody || method.Body.HasExceptionHandlers || method.HasGenericParameters)
                 throw new ToolFailure("temporary-contracts", $"Cannot check {method.FullName}");
@@ -67,15 +67,15 @@ static partial class TemporaryCheck
             {
                 throw new ToolFailure("temporary-contracts", error.Diagnostic(library));
             }
-            if (factory && !result.Is(TemporaryReceiver.Stream))
-                throw new ToolFailure("temporary-contracts", $"{method.FullName} must always return a new local stream");
+            if (factory is { } kind && !result.Is(kind))
+                throw new ToolFailure("temporary-contracts", $"{method.FullName} must always return a new local {kind}");
             signatures.Add(method.FullName);
         }
         foreach (var m in module.GetType("File").Methods)
             if (m.IsPublic && m.IsStatic && m.ReturnType.FullName == "System.IO.FileStream" &&
                 m.Parameters.All(PlainArgument))
                 Verify(m, m.Parameters.Select(p => CollectionScalar(p.ParameterType)
-                    ? default : new Value(TemporaryOrigin.Alias, p.Name)).ToArray(), factory: true);
+                    ? default : new Value(TemporaryOrigin.Alias, p.Name)).ToArray(), factory: TemporaryReceiver.Stream);
         var text = module.GetType("System.IO.TextReader");
         var concrete = module.GetType(ReaderType);
         foreach (var m in concrete.Methods.Where(m => m.IsPublic && m.HasThis && m.IsConstructor))
@@ -112,6 +112,7 @@ static partial class TemporaryCheck
         VerifyJson(module, (method, args) => Verify(method, args));
         VerifyWriter(module, (method, args) => Verify(method, args));
         VerifySerializer(module, signatures);
+        VerifyXml(module, signatures, Verify);
         File.WriteAllLines(output, signatures);
     }
 
@@ -142,7 +143,9 @@ static partial class TemporaryCheck
     static bool SpanCopy(MethodReference m) => m.HasThis && m.Name == "CopyTo" &&
         FromCore(m.DeclaringType) && m.DeclaringType.FullName == ReadBytes && Takes(m, "System.Span`1<!0>");
 
-    static bool LibraryException(MethodReference ctor) => FromCore(ctor.DeclaringType) && ctor.FullName is
+    static bool LibraryException(MethodReference ctor) =>
+        ctor is MethodDefinition { FullName: "System.Void System.Xml.XmlException::.ctor(System.String,System.String,System.Xml.IXmlLineInfo)" } ||
+        FromCore(ctor.DeclaringType) && ctor.FullName is
         "System.Void System.ArgumentNullException::.ctor(System.String)" or
         "System.Void System.ObjectDisposedException::.ctor(System.String)" or
         "System.Void System.InvalidOperationException::.ctor(System.String)" or

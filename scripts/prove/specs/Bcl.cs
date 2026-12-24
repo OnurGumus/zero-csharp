@@ -84,7 +84,9 @@ static class BclSpecs
             required == TemporaryReceiver.StringBuilder || required == TemporaryReceiver.UriBuilder ||
             required == TemporaryReceiver.AlternateLookup || required == TemporaryReceiver.Http ||
             required == TemporaryReceiver.Stream || required == TemporaryReceiver.StreamReader ||
-            required == TemporaryReceiver.ByteBuffer || required == TemporaryReceiver.JsonWriter;
+            required == TemporaryReceiver.ByteBuffer || required == TemporaryReceiver.JsonWriter ||
+            required == TemporaryReceiver.StringReader || required == TemporaryReceiver.XmlSettings ||
+            required == TemporaryReceiver.XmlReader || required == TemporaryReceiver.XmlWriter;
         // Both paths must allocate exactly the supported type. An element
         // read from it may refer to an older object even if its type matches.
         return allowed == (known && a == TemporaryOrigin.Allocation && b == TemporaryOrigin.Allocation &&
