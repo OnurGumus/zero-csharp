@@ -329,7 +329,8 @@ hole doesn't compile, and its `ToString()` gives the number.
 
 ## Limits
 
-- `{x:F100}`, or any other number longer than 64 characters, creates a string of its own.
+- `{x:F100}`, or any other number longer than 64 characters, creates a string of its own. A long
+  `BigInteger` or `Uri` doesn't.
 - The output is always UTF-8. Half of a surrogate pair, which is not a valid character, becomes `�`
   (U+FFFD).
 - `Console.Write(x)` for an `object`, and `Console.WriteLine("{0,8:F2}", x)`, create strings.
