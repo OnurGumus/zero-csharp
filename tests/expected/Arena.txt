@@ -56,6 +56,8 @@ Dispose after using, newer scope on the same arena: left it open with its object
 Text too big for printf's buffer went to the object scope's arena: True
 Comparers and encodings first made inside a scope: True
 lib's caches first made inside a scope: True
+Lambdas first run in a scope work after it: True, heap growth 0
+What else the compiler keeps, first made in a scope: True
 
 With guard pages: older data intact: True, object rounds total 1046890, budget kept: True, loop kept small: True, scratch 42, grows after off: True
 

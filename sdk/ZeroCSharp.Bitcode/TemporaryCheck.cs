@@ -123,7 +123,7 @@ static partial class TemporaryCheck
         {
             if (Path.GetDirectoryName(output) is { Length: > 0 } directory)
                 Directory.CreateDirectory(directory);
-            module.Write(output, new WriterParameters { WriteSymbols = module.HasSymbols });
+            CompilerCaches.WriteWithSymbols(module, output);
         }
         return 0;
     }

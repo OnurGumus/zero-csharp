@@ -279,13 +279,17 @@ namespace System.Runtime
             nint memory;
             void* setting = System.Threading.Volatile.Read(ref ObjectAllocator.s_threadsWithSetting) != 0
                 ? ObjectAllocator.CurrentSetting() : null;
-            if (ObjectAllocator.HasAllocate(setting))
+            bool scoped = ObjectAllocator.HasAllocate(setting);
+            if (scoped && !ObjectAllocator.TakeNextOnHeap(setting))
             {
                 memory = (nint)ObjectAllocator.Allocate(setting, size);
             }
             else
             {
-                ObjectAllocator.HeapGuard.Check();
+                // Not for the object TakeNextOnHeap was asked for: that's one
+                // for each place in the program, not what a loop leaves behind.
+                if (!scoped)
+                    ObjectAllocator.HeapGuard.Check();
                 System.Threading.Interlocked.Add(ref s_allocatedBytes, (long)size);
                 memory = (nint)(AllocationReport.Enabled
                     ? AllocationReport.Allocate(size)

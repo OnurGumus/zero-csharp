@@ -1551,6 +1551,9 @@ public partial struct Arena
             delegate*<void*, nuint, void*> format = &AllocateFormatObject;
             if (scope.Before.Allocate != format)
                 buffer->Outer = scope.Before;
+#if !ZERO_DOTNET
+            System.Runtime.CompilerCache.ScopeOpened();
+#endif
             System.Runtime.ObjectAllocator.Set(format, buffer);
         }
         scope.Open = true;

@@ -296,6 +296,8 @@ public static class Program
 
         InBuffer();
         ObjectScopeEdges();
+        bool lambdasKept = KeptLambdas();
+        lambdasKept &= KeptOtherwise();
         WithGuardPages();
         CheckDiagnostics();
 #if ZERO_DOTNET
@@ -323,7 +325,7 @@ public static class Program
         Console.WriteLine($"After Reset the stale pointer reads 0x{seen:X}, IsLive: {debug.IsLive(stale)}");
         unsafe { debug.Destroy(); } // SAFETY: stale is not used after this.
         Arena.DebugChecks = false;
-        return 0;
+        return lambdasKept ? 0 : 1; // where the output isn't compared, this is
     }
 
     static void CheckDiagnostics()
@@ -568,6 +570,211 @@ public static class Program
 
         Console.WriteLine();
         Console.WriteLine($"With guard pages: older data intact: {intact}, object rounds total {total}, budget kept: {withinBudget}, loop kept small: {keptSmall}, scratch {scratchSum}, grows after off: {grewAfterOff}");
+    }
+
+    static int Apply(Func<int, int> change, int value) => change(value);
+
+    // docs:kept-lambda
+    // This lambda captures nothing. The compiler makes it the first time,
+    // here in a scope, and keeps it for later calls.
+    static int Twice(Arena frame, int value)
+    {
+        Arena.ObjectScope objects;
+        // SAFETY: only a number leaves the scope.
+        unsafe { objects = frame.OpenObjectScope(); }
+        using (objects)
+            return Apply(static x => x * 2, value);
+    }
+    // docs:end
+
+    static int Negate(int value) => -value;
+
+    sealed class Rule
+    {
+        public int Next(int value) => value + 1;
+    }
+
+    static readonly Rule s_rule = new Rule();
+
+    // The first call of each of these is inside a scope.
+    static int InScope(Arena frame, int kind, int value)
+    {
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.OpenObjectScope(); } // SAFETY: only a number leaves the scope.
+        using (objects)
+        {
+            if (kind == 0)
+                return Apply(Negate, value);      // a static method, kept too
+            if (kind == 1)
+                return Apply(s_rule.Next, value); // made anew each time
+            int[] numbers = { value, 1, 2 };
+            return System.Linq.Enumerable.Count(System.Linq.Enumerable.Where(numbers, static x => x > 1));
+        }
+    }
+
+    static bool KeptLambdas()
+    {
+        Arena.DebugChecks = true;
+        Arena frame = Arena.Create(1024, "frame");
+        Arena inner = Arena.Create(1024, "inner");
+        Arena.DebugChecks = false;
+        bool works = true;
+        Arena.ObjectScope outer;
+        unsafe { outer = frame.OpenObjectScope(); } // SAFETY: nothing made inside is kept.
+        using (outer)
+            works &= Twice(inner, 21) == 42 && InScope(inner, 0, 7) == -7;
+        for (int kind = 0; kind < 3; kind++)
+            works &= InScope(frame, kind, 5) == (kind == 0 ? -5 : kind == 1 ? 6 : 2);
+        unsafe { frame.Reset(); } // SAFETY: as above.
+        Opaque(new string('#', 600)); // over what was freed, if it went back to the heap
+
+        long before = GC.GetTotalAllocatedBytes();
+        for (int i = 0; i < 100; i++)
+        {
+            works &= Twice(frame, i) == 2 * i;
+            for (int kind = 0; kind < 3; kind++)
+                works &= InScope(frame, kind, 5) == (kind == 0 ? -5 : kind == 1 ? 6 : 2);
+        }
+        long grew = GC.GetTotalAllocatedBytes() - before;
+#if !ZERO_DOTNET // there every object is on the heap, and the guard stops
+        // The one a scope makes first, although the heap is guarded.
+        using (Arena.GuardHeapAllocations())
+        {
+            Arena.ObjectScope guarded;
+            unsafe { guarded = frame.OpenObjectScope(); } // SAFETY: nothing made inside is kept.
+            using (guarded)
+                works &= Apply(static x => x - 1, 3) == 2;
+        }
+#endif
+        unsafe { frame.Destroy(); inner.Destroy(); } // SAFETY: as above.
+        Console.WriteLine($"Lambdas first run in a scope work after it: {works}, heap growth {grew}");
+#if ZERO_DOTNET // every object is on the heap there
+        return works;
+#else
+        return works && grew == 0;
+#endif
+    }
+
+    static Func<int, int>? s_change;
+
+    static int ApplyTo<T>(T value) => Apply(static x => x + typeof(T).ToString().Length, 1);
+
+    // Its ToString runs with the memory for formatting set for new objects.
+    sealed class Shown
+    {
+        public override string ToString() => Apply(static x => x * 7, 6) == 42 ? "shown" : "wrong";
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static int Keep(Arena frame, int kind)
+    {
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.OpenObjectScope(); } // SAFETY: s_change gets a lambda the compiler keeps.
+        using (objects)
+        {
+            switch (kind)
+            {
+                case 0: // the program's field holds the same object as the compiler's
+                    return Apply(s_change = static x => x * 3, 2);
+                case 1: // a delegate that isn't kept, and then one to the same method that is
+                    return Apply(new Func<int, int>(Negate), 2) + Apply(Negate, 2);
+                case 2: // code shared by the instantiations of a generic method
+                    return ApplyTo("text") + ApplyTo(new int[1]) + ApplyTo(1);
+                case 3: // an array of constants
+                    ReadOnlySpan<string> names = ["one", "two", "three"];
+                    int length = 0;
+                    foreach (string name in names)
+                        length += name.Length;
+                    return length;
+                case 4:
+                    return $"{new Shown()} {new Shown()}".Length;
+                case 5: // two in one expression, whose code ends in one place
+                    return Apply(kind == 5 ? static x => x + 100 : static x => x - 100, 1)
+                        + Apply(kind == 0 ? static x => x + 200 : static x => x - 200, 1);
+                case 6: // delegate types that name the method's own type parameter
+                    return Same("four").Length + SameByMethod("four").Length + SameByLocal("four").Length;
+                case 8: // a delegate that nothing uses is kept all the same
+                    _ = (Func<int, int>)Halve;
+                    for (int left = kind; ;) // the compiler's check goes back to the start of the loop
+                    {
+                        if (--left == 0)
+                            return kind;
+                        _ = (Func<int, int>)Third;
+                    }
+                default:
+                    try
+                    {
+                        return Apply(static x => x + 9, kind);
+                    }
+                    finally
+                    {
+                        Opaque(new int[kind]);
+                    }
+            }
+        }
+    }
+
+    static int Halve(int value) => value / 2;
+    static int Third(int value) => value / 3;
+
+    // A static constructor's own objects are never in an arena, but it can
+    // open a scope itself.
+    static class MadeInScope
+    {
+        public static readonly int Sum;
+
+        static MadeInScope()
+        {
+            Arena frame = Arena.Create(1024, "constructor");
+            for (int i = 0; i < 3; i++)
+            {
+                Arena.ObjectScope objects;
+                unsafe { objects = frame.OpenObjectScope(); } // SAFETY: only numbers leave the scope.
+                using (objects)
+                    Sum += Apply(static x => x * 2, i) + Apply(Fifth, 10);
+            }
+            unsafe { frame.Destroy(); } // SAFETY: nothing from it is used after this.
+        }
+
+        public static int Fifth(int value) => value / 5;
+        public static int Again() => Apply(Fifth, 20);
+    }
+
+#nullable enable
+    static T ApplyAny<T>(Func<T, T> change, T value) => change(value);
+    static T Id<T>(T value) => value;
+    static T Same<T>(T value) => ApplyAny<T>(static x => x, value);
+    static T SameByMethod<T>(T value) => ApplyAny<T>(Id<T>, value);
+    static T SameByLocal<T>(T value)
+    {
+        static T Local(T x) => x;
+        return ApplyAny<T>(Local, value);
+    }
+#nullable restore
+
+    static bool KeptOtherwise()
+    {
+        Arena.DebugChecks = true;
+        Arena frame = Arena.Create(2048, "kept");
+        Arena.DebugChecks = false;
+        bool works = true;
+        int[] first = new int[9];
+        for (int round = 0; round < 20; round++)
+        {
+            for (int kind = 0; kind < 9; kind++)
+            {
+                int result = Keep(frame, kind);
+                if (round == 0)
+                    first[kind] = result;
+                works &= result == first[kind];
+            }
+            works &= s_change!(5) == 15 && Apply(Halve, 8) == 4 && Apply(Third, 9) == 3;
+        }
+        works &= first[0] == 6 && first[1] == -4 && first[3] == 11 && first[4] == 11 && first[5] == -98 && first[6] == 12 && first[7] == 16;
+        works &= MadeInScope.Sum == 12 && MadeInScope.Again() == 4;
+        unsafe { frame.Destroy(); } // SAFETY: nothing from it is used after this.
+        Console.WriteLine($"What else the compiler keeps, first made in a scope: {works}");
+        return works;
     }
 
     static int[]? s_kept;
