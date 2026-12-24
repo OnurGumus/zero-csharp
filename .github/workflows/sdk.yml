@@ -394,7 +394,7 @@ jobs:
         run: |
           sdk/test/run.sh musl_samples
           sdk/test/musl-containers.sh "${RID#linux-}"
-      # The macOS programs this machine built, for mac-programs to run.
+      # The macOS programs this machine built, for the macos job to run.
       - uses: actions/upload-artifact@v4
         if: matrix.macbuilt != ''
         with:
@@ -465,36 +465,12 @@ jobs:
       - name: Call the native library built on Windows
         run: sdk/test/call-native-lib.sh built/${{ matrix.rid }}/nativelib.so
 
-  # The macOS programs and native library built on Linux and Windows
-  # (sdk/test/run.sh, mac_target*, native_library_cross), run on a Mac: signed
-  # ad hoc, and printing (or answering the .NET caller) what they should.
-  mac-programs:
-    needs: [test, windows]
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: mac-built-*
-          path: built
-      - name: Run the programs and call the libraries built on each host
-        run: |
-          for host in linux-x64 linux-arm64 win-x64; do
-            echo "== built on $host"
-            dir=built/mac-built-$host
-            chmod +x $dir/native $dir/threads
-            codesign -v $dir/native $dir/threads
-            out=$($dir/native); echo "$out"; [ "$out" = hi ]
-            out=$($dir/threads); echo "$out"; [ "$out" = "$(printf '499500\n1')" ]
-            codesign -v $dir/nativelib.dylib
-            sdk/test/call-native-lib.sh $dir/nativelib.dylib
-          done
-
+  # The macOS tests, and the macOS programs and native library built on Linux
+  # and Windows (sdk/test/run.sh, mac_target*, native_library_cross), run on
+  # one Mac runner: signed ad hoc, and printing (or answering the .NET caller)
+  # what they should.
   macos:
-    needs: pack
+    needs: [pack, test, windows]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -526,6 +502,22 @@ jobs:
         env:
           ZERO_NO_PACK: '1'
         run: dotnet --version && sdk/test/run.sh dotnet_target dotnet_net_types dotnet_fsharp
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mac-built-*
+          path: built
+      - name: Run the programs and call the libraries built on each host
+        run: |
+          for host in linux-x64 linux-arm64 win-x64; do
+            echo "== built on $host"
+            dir=built/mac-built-$host
+            chmod +x $dir/native $dir/threads
+            codesign -v $dir/native $dir/threads
+            out=$($dir/native); echo "$out"; [ "$out" = hi ]
+            out=$($dir/threads); echo "$out"; [ "$out" = "$(printf '499500\n1')" ]
+            codesign -v $dir/nativelib.dylib
+            sdk/test/call-native-lib.sh $dir/nativelib.dylib
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: macos-built
@@ -573,7 +565,7 @@ jobs:
   # nuget.org user name (a repository variable, not a secret).
   publish:
     if: startsWith(github.ref, 'refs/tags/sdk-v')
-    needs: [database, test, windows, windows-built-linux, mac-programs, macos, macos-built]
+    needs: [database, test, windows, windows-built-linux, macos, macos-built]
     runs-on: ubuntu-24.04
     permissions:
       id-token: write
