@@ -199,11 +199,14 @@ static partial class TemporaryCheck
         if (!m.HasBody || m.IsConstructor && m.IsStatic || !seen.Add(m)) return;
         foreach (var op in m.Body.Instructions)
         {
-            if (op.OpCode.Code == Code.Stsfld || op.OpCode.Code == Code.Ldsflda &&
+            if (op.OpCode.Code == Code.Stsfld && !NamespaceTableInit(m, op) ||
+                op.OpCode.Code == Code.Ldsfld && !AllowedTreeStatic(m, op) ||
+                op.OpCode.Code == Code.Ldsflda &&
                 op.Operand is not FieldDefinition { IsInitOnly: true, RVA: > 0 })
                 throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {m.FullName} at {op}");
-            if (op.Operand is MethodDefinition callee &&
-                (callee.DeclaringType.Namespace == "System.Xml" || callee.DeclaringType.DeclaringType?.Namespace == "System.Xml"))
+            if (op.Operand is MethodReference call && call.GetElementMethod() is MethodDefinition callee &&
+                (callee.DeclaringType.Namespace is "System.Xml" or LinqXml ||
+                 callee.DeclaringType.DeclaringType?.Namespace is "System.Xml" or LinqXml))
                 CheckXmlStores(callee, seen);
         }
     }

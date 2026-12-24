@@ -13,7 +13,8 @@ internal enum TemporaryReceiver
 {
     Unknown, Dictionary, StringBuilder, UriBuilder, AlternateLookup, DictionarySlot, Http, Constant,
     Stream, StreamReader, JsonDocument, ByteBuffer, JsonWriter, JsonState, JsonReader, JsonComparer, Null,
-    StringReader, XmlSettings, XmlReader, XmlWriter, XmlOutput, XmlRawWriter, XmlNameTable
+    StringReader, XmlSettings, XmlReader, XmlWriter, XmlOutput, XmlRawWriter, XmlNameTable,
+    XDocument, XElement, XAttribute, XElements, XIterator
 }
 
 internal static class TemporaryFlow
@@ -33,7 +34,8 @@ internal static class TemporaryFlow
             TemporaryReceiver.Stream or TemporaryReceiver.StreamReader or
             TemporaryReceiver.ByteBuffer or TemporaryReceiver.JsonWriter or
             TemporaryReceiver.StringReader or TemporaryReceiver.XmlSettings or
-            TemporaryReceiver.XmlReader or TemporaryReceiver.XmlWriter;
+            TemporaryReceiver.XmlReader or TemporaryReceiver.XmlWriter or
+            TemporaryReceiver.XDocument or TemporaryReceiver.XElement or TemporaryReceiver.XAttribute;
 
     // An address belongs to the current entries array, not to a future
     // replacement. A call that could edit the dictionary ends this loan.

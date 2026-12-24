@@ -706,6 +706,12 @@ static partial class TemporaryCheck
                         stack.Add(init[0]);
                         break;
                     }
+                    if (contracts != null && ctor.DeclaringType.Namespace == LinqXml &&
+                        TreeCall(method, op, ctor, init, region, targets, contracts) is { } tree)
+                    {
+                        stack.Add(tree);
+                        break;
+                    }
                     if (XmlConstructor(ctor, init, contracts) is { } xml)
                     {
                         stack.Add(xml);
@@ -811,6 +817,8 @@ static partial class TemporaryCheck
                     else if (library && method.DeclaringType.FullName is XR or XW or XRSettings or XWSettings &&
                              XmlLibraryCall(call, inputs) is { } xmlLeaf)
                         result = xmlLeaf;
+                    else if (contracts != null && TreeCall(method, op, call, inputs, region, targets, contracts) is { } treeResult)
+                        result = treeResult;
                     else if (contracts != null && XmlCall(call, inputs, contracts, Fresh()) is { } xmlResult)
                         result = xmlResult;
                     else if (library && LibraryLeaf(op, call, inputs, Fresh()) is { } leaf)

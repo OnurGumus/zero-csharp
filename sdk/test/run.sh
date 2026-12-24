@@ -5149,6 +5149,60 @@ check_temporary_contracts() {
     done
 }
 
+test_temporary_xdocument() {
+    local name="temporary XML documents" lang project dir opt guard expect cases
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "tree-$lang")
+        cp "sdk/test/fixtures/temporaryxdocument/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "tree-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! without_cr "$LOG" ||
+               [ "$(grep -Fxc '<feed xmlns="http://www.w3.org/2005/Atom"><title>News</title><entry xml:lang="en"><title>Updates &amp; news</title></entry></feed>' "$LOG")" != 10 ]; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            cases="SAVE TEXT CHILD SEQUENCE OUTER ATTACH CONTENT ATTRIBUTE"
+            if [ "$lang" = cs ]; then
+                cases="$cases MERGE ITERATOR FORMAT"
+                if [ "$(grep -Fc '<book id="1" year="1966">' "$LOG")" != 11 ] ||
+                   [ "$(grep -Fc '<author>Frank Herbert</author>' "$LOG")" != 11 ] ||
+                   [ "$(grep -Fc '<title>Emma</title>' "$LOG")" != 11 ] ||
+                   grep -Fq 'id="2"' "$LOG"; then
+                    fail "$name" "wrong changes with Optimize=$opt"; return
+                fi
+            elif [ "$(grep -Fxc '<book><title>Emma</title></book>' "$LOG")" != 11 ]; then
+                fail "$name" "wrong title with Optimize=$opt"; return
+            fi
+            for guard in $cases; do
+                case "$guard" in
+                    SAVE) expect='ZERO035: .*saved' ;;
+                    TEXT|CHILD|SEQUENCE|FORMAT) expect='ZERO035: .*after disposal' ;;
+                    OUTER|ATTACH|MERGE) expect='ZERO036: .*XContainer.Add' ;;
+                    CONTENT) expect='ZERO036: .*XElement.*ctor' ;;
+                    ATTRIBUTE) expect='ZERO036: .*XElement.SetAttributeValue' ;;
+                    ITERATOR) expect='ZERO036: .*GetEnumerator' ;;
+                esac
+                if run_in "$dir" "tree-$lang-$opt-$guard" build -p:ZeroBuildsNative=false \
+                    -p:Optimize="$opt" -p:DefineConstants="$guard" ||
+                   ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" tree temporaryxdocument/RetainTree.fsx \
+        XDocumentParseString XElementParseString XContainerAddObject XElementSetAttributeValueXName \
+        XElementget_Value XNodeToString XContainerGetElementsXName IteratorMoveNext \
+        GetBorrow GetKey GetNameBorrow GetNameKey || return
+    pass "$name"
+}
+
 test_temporary_xml() {
     local name="temporary XML" lang project dir opt guard expect cases
     can_build "$name" || return
@@ -6378,7 +6432,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_json_writer temporary_json_serializer temporary_xml temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_json_writer temporary_json_serializer temporary_xml temporary_xdocument temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

@@ -113,6 +113,7 @@ static partial class TemporaryCheck
         VerifyWriter(module, (method, args) => Verify(method, args));
         VerifySerializer(module, signatures);
         VerifyXml(module, signatures, Verify);
+        VerifyTree(module, signatures, Verify);
         File.WriteAllLines(output, signatures);
     }
 
@@ -165,6 +166,10 @@ static partial class TemporaryCheck
             // verified separately before accepting the public entry.
             if (op.OpCode.Code == Code.Callvirt && call.FullName == ReaderDisposeSlot &&
                 args[0].Is(TemporaryReceiver.StreamReader)) return nothing;
+            if (call.FullName == $"{XDoc} {XDoc}::Parse(System.String,{LinqXml}.LoadOptions)")
+                return fresh with { Receiver = TemporaryReceiver.XDocument };
+            if (call.FullName == $"{XElem} {XElem}::Parse(System.String,{LinqXml}.LoadOptions)")
+                return fresh with { Receiver = TemporaryReceiver.XElement };
             if (call.FullName == "System.String File::CheckPath(System.String)") return fresh.Read();
             if (call.FullName is "System.Int32 System.IO.Stream::Read(System.Byte[],System.Int32,System.Int32)" or
                 "System.Void System.IO.Stream::Dispose()" && args[0].Is(TemporaryReceiver.Stream)) return nothing;
