@@ -51,10 +51,11 @@ public struct Outline : IShapeVisitor
 
     public void Null() => Leaf("-");
     public void Boolean(bool value) => Leaf(value ? "yes" : "no");
-    public void Integer(long value) => Leaf(value.ToString());
-    public void Unsigned(ulong value) => Leaf(value.ToString());
-    public void Double(double value) => Leaf(value.ToString());
-    public void Char(char value) => Leaf(value.ToString());
+    // $"..." goes straight to the output here, without making a string.
+    public void Integer(long value) { Start(); Out.Line($"{value}"); }
+    public void Unsigned(ulong value) { Start(); Out.Line($"{value}"); }
+    public void Double(double value) { Start(); Out.Line($"{value}"); }
+    public void Char(char value) { Start(); Out.Line($"{value}"); }
     public void String(string value) => Leaf(value ?? "-");
     public void Enum(string name, long value) => Leaf(name);
 
@@ -76,7 +77,7 @@ public struct Outline : IShapeVisitor
     public void BeginSequence(int count)
     {
         Start();
-        Out.Line(count.ToString() + " items");
+        Out.Line($"{count} items");
         _depth++;
     }
 

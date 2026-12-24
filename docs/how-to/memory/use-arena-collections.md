@@ -68,6 +68,49 @@ scores[-42] = 999
 scores[99] not found
 ```
 
+## Free the items
+
+The items stay in the arena until you empty it. If a function needs a collection only while it runs, let it
+open a [scope](../../concepts/glossary.html#scope) on the arena. When the scope closes, it frees everything
+that was taken from the arena since it opened:
+
+```csharp no-sample
+static int CountDistinct(Arena work, ReadOnlySpan<int> ids)
+{
+    Arena.Scope scope;
+    // SAFETY: seen isn't used after the block.
+    unsafe { scope = work.OpenScope(); }
+    using (scope)
+    {
+        var seen = ArenaHashSet<int>.Create(work);
+        foreach (int id in ids)
+            seen.Add(id);
+        return seen.Count;
+    }   // the set is freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "seen isn't used after the function returns">]
+let countDistinct (work: Arena) (ids: int[]) =
+    use _ = work.OpenScope()
+    let seen = ArenaHashSet<int>.Create(work)
+    for id in ids do
+        seen.Add(id) |> ignore
+    seen.Count   // the set is freed here
+```
+
+For the numbers 3, 1, 4 and 1 it returns 3. The caller makes the arena once and passes it in, and every call uses
+the same memory again. Without the scope, each call would leave its set in the arena.
+
+Calls that use the same arena must run one after another. Give each thread
+[an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+
+To free everything in the arena at once, call `Reset()`, or `Destroy()` if you don't need the arena any more
+([Work with an arena](work-with-an-arena.html)).
+
 ## Copies share the same items
 
 An arena collection is a small struct that holds one pointer to its data in the arena. Zero's pages call
@@ -133,7 +176,7 @@ for (int i = 0; i < orders.Count; i++)
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
 for i in 0 .. orders.Count - 1 do
-    printfn "%d" (orders.Get(i))
+    Console.WriteLine(orders.Get(i))
 ```
 
 Dictionaries and sets give their items in the same order as .NET's `Dictionary` and `HashSet`: the order

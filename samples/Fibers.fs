@@ -144,7 +144,8 @@ let timer = new System.Timers.Timer(20.0)
 let ticks = ref 0
 timer.Elapsed.Add(fun _ ->
     ticks.Value <- ticks.Value + 1
-    printfn "tick %d" ticks.Value
+    Console.Write("tick ")
+    Console.WriteLine(ticks.Value)
     if ticks.Value = 5 then timer.Stop())
 timer.Start()
 Fiber.Run()

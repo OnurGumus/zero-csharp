@@ -10,8 +10,8 @@ memory, or when you want to change a few bytes in the middle of a file and leave
 For a small file that you want as a whole, `File.ReadAllText` and `File.WriteAllText` are simpler;
 see [Read and write files](read-and-write-files.html).
 
-The classes are .NET's, from `System.IO`: `FileStream`, `MemoryStream`, `StreamReader` and
-`StreamWriter`. This page shows how to use them, and what is different in a Zero program.
+The stream classes are in `System.IO`. The examples use `FileStream`, `MemoryStream`,
+`StreamReader` and `StreamWriter`.
 
 ## Change two bytes in a file
 
@@ -25,38 +25,40 @@ A file contains `0123456789`, and we want to replace `4` and `5` with dashes. A 
  after        0 1 2 3 - - 6 7 8 9
 ```
 
-This example creates the file, changes it, and reads the first six bytes back. `Name` is the file
-name, `"streams.tmp"`. `FileMode.Create` replaces the file if it already exists:
+This function creates the file, changes it and reads the first six bytes back. `Name` is the
+file name, `"round.tmp"`. `FileMode.Create` replaces the file if it already exists.
 
-<!-- sample: samples/Streams.cs file-stream -->
+**The stream examples with `Temporary.Open()` need a newer build than SDK 0.27.0.**
+For 0.27.0, see [how to use an object scope](#object-scope).
+
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.cs edit -->
 ```csharp
-// A FileStream writes through its buffer, and seeks, reads and
-// writes in the same file.
-using (var file = new FileStream(Name, FileMode.Create))
+static void Edit()
 {
+    using var scope = Temporary.Open();
+    using var file = new FileStream(Name, FileMode.Create);
     file.Write("0123456789"u8);
     file.Position = 4;
     file.Write("--"u8);
     file.Seek(0, SeekOrigin.Begin);
     Span<byte> start = stackalloc byte[6];
-    file.ReadExactly(start); // "0123--"
+    file.ReadExactly(start);
 }
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Streams.fs file-stream -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// A FileStream writes through its buffer, and seeks, reads and writes in the
-// same file.
-let start: byte[] = Array.zeroCreate 6
-do
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.fs edit -->
+```fsharp no-check reason="the temporary_streams SDK test builds and runs it"
+let edit () =
+    use scope = Temporary.Open()
     use file = new FileStream(Name, FileMode.Create)
     file.Write(ReadOnlySpan<byte>("0123456789"B))
     file.Position <- 4L
     file.Write(ReadOnlySpan<byte>("--"B))
     file.Seek(0L, SeekOrigin.Begin) |> ignore
-    file.ReadExactly(Span<byte>(start)) // "0123--"
+    let start = Array.zeroCreate<byte> 6
+    file.ReadExactly(Span<byte>(start))
 ```
 
 After the two dashes the position is 6, because each read or write moves it forward. That is why
@@ -67,6 +69,11 @@ the example calls `Seek(0, SeekOrigin.Begin)` before it reads: it goes back to t
 `"0123456789"u8` in C#, and `"0123456789"B` in F#, is text written directly as bytes.
 `stackalloc byte[6]` in the C# version makes a small buffer that disappears when the method
 returns.
+
+Open the [temporary scope](../memory/temporary-scopes.html) before the stream.
+The function disposes them in reverse order. It flushes any remaining bytes and closes
+the file, then frees the stream and its buffer together. You can call the function
+again without leaving another 4.2 KB in memory.
 
 ## Always dispose a file stream
 
@@ -148,6 +155,35 @@ let opened, _, error =
 Here the log file exists already, so `CreateNew` refuses to open it. The file still holds `one` and
 `two`, one on each line.
 
+If you write many records, keep the log open. Each new `FileStream` otherwise leaves
+about 4.2 KB in memory after `Dispose`. If you need to close the file between records,
+open a temporary scope for each append. Here `Name` is the path to the log.
+
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.cs append -->
+```csharp
+static void AddRecord(ReadOnlySpan<byte> record)
+{
+    using var scope = Temporary.Open();
+    using var file = new FileStream(Name, FileMode.Append);
+    file.Write(record);
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.fs append -->
+```fsharp no-check reason="the temporary_streams SDK test builds and runs it"
+let addRecord (record: byte[]) =
+    use scope = Temporary.Open()
+    use file = new FileStream(Name, FileMode.Append)
+    file.Write(ReadOnlySpan<byte>(record))
+```
+
+The stream flushes the record and closes before the scope frees the buffer.
+Keep `TryOpen` outside this scope. The SDK can't check its output arguments.
+For a line of text, [`File.TryAppendAllText`](read-and-write-files.html#write-again-and-again)
+reports failure without allocating a stream.
+
 ## Read and write text
 
 `StreamReader` and `StreamWriter` turn bytes into text and back. They work on top of a stream:
@@ -158,16 +194,51 @@ using (var writer = new StreamWriter(File.Create("log.txt")))
     writer.WriteLine("one");
     writer.WriteLine("two");
 }
-using var reader = new StreamReader(File.OpenRead("log.txt"));
-string? line;
-while ((line = reader.ReadLine()) != null)
-    Console.WriteLine(line);
+```
+
+To print the file, call the following function with `"log.txt"`. Open the temporary
+scope before opening the file, so it frees the reader, both buffers and all the
+lines when the function returns.
+
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.cs print -->
+```csharp
+static void PrintLog(string path)
+{
+    using var scope = Temporary.Open();
+    using var file = File.OpenRead(path);
+    using var reader = new StreamReader(file);
+    string? line;
+    while ((line = reader.ReadLine()) != null)
+        Console.WriteLine(line);
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.fs print -->
+```fsharp no-check reason="the temporary_streams SDK test builds and runs it"
+let printLog (path: string) =
+    use scope = Temporary.Open()
+    use file = File.OpenRead(path)
+    use reader = new StreamReader(file)
+    let mutable line = reader.ReadLine()
+    while not (isNull line) do
+        Console.WriteLine(line)
+        line <- reader.ReadLine()
 ```
 
 ```text
 one
 two
 ```
+
+<div class="leak-note">
+
+⚠️ **Opening a new writer each time leaves its buffer in memory.** Keep one writer
+open or [append text directly](read-and-write-files.html#write-again-and-again).
+The SDK still refuses `StreamWriter` inside `Temporary.Open()`.
+
+</div>
 
 In .NET you can also give the constructor a file name. Here it takes only a stream, so open the
 file first, as above. Disposing the writer or the reader also disposes the stream under it. If you
@@ -182,9 +253,17 @@ using var reader = new StreamReader(stream);
 string? line = reader.ReadLine();   // "hello"
 ```
 
-`ReadLine` creates a new string for each line. In a native Zero program these strings normally stay
-in memory until the program ends, so for a very large file read bytes into one buffer instead, as in
-the next section.
+<div class="leak-note">
+
+⚠️ **This example leaves about 17 KB in memory each time.** If you need the
+`StreamWriter`, use an [object scope](#object-scope). If you already have UTF-8 bytes,
+[write them directly to a temporary memory stream](#keep-data-in-memory).
+
+</div>
+
+`ReadLine` creates a string for each line. Even inside a temporary scope the strings
+stay in memory until the scope closes. For a very large file, read bytes into one
+buffer as in the next section.
 
 About encodings:
 
@@ -245,6 +324,15 @@ using (var to = File.Create("copy.jpg"))
     from.CopyTo(to);
 ```
 
+<div class="leak-note">
+
+⚠️ **Each copy leaves about 9 KB in memory** for the two streams and their buffers.
+The SDK refuses `CopyTo` inside `Temporary.Open()`. To copy files repeatedly, use
+[`File.Copy` with a span](copy-move-and-delete-files.html#back-up-a-file-again-and-again),
+which creates nothing.
+
+</div>
+
 Some streams can't do everything: a network connection has no position, for example. If you don't
 know what you were given, check `CanRead`, `CanWrite` and `CanSeek` first. Calling something the
 stream can't do throws, as in .NET.
@@ -256,59 +344,71 @@ the other abstract members. The versions that take a span call those, unless you
 
 ## Keep data in memory
 
-A `MemoryStream` is a stream over memory. It grows as you write to it:
+A `MemoryStream` grows as you write to it. To read back the second word of
+`hello, world`, pass this function a five-byte array. The space is at position 6,
+so the word starts at 7.
 
-<!-- sample: samples/Streams.cs memory -->
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.cs memory -->
 ```csharp
-// A MemoryStream grows as it's written; Position moves through it.
-var memory = new MemoryStream();
-memory.Write("hello, "u8);
-memory.Write("world"u8);
-memory.Position = 7;
-Span<byte> word = stackalloc byte[5];
-memory.ReadExactly(word); // "world"
+static void ReadWord(byte[] word)
+{
+    using var scope = Temporary.Open();
+    using var memory = new MemoryStream();
+    memory.Write("hello, "u8);
+    memory.Write("world"u8);
+    memory.Position = 7;
+    memory.ReadExactly(word, 0, 5);
+}
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Streams.fs memory -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// A MemoryStream grows as it's written; Position moves through it.
-let memory = new MemoryStream()
-memory.Write(ReadOnlySpan<byte>("hello, "B))
-memory.Write(ReadOnlySpan<byte>("world"B))
-memory.Position <- 7L
-let word: byte[] = Array.zeroCreate 5
-memory.ReadExactly(Span<byte>(word)) // "world"
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.fs memory -->
+```fsharp no-check reason="the temporary_streams SDK test builds and runs it"
+let readWord (word: byte[]) =
+    use scope = Temporary.Open()
+    use memory = new MemoryStream()
+    memory.Write(ReadOnlySpan<byte>("hello, "B))
+    memory.Write(ReadOnlySpan<byte>("world"B))
+    memory.Position <- 7L
+    memory.ReadExactly(word, 0, 5)
 ```
 
-`ToArray` returns a copy of the bytes. `AsSpan`, which .NET doesn't have, lets you look at them
-without a copy.
+After the call, the caller's array holds `world`. The scope has freed the stream and
+its internal array. You can reuse the same array on the next call.
 
-You can also give a `MemoryStream` an array of your own. Then it uses that array and never grows,
-which sets a limit on the memory it can use:
+To limit how much a stream can hold, give it an array of your own when you create it.
+Pass a 16-byte array to this function and the text fills it exactly.
 
-<!-- sample: samples/Streams.cs fixed -->
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.cs fixed -->
 ```csharp
-// Over a byte[] you give it, a MemoryStream never grows: memory is
-// bounded, and writing past the end throws NotSupportedException.
-byte[] room = new byte[16];
-var bounded = new MemoryStream(room);
-bounded.Write("sixteen bytes!!!"u8); // exactly full
+static void Fill(byte[] room)
+{
+    using var scope = Temporary.Open();
+    using var bounded = new MemoryStream(room);
+    bounded.Write("sixteen bytes!!!"u8);
+}
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Streams.fs fixed -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Over a byte[] you give it, a MemoryStream never grows: memory is bounded,
-// and writing past the end throws NotSupportedException.
-let room: byte[] = Array.zeroCreate 16
-let bounded = new MemoryStream(room)
-bounded.Write(ReadOnlySpan<byte>("sixteen bytes!!!"B)) // exactly full
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.fs fixed -->
+```fsharp no-check reason="the temporary_streams SDK test builds and runs it"
+let fill (room: byte[]) =
+    use scope = Temporary.Open()
+    use bounded = new MemoryStream(room)
+    bounded.Write(ReadOnlySpan<byte>("sixteen bytes!!!"B))
 ```
 
-One more byte would throw `NotSupportedException`, as in .NET.
+One more byte would throw `NotSupportedException`, as in .NET. Only the stream
+is temporary here. The caller can still read all 16 bytes when the function returns.
+
+If you keep a growing stream open between calls, `SetLength(0)` empties it and keeps its array
+for the next write. For a fixed stream, set `Position` back to 0 to overwrite the
+same bytes.
+
+Outside a temporary scope, `ToArray` returns a copy of the bytes. `AsSpan`, which
+.NET doesn't have, gives you a view without copying.
 
 ## Async methods
 
@@ -339,60 +439,119 @@ open one stream and keep it, and don't open a new one for each record.
 You can choose the size of the buffer with the `bufferSize` argument. 0 or 1 means no buffer. A read
 or write that is larger than the buffer goes straight to the file.
 
-If you must open many streams, create them in an [arena](../../concepts/glossary.html#arena). An
-arena is a block of memory that you free all at once. Inside `AllocateObjectsHere`, new objects go
-into the arena. This example opens a stream with an 8 KB buffer in a 16 KB arena, and measures how
-much of the arena it used:
+### Free each stream
+
+With a newer build than SDK 0.27.0, open a temporary scope for each file, as in
+[the first example](#change-two-bytes-in-a-file). A `StreamReader` can also read a
+`FileStream` or `MemoryStream` created in the same scope. This function counts the lines in
+a UTF-8 file. For a file containing `one`, a blank line and `three`, it returns 3.
+
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.cs count-lines -->
+```csharp
+static int CountLines(string path)
+{
+    using var scope = Temporary.Open();
+    using var file = File.OpenRead(path);
+    using var reader = new StreamReader(file);
+    int count = 0;
+    while (reader.ReadLine() != null)
+        count++;
+    return count;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.fs count-lines -->
+```fsharp no-check reason="the temporary_streams SDK test builds and runs it"
+let countLines (path: string) =
+    use scope = Temporary.Open()
+    use file = File.OpenRead(path)
+    use reader = new StreamReader(file)
+    let mutable count = 0
+    while not (isNull (reader.ReadLine())) do
+        count <- count + 1
+    count
+```
+
+Only the count leaves the scope. All the lines stay in memory until the function returns.
+For a very large file, [reuse one buffer](#any-stream) instead.
+
+Create the stream inside the scope. If you pass in a stream, its `Read` implementation could
+keep the reader's temporary buffer. The build refuses that case with `ZERO036`.
+
+<a id="object-scope"></a>
+
+#### With SDK 0.27.0 or other stream types
+
+If the SDK refuses a temporary scope, you can manage the lifetime yourself with an
+**object scope**. Here is the append function for SDK 0.27.0. It puts the stream and
+its buffer in an [arena](../../concepts/glossary.html#arena) that the caller supplies.
+You must check that nothing in the arena is used after the scope closes.
 
 <!-- sample: samples/Streams.cs arena -->
 ```csharp
-// Inside an arena's AllocateObjectsHere scope a stream, and its
-// buffer, come from the arena. Dispose the stream before the arena
-// goes: what's still buffered is written then.
-Arena arena = Arena.Create(16 * 1024);
-nuint before = arena.Used;
-unsafe
+// Opens the file, adds one record and closes it. The stream and its
+// buffer are in the arena, and are freed when the block ends.
+static void AddRecord(Arena work, ReadOnlySpan<byte> record)
 {
-    // SAFETY: the stream is disposed before the arena is destroyed.
-    using (arena.AllocateObjectsHere())
-    using (var file = new FileStream(Name, FileMode.Create,
-        FileAccess.Write, FileShare.None, bufferSize: 8192))
+    Arena.ObjectScope scope;
+    // SAFETY: the stream is closed, and nothing leaves the block.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
     {
-        file.Write("from the arena"u8);
+        using var file = new FileStream(Name, FileMode.Append);
+        file.Write(record);
     }
 }
-nuint used = arena.Used - before; // over 8192: the buffer
-unsafe { arena.Destroy(); } // SAFETY: nothing from it is used after this
 ```
 
 <div class="fs-alt"></div>
 
 <!-- sample: samples/Streams.fs arena -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Inside an arena's object scope a stream, and its buffer, come from the
-// arena. Dispose the stream before the arena goes: what's still buffered is
-// written then.
-let streams = Arena.Create(16un * 1024un)
-
-[<Safety "the stream is disposed before the scope closes">]
-let writeFromArena () =
-    use _ = streams.AllocateObjectsHere()
-    use file =
-        new FileStream(
-            Name, FileMode.Create, FileAccess.Write, FileShare.None, 8192)
-    file.Write(ReadOnlySpan<byte>("from the arena"B))
-
-let before = streams.Used
-writeFromArena ()
-let used = streams.Used - before // over 8192: the buffer
+// Opens the file, adds one record and closes it. The stream and its buffer
+// are in the arena, and are freed when the block ends.
+[<Safety "the stream is closed, and nothing leaves the block">]
+let addRecord (work: Arena) (record: byte[]) =
+    arena work {
+        use file = new FileStream(Name, FileMode.Append)
+        file.Write(ReadOnlySpan<byte>(record))
+    }
 ```
 
-Dispose the stream before you reset or destroy the arena. If you forget, the file loses the bytes
-that were still in the buffer. Nothing else is damaged, because only the stream itself uses that
-buffer.
+The caller makes the arena once and passes it in:
 
-The simpler [temporary scope](../../concepts/glossary.html#temporary-scope) (`Temporary.Open()`)
-can't be used here, because the SDK can't check the `FileStream` constructor.
+<!-- sample: samples/Streams.cs arena-use -->
+```csharp
+Arena work = Arena.Create(8 * 1024);   // made once
+for (int i = 0; i < 3; i++)
+    AddRecord(work, "saved\n"u8);
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Streams.fs arena-use -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+let work = Arena.Create(8un * 1024un) // made once
+let record = "saved\n"B
+for _ in 1 .. 3 do
+    addRecord work record
+```
+
+The file then holds `saved` three times, and the calls left 0 bytes on the heap.
+
+**Dispose the stream before the scope closes.** <span class="lang-text" data-lang="csharp">`using var file` does that here</span><span class="lang-text" data-lang="fsharp">`use file` does that here</span>,
+because the inner block ends first. If you forget it, the file loses the bytes that were still in the buffer.
+
+**Calls that use the same arena must run one after another.** Give each thread, and each task or fiber that can wait in the
+middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+
+**An exception must not leave the scope**, or the objects stay in the arena. If the file may be missing, open it with
+[`TryOpen`](#files).
+
+To add only a line of text, you need no stream at all. [`File.TryAppendAllText`](read-and-write-files.html#write-again-and-again)
+creates nothing.
 
 ## What's different from .NET
 
@@ -415,4 +574,5 @@ See also: [Read and write files](read-and-write-files.html), and the
 
 This section is for people working on zero-csharp itself, not for SDK projects. The streams are in
 `lib/Streams.cs` and the readers and writers in `lib/TextStreams.cs`. `samples/Streams.cs` and
-`samples/Streams.fs` run most of the examples on this page.
+`samples/Streams.fs` run most of the examples on this page. The SDK test `temporary_streams`
+runs the scoped functions in `sdk/test/fixtures/temporarystreams/`.

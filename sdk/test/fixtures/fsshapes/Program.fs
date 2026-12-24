@@ -84,10 +84,23 @@ type Outline =
     interface IShapeVisitor with
         member this.Null() = this.Leaf "-"
         member this.Boolean value = this.Leaf(if value then "yes" else "no")
-        member this.Integer value = this.Leaf(string value)
-        member this.Unsigned value = this.Leaf(string value)
-        member this.Double value = this.Leaf(string value)
-        member this.Char value = this.Leaf(string value)
+
+        member this.Integer(value: int64) =
+            this.Start()
+            Console.WriteLine value
+
+        member this.Unsigned(value: uint64) =
+            this.Start()
+            Console.WriteLine value
+
+        member this.Double(value: double) =
+            this.Start()
+            Console.WriteLine value
+
+        member this.Char(value: char) =
+            this.Start()
+            Console.WriteLine value
+
         member this.String s = this.Leaf(if isNull s then "-" else s)
         member this.Enum(name, _) = this.Leaf name
 
@@ -104,7 +117,8 @@ type Outline =
 
         member this.BeginSequence count =
             this.Start()
-            Out.Line(string count + " items")
+            Out.Write(int64 count)
+            Out.Line " items"
             this.Depth <- this.Depth + 1
 
         member this.Item<'S when 'S :> IShape>(shape: 'S) = shape.Accept(&this)

@@ -135,7 +135,11 @@ ArenaList<int> large = numbers.AsQuery().Where(static x => x > 4)
                               .ToList(arena);
 for (int i = 0; i < large.Count; i++)
     Console.Write($"{large.Get(i)} ");      // 5 8 9 7
+unsafe { arena.Reset(); } // SAFETY: large isn't used after this.
 ```
+
+The last line empties the arena. In a loop, make the arena once, before the loop, and call `Reset` at the
+end of each round. Without it, every round leaves another list in the arena, 96 bytes here.
 
 The items must be of an unmanaged type: numbers, or structs that contain only such types. Text and other
 objects can't be in an `ArenaList`.
@@ -242,6 +246,35 @@ You can free what LINQ allocates, by running the query inside an
 [object scope](run-dotnet-code-in-an-arena.html). Create the query in the scope, and also read all of its
 results there. LINQ does its work only when the results are read, so reading them after the scope would use
 freed memory. (`Temporary.Open()` can't be used for this, because the SDK can't check LINQ's code.)
+
+This function counts the numbers above a limit:
+
+```csharp no-sample
+static int CountAboveLinq(Arena work, int[] numbers, int limit)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only a number leaves the block.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+        return LinqAbove(numbers, limit);
+}
+
+static int LinqAbove(int[] numbers, int limit)
+    => numbers.Where(x => x > limit).Count();
+```
+
+Only a number leaves the scope, and a call leaves nothing behind. `LinqAbove` alone leaves 232 bytes on each
+call. The caller makes the arena once and passes it in. Calls that use the same arena must run one after another,
+so give each thread [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+
+The query is in a method of its own for a reason. The compiler makes the object that holds `limit` at the start of
+the method that has the lambda. In `CountAboveLinq` that would be before the scope opens, so the object would stay on
+the heap.
+
+A lambda that uses nothing from outside is kept in a static field after its first run. If that first run is inside
+a scope, a Debug build stops and names the mistake, and a Release build crashes. Run such a query once before you open
+the first scope
+([why](fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope)).
 
 <a id="where-a-query-can-start"></a>
 

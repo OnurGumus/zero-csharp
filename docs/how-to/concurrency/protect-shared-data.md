@@ -15,6 +15,7 @@ First find out who shares the data, because each case needs another tool:
 | Async methods or fibers on one thread, with no wait in the middle of the change | Nothing. They switch only where they wait. |
 | Async methods on one thread, with an `await` in the middle of the change | [`SemaphoreSlim`](#guard-state-across-an-await) |
 | Several threads, and the data is one number | [`Interlocked`](#share-a-result) |
+| Several threads, and the data is one dictionary, queue or stack | [A concurrent collection](#use-a-concurrent-collection) |
 | Several threads, and the data is anything else | [`lock`](#lock-shared-data) |
 | Several threads that each need memory to work with | [An arena for each thread](#give-each-thread-its-own-arena) |
 
@@ -116,6 +117,15 @@ let addOne () =
 
 Now ten calls give 10. The calls get in one after the other, in the order in which they asked.
 
+<div class="leak-note">
+
+⚠️ **Each call of `AddOne` leaves its task in memory.** If you make such calls again and again, start them
+and wait for them in a function with an
+[object scope](async-memory.html#wait-inside-an-object-scope). The semaphore is made once and stays
+outside.
+
+</div>
+
 The code uses `SemaphoreSlim` and not `lock`, because C# doesn't allow an `await` inside a `lock`.
 
 - With a larger count, that many calls may be inside at once. For example, `new SemaphoreSlim(5)`
@@ -154,6 +164,13 @@ Parallel.For(0, 100_000, fun _ ->
 <div class="lang-text" data-lang="fsharp">
 
 `hits[0]` ends at exactly 100000. With `hits[0] <- hits[0] + 1` it could be less.
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The `fun` is an object, and each run makes a new one. Make it
+once at the top of a module, `let addHit = Action<int>(fun _ -> ...)`, and pass `addHit`.
+
+</div>
 
 </div>
 
@@ -197,6 +214,32 @@ Each version takes memory, also one that was thrown away, and zero mode frees no
 program ends. So use this for data that changes now and then. For a counter, use `Interlocked`. Don't
 make a new version inside a temporary scope or an arena that is freed while another thread can still
 read it.
+
+<a id="use-a-concurrent-collection"></a>
+
+## Use a concurrent collection
+
+**This needs a newer build than SDK 0.27.0.**
+
+`ConcurrentDictionary`, `ConcurrentQueue`, `ConcurrentStack` and `ConcurrentBag` take care of the
+locking themselves, and you use them as in .NET. [.NET's
+documentation](https://learn.microsoft.com/en-us/dotnet/api/system.collections.concurrent) describes them, and [what is different
+here](../../concepts/what-works.html#same-types) is short.
+
+Each call is safe, but two calls in a row aren't one change. To add or change an entry, use
+`AddOrUpdate` and not a read followed by a write.
+
+Two things need care, because nothing collects garbage:
+
+- **Make the collection outside any arena or [temporary scope](../memory/temporary-scopes.html).** It
+  takes memory from the place where you made it. If that is an arena, several threads would use the
+  arena at once, which isn't safe. For the same reason, don't add objects from a scope that closes
+  while the collection is still in use.
+- **A `foreach` first copies all the items**, and so do `Keys` and `Values`. If you run such a loop
+  again and again, open an [object scope](../memory/temporary-scopes.html#use-an-object-scope-instead)
+  each time, around that one `foreach`, so that its copy is freed. Each thread needs [an arena of its
+  own](#give-each-thread-its-own-arena) for it. Don't call `AddOrUpdate` or `GetOrAdd` with a lambda
+  inside the scope: C# can keep the lambda for later calls, and the scope would free it.
 
 <a id="lock-shared-data"></a>
 
@@ -317,8 +360,9 @@ This is what threads may and may not share:
 
 | | May threads share it? |
 |---|---|
-| Arenas, `ArenaList`, `Dict` and the other collections | No. Give each thread its own, or use a `lock`. |
+| Arenas, `ArenaList`, `Dict`, `List<T>` and the other ordinary collections | No. Give each thread its own, or use a `lock`. |
 | `SemaphoreSlim`, tasks, `TaskCompletionSource`, channels, fibers | No. They belong to one thread. |
+| `ConcurrentDictionary`, `ConcurrentQueue`, `ConcurrentStack`, `ConcurrentBag` | Yes, if they were made outside any arena or scope. |
 | `Console` output | It is buffered. Print the results after the loop, not inside it. |
 | Creating objects with `new`, calls through interfaces, `lock`, `Interlocked`, `Volatile` | Yes. |
 | Static constructors | Yes. The first thread runs the constructor, and the others wait until it is done. |
@@ -371,8 +415,36 @@ Parallel.For(0, parts.Count, parts, sumPart);
 long heapGrowth = GC.GetTotalAllocatedBytes() - heapBefore;
 ```
 
-`Parts` is a struct with the three values that the steps need, and `TestData` is a helper of this
-sample that creates the array `sums` on the main thread. In detail:
+<div class="lang-text" data-lang="fsharp">
+
+In F#, the work of one step can look like this. Only the sum leaves the scope:
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+[<Safety "only a number leaves the scope, and the arena ends last">]
+let sumPart (perPart: int) =
+    let mine = Arena.Create(4096un)
+    let sum =
+        arena mine {
+            let mutable sum = 0L
+            for i in 0 .. perPart - 1 do
+                let scratch: int[] = Array.zeroCreate 8
+                scratch[i % 8] <- i
+                sum <- sum + int64 scratch[i % 8]
+            return sum
+        }   // the small arrays are freed here
+    mine.Destroy()
+    sum
+
+let sums: int64[] = Array.zeroCreate Parallel.ProcessorCount
+// Made once, used by every loop.
+let addPart = Action<int>(fun part -> sums[part] <- sumPart 500)
+Parallel.For(0, sums.Length, addPart) |> ignore
+```
+
+</div>
+
+About the C# example: `Parts` is a struct with the three values that the steps need, and `TestData` is
+a helper of this sample that creates the array `sums` on the main thread. In detail:
 
 - `arena.AllocateObjectsHere()` sends every `new` on this thread to the arena, until the end of
   the `using` block. So `new int[8]` takes its memory from there.
@@ -385,6 +457,21 @@ sample that creates the array `sums` on the main thread. In detail:
 
 Each sum is 124,750, and `heapGrowth` is 0. That means that all the small arrays went to the
 arenas, and none was left over.
+
+### Tasks and fibers that wait need one too
+
+Tasks and fibers share one thread, but they have the same problem if they **wait** while a scope is
+open. During the wait another one runs. If it opens a scope on the same arena, the first scope to close
+frees memory that the other still needs, and the program crashes. So:
+
+- Let a function that opens a scope take the arena as a parameter. Then its caller decides who shares it.
+- Calls that use the same arena must run one after another.
+- Give each task or fiber that can wait inside a scope an arena of its own, as in
+  [this example with fibers](use-fibers.html#free-what-a-fiber-makes) and
+  [this one with tasks](async-memory.html#wait-inside-an-object-scope).
+
+[`Temporary.Open()`](../memory/temporary-scopes.html) doesn't have this problem, because each scope takes
+an arena of its own from a pool.
 
 ## In the zero-csharp repository
 
