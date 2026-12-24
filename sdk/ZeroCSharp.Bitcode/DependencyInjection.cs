@@ -67,9 +67,8 @@ sealed partial class Reflection
         }
         foreach (var (method, instruction, items) in openItems) NameItems(method, instruction, items);
         var factories = FactoryCode();
-        foreach (var method in factories) MakeDelegatesAnew(method);
-        foreach (var method in module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody && !factories.Contains(m)))
-            CheckDelegates(method);
+        foreach (var method in module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody))
+            CheckDelegates(method, factories.Contains(method));
     }
 
     // zero-bitcode boxed-scopes: CreateScope returns a struct. As an
@@ -114,34 +113,19 @@ sealed partial class Reflection
     static bool IsFactory(MethodDefinition method) => method.HasBody &&
         method.Parameters.Count == 1 && method.Parameters[0].ParameterType.FullName == "System.IServiceProvider";
 
-    // services.AddScoped<Db>(_ => new Db(() => path)): the compiler makes the
-    // inner lambda's delegate once, and keeps it in the object that holds
-    // path. But it is in the memory of the scope that first ran the factory,
-    // which goes with that scope. So it isn't kept: each run makes its own.
-    static void MakeDelegatesAnew(MethodDefinition factory)
-    {
-        var stores = DelegateStores(factory);
-        if (stores.Length == 0) return;
-        factory.Body.SimplifyMacros(); // short jumps may get too far
-        var il = factory.Body.GetILProcessor();
-        foreach (var store in stores)
-        {
-            store.OpCode = OpCodes.Pop;
-            store.Operand = null;
-            il.InsertAfter(store, il.Create(OpCodes.Pop));
-        }
-        factory.Body.OptimizeMacros();
-    }
-
     static Mono.Cecil.Cil.Instruction[] DelegateStores(MethodDefinition method) =>
         method.Body.Instructions.Where(i => i.OpCode.Code == Code.Stfld && i.Operand is FieldReference field &&
             field.Name.StartsWith("<>9__", StringComparison.Ordinal)).ToArray();
 
-    // A factory can run any other code, too, through a delegate or an
-    // interface. There the delegate is kept only if that is safe, since a
-    // loop would otherwise make one each time round:
-    //     if (ServiceContract.KeepsDelegate(closure)) closure.<>9__N = made;
-    void CheckDelegates(MethodDefinition method)
+    // services.AddScoped<Db>(_ => new Db(() => path)): the compiler makes the
+    // inner lambda's delegate once, and keeps it in the object that holds
+    // path. But it is in the memory of the scope that first ran the factory,
+    // which goes with that scope. So it is kept only if that is safe:
+    //     if (ServiceContract.KeepsFactoryDelegate(closure)) closure.<>9__N = made;
+    // which is on the heap, where nothing would free one made each time round
+    // a loop. A factory can run any other code, too, through a delegate or an
+    // interface: that gets the same with KeepsDelegate.
+    void CheckDelegates(MethodDefinition method, bool factory)
     {
         var stores = DelegateStores(method);
         if (stores.Length == 0) return;
@@ -158,7 +142,7 @@ sealed partial class Reflection
             var keep = il.Create(OpCodes.Ldloc, made);
             foreach (var instruction in (Mono.Cecil.Cil.Instruction[])[
                 il.Create(OpCodes.Stloc, made), il.Create(OpCodes.Dup),
-                il.Create(OpCodes.Call, InjectionMethod("ServiceContract", "KeepsDelegate")),
+                il.Create(OpCodes.Call, InjectionMethod("ServiceContract", factory ? "KeepsFactoryDelegate" : "KeepsDelegate")),
                 il.Create(OpCodes.Brtrue, keep), il.Create(OpCodes.Pop), il.Create(OpCodes.Br, after), keep])
                 il.InsertBefore(store, instruction);
             il.InsertAfter(store, after);
@@ -415,5 +399,8 @@ sealed partial class Reflection
         // int? n = 5: the constant is an int.
         if (value != null && NullableElement(type) != null)
             il.Emit(OpCodes.Newobj, Bind(module, core.GetType("System.Nullable`1").Methods.Single(m => m.IsConstructor), type));
+        // [Optional, DefaultParameterValue(42)] object n: here, too.
+        else if (value is not (null or string) && !type.IsValueType)
+            il.Emit(OpCodes.Box, SystemType(value.GetType().Name));
     }
 }

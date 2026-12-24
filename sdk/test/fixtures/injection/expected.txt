@@ -12,6 +12,7 @@ lifetimes
   close db 2 
 clock, db
 True True 5 hi True True True 7 False 5 x
+as objects: True 42 text True 1099511627776 True x True
 9
 first; second at 9; 
 second at 9
@@ -156,6 +157,11 @@ a lambda it calls: number 2, from outside
 a lambda it calls: number 2, from outside
 a lambda it calls: number 2, from outside
 a loop's lambda: kept, 9
+in a helper: made 1
+in a round: number 2, number 2
+in a round: number 2, number 2
+in a round: number 2, number 2
+a factory waits: found 42
 without variables: 2, always the same
 without variables: 4, always the same
 without variables: 6, always the same

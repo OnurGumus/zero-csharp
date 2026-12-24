@@ -263,8 +263,10 @@ There are eight more rules:
   [object scope](../../concepts/glossary.html#object-scope) is open at that line. Otherwise it goes with that object
   scope, such as a web request's. Don't keep it for the next request.
 - **Build the container once.** Its own objects stay until the program ends, also after `Dispose()`. If a test
-  builds many containers, open an object scope around each one. Such a container creates one singleton at a time, so a
-  singleton's constructor must not wait for a thread that asks for another one.
+  builds many containers, open an object scope around each one. The container and its singletons are then in the test's
+  arena, which only one thread may use at a time: while another thread asks the container for objects, create nothing
+  in that arena. Such a container also creates one singleton at a time, so a singleton's constructor must not wait for
+  a thread that asks for another one.
 - **Give the rounds inside such a test an arena of their own.** The container's memory is then in the test's arena. If
   a round opens an object scope on that same arena, a singleton that is created in the round is freed with it, and the
   next round uses freed memory.

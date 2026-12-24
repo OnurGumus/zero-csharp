@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -233,6 +234,15 @@ namespace Shop
             + " " + (big == 1L << 40) + " " + on + " " + maybe.Value + " " + none.HasValue + " " + (int)day + " " + letter;
     }
 
+    // The constant is an int, the parameter an object.
+    public class BoxedDefaults([Optional, DefaultParameterValue(42)] object number,
+        [Optional, DefaultParameterValue("text")] object text, [Optional, DefaultParameterValue(1L << 40)] object big,
+        [Optional, DefaultParameterValue('x')] object letter, object nothing = null)
+    {
+        public string Text => (number is int) + " " + number + " " + text + " " + (big is long) + " " + big
+            + " " + (letter is char) + " " + letter + " " + (nothing == null);
+    }
+
     public interface IPlugin { string Name { get; } }
     public class First : IPlugin { public string Name => "first"; }
     public class Second(IClock clock) : IPlugin { public string Name => "second at " + clock.Hour; }
@@ -385,6 +395,7 @@ static partial class Program
         var services = Common();
         services.AddTransient<Shop.Many>();
         services.AddTransient<Shop.Defaults>();
+        services.AddTransient<Shop.BoxedDefaults>();
         services.AddSingleton<Shop.Box<Shop.IClock>>();
         services.AddSingleton<Shop.IPlugin, Shop.First>();
         services.AddTransient<Shop.IPlugin, Shop.Second>();
@@ -397,6 +408,7 @@ static partial class Program
         var p = scope.ServiceProvider;
         Console.WriteLine(p.GetRequiredService<Shop.Many>().Used);
         Console.WriteLine(p.GetRequiredService<Shop.Defaults>().Text);
+        Console.WriteLine("as objects: " + p.GetRequiredService<Shop.BoxedDefaults>().Text);
         Console.WriteLine(p.GetRequiredService<Shop.Box<Shop.IClock>>().Item.Hour);
         Console.WriteLine(p.GetRequiredService<Shop.Host>().Names);
         Console.WriteLine(p.GetRequiredService<Shop.IPlugin>().Name);
@@ -869,6 +881,86 @@ static partial class Program
             using var scope = provider.CreateScope();
             Console.WriteLine("a lambda it calls: " + scope.ServiceProvider.GetRequiredService<Shop.Asks>().Now);
         }
+    }
+
+    // A method that takes the provider isn't always a factory. On the heap a
+    // loop makes such a lambda once, not one each time round.
+    static void LambdaInHelper()
+    {
+        using var provider = Common().BuildServiceProvider();
+        Console.WriteLine("in a helper: made " + MadeInLoop(provider));
+    }
+
+    static int MadeInLoop(IServiceProvider provider)
+    {
+        int hour = provider.GetRequiredService<Shop.IClock>().Hour, made = 0;
+        Func<int, int> last = null;
+        for (int i = 0; i < 3; i++)
+        {
+            Func<int, int> next = x => x + hour;
+            if (!ReferenceEquals(next, last)) made++;
+            last = next;
+        }
+        return made;
+    }
+
+    // Each round frees what the factory made, but not the object that holds
+    // prefix, though both are in one arena: the lambda isn't kept there.
+    static void LambdaInRounds()
+    {
+        string prefix = "number " + Common().Count;
+#if ZERO && !ZERO_DOTNET
+        Arena work = Arena.Create();
+        Arena.ObjectScope objects;
+        unsafe { objects = work.AllocateObjectsHere(); } // SAFETY: destroyed below, when nothing in it is used anymore
+        using (objects) Rounds(prefix, work);
+        unsafe { work.Destroy(); } // SAFETY: as above
+#else
+        Rounds(prefix);
+#endif
+    }
+
+#if ZERO && !ZERO_DOTNET
+    static void Rounds(string prefix, Arena work)
+#else
+    static void Rounds(string prefix)
+#endif
+    {
+        var provider = new ServiceCollection().AddTransient<Shop.Asks>(_ => new Shop.Asks(() => prefix)).BuildServiceProvider();
+        provider.GetRequiredService<IServiceScopeFactory>(); // outside the rounds: the first request plans it
+        for (int i = 0; i < 3; i++)
+        {
+#if ZERO && !ZERO_DOTNET
+            Arena.ObjectScope round;
+            unsafe { round = work.OpenObjectScope(); } // SAFETY: nothing made in a round is used after it
+            using (round)
+#endif
+                Console.WriteLine("in a round: " + provider.GetRequiredService<Shop.Asks>().Now + ", " + Local(provider).Now);
+        }
+        // Never made a delegate of, but it doesn't own what holds prefix. The
+        // compiler keeps its lambda because of the loop.
+        Shop.Asks Local(IServiceProvider _)
+        {
+            var last = new Shop.Asks(() => "");
+            for (int i = 0; i < 2; i++) last = new Shop.Asks(() => prefix);
+            return last;
+        }
+    }
+
+    // A factory waits for an async method that asks for a transient, too.
+    static void FactoryWaits()
+    {
+        using var provider = Common().AddTransient<Shop.Doubles>()
+            .AddScoped<Shop.Asks>(p => new Shop.Asks(Loaded(p).GetAwaiter().GetResult())).BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        Console.WriteLine("a factory waits: " + scope.ServiceProvider.GetRequiredService<Shop.Asks>().Now);
+    }
+
+    static async Task<Func<string>> Loaded(IServiceProvider provider)
+    {
+        await Task.Delay(1);
+        int found = provider.GetRequiredService<Shop.Doubles>().Of(21);
+        return () => "found " + found;
     }
 
     // A lambda that uses no variables is made once, inside the first scope,
@@ -1453,6 +1545,9 @@ static partial class Program
         LambdaInFactory();
         LambdaFromOutside();
         LambdaInLoop();
+        LambdaInHelper();
+        LambdaInRounds();
+        FactoryWaits();
         LambdaWithoutVariables();
         LateDisposal();
         HeapInner();

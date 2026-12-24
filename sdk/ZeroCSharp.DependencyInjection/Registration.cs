@@ -229,6 +229,20 @@ namespace Microsoft.Extensions.DependencyInjection
             // SAFETY: only the address is used.
             unsafe { return memory.IsLive((void*)System.Runtime.CompilerServices.Unsafe.As<object, nint>(ref closure)); }
         }
+
+        /// <summary>
+        /// The same in a factory, whose delegates are used by many scopes:
+        /// only on the heap. An arena may free it before closure, even if
+        /// both are in it: an object scope opened between them ends sooner.
+        /// </summary>
+        public static bool KeepsFactoryDelegate(object closure)
+        {
+            if (!ServiceScopeState.Same(Arena.CurrentAllocator(), default)) return false;
+            // Threads can run a transient's factory at once: they must not
+            // see the delegate before what is in it.
+            System.Threading.Interlocked.MemoryBarrier();
+            return true;
+        }
     }
 
     sealed class ServiceContract<T> : ServiceContract

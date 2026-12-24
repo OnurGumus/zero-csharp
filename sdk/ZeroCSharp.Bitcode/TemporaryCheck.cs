@@ -817,7 +817,7 @@ static partial class TemporaryCheck
     // is what the compiler wrote.
     static Op? KeptDelegate(Op first) =>
         first.Next is { OpCode.Code: Code.Dup, Next: { Operand: MethodReference
-            { Name: "KeepsDelegate", DeclaringType.FullName: "Microsoft.Extensions.DependencyInjection.ServiceContract" },
+            { Name: "KeepsDelegate" or "KeepsFactoryDelegate", DeclaringType.FullName: "Microsoft.Extensions.DependencyInjection.ServiceContract" },
             Next.Operand: Op { Next: { OpCode.Code: Code.Stfld } store } } } ? store : null;
 
     static bool KnownConstructor(MethodReference ctor) =>
