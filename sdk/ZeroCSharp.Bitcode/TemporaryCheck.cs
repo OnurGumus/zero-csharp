@@ -565,6 +565,11 @@ static partial class TemporaryCheck
                         stack.Add(frame.Locals[local].Value.Read());
                         break;
                     }
+                    if (contracts != null && WriterSetting(op, region, targets, contracts) is { } setting)
+                    {
+                        Follow(setting.Next, frame);
+                        continue;
+                    }
                     if (DefaultJsonOptions(op, region, targets))
                     {
                         Assign(local, default);
@@ -639,6 +644,12 @@ static partial class TemporaryCheck
                         op.Operand is FieldDefinition { IsInitOnly: true, DeclaringType.FullName: ReaderType,
                             FieldType.FullName: StreamType, Name: "_stream" })
                         stack.Add(owner with { Receiver = TemporaryReceiver.Stream });
+                    else if (library && op.OpCode.Code == Code.Ldfld && owner.Is(TemporaryReceiver.JsonWriter) &&
+                        op.Operand is FieldDefinition { DeclaringType.FullName: Writer, Name: "_stream" })
+                        stack.Add(new Value(TemporaryOrigin.Outside, null, TemporaryReceiver.Null));
+                    else if (library && op.OpCode.Code == Code.Ldfld && owner.Is(TemporaryReceiver.JsonWriter) &&
+                        op.Operand is FieldDefinition { DeclaringType.FullName: Writer, Name: "_output" })
+                        stack.Add(owner with { Receiver = TemporaryReceiver.ByteBuffer });
                     else
                         stack.Add(owner.Read(scalar));
                     break;
@@ -686,6 +697,11 @@ static partial class TemporaryCheck
                         stack.Add(init[0]);
                         break;
                     }
+                    if (contracts != null && WriterConstructor(method, op, ctor, init, region, targets, contracts) is { } writer)
+                    {
+                        stack.Add(writer);
+                        break;
+                    }
                     if (StreamConstructor(ctor, init, contracts) is { } stream)
                     {
                         stack.Add(stream);
@@ -714,7 +730,7 @@ static partial class TemporaryCheck
                 case Code.Newarr: Pop(); stack.Add(Fresh()); break;
                 case Code.Ldlen: Pop(); stack.Add(default); break;
                 case Code.Conv_I: case Code.Conv_I4: case Code.Conv_I8:
-                case Code.Conv_U: case Code.Conv_U4: case Code.Conv_U8:
+                case Code.Conv_U1 when library: case Code.Conv_U: case Code.Conv_U4: case Code.Conv_U8:
                 // F# isNull emits box on a reference type. Keep its lifetime.
                 case Code.Box when op.Operand is TypeReference { MetadataType: MetadataType.String }: break;
                 case Code.Castclass: case Code.Isinst: break;
@@ -742,6 +758,12 @@ static partial class TemporaryCheck
                     if (library && op.Operand is FieldReference { DeclaringType.FullName: ReaderType, Name: "_stream" } &&
                         !value.Is(TemporaryReceiver.Stream))
                         throw Unknown(method, op, "an unverified stream stored in the reader");
+                    // Flush dispatches only to the original local buffer.
+                    // Dispose clears both fields. No path can set a stream.
+                    if (library && op.Operand is FieldReference { DeclaringType.FullName: Writer, Name: "_output" or "_stream" } f &&
+                        value.Receiver != TemporaryReceiver.Null &&
+                        (f.Name == "_stream" || !value.Is(TemporaryReceiver.ByteBuffer)))
+                        throw Unknown(method, op, "an unverified JSON output");
                     Store(value, $"field '{((FieldReference)op.Operand).Name.Split('@')[0]}'",
                         op.OpCode.Code == Code.Stfld ? Pop() : default);
                     break;
@@ -776,6 +798,8 @@ static partial class TemporaryCheck
                         result = leaf;
                     else if (contracts != null && StreamCall(call, inputs, method, op, contracts) is { } streamResult)
                         result = streamResult;
+                    else if (contracts != null && WriterCall(call, inputs, contracts) is { } writeResult)
+                        result = writeResult;
                     else if (contracts != null && JsonCall(call, inputs, contracts) is { } jsonResult)
                         result = jsonResult;
                     else if (BufferedGet(call, false))

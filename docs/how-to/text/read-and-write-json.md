@@ -81,9 +81,59 @@ The buffer, the writer and the text are objects. In [zero mode](../../concepts/g
 no garbage collector, and `Dispose` doesn't free memory, so they stay until the program ends. That is fine if you
 write one document. A program that writes one for each request or message must free them.
 
-So write in a function that opens an **object scope**. While the scope is open, new objects go into an
-[arena](../../concepts/glossary.html#arena), a block of memory that you made before. When it closes, they are all
-freed, and the next call uses the same memory:
+Open a [temporary scope](../memory/temporary-scopes.html) for each person. Make both the buffer
+and the writer inside it. If a buffer from outside grew here, it could keep an array that the
+scope is about to free.
+
+**The writer examples with `Temporary.Open()` need a newer build than SDK 0.27.0.**
+With 0.27.0, use [an explicit arena](#use-an-explicit-arena).
+
+<!-- sample: sdk/test/fixtures/temporaryjsonwriter/Program.cs person -->
+```csharp
+static void PrintPerson(string name, int born)
+{
+    using var scope = Temporary.Open();
+    var output = new ArrayBufferWriter<byte>();
+    using (var json = new Utf8JsonWriter(output))
+    {
+        json.WriteStartObject();
+        json.WriteString("name", name);
+        json.WriteNumber("born", born);
+        json.WriteEndObject();
+    }
+    Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan));
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryjsonwriter/Program.fs person -->
+```fsharp no-check reason="the temporary_json_writer SDK test builds and runs it"
+let printPerson (name: string) (born: int) =
+    use scope = Temporary.Open()
+    let output = ArrayBufferWriter<byte>()
+    use json = new Utf8JsonWriter(output)
+    json.WriteStartObject()
+    json.WriteString("name", name)
+    json.WriteNumber("born", born)
+    json.WriteEndObject()
+    json.Flush()
+    Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan))
+```
+
+Call the function with `"Ada"` and `1815`. It prints `{"name":"Ada","born":1815}`. The C# block
+calls `Dispose` before reading the bytes. In F#, `use` keeps the writer open until the end of
+the function, so call `Flush()` first.
+
+When the function returns, the scope frees the writer, the buffer and the string. You can
+return `output.WrittenCount` from a function that returns an integer. Keep `WrittenSpan` and
+the decoded string inside the scope.
+
+### Use an explicit arena
+
+If you need to keep the finished text, you can copy it out of an
+[object scope](../memory/run-dotnet-code-in-an-arena.html). Give the function an arena to use
+again on the next call.
 
 <!-- sample: samples/Json.cs free -->
 ```csharp
@@ -152,32 +202,57 @@ Without the scope, each call of the C# function leaves about 850 bytes. With it,
   `return text` in F#, where `arena { }` makes the copy. Only the copy then stays in memory.
 - Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
   can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
-- A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check
-  `Utf8JsonWriter` in it yet and stops with error `ZERO036`.
 
 ### Indent, and choose how characters are escaped
 
-Pass a `JsonWriterOptions`. This example writes the same object twice, with different options:
+Set the options in the same function as the writer. Use `System.Text.Encodings.Web` for
+`JavaScriptEncoder`. Call this function first with `false` for indented text, then with `true`
+for relaxed escaping.
 
-<!-- sample: samples/Json.cs options -->
+<!-- sample: sdk/test/fixtures/temporaryjsonwriter/Program.cs note -->
 ```csharp
-var pretty = new JsonWriterOptions { Indented = true, NewLine = "\n" };
-var relaxed = new JsonWriterOptions
+static void PrintNote(bool relaxed)
 {
-    Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-};
-foreach (JsonWriterOptions options in new[] { pretty, relaxed })
-{
-    var text = new ArrayBufferWriter<byte>();
-    using (var json = new Utf8JsonWriter(text, options))
+    using var scope = Temporary.Open();
+    var options = new JsonWriterOptions();
+    if (relaxed)
+        options.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
+    else
     {
-        json.WriteStartObject();
-        json.WriteString("note", "say \"hi\" <b>");
-        json.WriteNumber("ratio", 0.5);
-        json.WriteEndObject();
+        options.Indented = true;
+        options.NewLine = "\n";
     }
-    Console.WriteLine(Encoding.UTF8.GetString(text.WrittenSpan));
+    var output = new ArrayBufferWriter<byte>();
+    using var json = new Utf8JsonWriter(output, options);
+    json.WriteStartObject();
+    json.WriteString("note", "say \"hi\" <b>");
+    json.WriteNumber("ratio", 0.5);
+    json.WriteEndObject();
+    json.Flush();
+    Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan));
 }
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryjsonwriter/Program.fs note -->
+```fsharp no-check reason="the temporary_json_writer SDK test builds and runs it"
+let printNote relaxed =
+    use scope = Temporary.Open()
+    let mutable options = JsonWriterOptions()
+    if relaxed then
+        options.Encoder <- JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    else
+        options.Indented <- true
+        options.NewLine <- "\n"
+    let output = ArrayBufferWriter<byte>()
+    use json = new Utf8JsonWriter(output, options)
+    json.WriteStartObject()
+    json.WriteString("note", "say \"hi\" <b>")
+    json.WriteNumber("ratio", 0.5)
+    json.WriteEndObject()
+    json.Flush()
+    Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan))
 ```
 
 ```text
@@ -188,11 +263,9 @@ foreach (JsonWriterOptions options in new[] { pretty, relaxed })
 {"note":"say \"hi\" <b>","ratio":0.5}
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Each round makes a buffer, a writer and a text. Print it in a function with an [object scope](#free-what-the-writer-made). Make the two options once, outside the function.
-
-</div>
+The SDK can check these settings because the function starts with the defaults and sets
+each option directly. Passing an options object into the function or changing the writer's
+destination with `Reset` stops the build with `ZERO036`.
 
 In the first output, the quotes and the `<` are written as `\u0022` and `\u003C`. That is the default.
 The writer escapes everything that isn't plain ASCII, and all characters that mean something in HTML,
@@ -358,7 +431,7 @@ Console.WriteLine(bornIn """{"name":"Alan","born":1912}"""B)
 
 It prints `1912`. `Skip` jumps over the values of other properties, so a `born` inside one of them, such as the
 birth year of a parent, isn't taken by mistake. After 100 calls, the program uses no more memory than before. For a string from the document,
-use an [object scope](#free-what-the-writer-made).
+use an [object scope](#use-an-explicit-arena).
 
 ### Numbers
 
@@ -436,11 +509,41 @@ reader.Read();
 DateTimeOffset there = reader.GetDateTimeOffset(); // +03:00
 ```
 
-<div class="leak-note">
+For many messages, give each write its own buffer. Pass the two dates to this function.
+The temporary scope frees the text after printing. To read dates from an existing message,
+use the reader above outside this scope.
 
-⚠️ **This leaks if it runs again and again.** The writer is a new object, and `output` grows. Write in a function with an [object scope](#free-what-the-writer-made). A date that you read is a plain value, so the function can return it.
+<!-- sample: sdk/test/fixtures/temporaryjsonwriter/Program.cs dates -->
+```csharp
+static void PrintDates(DateTime utc, DateTimeOffset there)
+{
+    using var scope = Temporary.Open();
+    var output = new ArrayBufferWriter<byte>();
+    using var json = new Utf8JsonWriter(output);
+    json.WriteStartObject();
+    json.WriteString("utc", utc);
+    json.WriteString("istanbul", there);
+    json.WriteEndObject();
+    json.Flush();
+    Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan));
+}
+```
 
-</div>
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryjsonwriter/Program.fs dates -->
+```fsharp no-check reason="the temporary_json_writer SDK test builds and runs it"
+let printDates (utc: DateTime) (there: DateTimeOffset) =
+    use scope = Temporary.Open()
+    let output = ArrayBufferWriter<byte>()
+    use json = new Utf8JsonWriter(output)
+    json.WriteStartObject()
+    json.WriteString("utc", utc)
+    json.WriteString("istanbul", there)
+    json.WriteEndObject()
+    json.Flush()
+    Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan))
+```
 
 The end of the text says which time zone is meant:
 
@@ -488,11 +591,38 @@ reader.Read();
 Guid back = reader.GetGuid();
 ```
 
-<div class="leak-note">
+To write many IDs, pass each `Guid` to this function. It prints one object per call and
+frees the bytes before the next call.
 
-⚠️ **This leaks if it runs again and again.** The writer is a new object, and `output` grows. Write in a function with an [object scope](#free-what-the-writer-made). A `Guid` is a plain value, so the function can return it.
+<!-- sample: sdk/test/fixtures/temporaryjsonwriter/Program.cs id -->
+```csharp
+static void PrintId(Guid id)
+{
+    using var scope = Temporary.Open();
+    var output = new ArrayBufferWriter<byte>();
+    using var json = new Utf8JsonWriter(output);
+    json.WriteStartObject();
+    json.WriteString("id", id);
+    json.WriteEndObject();
+    json.Flush();
+    Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan));
+}
+```
 
-</div>
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryjsonwriter/Program.fs id -->
+```fsharp no-check reason="the temporary_json_writer SDK test builds and runs it"
+let printId (id: Guid) =
+    use scope = Temporary.Open()
+    let output = ArrayBufferWriter<byte>()
+    use json = new Utf8JsonWriter(output)
+    json.WriteStartObject()
+    json.WriteString("id", id)
+    json.WriteEndObject()
+    json.Flush()
+    Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan))
+```
 
 There are three `Read()` calls because the third token is the value, after `{` and the name.
 
@@ -514,8 +644,8 @@ See also: [Read and write XML piece by piece](read-and-write-xml.html).
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-- `samples/Json.cs` runs the C# examples, and `samples/JsonErrors.cs` checks the exceptions. The F#
-  examples have no sample.
+- `sdk/test/fixtures/temporaryjsonwriter/` runs the temporary writer examples in C# and F#.
+- `samples/Json.cs` runs the other C# examples, and `samples/JsonErrors.cs` checks the exceptions.
 - `scripts/json-check` compares the reader, the writer and `JsonDocument` with .NET 11's over millions of
   random documents and writer calls, right and wrong: the bytes written, every token's type, position and
   text, the values read, every element's answers, and the message of every exception.

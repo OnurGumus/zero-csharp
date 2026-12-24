@@ -110,6 +110,7 @@ static partial class TemporaryCheck
         Verify(implementation, [reader, default]);
         Verify(entry, [reader]);
         VerifyJson(module, (method, args) => Verify(method, args));
+        VerifyWriter(module, (method, args) => Verify(method, args));
         File.WriteAllLines(output, signatures);
     }
 
@@ -119,6 +120,12 @@ static partial class TemporaryCheck
     static bool IsSpanCopy(Op address, HashSet<Op> region, HashSet<Op> targets)
     {
         if (address.Operand is not VariableDefinition { VariableType.FullName: ReadBytes }) return false;
+        // Utf8JsonWriter.Flush copies from its byte array to the
+        // span returned by the verified buffer's GetSpan.
+        if (address.Next is { OpCode.Code: Code.Ldloc or Code.Ldloc_S or >= Code.Ldloc_0 and <= Code.Ldloc_3 } local &&
+            local.Next is { OpCode.Code: Code.Call, Operand: MethodReference spanCopy } invoke &&
+            region.Contains(invoke) && !targets.Contains(local) && !targets.Contains(invoke) && SpanCopy(spanCopy))
+            return true;
         if (address.Next is not { OpCode.Code: Code.Ldarg_0 } load ||
             load.Next is not { OpCode.Code: Code.Ldfld, Operand: FieldDefinition { FieldType.FullName: "System.Byte[]" } } field ||
             field.Next is not { OpCode.Code: Code.Call, Operand: MethodReference cast } convert ||
@@ -138,6 +145,7 @@ static partial class TemporaryCheck
         "System.Void System.ArgumentNullException::.ctor(System.String)" or
         "System.Void System.ObjectDisposedException::.ctor(System.String)" or
         "System.Void System.InvalidOperationException::.ctor(System.String)" or
+        "System.Void System.ArgumentOutOfRangeException::.ctor(System.String,System.String)" or
         "System.Void System.IndexOutOfRangeException::.ctor()" or
         "System.Void System.FormatException::.ctor()";
 
@@ -159,8 +167,10 @@ static partial class TemporaryCheck
             if (call.FullName is "System.Int32 System.IO.StreamReader::CompleteLength(System.ReadOnlySpan`1<System.Byte>)" or
                 "System.Int32 Utf8::Decode(System.ReadOnlySpan`1<System.Byte>,System.Span`1<System.Char>)") return nothing;
         }
+        if (WriterLeaf(call, args) is { } writer) return writer;
         if (JsonLeaf(call, fresh) is { } json) return json;
-        if (ArrayToSpan(call)) return args[0].Read();
+        if (ArrayToSpan(call) || FromCore(call.DeclaringType) &&
+            call.FullName == $"System.ReadOnlySpan`1<!0> {ReadBytes}::op_Implicit(!0[])") return args[0].Read();
         if (SpanCopy(call)) return nothing;
         if (call.DeclaringType.Scope.Name == "System.Private.CoreLib" &&
             call.FullName == "System.Text.StringBuilder System.Text.StringBuilder::Append(System.ReadOnlySpan`1<System.Char>)" &&

@@ -5128,6 +5128,27 @@ test_temporary_docs() {
     pass "$name"
 }
 
+# Inject static stores into a copy of the SDK library. Even with the
+# original signatures, the packaging pass must refuse the changed IL.
+check_json_contracts() {
+    local name=$1 kind=$2 script=$3 method
+    shift 3
+    local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
+    local tools=$payload/tools/zero-bitcode copy=$WORK/$kind-contracts
+    mkdir -p "$copy"
+    LOG=$WORK/$kind-contracts.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec "sdk/test/fixtures/$script" \
+        "$payload/ref/BflatLib.dll" "$copy" > "$LOG" 2>&1; then
+        fail "$name" "could not build retaining JSON methods"; return 1
+    fi
+    for method in "$@"; do
+        if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$copy/$method.dll" "$copy/new.txt" > "$LOG" 2>&1 ||
+           ! grep -q 'ZERO035: .*saved' "$LOG"; then
+            fail "$name" "generated a contract for retaining $method"; return 1
+        fi
+    done
+}
+
 test_temporary_json() {
     local name="temporary JSON documents" lang project dir opt guard expect
     can_build "$name" || return
@@ -5159,21 +5180,52 @@ test_temporary_json() {
             done
         done
     done
-    local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
-    local tools=$payload/tools/zero-bitcode copy=$WORK/json-contracts method
-    mkdir -p "$copy"
-    LOG=$WORK/json-contracts.log
-    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" \
-        --exec sdk/test/fixtures/temporaryjson/RetainDocument.fsx \
-        "$payload/ref/BflatLib.dll" "$copy" > "$LOG" 2>&1; then
-        fail "$name" "could not build retaining JSON methods"; return
-    fi
-    for method in Parse get_RootElement Dispose GetString; do
-        if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$copy/$method.dll" "$copy/new.txt" > "$LOG" 2>&1 ||
-           ! grep -q 'ZERO035: .*saved' "$LOG"; then
-            fail "$name" "generated a contract for retaining $method"; return
-        fi
+    check_json_contracts "$name" json temporaryjson/RetainDocument.fsx Parse get_RootElement Dispose GetString || return
+    pass "$name"
+}
+
+test_temporary_json_writer() {
+    local name="temporary JSON writers" lang project dir opt guard expect
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "json-writer-$lang")
+        cp "sdk/test/fixtures/temporaryjsonwriter/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "json-writer-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! without_cr "$LOG" ||
+               [ "$(grep -Fxc '  "note": "say \u0022hi\u0022 \u003Cb\u003E",' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc '{"note":"say \"hi\" <b>","ratio":0.5}' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc '{"name":"Ada","born":1815}' "$LOG")" != 1 ] ||
+               [ "$(grep -Fxc '{"name":"Alan","born":1912}' "$LOG")" != 10 ] ||
+               [ "$(grep -Fxc '{"utc":"2026-12-01T09:30:00Z","istanbul":"2026-12-01T12:30:00.5+03:00"}' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc '{"id":"ca761232-ed42-11ce-bacd-00aa0057b223"}' "$LOG")" != 11 ]; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            for guard in OUTER MERGE OPTIONS RESET WRITER BUFFER TEXT LATE OLDER ENCODING; do
+                case "$guard" in
+                    RESET) expect='ZERO036: .*Utf8JsonWriter.Reset' ;;
+                    OUTER|MERGE|OPTIONS) expect='ZERO036: .*Utf8JsonWriter.ctor' ;;
+                    WRITER|BUFFER|TEXT) expect='ZERO035: .*saved' ;;
+                    LATE) expect='ZERO035: .*after disposal' ;;
+                    OLDER) expect='ZERO036: .*Utf8JsonWriter.WriteStringValue' ;;
+                    ENCODING) expect='ZERO036: .*Encoding.GetString' ;;
+                esac
+                if run_in "$dir" "json-writer-$lang-$opt-$guard" build -p:ZeroBuildsNative=false \
+                    -p:Optimize="$opt" -p:DefineConstants="$guard" ||
+                   ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
     done
+    check_json_contracts "$name" json-writer temporaryjsonwriter/RetainWriter.fsx \
+        .ctor SetOptions WriteString Flush Dispose || return
     pass "$name"
 }
 
@@ -6220,7 +6272,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_json_writer temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

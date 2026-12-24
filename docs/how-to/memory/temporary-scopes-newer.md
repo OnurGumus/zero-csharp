@@ -321,6 +321,9 @@ freed.
 - **JSON documents** can be [read in a temporary scope](../text/use-json-documents.html#free-the-document).
   Parse a string, look up properties and array elements, and return a number or a Boolean.
   Keep the document, its elements and any strings you read inside the scope.
+- **JSON writers** can [write one message per scope](../text/read-and-write-json.html#free-what-the-writer-made).
+  Create the `ArrayBufferWriter<byte>` and the `Utf8JsonWriter` in that order inside the scope.
+  Flush the writer before reading the bytes, and use the text before the scope closes.
 - **Streams** can live in a temporary scope. Create a `FileStream` or `MemoryStream` inside it,
   then use a `StreamReader` to [count lines](../system/use-streams.html#free-each-stream).
   Keep the reader, the stream and the text inside the scope. To keep the bytes,

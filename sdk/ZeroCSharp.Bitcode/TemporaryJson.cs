@@ -15,6 +15,16 @@ static partial class TemporaryCheck
     const string ElementCtor = $"System.Void {Element}::.ctor({Document},System.Int32)";
     const string WrongKind = $"System.InvalidOperationException {Element}::WrongKind(System.String,System.Text.Json.JsonTokenType)";
 
+    static void VerifyDisposable(TypeDefinition type, string signature)
+    {
+        var dispose = type.Methods.Single(m => m.FullName == signature);
+        if (!type.IsSealed || type.BaseType.FullName != "System.Object" ||
+            !type.Interfaces.Any(i => i.InterfaceType.FullName == "System.IDisposable" && FromCore(i.InterfaceType)) ||
+            type.Methods.Any(m => m.HasOverrides) ||
+            !dispose.IsPublic || !dispose.IsVirtual || !dispose.IsFinal || !dispose.IsNewSlot)
+            throw new ToolFailure("temporary-contracts", $"Cannot verify disposal of {type.FullName}.");
+    }
+
     // The document is sealed. Check that using/use really invokes the
     // public body we analyze, including through IDisposable.
     static void VerifyJson(ModuleDefinition module, Action<MethodDefinition, Value[]> verify)
@@ -22,12 +32,9 @@ static partial class TemporaryCheck
         var document = module.GetType(Document);
         var element = module.GetType(Element);
         var dispose = document.Methods.Single(m => m.FullName == DocumentDispose);
-        if (!document.IsSealed || document.BaseType.FullName != "System.Object" ||
-            !document.Interfaces.Any(i => i.InterfaceType.FullName == "System.IDisposable" && FromCore(i.InterfaceType)) ||
-            document.Methods.Any(m => m.HasOverrides) ||
-            !dispose.IsPublic || !dispose.IsVirtual || !dispose.IsFinal || !dispose.IsNewSlot ||
-            !element.IsValueType || element.IsExplicitLayout)
-            throw new ToolFailure("temporary-contracts", "Cannot verify JsonDocument disposal or JsonElement layout.");
+        VerifyDisposable(document, DocumentDispose);
+        if (!element.IsValueType || element.IsExplicitLayout)
+            throw new ToolFailure("temporary-contracts", "Cannot verify JsonElement layout.");
 
         Value borrowed = new(TemporaryOrigin.Alias, "JSON input");
         verify(dispose, [borrowed]);
@@ -73,6 +80,11 @@ static partial class TemporaryCheck
     {
         if (address.Next is not { OpCode.Code: Code.Call, Operand: MethodDefinition call } next ||
             !region.Contains(next) || targets.Contains(next) || !call.HasThis) return null;
+        // SetOptions reads these fields from its by-value argument.
+        if (address.Operand is ParameterDefinition { ParameterType.FullName: WriterOptions } &&
+            call.DeclaringType.FullName == WriterOptions && call.IsGetter && !call.HasParameters &&
+            call.Name is "get_Encoder" or "get_MaxDepth" or "get_Indented" or "get_SkipValidation" or
+                "get_NewLine" or "get_IndentCharacter" or "get_IndentSize") return call;
         return (address.Operand, call.FullName) switch
         {
             (VariableDefinition { VariableType.FullName: JsonReader }, $"System.String {JsonReader}::GetString()") => call,
@@ -82,11 +94,12 @@ static partial class TemporaryCheck
         };
     }
 
-    // C# emits ldloca/initobj for the optional argument to Parse.
+    // C# emits ldloca/initobj for the optional JSON options argument.
     // Accept only the pair, with no jump into the initialization.
     static bool DefaultJsonOptions(Op op, HashSet<Op> region, HashSet<Op> targets) =>
-        op.Operand is VariableDefinition { VariableType.FullName: Options, VariableType.Scope.Name: "BflatLib" } &&
-        op.Next is { OpCode.Code: Code.Initobj, Operand: TypeReference { FullName: Options, Scope.Name: "BflatLib" } } &&
+        op.Operand is VariableDefinition { VariableType: { FullName: Options or WriterOptions, Scope.Name: "BflatLib" } type } &&
+        op.Next is { OpCode.Code: Code.Initobj, Operand: TypeReference { Scope.Name: "BflatLib" } init } &&
+        init.FullName == type.FullName &&
         region.Contains(op.Next) && !targets.Contains(op.Next);
 
     static Value? JsonCall(MethodReference call, Value[] inputs, Lazy<HashSet<string>> contracts)
