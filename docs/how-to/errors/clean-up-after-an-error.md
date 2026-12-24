@@ -31,8 +31,8 @@ static bool ServeGuarded(TcpClient client)
 {
     Exception? error = Catch.Run(ref client, static (ref TcpClient c) =>
     {
-        using NetworkStream stream = c.GetStream();
         Span<byte> buffer = stackalloc byte[512];
+        using NetworkStream stream = c.GetStream();
         int n;
         while ((n = stream.Read(buffer)) > 0)
         {

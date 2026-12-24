@@ -168,8 +168,8 @@ public static class Program
     // writes it back, until the client shuts its sending down.
     static void Serve(TcpClient client)
     {
-        using NetworkStream stream = client.GetStream();
         Span<byte> buffer = stackalloc byte[512];
+        using NetworkStream stream = client.GetStream();
         int n;
         while ((n = stream.Read(buffer)) > 0)
             stream.Write(buffer.Slice(0, n));
@@ -207,8 +207,8 @@ public static class Program
     {
         Exception? error = Catch.Run(ref client, static (ref TcpClient c) =>
         {
-            using NetworkStream stream = c.GetStream();
             Span<byte> buffer = stackalloc byte[512];
+            using NetworkStream stream = c.GetStream();
             int n;
             while ((n = stream.Read(buffer)) > 0)
             {
@@ -1095,6 +1095,27 @@ public static class Program
         Section("Datagram buffer");
     }
 
+    static int Refused()
+    {
+        // docs:refused
+        // Outside a fiber a call simply waits. TryConnect says why it
+        // couldn't connect, rather than ending the program.
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        int closedPort = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop(); // nothing listens there now
+        using var socket = new Socket(AddressFamily.InterNetwork,
+            SocketType.Stream, ProtocolType.Tcp);
+        bool connected = socket.TryConnect(
+            new IPEndPoint(IPAddress.Loopback, closedPort),
+            out SocketError error);
+        // connected is false, and error is SocketError.ConnectionRefused
+        // docs:end
+        Check("refused", !connected && error == SocketError.ConnectionRefused);
+        Check("not connected", !socket.Connected);
+        return closedPort;
+    }
+
     public static int Main()
     {
         bool small = Fiber.DefaultStackSize < 64 * 1024;
@@ -1169,14 +1190,14 @@ public static class Program
         for (int id = 0; id < echo.Clients; id++)
             Fiber.Spawn((echo, id), static s =>
             {
+                Span<byte> message = stackalloc byte[100];
+                Span<byte> back = stackalloc byte[100];
                 using var client = new TcpClient();
                 client.Connect(IPAddress.Loopback, s.echo.Port);
                 NetworkStream stream = client.GetStream();
-                Span<byte> message = stackalloc byte[100];
                 message.Fill((byte)s.id);
                 stream.Write(message);
                 client.Client!.Shutdown(SocketShutdown.Send);
-                Span<byte> back = stackalloc byte[100];
                 stream.ReadExactly(back);
                 if (Same(back, message) && stream.Read(back) == 0)
                     s.echo.Correct++;
@@ -1236,15 +1257,16 @@ public static class Program
         secure.Port = ((IPEndPoint)secure.Listener.LocalEndpoint).Port;
         Fiber.Spawn(secure, static s =>
         {
+            Span<byte> buffer = stackalloc byte[512];
             using TcpClient client = s.Listener.AcceptTcpClient();
             using EncryptedStream stream = Encrypt(client.GetStream(), isInitiator: false);
-            Span<byte> buffer = stackalloc byte[512];
             int n;
             while ((n = stream.Read(buffer)) > 0)   // 0 once the client closes
                 stream.Write(buffer.Slice(0, n));
         });                                         // Dispose: the server closes too
         Fiber.Spawn(secure, static s =>
         {
+            Span<byte> chunk = stackalloc byte[512];
             using var client = new TcpClient();
             client.Connect(IPAddress.Loopback, s.Port);
             using EncryptedStream stream = Encrypt(client.GetStream(), isInitiator: true);
@@ -1253,7 +1275,6 @@ public static class Program
                 message[i] = (byte)(i % 253);
             stream.Write(message);
             stream.Shutdown();
-            Span<byte> chunk = stackalloc byte[512];
             s.Correct = true;
             int n;
             while ((n = stream.Read(chunk)) > 0)
@@ -1318,12 +1339,12 @@ public static class Program
             f.Victim!.Dispose(); // its reader, waiting in Read, wakes
             quiet.Dispose();
 
+            Span<byte> back = stackalloc byte[5];
             using var polite = new TcpClient();
             polite.Connect(IPAddress.Loopback, f.Port);
             NetworkStream stream = polite.GetStream();
             stream.Write("after"u8);
             polite.Client!.Shutdown(SocketShutdown.Send);
-            Span<byte> back = stackalloc byte[5];
             stream.ReadExactly(back);
             f.EchoedAfter = Same(back, "after"u8);
         });
@@ -1336,22 +1357,7 @@ public static class Program
         Check("closed under a reader: OperationAborted", failures.Closed == SocketError.OperationAborted);
         Check("served after both", failures.EchoedAfter);
 
-        // docs:refused
-        // Outside a fiber a call simply waits. TryConnect says why it
-        // couldn't connect, rather than ending the program.
-        var probe = new TcpListener(IPAddress.Loopback, 0);
-        probe.Start();
-        int closedPort = ((IPEndPoint)probe.LocalEndpoint).Port;
-        probe.Stop(); // nothing listens there now
-        using var socket = new Socket(AddressFamily.InterNetwork,
-            SocketType.Stream, ProtocolType.Tcp);
-        bool connected = socket.TryConnect(
-            new IPEndPoint(IPAddress.Loopback, closedPort),
-            out SocketError error);
-        // connected is false, and error is SocketError.ConnectionRefused
-        // docs:end
-        Check("refused", !connected && error == SocketError.ConnectionRefused);
-        Check("not connected", !socket.Connected);
+        int closedPort = Refused();
         Section("Errors");
 
         // docs:catch
@@ -1403,13 +1409,13 @@ public static class Program
         for (int id = 0; id < 3; id++)
             Fiber.Spawn((guarded, id), static s =>
             {
+                Span<byte> message = stackalloc byte[10];
+                Span<byte> back = stackalloc byte[10];
                 using var client = new TcpClient();
                 client.Connect(IPAddress.Loopback, s.guarded.Port);
                 NetworkStream stream = client.GetStream();
-                Span<byte> message = stackalloc byte[10];
                 message.Fill(s.id == 1 ? (byte)'!' : (byte)('a' + s.id));
                 stream.Write(message);
-                Span<byte> back = stackalloc byte[10];
                 if (s.id == 1)
                 {
                     s.guarded.Dropped = stream.Read(back) == 0; // closed, nothing echoed
@@ -1498,12 +1504,12 @@ public static class Program
         // TimedOut. The connection stays open, and the next read goes on.
         var timed = new TcpListener(IPAddress.Loopback, 0);
         timed.Start();
+        Span<byte> one = stackalloc byte[1];
         using var silent = new TcpClient();
         silent.Connect(IPAddress.Loopback, ((IPEndPoint)timed.LocalEndpoint).Port);
         using TcpClient other = timed.AcceptTcpClient();
         NetworkStream patient = silent.GetStream();
         patient.ReadTimeout = 50; // milliseconds
-        Span<byte> one = stackalloc byte[1];
         int got = patient.Read(one);
         // got is 0, and patient.Error is SocketError.TimedOut
         // docs:end
