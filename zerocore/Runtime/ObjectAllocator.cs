@@ -20,6 +20,66 @@ namespace System.Runtime
     // that never sets one pays a single check per allocation.
     public static unsafe class ObjectAllocator
     {
+#if ZERO_SDK
+        // An allocator scope can end inside a try before a later throw.
+        // Update all snapshots taken during that scope on this stack.
+        // The opening order distinguishes repeated uses of the same arena
+        // and heap overrides. Do not keep pointers to disposed scopes.
+        internal struct Snapshot
+        {
+            private static ulong s_sequence;
+            private ulong _openedThrough;
+            private delegate*<void*, nuint, void*> _allocate;
+            private void* _context;
+            private bool _guarded;
+
+            internal static ulong Open() => Interlocked.Increment(ref s_sequence);
+
+            internal void Capture()
+            {
+                Get(out _allocate, out _context);
+                _guarded = HeapGuard.Enabled && HeapGuard.Active;
+                _openedThrough = Interlocked.Read(in s_sequence);
+            }
+
+            internal void Restore()
+            {
+                Get(out var current, out var context);
+                if (current != _allocate || context != _context)
+                    Set(_allocate, _context);
+                if (HeapGuard.Enabled) HeapGuard.Active = _guarded;
+            }
+
+            internal static void Close(ulong opened, delegate*<void*, nuint, void*> allocate,
+                void* context, delegate*<void*, nuint, void*> parent, void* parentContext)
+            {
+                if (CatchFrames.s_throw == null || CatchFrames.InInterrupt) return;
+                for (var mark = CatchFrames.Innermost; mark != null; mark = mark->Outer)
+                {
+                    if (mark->Kind == CatchKind.Cleanup) continue;
+                    ref Snapshot saved = ref mark->Allocator;
+                    if (opened > saved._openedThrough) break;
+                    if (saved._allocate == allocate && saved._context == context)
+                    {
+                        saved._allocate = parent;
+                        saved._context = parentContext;
+                    }
+                }
+            }
+
+            internal static void CloseGuard(ulong opened, bool previous)
+            {
+                if (CatchFrames.s_throw == null || CatchFrames.InInterrupt) return;
+                for (var mark = CatchFrames.Innermost; mark != null; mark = mark->Outer)
+                {
+                    if (mark->Kind == CatchKind.Cleanup) continue;
+                    if (opened > mark->Allocator._openedThrough) break;
+                    mark->Allocator._guarded = previous;
+                }
+            }
+        }
+#endif
+
         // One record per thread that ever needs one: its allocator setting,
         // and, for static constructors (ClassConstructorRunner), the
         // constructor it's waiting for. Its address identifies the thread.
@@ -265,6 +325,9 @@ namespace System.Runtime
             {
                 scope.Allocate = setting->Allocate;
                 scope.Context = setting->Context;
+#if ZERO_SDK
+                scope.Opened = Snapshot.Open();
+#endif
                 Set(null, null);
             }
             return scope;
@@ -275,12 +338,20 @@ namespace System.Runtime
         {
             internal delegate*<void*, nuint, void*> Allocate;
             internal void* Context;
+#if ZERO_SDK
+            internal ulong Opened;
+#endif
 
             /// <summary>Puts back the allocator that was in effect (an object scope's, if any).</summary>
             public void Dispose()
             {
                 if (Allocate != null)
+                {
+#if ZERO_SDK
+                    Snapshot.Close(Opened, null, null, Allocate, Context);
+#endif
                     Set(Allocate, Context);
+                }
             }
         }
 

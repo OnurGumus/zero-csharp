@@ -635,6 +635,12 @@ test_exception_state() {
             fail "$name" "missing scope alias diagnostic ($alias)"; return
         fi
     done
+    for alias in LIVE_LASTING LIVE_GUARD; do
+        if run_in "$dir" "exception-$alias" build -p:DefineConstants="$alias" ||
+           ! grep -q 'ZERO039.*LiveOverride.*allocator override' "$LOG"; then
+            fail "$name" "missing allocator override diagnostic ($alias)"; return
+        fi
+    done
     if run_in "$dir" exception-field build -p:DefineConstants=FIELD_SCOPE ||
        ! grep -q 'ZERO039.*FieldScope.*Arena.ObjectScope.*field' "$LOG"; then
         fail "$name" "missing object scope field diagnostic"; return

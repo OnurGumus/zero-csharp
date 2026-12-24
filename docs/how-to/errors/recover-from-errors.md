@@ -64,6 +64,9 @@ a scope in a protected block, use the local directly. A `ref` alias can
 hide its use in a handler and also gets ZERO039. If a ref struct
 contains a scope, calling its instance methods inside a protected block
 or carrying a value assigned there into a handler also gets ZERO039.
+If a handler needs an `ObjectAllocator.Lasting()` scope or a heap guard,
+open it before the `try`. The SDK reports ZERO039 when a scope of either
+kind is assigned inside the protected block and used after it.
 The check covers methods in referenced Zero libraries, even unused ones.
 F# supports the simple type test above. A desktop C# program that needs a
 handler rewrite must have a standard entry point and no named native exports.

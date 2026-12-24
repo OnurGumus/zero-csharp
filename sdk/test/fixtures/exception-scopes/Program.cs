@@ -233,6 +233,64 @@ static class Program
         finally { outer.Dispose(); }
     }
 
+    static bool CloseLasting(Arena arena, bool useCopy)
+    {
+        var objects = Open(arena);
+        var lasting = System.Runtime.ObjectAllocator.Lasting();
+        try
+        {
+            if (useCopy)
+            {
+                using (lasting) throw new FormatException();
+            }
+            lasting.Dispose();
+            throw new FormatException();
+        }
+        catch (FormatException)
+        {
+            nuint before = arena.Used;
+            string text = "lasting" + index;
+            return arena.Used > before && text == "lasting1";
+        }
+        finally { objects.Dispose(); }
+    }
+
+#if LIVE_LASTING || LIVE_GUARD
+    static void LiveOverride()
+    {
+#if LIVE_LASTING
+        System.Runtime.ObjectAllocator.LastingScope scope = default;
+#else
+        Arena.HeapGuard scope = default;
+#endif
+        try
+        {
+#if LIVE_LASTING
+            scope = System.Runtime.ObjectAllocator.Lasting();
+#else
+            scope = Arena.GuardHeapAllocations();
+#endif
+            throw new FormatException();
+        }
+        finally { scope.Dispose(); }
+    }
+#endif
+
+    static bool CloseGuard()
+    {
+        var guard = Arena.GuardHeapAllocations();
+        try
+        {
+            guard.Dispose();
+            throw new FormatException();
+        }
+        catch (FormatException)
+        {
+            string text = "heap" + index;
+            return text == "heap1";
+        }
+    }
+
     static bool FixedBuffer()
     {
         int[] values = [1, 2];
@@ -297,6 +355,9 @@ static class Program
         if (!CloseBeforeThrow(second, arena, false)) return 10;
         if (!CloseBeforeThrow(second, arena, true)) return 11;
         if (!SameArena(second, arena)) return 12;
+        if (!CloseLasting(second, false)) return 13;
+        if (!CloseLasting(second, true)) return 14;
+        if (!CloseGuard()) return 15;
         Finish(second);
         Finish(arena);
         Console.WriteLine("PASS");

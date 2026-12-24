@@ -1198,13 +1198,13 @@ public partial struct Arena
             scope.Record = ScopeRecords.Take(frames);
             scope.Generation = scope.Record->Generation;
             System.Runtime.ObjectAllocator.Get(out scope.PreviousAllocate, out scope.PreviousContext);
-#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+#if ZERO_SDK
             scope.Record->State = _state;
             scope.Record->Parent = new AllocatorSetting
             {
                 Allocate = scope.PreviousAllocate, Context = scope.PreviousContext
             };
-            scope.Record->Opened = Interlocked.Increment(ref ScopeRecords.Sequence);
+            scope.Record->Opened = System.Runtime.ObjectAllocator.Snapshot.Open();
 #endif
             System.Runtime.ObjectAllocator.Set(&AllocateObject, _state);
         }
@@ -1383,7 +1383,7 @@ public partial struct Arena
         internal ScopeRecord* Next;  // on the free list
         internal Catch.Ticket Ticket; // its place on a Catch.Run's list, if any
         internal uint Generation;
-#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+#if ZERO_SDK
         internal void* State;
         internal AllocatorSetting Parent;
         internal ulong Opened;
@@ -1394,9 +1394,6 @@ public partial struct Arena
     // the list (on the C64 statics sit in front of the heap).
     internal static class ScopeRecords
     {
-#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
-        internal static ulong Sequence;
-#endif
         // The records not in use, every thread's: a list changed only by
         // atomic swaps. Taking empties it and puts back the rest, so no record
         // can be taken twice.
@@ -1539,8 +1536,9 @@ public partial struct Arena
                 // SAFETY: as in Take. Off its Catch.Run's list first, so no
                 // throw gives it back too.
                 Catch.Closing(record->Ticket);
-#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
-                Catch.Recovery.ScopeClosed(record, &AllocateObject);
+#if ZERO_SDK
+                System.Runtime.ObjectAllocator.Snapshot.Close(record->Opened, &AllocateObject,
+                    record->State, record->Parent.Allocate, record->Parent.Context);
 #endif
                 record->Generation = generation + 1;
 #if !ZERO_DOTNET

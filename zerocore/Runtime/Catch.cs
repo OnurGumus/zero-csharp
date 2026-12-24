@@ -49,6 +49,9 @@ namespace System.Runtime
         public CatchFrame* Outer;    // the mark further up the stack, if any
         public Exception? Exception;  // what was thrown, once it was
         public void* Handles;        // lib/Catch.cs's: the files and sockets to close if something is
+#if ZERO_SDK
+        internal ObjectAllocator.Snapshot Allocator;
+#endif
         internal CatchKind Kind;
         public bool Inner => Kind != CatchKind.Public;
         public void* Natives;        // native blocks code under this mark holds (TextBuffer's): freed when Run ends
