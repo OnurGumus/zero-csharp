@@ -301,6 +301,19 @@ namespace System.Runtime
                 if (ExceptionTrace.Supported)
                     Environment.FailFastResumed(RuntimeExports.UnhandledMessage(error), error);
 #endif
+#if WASM && INTERRUPTS
+                // A finally or an unmatched handler can resume a reserved
+                // interrupt exception. Do not allocate an error string or
+                // call a virtual getter in the interrupt.
+                if (InInterrupt)
+                {
+                    Environment.WritePendingOutput();
+                    ReadOnlySpan<byte> prefix = "Unhandled exception: "u8;
+                    fixed (byte* text = prefix)
+                        Platform.write(2, text, (nuint)prefix.Length);
+                    Environment.FailFast(Exception.MessageOf(error) ?? "Exception");
+                }
+#endif
                 RuntimeExports.RhpThrowEx(error);
             }
             else

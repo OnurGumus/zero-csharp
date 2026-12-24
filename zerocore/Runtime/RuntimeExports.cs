@@ -206,19 +206,6 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static string UnhandledMessage(Exception e)
         {
-#if WASM && INTERRUPTS
-            // A finally can resume into an interrupt with no outer
-            // mark. Avoid both string concatenation and a virtual getter
-            // that could allocate. FailFast writes the rest of the line.
-            if (CatchFrames.InInterrupt)
-            {
-                Environment.WritePendingOutput();
-                ReadOnlySpan<byte> prefix = "Unhandled exception: "u8;
-                fixed (byte* text = prefix)
-                    Platform.write(2, text, (nuint)prefix.Length);
-                Environment.FailFast(Exception.MessageOf(e) ?? "Exception");
-            }
-#endif
             string message = e.Message;
             return message == null ? "Unhandled exception" : "Unhandled exception: " + message;
         }

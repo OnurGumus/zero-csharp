@@ -1475,13 +1475,15 @@ public partial struct Arena
                         Environment.FailFast("Arena.AllocateObjectsHere: out of memory");
                 }
                 record->Next = null;
-#if ZERO_DOTNET
-                record->Ticket = Catch.Opened((nint)record, &Abandoned);
-#else
-#if ZERO_CHECKED_TEMPORARY
+#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+                // The SDK has local handlers and temporary scopes. A
+                // scope must retire on the mark that owns its storage.
                 Catch.EnsureScopeTracker();
-#endif
                 record->Ticket = Catch.Tracker.s_instance?.TrackScope((nint)record, &Abandoned) ?? default;
+#else
+                record->Ticket = Catch.Opened((nint)record, &Abandoned);
+#endif
+#if !ZERO_DOTNET
                 if (System.Runtime.LeakReport.Enabled && frames > 0)
                     System.Runtime.LeakReport.Add(record, System.Runtime.LeakReport.Scope, 0, null, frames);
 #endif

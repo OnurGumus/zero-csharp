@@ -597,6 +597,12 @@ test_exception_interrupt() {
            { [ "$action" = run ] && ! grep -q PASS "$LOG"; }; then
             fail "$name" "$target $action failed"; return
         fi
+        if [ "$action" = run ]; then
+            if run_in "$dir" "exception-$target-resume" run --no-build -p:ZeroTarget="$target" -- resume ||
+               ! grep -q 'Unhandled exception: IndexOutOfRangeException' "$LOG"; then
+                fail "$name" "$target lost the interrupt fault after finally"; return
+            fi
+        fi
     done
     pass "$name ($action)"
 }

@@ -439,6 +439,7 @@ public static partial class Catch
         bool _interrupt;
 #endif
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal unsafe void Capture(ScratchCheckpoint* scratch)
         {
             // SAFETY: pointers are restored only on the stack that saved them.
@@ -457,6 +458,7 @@ public static partial class Catch
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void RestoreAllocator()
         {
             // SAFETY: the saved allocator predates the protected call.
@@ -475,6 +477,7 @@ public static partial class Catch
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal unsafe void RestoreScratch(ScratchCheckpoint* scratch, bool failed)
         {
 #if !ZERO_DOTNET
@@ -521,17 +524,11 @@ public static partial class Catch
             // allocated even when every lock was left: freed there too.
             if (locks.Count != 0 || locks.More != null)
                 s_locksAfter(&locks, error != null);
-            if (error == null)
-            {
-                recovery.RestoreScratch(&scratch, false);
-                if (mark.Handles != null)
-                    s_handlesAfter(&mark, false);
-                return null;
-            }
-            recovery.RestoreAllocator();
+            if (error != null)
+                recovery.RestoreAllocator();
             if (mark.Handles != null)
-                s_handlesAfter(&mark, true);
-            recovery.RestoreScratch(&scratch, true);
+                s_handlesAfter(&mark, error != null);
+            recovery.RestoreScratch(&scratch, error != null);
             // A temporary scope may have copied the exception out.
             return mark.Exception;
         }
