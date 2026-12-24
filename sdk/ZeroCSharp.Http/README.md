@@ -196,6 +196,13 @@ host name checks. The `ws://` scheme uses plain TCP.
     await socket.SendAsync(text, WebSocketMessageType.Text, true, token);
     await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", token);
 
+For a single text request and reply, use
+`ClientWebSocket.ExchangeText(url, message, maxReplyBytes, millisecondsTimeout)`.
+It waits synchronously, joins the socket tasks and closes the connection.
+Pass a nonnegative byte limit below `int.MaxValue` and a positive timeout.
+In a `Temporary.Open()` scope, consume the reply before the scope ends.
+Use `Catch.Run` inside that scope to recover from errors.
+
 For a service with subprotocols, call `socket.Options.AddSubProtocol` once
 per name in preference order before connecting. Names must be unique HTTP
 tokens. Check `socket.SubProtocol` after connecting. It is `null` when

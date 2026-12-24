@@ -12,6 +12,8 @@ static partial class TemporaryCheck
     // copies retained bytes into its own slots. A response or body, however,
     // belongs to the current request. Never treat a stream lease this way.
     const string HttpAssembly = "ZeroCSharp.Http";
+    const string SocketClient = "System.Net.WebSockets.ClientWebSocket";
+    const string ExchangeText = $"System.String {SocketClient}::ExchangeText(System.String,System.String,System.Int32,System.Int32)";
     const string Client = "System.Net.Http.HttpClient";
     const string Response = "System.Net.Http.HttpResponseMessage";
 
@@ -105,8 +107,11 @@ static partial class TemporaryCheck
     static Value? StreamingCall(MethodDefinition method, Op op, MethodReference call, Value[] inputs,
         List<ExceptionHandler>? nested, Lazy<HashSet<string>> contracts, Value fresh)
     {
-        if (!call.HasThis || op.OpCode.Code != Code.Callvirt) return null;
         var type = call.DeclaringType;
+        if (!call.HasThis && op.OpCode.Code == Code.Call && call.FullName == ExchangeText &&
+            type.Scope is AssemblyNameReference { Name: HttpAssembly } && contracts.Value.Contains(HttpAssembly))
+            return fresh;
+        if (!call.HasThis || op.OpCode.Code != Code.Callvirt) return null;
         var receiver = inputs[0].Receiver;
         if (receiver is R.StreamingReply or R.ResponseStream && FromCore(type) &&
             call.FullName == "System.Void System.IDisposable::Dispose()") return default(Value);
@@ -175,6 +180,7 @@ static partial class TemporaryCheck
             !FromCore(find.DeclaringType) || !FromCore(copy.DeclaringType))
             throw new ToolFailure("temporary-contracts", $"Cannot verify HttpHeaders.TryGetValues in '{file}'.");
         VerifyHttpStreams(library, module);
+        VerifyWebSocket(module);
         signatures.Add(HttpAssembly + " " + Fingerprint(file));
     }
 

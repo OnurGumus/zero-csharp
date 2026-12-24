@@ -95,6 +95,52 @@ public sealed class ClientWebSocket : WebSocket
         }
     }
 
+    /// <summary>Connect, send one text message, read one complete text reply and close.
+    /// Waits on the cooperative scheduler. The timeout covers the whole exchange.</summary>
+    public static string ExchangeText(string uri, string message, int maxReplyBytes, int millisecondsTimeout)
+    {
+        if (maxReplyBytes < 0 || maxReplyBytes == int.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(maxReplyBytes));
+        if (millisecondsTimeout <= 0)
+            throw new ArgumentOutOfRangeException(nameof(millisecondsTimeout));
+
+        // A throw in native code skips finally. Catch before disposing either
+        // resource, then join all socket work before reporting the failure.
+        var limit = new CancellationTokenSource(millisecondsTimeout);
+        var socket = new ClientWebSocket();
+        string reply = null;
+        var error = Catch.Run(() =>
+        {
+            var token = limit.Token;
+            socket.ConnectAsync(uri, token).Wait();
+            socket.SendAsync(Encoding.UTF8.GetBytes(message), WebSocketMessageType.Text, true, token)
+                .GetAwaiter().GetResult();
+            // Allow a final empty fragment after exactly maxReplyBytes.
+            var buffer = new byte[maxReplyBytes + 1];
+            int count = 0;
+            while (true)
+            {
+                var part = socket.ReceiveAsync(buffer.AsMemory(count), token).Result;
+                if (part.MessageType == WebSocketMessageType.Close)
+                {
+                    socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, token).Wait();
+                    throw new WebSocketException("The server closed the connection.");
+                }
+                if (part.MessageType != WebSocketMessageType.Text)
+                    throw new WebSocketException("Expected a text reply.");
+                count += part.Count;
+                if (count == buffer.Length) throw new WebSocketException("Reply too long.");
+                if (part.EndOfMessage) break;
+            }
+            reply = Encoding.UTF8.GetString(buffer, 0, count);
+            socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", token).Wait();
+        });
+        socket.Dispose();
+        limit.Dispose();
+        if (error != null) throw error;
+        return reply;
+    }
+
     public Task ConnectAsync(string uri, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(uri);

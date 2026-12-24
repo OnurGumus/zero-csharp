@@ -297,6 +297,23 @@ static class OptionalLibraries
             (buffered >= required || checked(WebSocketFrame.ReadAhead - buffered) > 0);
     }
 
+    // ExchangeText reserves one extra byte. At the limit a final empty
+    // fragment still fits, while the first excess byte fills the buffer.
+    [Prove, NoAlloc]
+    static bool WebSocketReplyLimit(int limit, int used, long remaining, int read)
+    {
+        Prove.Assume(limit >= 0 && limit < int.MaxValue && used >= 0 && used <= limit);
+        Prove.Assume(remaining >= 0);
+        int capacity = checked(limit + 1);
+        int room = checked(capacity - used);
+        if (room < 1) return false;
+        int take = WebSocketFrame.PayloadSlice(remaining, room);
+        if (read < 0 || read > take) return true;
+        int total = checked(used + read);
+        return total <= capacity && (total == capacity) == (total > limit) &&
+            (used != limit || (total == capacity) == (read != 0));
+    }
+
     // Even a 63-bit frame can be consumed one bounded read at a time.
     [Prove, NoAlloc]
     static bool WebSocketReadFits(byte second, long extended, int capacity, int read)
