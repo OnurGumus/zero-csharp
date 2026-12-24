@@ -10,6 +10,9 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
 {
     static ToolFailure Error(string message) => new("reflect", "error ZERO034: " + message);
 
+    internal static bool IsInjectionLibrary(string path) =>
+        Path.GetFileName(path) == InjectionAssembly + ".dll";
+
     public static void Build(string[] args)
     {
         ToolFailure RewriteError(string message) => args.Contains("--exceptions")
@@ -57,16 +60,25 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
             throw RewriteError("signed programs are not supported");
         if (args.Contains("--entry") && (program.EntryPoint == null || GuardedLoops.HasNamedExports(program) ||
                                         !GuardedLoops.WriteEntry(program, dir)))
-            throw RewriteError("expected a C# program with a standard entry point and no native exports");
+            throw RewriteError(args.Contains("--exceptions")
+                ? "expected a C# program with a standard entry point and no native exports"
+                : "ZeroReflection and ZeroCSharp.DependencyInjection need a C# program with a standard entry point " +
+                  "and no native exports ([UnmanagedCallersOnly(EntryPoint = ...)])");
 
+        string? library = args.Skip(3).FirstOrDefault(IsInjectionLibrary);
         using var contract = ModuleDefinition.ReadModule(args[2], options);
         using var system = ModuleDefinition.ReadModule(Path.Combine(refs, "System.Private.CoreLib.dll"), options);
         try
         {
             if (!args.Contains("--no-reflection"))
-                new Reflection(program, contract, system).Rewrite(args.Contains("--full"));
+            {
+                var rewriter = new Reflection(program, contract, system);
+                using var services = library == null ? null : ModuleDefinition.ReadModule(library, options);
+                if (services != null) rewriter.RewriteInjection(services);
+                rewriter.Rewrite(args.Contains("--full"));
+            }
             if (args.Contains("--exceptions"))
-                ExceptionRegions.Rewrite(program, system, args.Contains("--fsharp"));
+                ExceptionRegions.Rewrite(program, system, args.Contains("--fsharp"), library != null);
             if (args.Contains("--fsharp") && !args.Contains("--checked-loops"))
                 FSharpInvocations.Add(program, Path.Combine(refs, "System.Private.CoreLib.dll"));
             CompilerCaches.WriteWithSymbols(program, output);

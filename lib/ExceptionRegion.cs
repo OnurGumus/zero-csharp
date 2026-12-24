@@ -21,6 +21,45 @@ namespace System.Runtime.CompilerServices
             unsafe { call->Body(call->State); }
         }
 
+        private struct CleanupCall
+        {
+            internal GenericCall Call;
+            internal Catch.Leaving Leaving;
+        }
+
+        private static unsafe void InvokeCleanup(void* context)
+        {
+            // SAFETY: Finish keeps the pending exception live for this call.
+            unsafe
+            {
+                var cleanup = (CleanupCall*)context;
+                CatchFrames.Innermost->Leaving = &cleanup->Leaving;
+                Invoke(&cleanup->Call);
+            }
+        }
+
+        // A service scope disposed in finally can own part of the
+        // exception. Its Dispose updates Leaving before freeing the arena.
+        // A new throw in finally takes precedence over that exception.
+        public static unsafe Exception? Finish(delegate*<void*, void> body, void* state, Exception? error)
+        {
+            // SAFETY: generated cleanup is synchronous, like ProtectGeneric.
+            unsafe
+            {
+                if (error == null)
+                {
+                    body(state);
+                    return null;
+                }
+                CleanupCall cleanup = default;
+                cleanup.Call.Body = body;
+                cleanup.Call.State = state;
+                cleanup.Leaving.Error = error;
+                cleanup.Leaving.Home = Arena.CurrentAllocator();
+                return Protect(&InvokeCleanup, &cleanup) ?? cleanup.Leaving.Error;
+            }
+        }
+
         public static unsafe Exception? ProtectGeneric(delegate*<void*, void> body, void* state)
         {
             // SAFETY: Protect completes synchronously.

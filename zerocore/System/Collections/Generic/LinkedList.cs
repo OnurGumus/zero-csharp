@@ -1,6 +1,6 @@
 namespace System.Collections.Generic;
 
-public sealed class LinkedListNode<T>
+public sealed class LinkedListNode<T> : ICollectionNode
 {
     public LinkedListNode(T value) => _value = value;
     private T _value;

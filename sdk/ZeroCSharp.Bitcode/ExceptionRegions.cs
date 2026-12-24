@@ -10,7 +10,7 @@ using static Mono.Cecil.Cil.OpCodes;
 
 namespace ZeroBitcode;
 
-sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, ModuleDefinition lib, bool fsharp)
+sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, ModuleDefinition lib, bool fsharp, bool services)
 {
     internal static ToolFailure Error(string reason) => new("exceptions", "error ZERO039: " + reason);
 
@@ -44,7 +44,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             if (library.Assembly.Name.HasPublicKey)
                 throw Error($"cannot rewrite signed library {path}");
             bool fsharp = library.AssemblyReferences.Any(r => r.Name == "FSharp.Core");
-            Rewrite(library, system, fsharp);
+            Rewrite(library, system, fsharp, references.Any(Reflection.IsInjectionLibrary));
             CompilerCaches.WriteWithSymbols(library, output);
         }
     }
@@ -76,17 +76,18 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             !(handlers.Count == 1 && IsAsync(method) && IsBuilderCatch(method, handlers[0]));
     }
 
-    public static void Rewrite(ModuleDefinition program, ModuleDefinition system, bool fsharp)
+    public static void Rewrite(ModuleDefinition program, ModuleDefinition system, bool fsharp, bool services)
     {
         // Recovery shares the allocator and scratch snapshots in BflatLib.
         using var lib = ModuleDefinition.ReadModule(Path.Combine(Path.GetDirectoryName(system.FileName)!, "BflatLib.dll"));
-        var pass = new ExceptionRegions(program, system, lib, fsharp);
+        var pass = new ExceptionRegions(program, system, lib, fsharp, services);
         foreach (var method in program.GetTypes().SelectMany(t => t.Methods)
                      .Where(NeedsRewrite).ToArray())
             new RewriteMethod(pass, method).Run();
     }
 
     readonly bool allowTypeFilter = fsharp;
+    readonly MethodReference? finish = services ? Helper(module, lib, "Finish") : null;
     readonly MethodReference protect = Helper(module, lib, "Protect");
     readonly MethodReference protectGeneric = Helper(module, lib, "ProtectGeneric");
     readonly MethodReference scopeOrder = Helper(module, lib, "ScopeOrder");
@@ -595,7 +596,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 Emit(Op.Create(Ret));
             }
 
-            int Protected(Region region, FieldDefinition? caught, Op? done)
+            MethodDefinition NewHelper()
             {
                 var types = owner.module.TypeSystem;
                 // A bounded allocation or crash trace may stop before the
@@ -607,6 +608,13 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 foreach (var p in owner.Original.GenericParameters)
                     helper.GenericParameters.Add(new GenericParameter(p.Name, helper) { Attributes = p.Attributes });
                 owner.Original.DeclaringType.Methods.Add(helper);
+                return helper;
+            }
+
+            int Protected(Region region, FieldDefinition? caught, Op? done)
+            {
+                var types = owner.module.TypeSystem;
+                var helper = NewHelper();
                 var body = new Emitter(owner, helper.Body, null, region.Begin, region.End);
                 body.Range(region.Begin, region.End, caught, null);
                 body.Finish();
@@ -674,9 +682,32 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                         Emit(Op.Create(Stfld, owner.Bind(error)));
                         Emit(normal);
                     }
-                    var after = Op.Create(Nop);
-                    Range(owner.Index(handlers[0].HandlerStart), owner.Index(handlers[0].HandlerEnd), caught, after);
-                    Emit(after);
+                    int start = owner.Index(handlers[0].HandlerStart);
+                    int limit = owner.Index(handlers[0].HandlerEnd);
+                    if (owner.Runtime.finish is { } finish)
+                    {
+                        // Dispose can close a service scope owning part of
+                        // the pending exception. Keep it visible to cleanup.
+                        var cleanup = NewHelper();
+                        var code = new Emitter(owner, cleanup.Body, null, start, limit);
+                        var ret = Op.Create(Ret);
+                        code.Range(start, limit, caught, ret);
+                        code.Emit(ret);
+                        code.Finish();
+                        Address();
+                        Emit(Op.Create(Ldftn, owner.Bind(cleanup)));
+                        Address();
+                        Emit(Op.Create(Conv_U));
+                        Read(error);
+                        Emit(Op.Create(Call, finish));
+                        Emit(Op.Create(Stfld, owner.Bind(error)));
+                    }
+                    else
+                    {
+                        var after = Op.Create(Nop);
+                        Range(start, limit, caught, after);
+                        Emit(after);
+                    }
                     Read(error);
                     Emit(Op.Create(Brfalse, success));
                     Resume(error);

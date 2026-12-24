@@ -32,6 +32,7 @@ for source in "${sources[@]}"; do
         s/Number.AsSpan\(([a-z]+)\)/\1.AsSpan()/g
         /\[ScopeSafe|_home[.]Enter|void IHasCollectionHome/d
         s/[:,] IHasCollectionHome$//
+        s/ *[:,] ICollectionNode//
         s/_items\._version\+\+;/_items.Changed();/
     ' "$root/$source" > "$work/$(basename "$source")"
 done

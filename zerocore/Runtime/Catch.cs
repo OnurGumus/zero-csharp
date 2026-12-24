@@ -49,6 +49,7 @@ namespace System.Runtime
         public CatchFrame* Outer;    // the mark further up the stack, if any
         public Exception? Exception;  // what was thrown, once it was
         public void* Handles;        // lib/Catch.cs's: the files and sockets to close if something is
+        public System.Collections.Generic.CollectionHome Home; // an inner mark's: where objects went when it was made
 #if ZERO_SDK
         internal ObjectAllocator.Snapshot Allocator;
 #endif
@@ -56,6 +57,9 @@ namespace System.Runtime
         public bool Inner => Kind != CatchKind.Public;
         public void* Natives;        // native blocks code under this mark holds (TextBuffer's): freed when Run ends
         public void* Locks;          // lib/Catch.cs's: the locks taken under it and not yet left (Lock, Monitor)
+        public void* Leaving;        // lib/Catch.cs's: exceptions kept while cleanup under this mark runs
+        public void* Around;         // the one of them this mark was made for: still there if its cleanup throws
+        public int LocksBefore;      // an inner mark's: how many of its Locks (the Catch.Run's around) were taken before it
         public int Claims;           // lib/Arena.cs's DebugChecks claims this thread held when the mark was made
     }
 
@@ -182,6 +186,24 @@ namespace System.Runtime
             RunInner(frame, body, argument);
         }
 
+        // For a mark of zerocore's own, before RunInner.
+        internal static void BeginInner(CatchFrame* frame, System.Collections.Generic.CollectionHome home)
+        {
+            frame->Saved = null;
+            frame->Handles = null;
+            frame->Kind = CatchKind.Cleanup;
+            frame->Home = home;
+            // A lib/Catch.cs HeldLocks starts with its Count.
+            CatchFrame* outer = t_innermost;
+#if ZERO_SDK
+            // Regions leave locks with the enclosing public mark.
+            while (outer != null && outer->Kind == CatchKind.Region)
+                outer = outer->Outer;
+#endif
+            frame->Locks = outer != null ? outer->Locks : null;
+            frame->LocksBefore = frame->Locks != null ? *(int*)frame->Locks : 0;
+        }
+
         // The same without setting the pointers: for zerocore's own marks
         // (Lazy's), which matter only once lib/'s Catch.Run has set them.
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -189,6 +211,8 @@ namespace System.Runtime
         {
             frame->Exception = null;
             frame->Natives = null;
+            frame->Leaving = null;
+            frame->Around = null;
             // Claims exist only with 64-bit pointers (lib's ThreadsChecked):
             // elsewhere this is left out while compiling (240 bytes on the C64).
             if (sizeof(nuint) == 8)

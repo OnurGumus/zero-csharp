@@ -232,8 +232,76 @@ public static class Program
         });
     // docs:end
 
+    // A callback registered in a Lazy's factory is the Catch.Run's around it.
+    static void DeferredInLazy()
+    {
+        int order = 0;
+        object gate = new();
+        Exception? error = Catch.Run(() =>
+        {
+            Catch.Defer(() => order = order * 10 + 1);
+            var ready = new Lazy<int>(() =>
+            {
+                Catch.Defer(() => order = order * 10 + 2);
+                return 5;
+            });
+            order = ready.Value - 5;
+            var failing = new Lazy<int>(() =>
+            {
+                Catch.Defer(() => order = order * 10 + 3);
+                lock (gate) throw new InvalidOperationException("no value");
+            });
+            order += failing.Value;
+        });
+        Check(error?.Message == "no value" && order == 321, "callbacks from Lazy factories run once, newest first");
+        // Locks taken in the factory are left first, as finally would.
+        bool held = true, outer = false;
+        object kept = new();
+        error = Catch.Run(() =>
+        {
+            Monitor.Enter(kept);
+            var failing = new Lazy<int>(() =>
+            {
+                Catch.Defer(() =>
+                {
+                    held = Monitor.IsEntered(gate);
+                    outer = Monitor.IsEntered(kept);
+                });
+                lock (gate) throw new InvalidOperationException("no value");
+            });
+            order = failing.Value;
+        });
+        Check(error?.Message == "no value" && !held && outer, "a factory's callback runs without the factory's lock");
+        if (Monitor.IsEntered(kept)) Monitor.Exit(kept);
+        // A file opened by a Catch.Run in a factory, with none around it.
+        string path = "catches-lazy.txt";
+        var opened = new Lazy<FileStream>(() =>
+        {
+            FileStream? file = null;
+            Catch.Run(() => file = new FileStream(path, FileMode.Create));
+            return file!;
+        });
+        opened.Value.WriteByte(1);
+        opened.Value.Dispose();
+        Check(File.ReadAllBytes(path).Length == 1, "a file opened in a factory is its owner's");
+        File.Delete(path);
+        order = 0;
+        error = Catch.Run(() =>
+        {
+            order = new Lazy<int>(() =>
+            {
+                Catch.Defer(() => order = 100);
+                return 7;
+            }).Value;
+        });
+        bool free = Monitor.TryEnter(gate);
+        if (free) Monitor.Exit(gate);
+        Check(error == null && order == 7 && free, "they are forgotten if nothing fails, and the lock is free");
+    }
+
     static void DeferredCleanup()
     {
+        DeferredInLazy();
         var slots = new SemaphoreSlim(1, 1);
         Exception? failure = WithSlot(slots, static () => throw new IOException("send"));
         Check(failure is IOException && slots.CurrentCount == 1

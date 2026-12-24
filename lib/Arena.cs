@@ -70,6 +70,7 @@ using System.Threading;
 [assembly: InternalsVisibleTo("FSharp.Control")]
 [assembly: InternalsVisibleTo("ZeroCSharp.Pipelines")]
 [assembly: InternalsVisibleTo("ZeroCSharp.Http")]
+[assembly: InternalsVisibleTo("ZeroCSharp.DependencyInjection")]
 
 public partial struct Arena
 {
@@ -105,6 +106,7 @@ public partial struct Arena
         public bool PerAllocation; // Overruns or Underruns: one block per allocation
         public bool Underruns;     // guard before the data instead of after it
         public bool Watched;       // on the leak report's list: Restore and Reset tell its growth watch
+        public bool Pooled;        // TemporaryPool's
         public nuint Used;         // bytes handed out, padding excluded
         public nuint Capacity;     // sum of all block sizes
         public nuint PeakUsed;     // the highest Used and Capacity so far;
@@ -1576,6 +1578,23 @@ public partial struct Arena
     {
         internal delegate*<void*, nuint, void*> Allocate;
         internal void* Context;
+    }
+
+    // The arena objects made under setting go to, or default.
+    internal static Arena Of(AllocatorSetting setting)
+    {
+        unsafe
+        {
+            // SAFETY: AllocateObject's context is an arena's state.
+            delegate*<void*, nuint, void*> inArena = &AllocateObject;
+            return setting.Allocate == inArena ? new Arena { _state = (State*)setting.Context } : default;
+        }
+    }
+
+    // Whether objects made under setting go to this arena.
+    internal readonly bool Allocates(AllocatorSetting setting)
+    {
+        unsafe { return setting.Context == _state; } // SAFETY: compared only
     }
 
     internal static AllocatorSetting CurrentAllocator()

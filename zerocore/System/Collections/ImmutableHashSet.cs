@@ -115,7 +115,7 @@ public static class ImmutableHashSet
 [CollectionBuilder(typeof(ImmutableHashSet), nameof(ImmutableHashSet.Create))]
 public sealed class ImmutableHashSet<T> : IImmutableSet<T>, ISet<T>, IReadOnlySet<T>, IRankedSet<T>, IHasCollectionHome
 {
-    [ScopeSafe("CopyOut creates the copy and its rebuilt tree under the same destination allocator.",
+    [ScopeSafe("CopyOut makes the tree under the copy's allocator, and that of an object it only mends in the same arena or on the heap.",
         "System.Collections.Generic.IHasCollectionHome.Copied")]
     private ImmutableTree<T, byte>? _root;
     void IHasCollectionHome.Copied(nint arena) => _root = _root?.Rehash(KeyComparer);
