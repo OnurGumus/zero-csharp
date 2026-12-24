@@ -54,7 +54,7 @@ static partial class TemporaryCheck
         var signatures = new List<string> { Fingerprint(library) };
         Value stream = new(TemporaryOrigin.Allocation, "stream", TemporaryReceiver.Stream);
         Value reader = new(TemporaryOrigin.Allocation, "reader", TemporaryReceiver.StreamReader);
-        void Verify(MethodDefinition method, Value[] args, TemporaryReceiver? factory = null)
+        void Check(MethodDefinition method, Value[] args, TemporaryReceiver? factory = null)
         {
             if (!method.HasBody || method.Body.HasExceptionHandlers || method.HasGenericParameters)
                 throw new ToolFailure("temporary-contracts", $"Cannot check {method.FullName}");
@@ -69,6 +69,10 @@ static partial class TemporaryCheck
             }
             if (factory is { } kind && !result.Is(kind))
                 throw new ToolFailure("temporary-contracts", $"{method.FullName} must always return a new local {kind}");
+        }
+        void Verify(MethodDefinition method, Value[] args, TemporaryReceiver? factory = null)
+        {
+            Check(method, args, factory);
             signatures.Add(method.FullName);
         }
         foreach (var m in module.GetType("File").Methods)
@@ -114,6 +118,7 @@ static partial class TemporaryCheck
         VerifySerializer(module, signatures);
         VerifyXml(module, signatures, Verify);
         VerifyTree(module, signatures, Verify);
+        VerifyDom(module, signatures, Check);
         File.WriteAllLines(output, signatures);
     }
 

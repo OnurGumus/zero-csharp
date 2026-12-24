@@ -753,6 +753,9 @@ static partial class TemporaryCheck
                 case Code.Conv_U1 when library: case Code.Conv_U: case Code.Conv_U4: case Code.Conv_U8:
                 // F# isNull emits box on a reference type. Keep its lifetime.
                 case Code.Box when op.Operand is TypeReference { MetadataType: MetadataType.String }: break;
+                // F# emits unbox.any for a cast to these reference types.
+                case Code.Unbox_Any when op.Operand is TypeReference
+                    { Scope.Name: "BflatLib", FullName: Node or DomElement }:
                 case Code.Castclass: case Code.Isinst: break;
                 case Code.Add: case Code.Sub: case Code.Mul: case Code.Div:
                 case Code.And: case Code.Or: case Code.Xor:
@@ -819,6 +822,8 @@ static partial class TemporaryCheck
                         result = xmlLeaf;
                     else if (contracts != null && TreeCall(method, op, call, inputs, region, targets, contracts) is { } treeResult)
                         result = treeResult;
+                    else if (contracts != null && DomCall(call, inputs, contracts) is { } domResult)
+                        result = domResult;
                     else if (contracts != null && XmlCall(call, inputs, contracts, Fresh()) is { } xmlResult)
                         result = xmlResult;
                     else if (library && LibraryLeaf(op, call, inputs, Fresh()) is { } leaf)

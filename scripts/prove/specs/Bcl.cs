@@ -70,6 +70,25 @@ static class BclSpecs
     }
 
     [Prove, NoAlloc]
+    static bool TemporaryDomLifetime(int left, int right, int origin)
+    {
+        // Only a list created by the document can produce our cursor.
+        // Both are views of the tree. Neither can own a temporary or
+        // outlive the scope, even after a branch joins two paths.
+        var a = (TemporaryReceiver)left;
+        var b = (TemporaryReceiver)right;
+        var receiver = TemporaryFlow.JoinReceiver(a, b);
+        var list = TemporaryFlow.Read(TemporaryOrigin.Allocation, false);
+        var view = TemporaryFlow.Join(list, (TemporaryOrigin)origin);
+        return (receiver == TemporaryReceiver.DomList) ==
+                (a == TemporaryReceiver.DomList && b == TemporaryReceiver.DomList) &&
+            (receiver == TemporaryReceiver.DomIterator) ==
+                (a == TemporaryReceiver.DomIterator && b == TemporaryReceiver.DomIterator) &&
+            !TemporaryFlow.CanStore(TemporaryOrigin.Outside, view) &&
+            !TemporaryFlow.CanStore(view, TemporaryOrigin.Allocation);
+    }
+
+    [Prove, NoAlloc]
     static bool TemporaryCollectionReceiver(int first, int second, int left, int right, int expected)
     {
         var a = (TemporaryOrigin)first;
@@ -88,7 +107,8 @@ static class BclSpecs
             required == TemporaryReceiver.StringReader || required == TemporaryReceiver.XmlSettings ||
             required == TemporaryReceiver.XmlReader || required == TemporaryReceiver.XmlWriter ||
             required == TemporaryReceiver.XDocument || required == TemporaryReceiver.XElement ||
-            required == TemporaryReceiver.XAttribute;
+            required == TemporaryReceiver.XAttribute || required == TemporaryReceiver.DomDocument ||
+            required == TemporaryReceiver.DomNode || required == TemporaryReceiver.StringWriter;
         // Both paths must allocate exactly the supported type. An element
         // read from it may refer to an older object even if its type matches.
         return allowed == (known && a == TemporaryOrigin.Allocation && b == TemporaryOrigin.Allocation &&

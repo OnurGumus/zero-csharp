@@ -55,6 +55,8 @@ static partial class TemporaryCheck
         var kind = ctor.FullName switch
         {
             NewInput => R.StringReader,
+            NewDom when contracts != null => R.DomDocument,
+            NewOutput when contracts != null => R.StringWriter,
             $"System.Void {XRSettings}::.ctor()" or $"System.Void {XWSettings}::.ctor()" => R.XmlSettings,
             _ => R.Unknown
         };
@@ -205,7 +207,8 @@ static partial class TemporaryCheck
                 op.Operand is not FieldDefinition { IsInitOnly: true, RVA: > 0 })
                 throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {m.FullName} at {op}");
             if (op.Operand is MethodReference call && call.GetElementMethod() is MethodDefinition callee &&
-                (callee.DeclaringType.Namespace is "System.Xml" or LinqXml ||
+                (callee.DeclaringType.FullName is StringOutput or TextOutput ||
+                 callee.DeclaringType.Namespace is "System.Xml" or LinqXml ||
                  callee.DeclaringType.DeclaringType?.Namespace is "System.Xml" or LinqXml))
                 CheckXmlStores(callee, seen);
         }

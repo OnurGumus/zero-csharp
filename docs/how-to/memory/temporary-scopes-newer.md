@@ -329,7 +329,9 @@ freed.
   with a document and a writer.
 - **XML documents** can [count books, edit a tree or build an Atom feed](../text/use-xml-documents.html#free-the-document)
   with `XDocument` and `XElement`. Keep the tree and its text inside the scope.
-  The library keeps a copy of each distinct XML name and namespace URI.
+  LINQ to XML keeps a copy of each distinct XML name and namespace URI.
+  You can also [read, edit and save an `XmlDocument`](../text/use-xml-documents.html#use-xmldocument).
+  Create the document and any `StringWriter` in the same scope.
 - **XML readers and writers** can [process one message per scope](../text/read-and-write-xml.html#free-what-the-writer-made).
   Create the `StringReader` or `StringBuilder` and settings inside the scope. You can
   [count the items in an XML order](../text/serialize-xml.html#free-the-objects) and return the number.

@@ -5149,6 +5149,59 @@ check_temporary_contracts() {
     done
 }
 
+test_temporary_dom() {
+    local name="temporary XmlDocument" lang project dir opt guard expect cases
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "dom-$lang")
+        cp "sdk/test/fixtures/temporarydom/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "dom-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! without_cr "$LOG" ||
+               [ "$(grep -Fxc 'Dune: 1965' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc '1984: 1949' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc '<library><book id="1" year="1966"><title>Dune</title><author>Frank Herbert</author></book><book id="3"><title>Emma</title><note>&lt;new&gt;</note></book></library>' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc '<?xml version="1.0" encoding="utf-16"?>' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc '    <title>1984</title>' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc '<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom"><entry xml:lang="en"><title>Updates &amp; news</title></entry></feed>' "$LOG")" != 10 ]; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            cases="SAVE CHILD LIST TEXT OUTER ATTACH OUTPUT"
+            if [ "$lang" = cs ]; then cases="$cases MERGE TABLE WRITER CURSOR PRINT ITERATE"; fi
+            for guard in $cases; do
+                case "$guard" in
+                    SAVE) expect='ZERO035: .*saved' ;;
+                    CHILD|LIST|TEXT|CURSOR|PRINT) expect='ZERO035: .*after disposal' ;;
+                    OUTER|MERGE) expect='ZERO036: .*XmlDocument.LoadXml' ;;
+                    ATTACH) expect='ZERO036: .*XmlNode.AppendChild' ;;
+                    OUTPUT) expect='ZERO036: .*XmlDocument.Save' ;;
+                    TABLE) expect='ZERO036: .*XmlDocument.ctor' ;;
+                    WRITER) expect='ZERO036: .*StringWriter.ctor' ;;
+                    ITERATE) expect='ZERO036: .*GetEnumerator' ;;
+                esac
+                if run_in "$dir" "dom-$lang-$opt-$guard" build -p:ZeroBuildsNative=false \
+                    -p:Optimize="$opt" -p:DefineConstants="$guard" ||
+                   ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" dom temporarydom/RetainDom.fsx \
+        XmlImplementation.ctor NameTable.ctor NameTableAddString \
+        XmlDocumentLoadXmlString XmlLoaderLoadXmlDocument XmlElementset_InnerXmlString XmlNodeAppendChildXmlNode \
+        XmlDocumentGetElementsByTagNameString XmlElementListGetEnumerator XmlElementListEnumeratorget_Current \
+        XmlEmptyElementListEnumeratorMoveNext XmlDocumentSaveTextWriter StringWriterWriteString \
+        StringWriterToString TextWriterDispose StringWriterDisposeBoolean || return
+    pass "$name"
+}
+
 test_temporary_xdocument() {
     local name="temporary XML documents" lang project dir opt guard expect cases
     can_build "$name" || return
@@ -6432,7 +6485,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_json_writer temporary_json_serializer temporary_xml temporary_xdocument temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_json_writer temporary_json_serializer temporary_xml temporary_xdocument temporary_dom temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database
