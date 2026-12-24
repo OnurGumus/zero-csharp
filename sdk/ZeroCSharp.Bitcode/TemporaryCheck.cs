@@ -221,6 +221,14 @@ static partial class TemporaryCheck
             yield return op;
     }
 
+    static ParameterDefinition? LoadedParameter(MethodDefinition method, Op load)
+    {
+        if (load.OpCode.Code is Code.Ldarg or Code.Ldarg_S) return (ParameterDefinition)load.Operand;
+        if (load.OpCode.Code is not (>= Code.Ldarg_0 and <= Code.Ldarg_3)) return null;
+        int index = load.OpCode.Code - Code.Ldarg_0 - (method.HasThis ? 1 : 0);
+        return index < 0 ? null : method.Parameters[index];
+    }
+
     static int Local(Op op) => op.OpCode.Code switch
     {
         Code.Ldloc_0 or Code.Stloc_0 => 0,
@@ -567,6 +575,15 @@ static partial class TemporaryCheck
                     break;
                 case Code.Ldarga: case Code.Ldarga_S:
                 case Code.Ldloca: case Code.Ldloca_S:
+                    if (!library && FormatText(method, op, region, targets) is { } formatted)
+                    {
+                        // Include the format and provider locals in loop lifetime checks.
+                        for (var load = op; load != formatted; load = load.Next) CheckRead(load);
+                        if (mayBorrow) frame.EndDictionaryLoans();
+                        stack.Add(Fresh().Read());
+                        Follow(formatted.Next, frame);
+                        continue;
+                    }
                     if (opening != null && contracts != null && op.Operand is ParameterDefinition
                         { ParameterType: { FullName: "Regex", Scope.Name: "BflatLib" } })
                     {
@@ -910,7 +927,7 @@ static partial class TemporaryCheck
                     else if (IsString(call) && call.Name == "Concat" &&
                         call.Parameters.All(p => p.ParameterType.MetadataType == MetadataType.String))
                         result = Fresh();
-                    else if (IsString(call) && IsTextTransform(call))
+                    else if (IsString(call) && (IsTextTransform(call) || !library && CultureCase(call)))
                         // Even a no-op can return its temporary receiver. Split's
                         // array carries the same lifetime to each element.
                         result = Fresh();

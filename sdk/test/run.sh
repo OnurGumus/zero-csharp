@@ -5149,6 +5149,46 @@ check_temporary_contracts() {
     done
 }
 
+test_temporary_culture() {
+    local name="temporary culture formatting" lang project dir opt guard code expect i
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "culture-$lang")
+        cp "sdk/test/fixtures/temporaryculture/Program.$lang" "$dir/Program.$lang"
+        # One warm-up followed by a hundred measured rounds.
+        for i in {1..101}; do cat sdk/test/fixtures/temporaryculture/expected.txt; done > "$dir/expected"
+        for opt in true false; do
+            if ! run_in "$dir" "culture-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            # Each invalid method should get its own diagnostic in one build.
+            if run_in "$dir" "culture-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe culture operations with Optimize=$opt"; return
+            fi
+            for guard in Save Return Case Provider Date Mixed Set; do
+                case "$guard" in
+                    Save) code=035; expect=saved ;;
+                    Provider|Date|Mixed) code=036; expect='unverified format provider' ;;
+                    Set) code=036; expect='set_CurrentCulture' ;;
+                    *) code=035; expect='after disposal' ;;
+                esac
+                if ! grep -q "ZERO$code: .*[Bb]ad$guard .*$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    pass "$name"
+}
+
 test_temporary_regex() {
     local name="temporary regex replacement" lang project dir opt guard code expect i guards
     can_build "$name" || return
@@ -6626,7 +6666,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_regex temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xdocument temporary_dom temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_regex temporary_culture temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xdocument temporary_dom temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

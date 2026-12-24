@@ -72,22 +72,15 @@ static partial class TemporaryCheck
         if (open.Operand is not MethodReference { FullName: "Temporary/Scope Temporary::Open(Arena)" })
             return null;
 
-        ParameterDefinition? Argument(Op load)
-        {
-            if (load.OpCode.Code is Code.Ldarg or Code.Ldarg_S) return (ParameterDefinition)load.Operand;
-            if (load.OpCode.Code is not (>= Code.Ldarg_0 and <= Code.Ldarg_3)) return null;
-            int index = load.OpCode.Code - Code.Ldarg_0 - (method.HasThis ? 1 : 0);
-            return index < 0 ? null : method.Parameters[index];
-        }
-
         bool Direct(Op op) => region.Contains(op) && !targets.Contains(op);
         bool Text(Op load) => Direct(load) && (load.OpCode.Code == Code.Ldstr ||
-            Argument(load)?.ParameterType.MetadataType == MetadataType.String) && Direct(load.Next) &&
+            LoadedParameter(method, load)?.ParameterType.MetadataType == MetadataType.String) && Direct(load.Next) &&
             load.Next.OpCode.Code == Code.Call && load.Next.Operand is MethodReference view &&
             StringSlice(view) && view.Parameters.Count == 1;
         var arena = address.Next;
-        if (!Direct(arena) || Argument(arena) is not { ParameterType: { FullName: "Arena", Scope.Name: "BflatLib" } } work ||
-            open.Previous == null || Argument(open.Previous) != work ||
+        if (!Direct(arena) ||
+            LoadedParameter(method, arena) is not { ParameterType: { FullName: "Arena", Scope.Name: "BflatLib" } } work ||
+            open.Previous == null || LoadedParameter(method, open.Previous) != work ||
             method.Body.Instructions.Any(i => i.Operand == open || i.Operand is Op[] jumps && jumps.Contains(open) ||
                 i.Operand == work && i.OpCode.Code is Code.Starg or Code.Starg_S or Code.Ldarga or Code.Ldarga_S))
             return null;

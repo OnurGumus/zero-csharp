@@ -574,7 +574,8 @@ this. These are the calls that the build accepts:
 | What you want | Call |
 |---|---|
 | Remove spaces at the ends | `Trim()`, `TrimStart()`, `TrimEnd()`, also with the characters to remove: `Trim(' ', '\t')` |
-| Change upper and lower case | `ToUpper()`, `ToLower()`, `ToUpperInvariant()`, `ToLowerInvariant()`, without arguments |
+| Change upper and lower case | `ToUpper()`, `ToLower()`, `ToUpperInvariant()`, `ToLowerInvariant()`, [`ToUpper(culture)` and `ToLower(culture)`](../text/use-cultures-and-sort-text.html#upper-and-lower-case) |
+| Format a number or date | [`ToString(format, culture)`](../text/use-cultures-and-sort-text.html#print-without-leaving-strings-behind) with a `CultureInfo` or matching format settings |
 | Take a part | `Substring(start)`, `Substring(start, length)` |
 | Replace | `Replace` with two characters or two strings, also with a `StringComparison` |
 | Split | `Split` with a character or a string. Read each field by its index: `fields[0]` |
