@@ -136,11 +136,9 @@ Console.WriteLine(Encoding.UTF8.GetString(reply));
 hello
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The client and the text of the reply stay in memory. [Connect again and again](#connect-again-and-again) shows a function that frees them.
-
-</div>
+Disposing the client closes the socket. In a native Zero program, the
+client object and the reply text stay in memory. If you connect in a loop,
+[free them after each reply](#connect-again-and-again).
 
 `"hello"u8` is the text as UTF-8 bytes. The constructor also accepts a name, such as
 `"example.com"`: it looks up the addresses and tries them one after the other. A client doesn't need
@@ -150,76 +148,70 @@ If the server isn't running, the program ends with `SocketException: connection 
 
 ### Connect again and again
 
-A program that asks a server every second should free what each connection creates. Open an
-[object scope](../../concepts/glossary.html#object-scope). Everything made in it goes into an
-[arena](../../concepts/glossary.html#arena), a block of memory that is freed when the scope closes:
+Open a [temporary scope](../memory/temporary-scopes.html) for each
+connection. Create the client inside it and print the reply before
+returning. This needs a native SDK build newer than 0.27.0. Import
+`System`, `System.Net`, `System.Net.Sockets` and `System.Text`.
 
-```csharp no-sample
-static void Ask(Arena work, int port)
+<!-- sample: sdk/test/fixtures/temporarynetwork/Program.cs ask -->
+```csharp
+static void Ask(int port)
 {
-    Arena.ObjectScope scope;
-    // SAFETY: the reply is printed here, and nobody keeps it.
-    unsafe { scope = work.OpenObjectScope(); }
-    using (scope)
+    Span<byte> reply = stackalloc byte[5];
+    using var scope = Temporary.Open();
+    using var client = new TcpClient();
+    var server = new IPEndPoint(IPAddress.Loopback, port);
+    if (!client.Client!.TryConnect(server, out _))
     {
-        using var client = new TcpClient();
-        if (!client.Client.TryConnect(
-            new IPEndPoint(IPAddress.Loopback, port), out _))
-        {
-            Console.WriteLine("no connection");
-            return;
-        }
-        client.ReceiveTimeout = 5000;   // milliseconds
-        NetworkStream stream = client.GetStream();
-        stream.Write("hello"u8);
-        Span<byte> reply = stackalloc byte[5];
-        stream.ReadExactly(reply);
-        Console.WriteLine(Encoding.UTF8.GetString(reply));
-    }   // the client and the text are freed here
+        Console.WriteLine("no connection");
+        return;
+    }
+    client.ReceiveTimeout = 5000;
+    NetworkStream stream = client.GetStream();
+    stream.Write("hello"u8);
+    stream.ReadExactly(reply);
+    Console.WriteLine(Encoding.UTF8.GetString(reply));
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-[<Safety "the reply is printed here, and nobody keeps it">]
-let ask (work: Arena) (port: int) =
-    arena work {
-        use client = new TcpClient()
-        let server = IPEndPoint(IPAddress.Loopback, port)
-        match client.Client.TryConnect(server) with
-        | false, _ -> Console.WriteLine("no connection")
-        | true, _ ->
-            client.ReceiveTimeout <- 5000   // milliseconds
-            let stream = client.GetStream()
-            stream.Write(ReadOnlySpan<byte>("hello"B))
-            let reply: byte[] = Array.zeroCreate 5
-            stream.ReadExactly(Span<byte>(reply))
-            Console.WriteLine(Encoding.UTF8.GetString(reply))
-    }   // the client, the array and the text are freed here
+<!-- sample: sdk/test/fixtures/temporarynetwork/Program.fs ask -->
+```fsharp no-check reason="the temporary_network SDK test builds and runs it"
+let ask (port: int) =
+    use scope = Temporary.Open()
+    use client = new TcpClient()
+    let server = IPEndPoint(IPAddress.Loopback, port)
+    match client.Client.TryConnect(server) with
+    | false, _ -> Console.WriteLine("no connection")
+    | true, _ ->
+        client.ReceiveTimeout <- 5000
+        let stream = client.GetStream()
+        stream.Write(ReadOnlySpan<byte>("hello"B))
+        let reply: byte[] = Array.zeroCreate 5
+        stream.ReadExactly(Span<byte>(reply))
+        Console.WriteLine(Encoding.UTF8.GetString(reply))
 ```
 
-Make the arena once, before the loop:
+With the echo server running, call `Ask(7007)` in C# or `ask 7007` in F#.
+Each call prints `hello`. The client closes first. Then the temporary scope
+reclaims the client, the stream and the reply text. In F# it also reclaims
+the byte arrays. Each call opens its own scope, including when several
+fibers connect at once.
 
-```csharp no-sample
-Arena work = Arena.Create(16 * 1024);
-for (int i = 0; i < 3; i++)
-    Ask(work, 7007);     // prints hello
-```
+On macOS, after one warm-up call, 100 more connections to the echo
+server left 0 extra bytes on the heap in both languages.
 
-<div class="fs-alt"></div>
+If the server isn't running, `TryConnect` returns `false` and you see
+`no connection`. The five-second timeout applies to reads. If the server
+stays silent or closes the connection early, `ReadExactly` throws.
+See [Handle network errors](handle-network-errors.html) for ways to handle
+a timeout or a failed connection.
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-let work = Arena.Create(16un * 1024un)
-for _ in 1 .. 3 do
-    ask work 7007     // prints hello
-```
-
-A call leaves nothing in memory. In a program with fibers or threads, each one that connects needs [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena),
-because the others run while this one waits. `TryConnect` returns `false` if the server isn't running. But `ReadExactly` throws if the server closes the connection too early
-or is silent for 5 seconds. If your program should go on then, write a method with a [`Catch.Run`](../errors/recover-from-errors.html) and
-call it inside the scope. It must be a method of its own: C# makes the object for a lambda's variables at the start of the
-method, and here that would be before the scope opens.
+This example uses synchronous calls. For SDK 0.27.0 or an operation the
+checker can't verify, use a [manual object scope](../memory/run-dotnet-code-in-an-arena.html#free-the-objects-of-every-round)
+and give each concurrent caller its own arena. For a connection with a
+time limit, see [Cancel a read or give it a time limit](use-async-sockets.html#cancel-a-read-or-give-it-a-time-limit).
 
 ### Why ReadExactly, and not Read?
 
@@ -315,7 +307,7 @@ There are two forms of `Receive`. The one with a buffer writes into it and retur
 bytes. The one with only `ref from` returns a new array each time, as in .NET.
 Both make a new object for the sender's address. A program that receives many datagrams should use
 the form with a buffer, and handle each datagram in an [object
-scope](../../concepts/glossary.html#object-scope), as [above](#connect-again-and-again). The
+scope](../memory/run-dotnet-code-in-an-arena.html#free-the-objects-of-every-round). The
 address is then freed too. If the datagram is larger than the buffer, the rest of it is
 lost.
 
@@ -351,11 +343,35 @@ foreach (IPAddress address in Dns.GetHostAddresses("example.com"))
     Console.WriteLine(address);
 ```
 
-<div class="leak-note">
+If you only need one lookup, keep the result. If you look up names
+repeatedly, the address arrays and the strings you print accumulate in
+memory. On a native SDK build newer than 0.27.0, print the addresses in
+the same temporary scope as the lookup.
 
-⚠️ **This leaks if it runs again and again.** The list of addresses and the texts stay in memory. Look a name up once and keep the address, or call this inside an object scope, as in [Connect again and again](#connect-again-and-again).
+<!-- sample: sdk/test/fixtures/temporarynetwork/Program.cs dns -->
+```csharp
+static void ShowAddresses(string host)
+{
+    using var scope = Temporary.Open();
+    foreach (var address in Dns.GetHostAddresses(host))
+        Console.WriteLine(address.ToString());
+}
+```
 
-</div>
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarynetwork/Program.fs dns -->
+```fsharp no-check reason="the temporary_network SDK test builds and runs it"
+let showAddresses (host: string) =
+    use scope = Temporary.Open()
+    for address in Dns.GetHostAddresses(host) do
+        Console.WriteLine(address.ToString())
+```
+
+Try `localhost` to see the addresses of your computer. Read the array
+directly. The checker can verify the call to `ToString()` while it knows
+the addresses came from the resolver. If you replace an element, it can
+no longer tell which implementation of `ToString()` will run.
 
 If the name doesn't exist, it throws. `Dns.TryGetHostAddresses` returns `false` with the reason:
 `HostNotFound`, `NoData`, or `TryAgain` for a temporary problem.
@@ -407,6 +423,7 @@ See also the [`Socket`](../../reference/socket.html) and
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
+- `sdk/test/run.sh temporary_network` runs the temporary scope examples in C# and F#.
 - The types live in `lib/Net.cs`, `lib/Sockets.cs` and `lib/SocketsAsync.cs`.
 - `samples/Network.cs` tests all of this over loopback, with 20 clients at once and 2 MB on one
   connection. Run it with `./run.sh Network`.

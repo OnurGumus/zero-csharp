@@ -1,0 +1,126 @@
+module Program
+
+open System
+open System.Net
+open System.Net.Sockets
+open System.Text
+
+// docs:ask
+let ask (port: int) =
+    use scope = Temporary.Open()
+    use client = new TcpClient()
+    let server = IPEndPoint(IPAddress.Loopback, port)
+    match client.Client.TryConnect(server) with
+    | false, _ -> Console.WriteLine("no connection")
+    | true, _ ->
+        client.ReceiveTimeout <- 5000
+        let stream = client.GetStream()
+        stream.Write(ReadOnlySpan<byte>("hello"B))
+        let reply: byte[] = Array.zeroCreate 5
+        stream.ReadExactly(Span<byte>(reply))
+        Console.WriteLine(Encoding.UTF8.GetString(reply))
+// docs:end
+
+// docs:connect
+let connectOnce (port: int) =
+    use scope = Temporary.Open()
+    use socket = new Socket(AddressFamily.InterNetwork,
+                            SocketType.Stream, ProtocolType.Tcp)
+    let server = IPEndPoint(IPAddress.Loopback, port)
+    let _, error = socket.TryConnect(server)
+    error
+// docs:end
+
+// docs:catch
+let connected (port: int) =
+    use scope = Temporary.Open()
+    let error = Catch.Run(Action(fun () ->
+        use socket = new Socket(AddressFamily.InterNetwork,
+                                SocketType.Stream, ProtocolType.Tcp)
+        socket.Connect(IPEndPoint(IPAddress.Loopback, port))))
+    match error with null -> true | _ -> false
+// docs:end
+
+// docs:dns
+let showAddresses (host: string) =
+    use scope = Temporary.Open()
+    for address in Dns.GetHostAddresses(host) do
+        Console.WriteLine(address.ToString())
+// docs:end
+
+let countAddresses (host: string) =
+    use scope = Temporary.Open()
+    Dns.GetHostAddresses(host).Length
+
+#if REJECT
+let badAddress (host: string) =
+    use scope = Temporary.Open()
+    (Dns.GetHostAddresses(host)).[0]
+
+let badText (host: string) =
+    use scope = Temporary.Open()
+    (Dns.GetHostAddresses(host)).[0].ToString()
+
+let badAlias (host: string) (other: IPAddress) =
+    use scope = Temporary.Open()
+    let addresses = Dns.GetHostAddresses(host)
+    addresses.[0] <- other
+    Console.WriteLine(addresses.[0].ToString())
+
+let badSocket () =
+    use scope = Temporary.Open()
+    use client = new TcpClient()
+    client.Client
+
+let badStream () =
+    use scope = Temporary.Open()
+    use client = new TcpClient()
+    client.GetStream()
+
+let badEndpoint (endpoint: EndPoint) =
+    use scope = Temporary.Open()
+    use client = new TcpClient()
+    let ok, _ = client.Client.TryConnect(endpoint)
+    ok
+
+let badOuter (client: TcpClient) =
+    use scope = Temporary.Open()
+    client.GetStream().Write(ReadOnlySpan<byte>("hello"B))
+
+let badAsync (port: int) =
+    use scope = Temporary.Open()
+    use client = new TcpClient()
+    client.ConnectAsync(IPAddress.Loopback, port) |> ignore
+#endif
+
+[<EntryPoint>]
+let main _ =
+    let listener = new TcpListener(IPAddress.Loopback, 0)
+    listener.Start()
+    let port = (listener.LocalEndpoint :?> IPEndPoint).Port
+    if connectOnce port <> SocketError.Success then failwith "connect"
+    listener.AcceptTcpClient().Dispose()
+    if not (connected port) then failwith "callback"
+    listener.AcceptTcpClient().Dispose()
+    Fiber.Spawn(listener, fun (server: TcpListener) ->
+        use peer = server.AcceptTcpClient()
+        let stream = peer.GetStream()
+        let bytes: byte[] = Array.zeroCreate 5
+        stream.ReadExactly(Span<byte>(bytes))
+        stream.Write(ReadOnlySpan<byte>(bytes))) |> ignore
+    Fiber.Spawn(port, fun p ->
+        if countAddresses "localhost" = 0 then failwith "resolve"
+        ask p) |> ignore
+    Fiber.Run()
+    listener.Stop()
+    ask port
+    showAddresses "127.0.0.1"
+    showAddresses "::1"
+    let mutable before = 0L
+    for i in 0 .. 32 do
+        if connectOnce port <> SocketError.ConnectionRefused || connected port then
+            failwith "expected refusal"
+        if countAddresses "localhost" = 0 then failwith "resolve"
+        if i = 0 then before <- GC.GetTotalAllocatedBytes()
+    if GC.GetTotalAllocatedBytes() <> before then failwith "heap grew"
+    0

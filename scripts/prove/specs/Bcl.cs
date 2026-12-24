@@ -12,7 +12,9 @@ static class BclSpecs
         var descriptor = TemporaryFlow.Descriptor(origin, array);
         var element = TemporaryFlow.Read(origin, false);
         bool local = first == (int)TemporaryOrigin.Allocation && first == second && a == b;
-        return (descriptor == TemporaryReceiver.Property) ==
+        return (descriptor == TemporaryReceiver.IPAddress) ==
+                (local && a == (int)TemporaryReceiver.Addresses) &&
+            (descriptor == TemporaryReceiver.Property) ==
                 (local && a == (int)TemporaryReceiver.Properties) &&
             (descriptor == TemporaryReceiver.Constructor) ==
                 (local && a == (int)TemporaryReceiver.Constructors) &&

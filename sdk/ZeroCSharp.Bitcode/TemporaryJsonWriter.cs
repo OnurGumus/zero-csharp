@@ -122,7 +122,8 @@ static partial class TemporaryCheck
             if (call.FullName == $"System.Int32 {ByteBuffer}::get_WrittenCount()") return default(Value);
         }
         if (receiver.Receiver == TemporaryReceiver.Constant && FromCore(type) &&
-            call.FullName == $"System.String System.Text.Encoding::GetString({ReadBytes})")
+            call.FullName is $"System.String System.Text.Encoding::GetString({ReadBytes})" or
+                "System.String System.Text.Encoding::GetString(System.Byte[])")
             return new Value(TemporaryOrigin.Alias, "Encoding.UTF8.GetString");
         if (!receiver.Is(TemporaryReceiver.JsonWriter)) return null;
         if (FromCore(type) && call.FullName == "System.Void System.IDisposable::Dispose()")

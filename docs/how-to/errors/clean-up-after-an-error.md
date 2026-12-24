@@ -73,7 +73,7 @@ let serveGuarded (client: TcpClient) =
 ⚠️ **A failed connection leaves an exception behind.** The F# example also
 allocates a buffer and a callback per connection. The SDK cannot check
 `ServeGuarded` inside `Temporary.Open()`. In a long-running server, use a
-[manual object scope](../network/use-the-network.html#connect-again-and-again)
+[manual object scope](../memory/run-dotnet-code-in-an-arena.html#free-the-objects-of-every-round)
 around the call. Each connection needs its own arena because it can wait
 while other connections run.
 

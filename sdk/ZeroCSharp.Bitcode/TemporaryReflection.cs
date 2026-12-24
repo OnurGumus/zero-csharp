@@ -118,14 +118,14 @@ static partial class TemporaryCheck
             result.ElementType.FullName is not (ReflectProperty or Constructor)) return null;
         bool properties = result.ElementType.FullName == ReflectProperty;
         if (!contracts.Value.Contains(ReflectionApi) || !VerifiedFactory(factory, properties) ||
-            !ReadOnlyDescriptors(method, op, region, targets))
+            !ReadOnlyArrayUse(method, op, region, targets))
             throw Unknown(method, op, "an unverified reflection factory or mutable descriptor list");
         return fresh with { Receiver = properties ? R.Properties : R.Constructors };
     }
 
-    // A descriptor array is mutable, even through an object[] alias.
+    // A descriptor or address array is mutable, even through an object[] alias.
     // Accept only direct indexing and the local used by an array loop.
-    static bool ReadOnlyDescriptors(MethodDefinition method, Op query, HashSet<Op> region, HashSet<Op> targets)
+    static bool ReadOnlyArrayUse(MethodDefinition method, Op query, HashSet<Op> region, HashSet<Op> targets)
     {
         bool Index(Op index) => index.OpCode.Code is Code.Ldloc or Code.Ldloc_S or
             >= Code.Ldloc_0 and <= Code.Ldloc_3 or >= Code.Ldc_I4_0 and <= Code.Ldc_I4 &&

@@ -124,11 +124,42 @@ bool connected = socket.TryConnect(
 // connected is false, and error is SocketError.ConnectionRefused
 ```
 
-<div class="leak-note">
+For repeated attempts, open a [temporary scope](../memory/temporary-scopes.html)
+inside the function that connects. Each call closes the socket, frees
+the socket and endpoint objects and returns just the error code. This
+needs a native SDK build newer than 0.27.0.
 
-⚠️ **This leaks if it runs again and again.** The socket and the address stay in memory. To try again and again, make them inside an object scope, as in [Connect again and again](use-the-network.html#connect-again-and-again).
+<!-- sample: sdk/test/fixtures/temporarynetwork/Program.cs connect -->
+```csharp
+static SocketError ConnectOnce(int port)
+{
+    using var scope = Temporary.Open();
+    using var socket = new Socket(AddressFamily.InterNetwork,
+        SocketType.Stream, ProtocolType.Tcp);
+    var server = new IPEndPoint(IPAddress.Loopback, port);
+    socket.TryConnect(server, out SocketError error);
+    return error;
+}
+```
 
-</div>
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarynetwork/Program.fs connect -->
+```fsharp no-check reason="the temporary_network SDK test builds and runs it"
+let connectOnce (port: int) =
+    use scope = Temporary.Open()
+    use socket = new Socket(AddressFamily.InterNetwork,
+                            SocketType.Stream, ProtocolType.Tcp)
+    let server = IPEndPoint(IPAddress.Loopback, port)
+    let _, error = socket.TryConnect(server)
+    error
+```
+
+Pass `closedPort` from the example above to get `SocketError.ConnectionRefused`.
+A successful connection returns `SocketError.Success`. This function
+checks whether a server accepts a connection and closes it immediately.
+To send a message before closing it, see
+[Connect again and again](use-the-network.html#connect-again-and-again).
 
 These methods work in the same way:
 
@@ -165,13 +196,53 @@ Exception? thrown = Catch.Run(() =>
 // thrown is a SocketException, and attempt.Handle is -1
 ```
 
-<div class="leak-note">
+### Free the exception after each attempt
 
-⚠️ **A failed attempt leaves the exception, callback and socket in memory.**
-`TryConnect` avoids the exception. For repeated attempts, create the socket
-and run the callback inside [an object scope for each connection](use-the-network.html#connect-again-and-again).
+If the call you need throws, create the socket and the callback inside
+a temporary scope. Here the caller only needs to know whether the
+connection succeeded. This needs a native SDK build newer than 0.27.0.
 
-</div>
+<!-- sample: sdk/test/fixtures/temporarynetwork/Program.cs catch -->
+```csharp
+static Exception? Attempt(int port) => Catch.Run(() =>
+{
+    using var socket = new Socket(AddressFamily.InterNetwork,
+        SocketType.Stream, ProtocolType.Tcp);
+    socket.Connect(new IPEndPoint(IPAddress.Loopback, port));
+});
+
+static bool Connected(int port)
+{
+    using var scope = Temporary.Open();
+    return Attempt(port) == null;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarynetwork/Program.fs catch -->
+```fsharp no-check reason="the temporary_network SDK test builds and runs it"
+let connected (port: int) =
+    use scope = Temporary.Open()
+    let error = Catch.Run(Action(fun () ->
+        use socket = new Socket(AddressFamily.InterNetwork,
+                                SocketType.Stream, ProtocolType.Tcp)
+        socket.Connect(IPEndPoint(IPAddress.Loopback, port))))
+    match error with null -> true | _ -> false
+```
+
+On success, the callback closes the socket. If the connection fails,
+`Catch.Run` closes it and returns the exception. The temporary scope
+then frees the callback, the socket object and any exception. Only
+the boolean leaves the function.
+
+<span class="lang-text" data-lang="csharp">Keep `Attempt` separate.
+The compiler can allocate the object that holds `port` at the start of
+the method. Calling `Attempt` after `Temporary.Open()` puts that object
+inside the scope.</span>
+
+Use `TryConnect` above if you need to distinguish a refusal from other
+connection failures.
 
 <a id="one-catch.run-per-connection"></a>
 <a id="one-catchrun-per-connection"></a>

@@ -18,7 +18,8 @@ internal enum TemporaryReceiver
     DomDocument, DomNode, DomList, DomIterator, StringWriter, JsonNode, JsonSettings, XmlSerializer, XmlNamespaces,
     WorkArena, StrBuilder, FormatHandler, AppendHandler, BoxedScalar, InvariantCulture, StreamWriter, Process, StringArray, Database, Zip, PeriodicTimer,
     Properties, Constructors, Property, Constructor, ReflectedValue, AsyncHandler, FileInfo,
-    HttpValues, HttpIterator, HttpLookup
+    HttpValues, HttpIterator, HttpLookup,
+    TcpClient, Socket, Endpoint, NetworkStream, ConnectResult, Addresses, IPAddress
 }
 
 internal static class TemporaryFlow
@@ -52,6 +53,7 @@ internal static class TemporaryFlow
     internal static TemporaryReceiver Descriptor(TemporaryOrigin origin, TemporaryReceiver array) =>
         origin != TemporaryOrigin.Allocation ? TemporaryReceiver.Unknown : array switch
         {
+            TemporaryReceiver.Addresses => TemporaryReceiver.IPAddress,
             TemporaryReceiver.Properties => TemporaryReceiver.Property,
             TemporaryReceiver.Constructors => TemporaryReceiver.Constructor,
             _ => TemporaryReceiver.Unknown

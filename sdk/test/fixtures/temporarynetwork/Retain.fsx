@@ -1,0 +1,24 @@
+open Mono.Cecil
+open Mono.Cecil.Cil
+
+let args = fsi.CommandLineArgs
+for owner, name, count, label in
+    [ "System.Net.Dns", "GetHostAddresses", 1, "Lookup"
+      "System.Net.Sockets.SocketNative", "BeginLookup", 4, "BeginLookup"
+      "System.Net.IPAddress", "ToString", 0, "Address"
+      "System.Net.Sockets.Socket", "TryConnect", 2, "Connect"
+      "System.Net.Sockets.Socket", "Dispose", 0, "Dispose"
+      "System.Net.Sockets.TcpClient", "GetStream", 0, "Stream"
+      "System.Net.Sockets.NetworkStream", "Write", 1, "Write"
+      "System.Net.Sockets.NetworkStream", "Read", 1, "Read" ] do
+    use lib = ModuleDefinition.ReadModule(args.[1])
+    let t = lib.GetType(owner)
+    let m = t.Methods |> Seq.find (fun m -> m.Name = name && m.Parameters.Count = count)
+    let fieldType = if m.IsStatic then lib.TypeSystem.String else t :> TypeReference
+    let saved = FieldDefinition("saved", FieldAttributes.Static ||| FieldAttributes.Private, fieldType)
+    t.Fields.Add(saved)
+    let il = m.Body.GetILProcessor()
+    let start = m.Body.Instructions.[0]
+    il.InsertBefore(start, il.Create(OpCodes.Ldarg_0))
+    il.InsertBefore(start, il.Create(OpCodes.Stsfld, saved))
+    lib.Write(System.IO.Path.Combine(args.[2], label + ".dll"))

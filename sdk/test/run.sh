@@ -6307,6 +6307,46 @@ test_temporary_processes() {
     pass "$name"
 }
 
+test_temporary_network() {
+    local name="temporary sockets and DNS" lang project dir opt guard expect
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "network-$lang")
+        cp "sdk/test/fixtures/temporarynetwork/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "network-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               [ "$(tr -d '\r' < "$LOG")" != $'hello\nno connection\n127.0.0.1\n::1' ]; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "network-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe socket operations with Optimize=$opt"; return
+            fi
+            for guard in Address Text Alias Socket Stream Endpoint Outer Async; do
+                case "$guard" in
+                    Alias) expect='ZERO036: .*[Bb]adAlias .*Object.ToString' ;;
+                    Endpoint) expect='ZERO036: .*[Bb]adEndpoint .*TryConnect' ;;
+                    Outer) expect='ZERO036: .*[Bb]adOuter .*TcpClient.GetStream' ;;
+                    Async) expect='ZERO036: .*[Bb]adAsync .*TcpClient.ConnectAsync' ;;
+                    *) expect="ZERO035: .*[Bb]ad$guard .*after disposal" ;;
+                esac
+                if ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" network temporarynetwork/Retain.fsx \
+        Lookup BeginLookup Address Connect Dispose Stream Write Read || return
+    pass "$name"
+}
+
 test_temporary_file_operations() {
     local name="temporary file operations and metadata" lang project dir opt guard expect
     can_build "$name" || return
@@ -7522,7 +7562,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_compression temporary_database temporary_tensors temporary_processes temporary_file_operations temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_compression temporary_database temporary_tensors temporary_processes temporary_network temporary_file_operations temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

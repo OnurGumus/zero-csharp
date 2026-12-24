@@ -393,7 +393,7 @@ static partial class TemporaryCheck
             address.OpCode.Code is Code.Ldloca or Code.Ldloca_S &&
             region.Contains(address) && address.Next is { } call && region.Contains(call) &&
             !targets.Contains(call) && call.OpCode.Code is Code.Call or Code.Callvirt &&
-            call.Operand is MethodReference m && (IsDictionaryLookup(m) || IsHeaderLookup(m));
+            call.Operand is MethodReference m && (IsDictionaryLookup(m) || IsHeaderLookup(m) || SocketOutput(m));
 
         // Keep snapshots only at jump targets. Straight-line instructions
         // can reuse the current frame without copying the locals and stack.
@@ -578,6 +578,11 @@ static partial class TemporaryCheck
                     if (mayBorrow) frame.EndDictionaryLoans();
                     Follow(serializer.Next, frame);
                     continue;
+                case Code.Ldsfld when contracts != null && op.Operand is FieldReference
+                    { FullName: "System.Net.IPAddress System.Net.IPAddress::Loopback",
+                      DeclaringType.Scope: AssemblyNameReference { Name: "BflatLib" } } && contracts.Value.Contains(NewEndpoint):
+                    stack.Add(new Value(TemporaryOrigin.Outside, null, TemporaryReceiver.IPAddress));
+                    break;
                 case Code.Ldtoken when IsCharData(op):
                 case Code.Ldstr: case Code.Ldsfld:
                 case Code.Ldc_I4_M1: case >= Code.Ldc_I4_0 and <= Code.Ldc_R8:
@@ -798,10 +803,17 @@ static partial class TemporaryCheck
                     }
                     if (LookupOutput(op))
                     {
-                        Pop(); // key
+                        var key = Pop();
                         var lookupOwner = Pop();
                         var lookup = (MethodReference)op.Next.Operand;
-                        if (IsHeaderLookup(lookup))
+                        if (SocketOutput(lookup))
+                        {
+                            if (lookupOwner.Receiver != TemporaryReceiver.Socket || key.Receiver != TemporaryReceiver.Endpoint ||
+                                contracts == null || !contracts.Value.Contains(TryConnect))
+                                throw Unknown(method, op, "TryConnect on an unverified socket or endpoint");
+                            Assign(local, default);
+                        }
+                        else if (IsHeaderLookup(lookup))
                         {
                             if (!lookupOwner.Is(TemporaryReceiver.Http) ||
                                 contracts == null || !contracts.Value.Contains(HttpAssembly))
@@ -999,6 +1011,12 @@ static partial class TemporaryCheck
                         stack.Add(init[0] with { Receiver = TemporaryReceiver.FileInfo });
                         break;
                     }
+                    if (contracts != null && NetworkConstructor(ctor, init, contracts) is var network &&
+                        network != TemporaryReceiver.Unknown)
+                    {
+                        stack.Add(init[0] with { Receiver = network });
+                        break;
+                    }
                     if (StreamConstructor(ctor, init, contracts) is { } stream)
                     {
                         stack.Add(stream);
@@ -1193,6 +1211,12 @@ static partial class TemporaryCheck
                         result = default;
                     else if (contracts != null && ArchiveCall(call, inputs, contracts, Fresh()) is { } archiveResult)
                         result = archiveResult;
+                    else if (contracts != null && !call.HasThis && call.FullName == DnsLookup &&
+                        call.DeclaringType.Scope is AssemblyNameReference { Name: "BflatLib" } && contracts.Value.Contains(DnsLookup))
+                        result = ReadOnlyArrayUse(method, op, region, targets)
+                            ? Fresh() with { Receiver = TemporaryReceiver.Addresses } : Fresh();
+                    else if (contracts != null && NetworkCall(call, inputs, contracts, Fresh()) is { } networkResult)
+                        result = networkResult;
                     else if (contracts != null && FileCall(call, inputs, contracts) is { } fileResult)
                         result = fileResult;
                     else if (contracts != null && StreamCall(call, inputs, method, op, contracts) is { } streamResult)
