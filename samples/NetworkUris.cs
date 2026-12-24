@@ -255,6 +255,13 @@ public static class Program
             return false;
         // Longer than the buffers on the stack.
         string path = "/" + new string('p', 150);
+        var far = new Uri("http://h" + path);
+        long before = GC.GetTotalAllocatedBytes(true);
+        Console.WriteLine($"{far,160}");
+#if !ZERO_DOTNET
+        // Printing leaves nothing behind that a loop would add up.
+        if (GC.GetTotalAllocatedBytes(true) != before) return false;
+#endif
         return new Uri("http://h" + path + "%20").ToString() == "http://h" + path + " " &&
             $"{new Uri("http://h" + path)}" == "http://h" + path;
     }

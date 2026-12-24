@@ -721,5 +721,28 @@ static class Fmt
     public static int Format<T>(T value, string? format, Span<char> dest) where T : ISpanFormattable?
         => value is null ? 0 : value.TryFormat(dest, out int written, format.AsSpan(), null) ? written : -1;
 
+    /// <summary>
+    /// Whether longer texts than MaxChars are normal for the type, as for a
+    /// Uri or a BigInteger. A number gets there only with a format such as
+    /// F100, and Long would cost every program that formats one 1 KB on the
+    /// Uno R4. The compiler knows the answer, so only one of the two is there.
+    /// </summary>
+    internal static bool CanBeLong<T>() => RuntimeHelpers.IsReferenceOrContainsReferences<T>();
+
+    /// <summary>
+    /// The text of a value that Format found too long for MaxChars. The caller
+    /// frees the memory it is in.
+    /// </summary>
+    internal static ReadOnlySpan<char> Long<T>(T value, string? format, scoped ref HeldRoom memory) where T : ISpanFormattable?
+    {
+        for (int size = 4 * MaxChars; ; size = checked(size * 2))
+        {
+            Span<char> room = memory.Chars(size);
+            int length = Format(value, format, room);
+            if (length >= 0)
+                return room.Slice(0, length);
+        }
+    }
+
     public static ReadOnlySpan<char> Bool(bool value) => value ? "True" : "False";
 }

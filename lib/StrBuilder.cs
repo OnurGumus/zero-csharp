@@ -578,8 +578,14 @@ public struct StrBuilder
             int length = Fmt.Format(value, format, buffer);
             if (length >= 0)
                 Put(buffer.Slice(0, length), alignment);
+            else if (Fmt.CanBeLong<T>())
+            {
+                HeldRoom memory = default;
+                try { Put(Fmt.Long(value, format, ref memory), alignment); }
+                finally { memory.Free(); }
+            }
             else
-                Put(value!.ToString(format, null), alignment); // longer than the buffer: a string, never freed
+                Put(value!.ToString(format, null), alignment); // a string, never freed
         }
 
         void Whole(long value, int alignment)

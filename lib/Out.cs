@@ -279,8 +279,14 @@ public static class Out
             int length = Fmt.Format(value, format, buffer);
             if (length >= 0)
                 Aligned(buffer.Slice(0, length), alignment);
+            else if (Fmt.CanBeLong<T>())
+            {
+                HeldRoom memory = default;
+                try { Aligned(Fmt.Long(value, format, ref memory), alignment); }
+                finally { memory.Free(); }
+            }
             else
-                Aligned(value!.ToString(format, null), alignment); // longer than the buffer: a string, never freed
+                Aligned(value!.ToString(format, null), alignment); // a string, never freed
         }
 
         // A caller with several numbers should share one formatting
