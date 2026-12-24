@@ -321,6 +321,8 @@ freed.
 - **JSON documents** can be [read in a temporary scope](../text/use-json-documents.html#free-the-document).
   Parse a string, look up properties and array elements, and return a number or a Boolean.
   Keep the document, its elements and any strings you read inside the scope.
+  To [change or build a document](../text/use-json-documents.html#change-a-document-jsonnode),
+  create the `JsonNode` tree and its children in the same scope.
 - **JSON writers** can [write one message per scope](../text/read-and-write-json.html#free-what-the-writer-made).
   Create the `ArrayBufferWriter<byte>` and the `Utf8JsonWriter` in that order inside the scope.
   Flush the writer before reading the bytes, and use the text before the scope closes.

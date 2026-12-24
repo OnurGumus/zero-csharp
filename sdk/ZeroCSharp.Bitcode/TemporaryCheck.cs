@@ -579,7 +579,7 @@ static partial class TemporaryCheck
                         Follow(setting.Next, frame);
                         continue;
                     }
-                    if (DefaultJsonOptions(op, region, targets))
+                    if (DefaultJsonOptions(op, region, targets) || DefaultNodeOptions(op, region, targets))
                     {
                         Assign(local, default);
                         Follow(op.Next.Next, frame);
@@ -712,6 +712,11 @@ static partial class TemporaryCheck
                         stack.Add(tree);
                         break;
                     }
+                    if (contracts != null && NodeConstructor(ctor, init[0], contracts) is { } node)
+                    {
+                        stack.Add(node);
+                        break;
+                    }
                     if (XmlConstructor(ctor, init, contracts) is { } xml)
                     {
                         stack.Add(xml);
@@ -752,7 +757,8 @@ static partial class TemporaryCheck
                 case Code.Conv_I: case Code.Conv_I4: case Code.Conv_I8:
                 case Code.Conv_U1 when library: case Code.Conv_U: case Code.Conv_U4: case Code.Conv_U8:
                 // F# isNull emits box on a reference type. Keep its lifetime.
-                case Code.Box when op.Operand is TypeReference { MetadataType: MetadataType.String }: break;
+                case Code.Box when op.Operand is TypeReference
+                    { MetadataType: MetadataType.String } or TypeReference { FullName: JNode, Scope.Name: "BflatLib" }: break;
                 // F# emits unbox.any for a cast to these reference types.
                 case Code.Unbox_Any when op.Operand is TypeReference
                     { Scope.Name: "BflatLib", FullName: Node or DomElement }:
@@ -838,6 +844,8 @@ static partial class TemporaryCheck
                         result = writeResult;
                     else if (contracts != null && JsonCall(call, inputs, contracts) is { } jsonResult)
                         result = jsonResult;
+                    else if (contracts != null && NodeCall(call, inputs, contracts) is { } nodeResult)
+                        result = nodeResult;
                     else if (BufferedGet(call, false))
                         result = call.Name == "Get" ? Fresh() with { Receiver = TemporaryReceiver.Http } : Fresh();
                     else if (HttpStatus(call)) result = default;

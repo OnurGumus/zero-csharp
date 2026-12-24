@@ -119,6 +119,7 @@ static partial class TemporaryCheck
         VerifyXml(module, signatures, Verify);
         VerifyTree(module, signatures, Verify);
         VerifyDom(module, signatures, Check);
+        VerifyNodes(module, signatures);
         File.WriteAllLines(output, signatures);
     }
 

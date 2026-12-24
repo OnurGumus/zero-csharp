@@ -369,90 +369,159 @@ doesn't have. `JsonDocument.ParseValue` takes the next value from a
 
 ## Change a document: JsonNode
 
-A `JsonDocument` can't be changed. `JsonNode.Parse` gives you objects that can: a `JsonObject` for each
-JSON object, a `JsonArray` for each array and a `JsonValue` for everything else. They are in
-`System.Text.Json.Nodes`. Assign a value to change or add a property, and call `ToJsonString` to get
-the text:
+Use `JsonNode.Parse` when you need to change a document. It gives you a
+`JsonObject` for each object, a `JsonArray` for each array and a `JsonValue` for
+a string, number or Boolean. JSON `null` becomes a null reference. The node types
+are in `System.Text.Json.Nodes`.
 
-<!-- sample: samples/JsonNodes.cs parse -->
+When you process many documents, open a [temporary scope](../memory/temporary-scopes.html)
+for each one. Print the result before the function returns. The scope frees the
+tree and the new text together. To keep the text, use
+[an explicit arena and `CopyOut`](#keep-a-string-with-an-object-scope).
+
+**These examples need a newer build than SDK 0.27.0.** With 0.27.0, use the
+[object scope above](#keep-a-string-with-an-object-scope).
+
+Pass this text to `PrintChanges` to update the year, add a tag and a street,
+then replace the name.
+
+```json
+{"name":"Ada","born":1815,"tags":["math"],"home":{"city":"London"}}
+```
+
+<!-- sample: sdk/test/fixtures/temporaryjsonnode/Program.cs edit -->
 ```csharp
-JsonNode root = JsonNode.Parse("""
-    {"name": "Ada", "born": 1815, "tags": ["math"],
-     "home": {"city": "London"}}
-    """)!;
-root["born"] = 1816;
-root["tags"]!.AsArray().Add("poetry");
-root["home"]!["street"] = "St James's Square";
-root.AsObject().Remove("name");
-root["name"] = "Ada Lovelace";
-Console.WriteLine(root.ToJsonString());
+static void PrintChanges(string json)
+{
+    using var scope = Temporary.Open();
+    JsonNode root = JsonNode.Parse(json)!;
+    root["born"] = 1816;
+    root["tags"]!.AsArray().Add("poetry");
+    root["home"]!["street"] = "St James's Square";
+    root.AsObject().Remove("name");
+    root["name"] = "Ada Lovelace";
+    Console.WriteLine(root.ToJsonString());
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryjsonnode/Program.fs edit -->
+```fsharp no-check reason="the temporary_json_node SDK test builds and runs it"
+let printChanges (json: string) =
+    use scope = Temporary.Open()
+    let root = JsonNode.Parse(json)
+    root.["born"] <- JsonValue.Create(1816)
+    root.["tags"].AsArray().Add("poetry")
+    root.["home"].["street"] <- JsonValue.Create("St James's Square")
+    root.AsObject().Remove("name") |> ignore
+    root.["name"] <- JsonValue.Create("Ada Lovelace")
+    Console.WriteLine(root.ToJsonString())
 ```
 
 ```text
 {"born":1816,"tags":["math","poetry"],"home":{"city":"London","street":"St James\u0027s Square"},"name":"Ada Lovelace"}
 ```
 
-`name` is last now, because the program removed it and added it again. The apostrophe is written as
-`\u0027`, which means the same character. The writer does this so that the text is also safe inside a
-web page.
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** A `JsonNode` makes an object for every value, so it leaves more behind than a `JsonDocument`. Change the document in a function with an [object scope](#keep-a-string-with-an-object-scope), and return the text with `CopyOut`.
-
-</div>
+The name now comes last because the function removed it and added it again.
+The writer escapes the apostrophe as `\u0027`.
 
 ### Read from nodes
 
-Convert a node to a .NET value with a cast, or with `GetValue<T>()`. A property that doesn't exist
-gives null, not an exception. `GetPath` tells you where a node is in the document. `root` is the
-document from above, after the changes:
+Pass the edited JSON text to `PrintDetails`. Use a cast in C# or `GetValue<T>()`
+in F# to read the city and year. Looking up a missing property gives null.
+`GetPath` shows where the node is in the tree, with `$` for the root.
 
-<!-- sample: samples/JsonNodes.cs read -->
+<!-- sample: sdk/test/fixtures/temporaryjsonnode/Program.cs read -->
 ```csharp
-string? city = (string?)root["home"]!["city"];
-int born = (int)root["born"]!;
-int tags = root["tags"]!.AsArray().Count;
-Console.WriteLine($"{city} {born} {tags}");
-Console.WriteLine(root["missing"] is null);
-Console.WriteLine(root["tags"]![1]!.GetPath());
-Console.WriteLine(root["home"]!["street"]!.GetPath());
+static int PrintDetails(string json)
+{
+    using var scope = Temporary.Open();
+    JsonNode root = JsonNode.Parse(json)!;
+    Console.WriteLine((string)root["home"]!["city"]!);
+    Console.WriteLine((int)root["born"]!);
+    Console.WriteLine(root["missing"] is null);
+    Console.WriteLine(root["tags"]![1]!.GetPath());
+    Console.WriteLine(root["home"]!["street"]!.GetPath());
+    return root["tags"]!.AsArray().Count;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryjsonnode/Program.fs read -->
+```fsharp no-check reason="the temporary_json_node SDK test builds and runs it"
+let printDetails (json: string) =
+    use scope = Temporary.Open()
+    let root = JsonNode.Parse(json)
+    Console.WriteLine(root.["home"].["city"].GetValue<string>())
+    Console.WriteLine(root.["born"].GetValue<int>())
+    Console.WriteLine(isNull root.["missing"])
+    Console.WriteLine(root.["tags"].[1].GetPath())
+    Console.WriteLine(root.["home"].["street"].GetPath())
+    root.["tags"].AsArray().Count
 ```
 
 ```text
-London 1816 2
+London
+1816
 True
 $.tags[1]
 $.home.street
 ```
 
-In a path, `$` is the whole document.
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The conversion to `string` and `GetPath` make new strings. Read the values in the function that parses the document, inside its [object scope](#keep-a-string-with-an-object-scope).
-
-</div>
+The function returns the tag count, `2`. The paths and city stay inside the
+scope. The SDK rejects returning any of those strings or a node.
 
 ### Build a document in code
 
-List the properties of a new `JsonObject`. Numbers, strings and `bool` values become `JsonValue`s
-automatically:
+Create the object, the array and the `JsonSerializerOptions` from
+`System.Text.Json` inside the scope. Start with an empty array and add its
+items there so the SDK can check where each child came from.
 
-<!-- sample: samples/JsonNodes.cs build -->
+<!-- sample: sdk/test/fixtures/temporaryjsonnode/Program.cs build -->
 ```csharp
-var book = new JsonObject
+static void PrintBook(string title)
 {
-    ["title"] = "Dune",
-    ["year"] = 1965,
-    ["price"] = 9.5,
-    ["tags"] = new JsonArray("sf", "classic"),
-    ["sequel"] = null,
-};
-book["tags"]!.AsArray().Insert(0, "novel");
-var indented = new JsonSerializerOptions { WriteIndented = true };
-Console.WriteLine(book.ToJsonString(indented));
+    using var scope = Temporary.Open();
+    var tags = new JsonArray();
+    tags.Add("sf");
+    tags.Add("classic");
+    var book = new JsonObject
+    {
+        ["title"] = title,
+        ["year"] = 1965,
+        ["price"] = 9.5,
+        ["tags"] = tags,
+        ["sequel"] = null
+    };
+    tags.Insert(0, "novel");
+    var options = new JsonSerializerOptions { WriteIndented = true };
+    Console.WriteLine(book.ToJsonString(options));
+}
 ```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryjsonnode/Program.fs build -->
+```fsharp no-check reason="the temporary_json_node SDK test builds and runs it"
+let printBook (title: string) =
+    use scope = Temporary.Open()
+    let tags = JsonArray()
+    tags.Add("sf")
+    tags.Add("classic")
+    let book = JsonObject()
+    book.["title"] <- JsonValue.Create(title)
+    book.["year"] <- JsonValue.Create(1965)
+    book.["price"] <- JsonValue.Create(9.5)
+    book.["tags"] <- tags
+    book.["sequel"] <- null
+    tags.Insert(0, JsonValue.Create("novel"))
+    let options = JsonSerializerOptions(WriteIndented = true)
+    Console.WriteLine(book.ToJsonString(options))
+```
+
+With `Dune` as the title, the output is
 
 ```text
 {
@@ -468,19 +537,46 @@ Console.WriteLine(book.ToJsonString(indented));
 }
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Build the document in a function with an [object scope](#keep-a-string-with-an-object-scope), and return the text with `CopyOut`. Make `indented` once, outside the function.
-
-</div>
-
 ### Move a node to another place
 
-A node can be in only one place. If you add it to a second object or array, you get
-`InvalidOperationException` with the message `The node already has a parent.` Take it out of the first
-place with `Remove` or `RemoveAt` before you add it, or add a copy made with `DeepClone`.
+A child points back to its parent. Attaching a child from outside the scope
+could leave it pointing to a freed parent, so the SDK rejects that call.
+Within the scope, remove a node before you attach it again. Otherwise you get
+`InvalidOperationException` with the message `The node already has a parent.`
 
-`JsonNode.DeepEquals` compares two nodes by meaning, in the same way as `JsonElement.DeepEquals`.
+This function moves the value from `title` to `name`. For `{"title":"Dune"}`
+it prints `{"name":"Dune"}`.
+
+<!-- sample: sdk/test/fixtures/temporaryjsonnode/Program.cs move -->
+```csharp
+static void PrintMoved(string json)
+{
+    using var scope = Temporary.Open();
+    var book = JsonNode.Parse(json)!.AsObject();
+    var title = book["title"];
+    book.Remove("title");
+    book["name"] = title;
+    Console.WriteLine(book.ToJsonString());
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryjsonnode/Program.fs move -->
+```fsharp no-check reason="the temporary_json_node SDK test builds and runs it"
+let printMoved (json: string) =
+    use scope = Temporary.Open()
+    let book = JsonNode.Parse(json).AsObject()
+    let title = book.["title"]
+    book.Remove("title") |> ignore
+    book.["name"] <- title
+    Console.WriteLine(book.ToJsonString())
+```
+
+For operations the SDK cannot check yet, such as `DeepClone` or
+`JsonNode.DeepEquals`, use [an explicit arena](#keep-a-string-with-an-object-scope).
+`DeepClone` copies a node so it can appear in two places.
+`DeepEquals` compares two nodes by meaning, like `JsonElement.DeepEquals`.
 
 ### Numbers convert in two different ways
 
@@ -535,6 +631,7 @@ JSON into your own types.
 This section is for people working on zero-csharp itself, not for SDK projects.
 
 - `samples/JsonDocuments.cs` and `samples/JsonNodes.cs` run the C# examples outside temporary scopes.
-- `sdk/test/fixtures/temporaryjson/` runs the temporary scope examples in C# and F#.
+- `sdk/test/fixtures/temporaryjson/` and `sdk/test/fixtures/temporaryjsonnode/` run the
+  temporary scope examples in C# and F#.
 - `scripts/json-check` compares `JsonDocument` with .NET 11's over millions of random documents: every
   element's answers, and the message of every exception.

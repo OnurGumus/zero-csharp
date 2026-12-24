@@ -5149,6 +5149,57 @@ check_temporary_contracts() {
     done
 }
 
+test_temporary_json_node() {
+    local name="temporary JsonNode" lang project dir opt guard code expect i
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "nodes-$lang")
+        cp "sdk/test/fixtures/temporaryjsonnode/Program.$lang" "$dir/Program.$lang"
+        local sample=sdk/test/fixtures/temporaryjsonnode/expected.txt
+        cat "$sample" > "$dir/expected"
+        for i in {1..10}; do sed 's/"title": "Dune"/"title": "Emma"/' "$sample" >> "$dir/expected"; done
+        for opt in true false; do
+            if ! run_in "$dir" "nodes-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            # Each invalid method should get its own diagnostic in one build.
+            if run_in "$dir" "nodes-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe nodes with Optimize=$opt"; return
+            fi
+            for guard in Save Child Text Path Value Parent Attach Append Insert Options Generic Merged Items Element; do
+                code=036
+                case "$guard" in
+                    Save) code=035; expect=saved ;;
+                    Child|Text|Path|Value) code=035; expect='after disposal' ;;
+                    Parent|Attach|Element) expect=JsonNode.set_Item ;;
+                    Append|Generic|Merged) expect=JsonArray.Add ;;
+                    Insert) expect=JsonArray.Insert ;;
+                    Items) expect=JsonArray.ctor ;;
+                    Options) expect=JsonNode.ToJsonString ;;
+                esac
+                if ! grep -q "ZERO$code: .*[Bb]ad$guard .*$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" nodes temporaryjsonnode/RetainNode.fsx \
+        JsonNodeParseString JsonNodeCreateNodeJsonElement JsonNodeAssignParentJsonNode JsonNodeget_ItemString \
+        JsonNodeset_ItemString JsonNodeGetPath JsonNodeGetValue JsonNodeToJsonStringJsonSerializerOptions \
+        JsonArrayget_List JsonArrayAddT JsonArrayInsertInt32 JsonObjectRemoveString \
+        JsonValueCreateString JsonValuePrimitiveWriteToUtf8JsonWriter JsonValueOfElementWriteToUtf8JsonWriter \
+        JsonSerializerOptionsset_WriteIndentedBoolean || return
+    pass "$name"
+}
+
 test_temporary_dom() {
     local name="temporary XmlDocument" lang project dir opt guard expect cases
     can_build "$name" || return
@@ -6485,7 +6536,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_json_writer temporary_json_serializer temporary_xml temporary_xdocument temporary_dom temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xdocument temporary_dom temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

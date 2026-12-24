@@ -15,7 +15,7 @@ internal enum TemporaryReceiver
     Stream, StreamReader, JsonDocument, ByteBuffer, JsonWriter, JsonState, JsonReader, JsonComparer, Null,
     StringReader, XmlSettings, XmlReader, XmlWriter, XmlOutput, XmlRawWriter, XmlNameTable,
     XDocument, XElement, XAttribute, XElements, XIterator,
-    DomDocument, DomNode, DomList, DomIterator, StringWriter
+    DomDocument, DomNode, DomList, DomIterator, StringWriter, JsonNode, JsonSettings
 }
 
 internal static class TemporaryFlow
@@ -37,7 +37,14 @@ internal static class TemporaryFlow
             TemporaryReceiver.StringReader or TemporaryReceiver.XmlSettings or
             TemporaryReceiver.XmlReader or TemporaryReceiver.XmlWriter or
             TemporaryReceiver.XDocument or TemporaryReceiver.XElement or TemporaryReceiver.XAttribute or
-            TemporaryReceiver.DomDocument or TemporaryReceiver.DomNode or TemporaryReceiver.StringWriter;
+            TemporaryReceiver.DomDocument or TemporaryReceiver.DomNode or TemporaryReceiver.StringWriter or
+            TemporaryReceiver.JsonNode or TemporaryReceiver.JsonSettings;
+
+    // Constant in a JsonNode slot is null. The only other constant we
+    // track, Encoding.UTF8, cannot be assigned to this reference type.
+    internal static bool CanAttachJson(TemporaryOrigin origin, TemporaryReceiver child) =>
+        CanUse(origin, child, TemporaryReceiver.JsonNode) ||
+        origin == TemporaryOrigin.Outside && child == TemporaryReceiver.Constant;
 
     // An address belongs to the current entries array, not to a future
     // replacement. A call that could edit the dictionary ends this loan.

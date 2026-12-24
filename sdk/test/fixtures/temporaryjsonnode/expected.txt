@@ -1,0 +1,18 @@
+{"born":1816,"tags":["math","poetry"],"home":{"city":"London","street":"St James\u0027s Square"},"name":"Ada Lovelace"}
+London
+1816
+True
+$.tags[1]
+$.home.street
+{
+  "title": "Dune",
+  "year": 1965,
+  "price": 9.5,
+  "tags": [
+    "novel",
+    "sf",
+    "classic"
+  ],
+  "sequel": null
+}
+{"name":"Dune"}

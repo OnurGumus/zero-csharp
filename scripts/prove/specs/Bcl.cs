@@ -70,6 +70,21 @@ static class BclSpecs
     }
 
     [Prove, NoAlloc]
+    static bool TemporaryJsonAttachment(int first, int second, int left, int right)
+    {
+        var a = (TemporaryOrigin)first;
+        var b = (TemporaryOrigin)second;
+        var x = (TemporaryReceiver)left;
+        var y = (TemporaryReceiver)right;
+        var link = TemporaryFlow.CanAttachJson(TemporaryFlow.Join(a, b), TemporaryFlow.JoinReceiver(x, y));
+        // On every path the child must be local, or both paths must
+        // supply null. An older node would retain its new parent.
+        return link == (x == y && a == b &&
+            (a == TemporaryOrigin.Allocation && x == TemporaryReceiver.JsonNode ||
+             a == TemporaryOrigin.Outside && x == TemporaryReceiver.Constant));
+    }
+
+    [Prove, NoAlloc]
     static bool TemporaryDomLifetime(int left, int right, int origin)
     {
         // Only a list created by the document can produce our cursor.
@@ -108,7 +123,8 @@ static class BclSpecs
             required == TemporaryReceiver.XmlReader || required == TemporaryReceiver.XmlWriter ||
             required == TemporaryReceiver.XDocument || required == TemporaryReceiver.XElement ||
             required == TemporaryReceiver.XAttribute || required == TemporaryReceiver.DomDocument ||
-            required == TemporaryReceiver.DomNode || required == TemporaryReceiver.StringWriter;
+            required == TemporaryReceiver.DomNode || required == TemporaryReceiver.StringWriter ||
+            required == TemporaryReceiver.JsonNode || required == TemporaryReceiver.JsonSettings;
         // Both paths must allocate exactly the supported type. An element
         // read from it may refer to an older object even if its type matches.
         return allowed == (known && a == TemporaryOrigin.Allocation && b == TemporaryOrigin.Allocation &&
