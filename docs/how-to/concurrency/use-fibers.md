@@ -156,7 +156,9 @@ let meal () =
 
 Call `Meal()` in C# or `meal ()` in F# to run both fibers. The F# version creates its two
 actions once so it can reuse them for every meal. The SDK checks that neither label leaves
-`Cook`. Keep `Fiber.Spawn` and `Fiber.Run` outside the scope.
+`Cook`. Each cook makes its own label. If several fibers need to share an object,
+[open a scope around the whole group](use-channels.html#free-the-pipeline) and let
+`Fiber.Run()` finish before closing it.
 
 For a wait you can stop early, [pass a token to `Fiber.Sleep`](cancel-work-and-set-timeouts.html#cancel-a-fibers-wait).
 If you manage [arenas](async-memory.html#wait-inside-an-object-scope) by hand, give each

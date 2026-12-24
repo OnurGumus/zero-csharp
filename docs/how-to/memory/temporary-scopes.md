@@ -619,8 +619,9 @@ can't have an `await` inside it, because other code could run while the function
 without `await`, and returns only when it has finished, is fine if the build accepts it. In a newer build,
 [simple web requests](temporary-async-waits.html#web-requests-without-await) are such calls.
 
-Starting other work in a scope, with `Task.Run` or `Fiber.Spawn`, is refused with `ZERO036`, because closing the
-scope doesn't wait for that work to finish.
+The SDK refuses `Task.Run` and a lone `Fiber.Spawn` with `ZERO036`. Closing a scope doesn't wait for
+that work to finish. A newer build accepts [a group of fibers](../concurrency/use-channels.html#free-the-pipeline)
+with local state and checked workers when `Fiber.Run()` immediately follows the `Spawn` calls.
 
 - If you can wait first, do that, and then call the function with the scope. In C#, the scope must be in a function
   that isn't `async`. If your program uses `await` in its top-level code, that code counts as `async` too.

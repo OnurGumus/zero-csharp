@@ -170,7 +170,8 @@ static partial class TemporaryCheck
 
     // C# using and the optimized F# builder. Match the exact finally and
     // local, so another Dispose or a call without a using cannot pass.
-    static void CheckUsing(MethodDefinition method, Op open, Lazy<HashSet<string>> contracts)
+    static void CheckUsing(MethodDefinition method, Op open, Lazy<HashSet<string>> contracts,
+        Value[]? worker = null)
     {
         var store = open.Next;
         int slot = Local(store);
@@ -200,7 +201,11 @@ static partial class TemporaryCheck
                 Within(target, block.TryStart, block.HandlerEnd) &&
                 (Within(target, block.HandlerStart, block.HandlerEnd) || Finals(nested, op).Length == 0))
                 throw Unknown(method, op, "a leave inside the protected region");
-        Analyze(method, body, [], 0, slot, contracts, nested, opening: open);
+        if (worker != null && (block.HandlerEnd.OpCode.Code != Code.Ret ||
+            body.Any(i => i.OpCode.Code is Code.Leave or Code.Leave_S &&
+                i.Operand is Op end && !Within(end, block.TryStart, block.TryEnd) && end != block.HandlerEnd)))
+            throw Unknown(method, open, "code after a fiber's temporary scope");
+        Analyze(method, body, worker ?? [], worker == null ? 0 : 1, slot, contracts, nested, opening: open);
     }
 
     static bool Within(Op op, Op start, Op end) => op.Offset >= start.Offset && op.Offset < end.Offset;
@@ -599,6 +604,15 @@ static partial class TemporaryCheck
                         Follow(op.Next.Next, frame);
                         continue;
                     }
+                    if (contracts != null && ChannelReceive(op, region, targets, contracts))
+                    {
+                        Pop(); // the channel
+                        Assign(local, default);
+                        if (mayBorrow) frame.EndDictionaryLoans();
+                        stack.Add(default); // success
+                        Follow(op.Next.Next, frame);
+                        continue;
+                    }
                     if (contracts != null && PipeCreation(op, region, targets) is { } pipe &&
                         contracts.Value.Contains(MakePipe))
                     {
@@ -929,6 +943,11 @@ static partial class TemporaryCheck
                         stack.Add(default);
                         break;
                     }
+                    if (contracts != null && ChannelConstructor(ctor, init, contracts))
+                    {
+                        stack.Add(init[0]);
+                        break;
+                    }
                     if (contracts != null && ctor.DeclaringType.Scope.Name == "BflatLib" &&
                         ctor.FullName == NewPeriodic && contracts.Value.Contains(NewPeriodic))
                     {
@@ -1104,6 +1123,11 @@ static partial class TemporaryCheck
                         result = Fresh().Read();
                     else if (!library && IsString(call) && call.FullName == "System.String System.String::Concat(System.String[])")
                         result = Fresh().Read();
+                    else if (contracts != null && opening != null && depth == 0 && nested is { Count: 0 } &&
+                        JoinedFibers(method, op, inputs, region, targets, contracts))
+                        result = default;
+                    else if (contracts != null && ChannelCall(call, contracts, Fresh()) is { } channelResult)
+                        result = channelResult;
                     else if (contracts != null && (MillisecondClock(call) || SynchronousWait(call, inputs, contracts)))
                         result = default;
                     else if (contracts != null && ArchiveCall(call, inputs, contracts, Fresh()) is { } archiveResult)

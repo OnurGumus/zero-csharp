@@ -379,6 +379,9 @@ refuses `Exception.Message` because a subclass can override it.
 - **Fibers** can [keep objects across a sleep](../concurrency/use-fibers.html#free-what-a-fiber-makes).
   Pass a token to `Fiber.Sleep` to [stop early](../concurrency/cancel-work-and-set-timeouts.html#cancel-a-fibers-wait)
   or use a local `PeriodicTimer` with `WaitForNextTick()` for a loop.
+- **Channels and pipes** can [pass integers between fibers](../concurrency/use-channels.html#free-the-pipeline)
+  and [copy bytes through a pipe](../concurrency/use-channels.html#stream-bytes-through-a-pipe).
+  Follow the `Fiber.Spawn` calls with `Fiber.Run()` so every worker finishes before disposal.
 - **Compression** can [pack and unpack files](../libraries/compress-data.html#compress-many-files)
   and read ZIP entries. Open both ends of a copy inside the scope. To keep unpacked bytes,
   pass in a buffer and return the count.
@@ -422,7 +425,7 @@ refuses `Exception.Message` because a subclass can override it.
 | `printfn` in F# | [`Console.Write`](temporary-scopes.html#process-text-inside-a-scope) with one value at a time |
 | `try` with `catch`, or `try ... with` in F#, inside the scope. A `try` with only `finally` is accepted | `Catch.Run` with a checked `Action`, or around the function that has the scope |
 | `await` | a [temporary async handler](temporary-async.html) |
-| `Task.Run`, `Fiber.Spawn` | close the scope first, and give the other task a number |
+| `Task.Run`, an unpaired `Fiber.Spawn` | pass the task a number after closing the scope, or [wait for the fibers](../concurrency/use-channels.html#free-the-pipeline) |
 
 So the C# version of `CountFood` from [the first page](temporary-scopes.html#when-the-sdk-refuses-a-scope) works in a newer build as it
 is. The F# version still needs an object scope, because it uses `List.filter`. A `for` loop over an array that adds to a `ResizeArray` works

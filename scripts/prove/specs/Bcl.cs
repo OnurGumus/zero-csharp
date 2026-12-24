@@ -5,6 +5,24 @@ using ZeroBitcode;
 static class BclSpecs
 {
     [Prove, NoAlloc]
+    static bool TemporaryFiberLifetime(int first, int second)
+    {
+        // A static worker sees the parent's state as a loan. Neither
+        // direction may smuggle a reference into longer-lived storage.
+        var parent = TemporaryFlow.Join((TemporaryOrigin)first, (TemporaryOrigin)second);
+        var state = TemporaryFlow.Read(parent, false);
+        var child = TemporaryFlow.Read(state, false);
+        var total = TemporaryFlow.Read(state, true);
+        return parent != TemporaryOrigin.Allocation ||
+            (first == (int)TemporaryOrigin.Allocation && second == first &&
+             !TemporaryFlow.CanStore(TemporaryOrigin.Outside, state) &&
+             !TemporaryFlow.CanStore(TemporaryOrigin.Outside, child) &&
+             !TemporaryFlow.CanStore(state, TemporaryOrigin.Allocation) &&
+             !TemporaryFlow.CanStore(child, TemporaryOrigin.Allocation) &&
+             TemporaryFlow.CanStore(state, total) && TemporaryFlow.CanStore(TemporaryOrigin.Outside, total));
+    }
+
+    [Prove, NoAlloc]
     static bool TemporaryCallbackLifetime(int left, int right, int source, bool scalar)
     {
         // Two delegates for the same method may bind different objects.
