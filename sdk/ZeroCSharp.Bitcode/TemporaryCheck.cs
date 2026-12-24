@@ -199,7 +199,7 @@ static partial class TemporaryCheck
                 Within(target, block.TryStart, block.HandlerEnd) &&
                 (Within(target, block.HandlerStart, block.HandlerEnd) || Finals(nested, op).Length == 0))
                 throw Unknown(method, op, "a leave inside the protected region");
-        Analyze(method, body, [], 0, slot, contracts, nested);
+        Analyze(method, body, [], 0, slot, contracts, nested, opening: open);
     }
 
     static bool Within(Op op, Op start, Op end) => op.Offset >= start.Offset && op.Offset < end.Offset;
@@ -352,7 +352,7 @@ static partial class TemporaryCheck
     }
 
     static Value Analyze(MethodDefinition method, Op[] body, Value[] args, int depth, int scope,
-        Lazy<HashSet<string>>? contracts, List<ExceptionHandler>? nested = null, bool codec = false)
+        Lazy<HashSet<string>>? contracts, List<ExceptionHandler>? nested = null, bool codec = false, Op? opening = null)
     {
         bool library = contracts == null;
         if (body.Length == 0) throw Unknown(method, method.Body.Instructions.First(), "an empty body");
@@ -567,6 +567,16 @@ static partial class TemporaryCheck
                     break;
                 case Code.Ldarga: case Code.Ldarga_S:
                 case Code.Ldloca: case Code.Ldloca_S:
+                    if (opening != null && contracts != null && op.Operand is ParameterDefinition
+                        { ParameterType: { FullName: "Regex", Scope.Name: "BflatLib" } })
+                    {
+                        var replace = RegexReplacement(method, opening, op, region, targets, contracts)
+                            ?? throw Unknown(method, op, "a Regex call (use the same arena parameter for Temporary.Open and Regex.Replace with text)");
+                        if (mayBorrow) frame.EndDictionaryLoans();
+                        stack.Add(Fresh().Read());
+                        Follow(replace.Next, frame);
+                        continue;
+                    }
                     if (library && local >= 0 && IsSpanCopy(op, region, targets))
                     {
                         // The address is consumed by CopyTo, which copies

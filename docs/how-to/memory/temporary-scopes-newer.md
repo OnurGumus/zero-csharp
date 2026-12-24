@@ -318,6 +318,9 @@ freed.
 
 ## Use other objects
 
+- **Regular expressions** can [replace text one line at a time](../text/match-patterns.html#free-the-new-text).
+  Compile the pattern before the loop. Pass the same arena parameter to `Temporary.Open` and
+  `Regex.Replace`, then use the string before the scope closes.
 - **JSON documents** can be [read in a temporary scope](../text/use-json-documents.html#free-the-document).
   You can [enumerate properties and arrays](../text/use-json-documents.html#go-through-all-properties-or-elements),
   [write one value](../text/use-json-documents.html#write-a-value-out-again) or

@@ -1,0 +1,13 @@
+found 2026-11-24 at 12
+year 2026
+day 24
+60
+2026
+11/2026
+on 25/11/2026 and 02/01/2025
+no date
+6 apples, 24 pears
+5
+4
+missing ) at 0
+False
