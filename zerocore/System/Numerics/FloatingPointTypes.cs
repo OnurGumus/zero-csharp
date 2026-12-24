@@ -5,6 +5,11 @@ namespace System;
 
 public partial struct Decimal : IFloatingPoint<decimal>
 {
+    public static TInteger ConvertToInteger<TInteger>(decimal value) where TInteger : IBinaryInteger<TInteger> =>
+        TInteger.CreateSaturating(value);
+    public static TInteger ConvertToIntegerNative<TInteger>(decimal value) where TInteger : IBinaryInteger<TInteger> =>
+        TInteger.CreateSaturating(value);
+
     static decimal IFloatingPointConstants<decimal>.E => 2.7182818284590452353602874714m;
     static decimal IFloatingPointConstants<decimal>.Pi => 3.1415926535897932384626433833m;
     static decimal IFloatingPointConstants<decimal>.Tau => 6.2831853071795864769252867666m;
@@ -35,6 +40,19 @@ public partial struct Decimal : IFloatingPoint<decimal>
 
 public partial struct Half : IFloatingPointIeee754<Half>
 {
+    public static int Sign(Half value) => Math.Sign((float)value);
+    public static Half MaxNumber(Half x, Half y) => IsNaN(y) ? x : IsNaN(x) ? y : Max(x, y);
+    public static Half MinNumber(Half x, Half y) => IsNaN(y) ? x : IsNaN(x) ? y : Min(x, y);
+    public static bool IsRealNumber(Half value) => !IsNaN(value);
+    public static Half MultiplyAddEstimate(Half left, Half right, Half addend) =>
+        (Half)((float)left * (float)right + (float)addend);
+    public static Half ReciprocalEstimate(Half x) => One / x;
+    public static Half ReciprocalSqrtEstimate(Half x) => One / Sqrt(x);
+    public static TInteger ConvertToInteger<TInteger>(Half value) where TInteger : IBinaryInteger<TInteger> =>
+        TInteger.CreateSaturating(value);
+    public static TInteger ConvertToIntegerNative<TInteger>(Half value) where TInteger : IBinaryInteger<TInteger> =>
+        TInteger.CreateSaturating(value);
+
     int IFloatingPoint<Half>.GetExponentByteCount() => 1;
     int IFloatingPoint<Half>.GetExponentShortestBitLength() => FloatingBits.ExponentLength(FloatingBits.Binary16.Exponent(_value));
     int IFloatingPoint<Half>.GetSignificandBitLength() => 11;
@@ -120,6 +138,18 @@ public partial struct Half : IFloatingPointIeee754<Half>
 
 public partial struct Single : IFloatingPointIeee754<float>
 {
+    public static int Sign(float value) => MathF.Sign(value);
+    public static float MaxNumber(float x, float y) => IsNaN(y) ? x : IsNaN(x) ? y : Max(x, y);
+    public static float MinNumber(float x, float y) => IsNaN(y) ? x : IsNaN(x) ? y : Min(x, y);
+    public static bool IsRealNumber(float value) => !IsNaN(value);
+    public static float MultiplyAddEstimate(float left, float right, float addend) => left * right + addend;
+    public static float ReciprocalEstimate(float x) => 1 / x;
+    public static float ReciprocalSqrtEstimate(float x) => 1 / Sqrt(x);
+    public static TInteger ConvertToInteger<TInteger>(float value) where TInteger : IBinaryInteger<TInteger> =>
+        TInteger.CreateSaturating(value);
+    public static TInteger ConvertToIntegerNative<TInteger>(float value) where TInteger : IBinaryInteger<TInteger> =>
+        NumberConversion.Native<float, TInteger>(value);
+
     static float IFloatingPointConstants<float>.E => E;
     static float IFloatingPointConstants<float>.Pi => Pi;
     static float IFloatingPointConstants<float>.Tau => Tau;
@@ -210,6 +240,18 @@ public partial struct Single : IFloatingPointIeee754<float>
 
 public partial struct Double : IFloatingPointIeee754<double>
 {
+    public static int Sign(double value) => Math.Sign(value);
+    public static double MaxNumber(double x, double y) => IsNaN(y) ? x : IsNaN(x) ? y : Max(x, y);
+    public static double MinNumber(double x, double y) => IsNaN(y) ? x : IsNaN(x) ? y : Min(x, y);
+    public static bool IsRealNumber(double value) => !IsNaN(value);
+    public static double MultiplyAddEstimate(double left, double right, double addend) => left * right + addend;
+    public static double ReciprocalEstimate(double x) => 1 / x;
+    public static double ReciprocalSqrtEstimate(double x) => 1 / Sqrt(x);
+    public static TInteger ConvertToInteger<TInteger>(double value) where TInteger : IBinaryInteger<TInteger> =>
+        TInteger.CreateSaturating(value);
+    public static TInteger ConvertToIntegerNative<TInteger>(double value) where TInteger : IBinaryInteger<TInteger> =>
+        NumberConversion.Native<double, TInteger>(value);
+
     static double IFloatingPointConstants<double>.E => E;
     static double IFloatingPointConstants<double>.Pi => Pi;
     static double IFloatingPointConstants<double>.Tau => Tau;

@@ -1145,13 +1145,11 @@ public partial struct Arena
     /// <safety>
     /// The objects die with the arena (Reset, Restore, Destroy), so no
     /// reference to one may be kept past that: not in a static field, not in an
-    /// object from outside the scope. That includes what the compiler keeps
-    /// for you: in C#, a lambda that captures nothing is created the first
-    /// time it runs and then cached in a static field. If that happens first
-    /// inside the scope, the cache points into the arena. Run such code once
-    /// before opening the scope. (Static constructors are no concern: what
-    /// one creates is allocated outside every scope, so F#'s cached lambdas,
-    /// made by static constructors, are too.) With Arena.DebugChecks on when the
+    /// object from outside the scope. (What the compiler keeps for you is no
+    /// concern: a C# lambda that captures nothing is made the first time it
+    /// runs and cached in a static field, and the build sends it to the heap.
+    /// Nor are static constructors: what one creates is allocated outside
+    /// every scope, F#'s cached lambdas included.) With Arena.DebugChecks on when the
     /// arena was created, Reset, Restore and Destroy check every static field
     /// and stop the program if one points into the memory they are about to
     /// free. Statics pointing into memory that stays are fine: an object kept
@@ -1192,6 +1190,9 @@ public partial struct Arena
             _state->BeforeFree = &CheckObjectsBeforeFree;
             scope.Record = ScopeRecords.Take(frames);
             scope.Generation = scope.Record->Generation;
+#if !ZERO_DOTNET
+            System.Runtime.CompilerCache.ScopeOpened();
+#endif
             System.Runtime.ObjectAllocator.Get(out scope.PreviousAllocate, out scope.PreviousContext);
             System.Runtime.ObjectAllocator.Set(&AllocateObject, _state);
         }
@@ -1219,8 +1220,7 @@ public partial struct Arena
     /// <safety>
     /// AllocateObjectsHere's rules and OpenScope's together: no reference to
     /// anything created inside may outlive the block (not in a static field,
-    /// not in an object or closure from outside, not a C# lambda run
-    /// for the first time inside), and no collection created
+    /// not in an object or closure from outside), and no collection created
     /// before the scope may grow inside it. Async work started inside (an
     /// async method that awaits, Task.Delay, Task.Run) must be awaited before
     /// the block ends: the library keeps it on a queue until it runs.
@@ -1856,8 +1856,8 @@ public partial struct Arena
                 byte* end = block == state->Current ? state->Ptr : block->End;
                 if (start < end && System.Runtime.ObjectAllocator.StaticsReferInto(start, end))
                     // FailFast keeps 255 bytes: keep this short.
-                    Fail(state, name + ": a static field points at an object it is about to free: a lambda that captures "
-                        + "nothing first run in an object scope (run it once before), or a cache filled there (make it in ObjectAllocator.Lasting()).");
+                    Fail(state, name + ": a static field points at an object it is about to free, such as "
+                        + "a cache filled in an object scope (make it in ObjectAllocator.Lasting()).");
 #if !ZERO_DOTNET
                 string? local = start < end ? System.Runtime.ObjectAllocator.FlowReferInto(start, end) : null;
                 if (local != null)

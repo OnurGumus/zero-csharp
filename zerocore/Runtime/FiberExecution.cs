@@ -40,7 +40,16 @@ namespace System.Runtime
         internal static void Install(Hooks hooks) => s_hooks = hooks;
 
         // Only called when Current gave a slot, so there are hooks.
-        internal static void Wait() => s_hooks!.Wait();
+        // The code that makes a lambda for the first time can wait here for a
+        // static constructor, after it asked for the heap (CompilerCache):
+        // the fibers that run meanwhile mustn't use that up.
+        internal static void Wait()
+        {
+            bool next = ObjectAllocator.TakeNextOnHeap();
+            s_hooks!.Wait();
+            if (next)
+                ObjectAllocator.PutBackNextOnHeap();
+        }
 
         // A microcontroller's interrupt mask belongs to each fiber: Fiber's
         // switches hold interrupts off and put the stack's own mask back
