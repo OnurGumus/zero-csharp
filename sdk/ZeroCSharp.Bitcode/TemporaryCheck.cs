@@ -913,6 +913,20 @@ static partial class TemporaryCheck
                         result = Fresh().Read(CollectionScalar(call.ReturnType));
                     else if (IsUriRead(call))
                         result = call.ReturnType.MetadataType == MetadataType.String ? Fresh().Read() : default;
+                    else if (!library && CollationRead(call)) result = default;
+                    else if (!library && IsStringList(call) && call.Name == "Sort" &&
+                        call.ReturnType.MetadataType == MetadataType.Void && Takes(call, "System.Comparison`1<!0>"))
+                    {
+                        if (!inputs[0].IsAllocation) throw Unknown(method, op, "sorting an outer list");
+                        // List.Sort invokes the comparison synchronously. Both
+                        // strings are borrowed, even on a later invocation.
+                        var word = inputs[0].Read();
+                        Apply(method, op, inputs[1], [word, word], depth, contracts);
+                        result = default;
+                    }
+                    else if (!library && IsStringList(call) && call.Name == "get_Item" &&
+                        Takes(call, "System.Int32") && call.ReturnType.FullName == "!0")
+                        result = inputs[0].Read();
                     else if (IsList(call) && call.Name == "get_Count") result = default;
                     else if (IsList(call) && call.Name == "Add" && inputs.Length == 2)
                     {
@@ -1014,6 +1028,9 @@ static partial class TemporaryCheck
     static bool IsString(MethodReference call) =>
         call.DeclaringType.FullName == "System.String" &&
         call.DeclaringType.Scope.Name is "System.Private.CoreLib" or "System.Runtime";
+
+    static bool IsStringList(MethodReference call) => call.HasThis && call.DeclaringType is
+        { Scope.Name: "System.Private.CoreLib", FullName: "System.Collections.Generic.List`1<System.String>" };
 
     static bool IsList(MethodReference call) =>
         call.DeclaringType is GenericInstanceType t &&

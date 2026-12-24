@@ -5150,16 +5150,26 @@ check_temporary_contracts() {
 }
 
 test_temporary_culture() {
-    local name="temporary culture formatting" lang project dir opt guard code expect i
+    check_temporary_text culture "temporary culture formatting" Save Return Case Provider Date Mixed Set
+}
+
+test_temporary_sorting() {
+    check_temporary_text sorting "temporary text sorting" Save Item Return Unknown Choice Outer
+}
+
+check_temporary_text() {
+    local kind=$1 name=$2 lang project dir opt guard code expect
+    shift 2
     can_build "$name" || return
     for lang in cs fs; do
         project=${lang}temporary
-        dir=$(fixture "$project" "culture-$lang")
-        cp "sdk/test/fixtures/temporaryculture/Program.$lang" "$dir/Program.$lang"
+        dir=$(fixture "$project" "$kind-$lang")
+        cp "sdk/test/fixtures/temporary$kind/Program.$lang" "$dir/Program.$lang"
         # One warm-up followed by a hundred measured rounds.
-        for i in {1..101}; do cat sdk/test/fixtures/temporaryculture/expected.txt; done > "$dir/expected"
+        awk '{print; line[NR]=$0} END {for(i=0;i<100;i++) for(j=1;j<=NR;j++) print line[j]}' \
+            "sdk/test/fixtures/temporary$kind/expected.txt" > "$dir/expected"
         for opt in true false; do
-            if ! run_in "$dir" "culture-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+            if ! run_in "$dir" "$kind-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
                 -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
                 fail "$name" "$lang build with Optimize=$opt"; return
             fi
@@ -5169,18 +5179,20 @@ test_temporary_culture() {
                 fail "$name" "$lang execution with Optimize=$opt"; return
             fi
             # Each invalid method should get its own diagnostic in one build.
-            if run_in "$dir" "culture-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+            if run_in "$dir" "$kind-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
                 -p:Optimize="$opt" -p:DefineConstants=REJECT; then
-                fail "$name" "$lang accepted unsafe culture operations with Optimize=$opt"; return
+                fail "$name" "$lang accepted unsafe $kind operations with Optimize=$opt"; return
             fi
-            for guard in Save Return Case Provider Date Mixed Set; do
+            for guard in "$@"; do
                 case "$guard" in
                     Save) code=035; expect=saved ;;
                     Provider|Date|Mixed) code=036; expect='unverified format provider' ;;
+                    Unknown|Choice) code=036; expect='unresolved callback' ;;
+                    Outer) code=036; expect='sorting an outer list' ;;
                     Set) code=036; expect='set_CurrentCulture' ;;
                     *) code=035; expect='after disposal' ;;
                 esac
-                if ! grep -q "ZERO$code: .*[Bb]ad$guard .*$expect" "$LOG"; then
+                if ! grep -q "ZERO$code: .*[Bb]ad$guard.*$expect" "$LOG"; then
                     fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
                 fi
             done
@@ -6666,7 +6678,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_regex temporary_culture temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xdocument temporary_dom temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_regex temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xdocument temporary_dom temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

@@ -21,7 +21,10 @@ static partial class TemporaryCheck
             "System.Action" or "System.Action`1" or "System.Action`2";
 
     static bool BindsDelegate(MethodReference ctor, MethodDefinition target) =>
-        IsDelegate(ctor.DeclaringType) && ctor.Name == ".ctor" && ctor.HasThis &&
+        (IsDelegate(ctor.DeclaringType) || ctor.DeclaringType is
+            { Scope.Name: "System.Private.CoreLib", FullName: "System.Comparison`1<System.String>" } &&
+            target.ReturnType.MetadataType == MetadataType.Int32 && Takes(target, "System.String", "System.String")) &&
+        ctor.Name == ".ctor" && ctor.HasThis &&
         ctor.Parameters.Count == 2 && ctor.Parameters[0].ParameterType.MetadataType == MetadataType.Object &&
         ctor.Parameters[1].ParameterType.MetadataType == MetadataType.IntPtr &&
         !target.IsConstructor && !target.DeclaringType.IsValueType && !target.HasGenericParameters;

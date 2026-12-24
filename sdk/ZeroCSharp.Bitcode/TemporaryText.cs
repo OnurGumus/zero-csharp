@@ -104,6 +104,26 @@ static partial class TemporaryCheck
         return invoke;
     }
 
+    // CompareInfo is sealed. These string overloads return a position,
+    // an ordering or a predicate, and never keep either input.
+    static bool CollationRead(MethodReference call)
+    {
+        const string options = "System.Globalization.CompareOptions";
+        if (IsString(call))
+            return !call.HasThis && call.Name == "Compare" && call.ReturnType.MetadataType == MetadataType.Int32 &&
+                Takes(call, "System.String", "System.String", Culture, options);
+        if (call.DeclaringType is not
+            { FullName: "System.Globalization.CompareInfo", Scope.Name: "System.Private.CoreLib" } ||
+            !call.HasThis || !(Takes(call, "System.String", "System.String") ||
+                Takes(call, "System.String", "System.String", options))) return false;
+        return call.Name switch
+        {
+            "Compare" or "IndexOf" or "LastIndexOf" => call.ReturnType.MetadataType == MetadataType.Int32,
+            "IsPrefix" or "IsSuffix" => call.ReturnType.MetadataType == MetadataType.Boolean,
+            _ => false
+        };
+    }
+
     // Ordinal comparisons that read two strings and return a bool.
     static bool IsTextComparison(MethodReference call) =>
         !call.HasThis && call.ReturnType.MetadataType == MetadataType.Boolean &&
