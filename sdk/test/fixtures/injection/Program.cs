@@ -1145,6 +1145,30 @@ static partial class Program
     }
 
 #if ZERO && !ZERO_DOTNET
+    static bool ScopeInHandler(ServiceProvider provider)
+    {
+        ServiceScope scope = default;
+        Shop.Work original = null;
+        try
+        {
+            scope = provider.CreateScope();
+            original = scope.ServiceProvider.GetRequiredService<Shop.Work>();
+            throw new InvalidOperationException("retry");
+        }
+        catch (InvalidOperationException)
+        {
+            var work = scope.ServiceProvider.GetRequiredService<Shop.Work>();
+            if (!ReferenceEquals(original, work)) return false;
+            work.Rollback();
+            return true;
+        }
+        finally
+        {
+            scope.Dispose();
+            Log.Add("finished");
+        }
+    }
+
     static void Abandon(ServiceProvider provider)
     {
         // No using. The caller's recovery point closes this scope.
@@ -1702,6 +1726,14 @@ static partial class Program
         Async();
 #if ZERO && !ZERO_DOTNET
         if (!RecoveryArena()) return 1;
+        using (var provider = new ServiceCollection().AddScoped<Shop.Work>().BuildServiceProvider())
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                if (!ScopeInHandler(provider)) return 2;
+                Log.CheckRollback();
+            }
+        }
 #endif
         Console.WriteLine("injection passed");
         return 0;

@@ -53,11 +53,20 @@ namespace Microsoft.Extensions.DependencyInjection
         readonly ScopeRecord _record;
         readonly int _generation;
 
-        internal ServiceScope(ScopeRecord record)
+        // Keep the original ticket, including its generation. Looking it
+        // up through State on a copied, closed scope could read freed memory.
+        readonly Catch.Ticket _ticket;
+
+        internal ServiceScope(ScopeRecord record, Catch.Ticket ticket)
         {
             _record = record;
             _generation = record.Generation;
+            _ticket = ticket;
         }
+
+        /// <summary>Used by the native compiler for a local that outlives its try.</summary>
+        public static void RetainForHandler(ref ServiceScope scope, int levels) =>
+            Catch.RetainScope(scope._ticket, levels);
 
         public IServiceProvider ServiceProvider =>
             _record != null && Volatile.Read(ref _record.Generation) == _generation
@@ -380,7 +389,7 @@ namespace Microsoft.Extensions.DependencyInjection
             state._ticket = ticket;
             record.State = state;
             Catch.Tracker.s_instance?.ClosesScope(ticket, abandon);
-            return new ServiceScope(record);
+            return new ServiceScope(record, ticket);
         }
 
         // False if it was closed before.

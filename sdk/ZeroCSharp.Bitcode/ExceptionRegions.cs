@@ -298,6 +298,20 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         static bool ObjectScope(TypeReference? type) =>
             type is { FullName: "Arena/ObjectScope", Scope.Name: "BflatLib" };
 
+        static bool ServiceScope(TypeReference type) =>
+            type is { FullName: "Microsoft.Extensions.DependencyInjection.ServiceScope",
+                Scope.Name: "ZeroCSharp.DependencyInjection" };
+
+        MethodReference RetainMethod(FieldDefinition field)
+        {
+            var type = originalTypes[field];
+            if (!ServiceScope(type)) return Runtime.retainScope;
+            var retain = type.Resolve()?.Methods.SingleOrDefault(m => m.Name == "RetainForHandler" && m.IsStatic);
+            if (retain == null)
+                throw Unsupported("retaining a service scope with this version of ZeroCSharp.DependencyInjection");
+            return module.ImportReference(retain);
+        }
+
         static bool AllocatorOverride(TypeReference type) =>
             type is { FullName: "System.Runtime.ObjectAllocator/LastingScope", Scope.Name: "System.Private.CoreLib" }
                 or { FullName: "Arena/HeapGuard", Scope.Name: "BflatLib" };
@@ -358,7 +372,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         {
             var v = store.Operand;
             var type = originalTypes[slots[v]];
-            if (!ContainsScope(type)) return 0;
+            bool service = ServiceScope(type);
+            if (!service && !ContainsScope(type)) return 0;
             // A ref local can already point at the destination when the
             // try starts. Reads via that alias never name the stored slot.
             if (source.Variables.Any(v => v.VariableType is ByReferenceType alias && ContainsScope(alias)))
@@ -369,6 +384,13 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             foreach (var region in regions)
             {
                 if (at < region.Begin || at >= region.End || !LiveAfterExit(store, region)) continue;
+                // A service scope owns a cleanup ticket but does not
+                // install an allocator that needs reactivation on failure.
+                if (service)
+                {
+                    levels++;
+                    continue;
+                }
                 if (AllocatorOverride(type))
                     throw Unsupported("keeping an allocator override assigned inside a protected block " +
                         "for use after it. Open Lasting or GuardHeapAllocations before the try");
@@ -553,7 +575,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                                 Address();
                                 Emit(Op.Create(Ldflda, owner.Bind(field)));
                                 Emit(Op.Create(Ldc_I4, levels));
-                                Emit(Op.Create(Call, owner.Runtime.retainScope));
+                                Emit(Op.Create(Call, owner.RetainMethod(field)));
                             }
                             break;
                         default:
