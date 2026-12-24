@@ -13,6 +13,16 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>, ICollectionNode
     public SortedSet(IEnumerable<T> collection, IComparer<T>? comparer = null) : this(comparer)
     {
         ArgumentNullException.ThrowIfNull(collection);
+        if (!CollectionMemory.NeedsMark(_items.Home)) { Populate(collection); return; }
+        Exception? error = CollectionMemory.Fill(Populate, collection);
+        if (error == null) return;
+        _items.Abandon();
+        throw error;
+    }
+
+    private void Populate(object input)
+    {
+        var collection = (IEnumerable<T>)input;
         _items.AddRange(collection);
         if (Count < 2 || (collection is SortedSet<T> set && SameOrder(set))) return;
         // As in .NET, the sort decides which of several equal items stays: the
@@ -179,6 +189,16 @@ public class SortedDictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOn
     public SortedDictionary(IDictionary<TKey, TValue> dictionary, IComparer<TKey>? comparer = null) : this(comparer)
     {
         ArgumentNullException.ThrowIfNull(dictionary);
+        if (!CollectionMemory.NeedsMark(_items.Home)) { Populate(dictionary); return; }
+        Exception? error = CollectionMemory.Fill(Populate, dictionary);
+        if (error == null) return;
+        _items.Abandon();
+        throw error;
+    }
+
+    private void Populate(object input)
+    {
+        var dictionary = (IDictionary<TKey, TValue>)input;
         foreach (var pair in dictionary) AddNew(pair);
     }
     public int Count => _items.Count;

@@ -56,21 +56,7 @@ namespace System.Collections.Generic
         {
             if (collection == null)
                 throw new ArgumentNullException("collection");
-            if (collection is ICollection<T> c)
-            {
-                int count = c.Count;
-                if (count > 0)
-                {
-                    _items = CollectionMemory.NewArray<T>(count, _home);
-                    c.CopyTo(_items, 0);
-                    _size = count;
-                }
-            }
-            else
-            {
-                foreach (T item in collection)
-                    Add(item);
-            }
+            _items = HeldBuffer<T>.FromCollection(collection, _home, out _size);
         }
 
         /// <summary>How many items the array holds before the list must grow.</summary>
@@ -132,6 +118,14 @@ namespace System.Collections.Generic
             _reading = outer;
             if (_items != items)
                 FreeOld(items);
+        }
+
+        // For the constructors that own this list exclusively.
+        internal CollectionHome Home => _home;
+        internal void Abandon()
+        {
+            CollectionMemory.Free(_items, _home);
+            CollectionMemory.Free(this, _home);
         }
 
         // ImmutableArray.Builder owns this list exclusively. Never transfer

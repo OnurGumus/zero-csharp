@@ -118,6 +118,17 @@ namespace System.Collections.Generic
 
         private void AddRange(IEnumerable<KeyValuePair<TKey, TValue>> source)
         {
+            if (!CollectionMemory.NeedsMark(_home)) { Populate(source); return; }
+            Exception? error = CollectionMemory.Fill(Populate, source);
+            if (error == null) return;
+            CollectionMemory.Free(_entries, _home);
+            CollectionMemory.Free(_buckets, _home);
+            throw error;
+        }
+
+        private void Populate(object input)
+        {
+            var source = (IEnumerable<KeyValuePair<TKey, TValue>>)input;
             foreach (KeyValuePair<TKey, TValue> pair in source)
                 Add(pair.Key, pair.Value);
         }

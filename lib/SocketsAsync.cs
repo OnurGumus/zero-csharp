@@ -157,16 +157,13 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
     // A quiet operation's failure: the stream's Error.
     void Report()
     {
-        if (Error == SocketError.Success || _stream == null)
-            return;
-        if (_stream.Error == SocketError.Success)
-            _stream.Error = Error;
-        if (Partly)
-            _stream.WriteFailure = Error; // later writes are dropped
+        if (_stream != null) ReportTo(_stream);
     }
 
-    // Whether some of it was done before it stopped: a send cut off part way.
-    protected virtual bool Partly => false;
+    protected virtual void ReportTo(NetworkStream stream)
+    {
+        stream.ReportError(Error);
+    }
 
     void Wait(int fd)
     {
@@ -200,6 +197,10 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
         else if (revents == Fiber.TimedOut)
         {
             Error = SocketError.TimedOut;
+        }
+        else if (revents < 0)
+        {
+            Error = SocketNative.FromErrno(-revents);
         }
         else if (!Attempt(_fd))
         {
@@ -304,7 +305,8 @@ internal sealed class SendOperation(Socket socket) : SocketOperation<int>(socket
         return true;
     }
 
-    protected override bool Partly => Result > 0 && Result < _bytes.Length;
+    protected override void ReportTo(NetworkStream stream) =>
+        stream.ReportWrite(Error, Result, _bytes.Length);
 }
 
 // Accept: Result is the new connection's socket.

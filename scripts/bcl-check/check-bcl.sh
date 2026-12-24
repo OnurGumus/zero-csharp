@@ -30,7 +30,7 @@ for source in "${sources[@]}"; do
         /!T.IsBuiltIn/d
         /static [^ ]+ I(NumberBase|AdditiveIdentity|MultiplicativeIdentity)</d
         s/Number.AsSpan\(([a-z]+)\)/\1.AsSpan()/g
-        /\[ScopeSafe|_home|void IHasCollectionHome/d
+        /\[ScopeSafe|_home[.]Enter|void IHasCollectionHome/d
         s/[:,] IHasCollectionHome$//
         s/ *[:,] ICollectionNode//
         s/_items\._version\+\+;/_items.Changed();/
@@ -41,8 +41,15 @@ cat > "$work/ListChange.cs" <<'EOF'
 namespace ZeroTest;
 internal static class ListChange
 {
-    internal static void Changed<T>(this List<T> list) =>
-        System.Runtime.InteropServices.CollectionsMarshal.SetCount(list, list.Count);
+    extension<T>(List<T> list)
+    {
+        internal void Changed() =>
+            System.Runtime.InteropServices.CollectionsMarshal.SetCount(list, list.Count);
+
+        // The GC owns the backing array, including on a failed construction.
+        internal CollectionHome Home => CollectionHome.Here();
+        internal void Abandon() { }
+    }
 }
 EOF
 # The arrays the collections fill for a while come from .NET's heap here.
@@ -59,6 +66,12 @@ internal static class CollectionMemory
 {
     internal static T[] NewArray<T>(int length, CollectionHome home) => new T[length];
     internal static void Free(object array, CollectionHome home) { }
+    internal static bool NeedsMark(CollectionHome home) => false;
+    internal static Exception? Fill(Action<object> populate, object source)
+    {
+        populate(source);
+        return null;
+    }
 }
 internal static class ArraySortHelper
 {

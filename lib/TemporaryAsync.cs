@@ -6,6 +6,17 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
+/// <summary>A clock that schedules one-shot waits on the calling thread.</summary>
+public interface ITimeProvider
+{
+    /// <summary>
+    /// Return a fresh task that completes successfully when the time is up.
+    /// The duration is positive. Complete on the caller's scheduler, using
+    /// ThreadCompletionSource for a callback from another thread.
+    /// </summary>
+    Task Schedule(int milliseconds);
+}
+
 public static partial class Temporary
 {
     /// <summary>
@@ -49,6 +60,64 @@ public static partial class Temporary
         {
             ArgumentNullException.ThrowIfNull(continuation);
             Task.Delay(Milliseconds).GetAwaiter().UnsafeOnCompleted(continuation);
+        }
+    }
+
+    /// <summary>Start a fresh wait on the provider only when awaited.</summary>
+    public static ProviderDelayAwaitable Delay(int milliseconds, ITimeProvider timeProvider)
+    {
+        if (milliseconds < 0)
+            throw new ArgumentOutOfRangeException(nameof(milliseconds));
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        return new ProviderDelayAwaitable(milliseconds, timeProvider);
+    }
+
+    // Separate from DelayAwaitable so ordinary timers need no provider,
+    // interface dispatch or registration code.
+    public readonly struct ProviderDelayAwaitable : ICriticalNotifyCompletion
+#if !ZERO_DOTNET_BCL
+        , IWaitTarget
+#endif
+    {
+        readonly int _milliseconds;
+        readonly ITimeProvider _provider;
+
+        internal ProviderDelayAwaitable(int milliseconds, ITimeProvider provider)
+        {
+            _milliseconds = milliseconds;
+            _provider = provider;
+        }
+
+        [NoAlloc]
+        public ProviderDelayAwaitable GetAwaiter() => this;
+        public bool IsCompleted => _milliseconds == 0;
+        public void GetResult() { }
+
+        internal Task Start()
+        {
+            if (IsCompleted) return Task.CompletedTask;
+            // A provider may keep its timer after it fires. Give it only
+            // the duration, never the request's continuation. The task
+            // detaches its observers before the round can be reclaimed.
+#if !ZERO_DOTNET
+            using var lasting = System.Runtime.ObjectAllocator.Lasting();
+#endif
+            return _provider.Schedule(_milliseconds);
+        }
+
+#if !ZERO_DOTNET_BCL
+        Task IWaitTarget.WaitTarget => Start();
+#endif
+        public void OnCompleted(Action continuation)
+        {
+            ArgumentNullException.ThrowIfNull(continuation);
+            Start().GetAwaiter().OnCompleted(continuation);
+        }
+
+        public void UnsafeOnCompleted(Action continuation)
+        {
+            ArgumentNullException.ThrowIfNull(continuation);
+            Start().GetAwaiter().UnsafeOnCompleted(continuation);
         }
     }
 

@@ -176,6 +176,10 @@ static partial class TemporaryCheck
         };
     }
 
+    static bool Clock(Op op) =>
+        op.OpCode.Code == Code.Ldsfld &&
+        op.Operand is FieldDefinition { IsInitOnly: true, FieldType: { Scope.Name: "BflatLib", FullName: "ITimeProvider" } };
+
     static bool Gate(Op op) =>
         op.OpCode.Code == Code.Ldsfld &&
         op.Operand is FieldDefinition { IsInitOnly: true, FieldType: GenericInstanceType t } &&
@@ -227,7 +231,7 @@ static partial class TemporaryCheck
                     continue;
                 case Code.Initobj when op.Operand is TypeReference t && t.Scope.Name == "BflatLib":
                     continue;
-                case Code.Ldsfld when Gate(op) || (loop ? StaticHandler(op) : HttpInput(op)):
+                case Code.Ldsfld when Gate(op) || (loop ? StaticHandler(op) : Clock(op) || HttpInput(op)):
                     continue;
                 // Optimized fsc shares noncapturing continuations. Inspect
                 // the singleton's constructor and Invoke just like newobj.
@@ -249,7 +253,7 @@ static partial class TemporaryCheck
                     // fsc reads module-level gates and handlers through getters.
                     if (call is MethodDefinition { IsGetter: true, IsStatic: true, HasBody: true } getter &&
                         getter.Body.Instructions is [var load, var ret] &&
-                        (Gate(load) || (loop ? StaticHandler(load) : HttpInput(load))) && ret.OpCode.Code == Code.Ret)
+                        (Gate(load) || (loop ? StaticHandler(load) : Clock(load) || HttpInput(load))) && ret.OpCode.Code == Code.Ret)
                         continue;
                     if (loop && LoopCall(call)) continue;
                     if (!loop && HttpStatus(call)) continue;
@@ -309,7 +313,7 @@ static partial class TemporaryCheck
                     // discarding an awaiter cannot enqueue anything.
                     if (!loop && type.Scope.Name == "BflatLib" && (type.FullName, call.Name) is
                         ("Temporary", "Delay") or
-                        ("Temporary/DelayAwaitable", "GetAwaiter" or "get_IsCompleted" or "GetResult"))
+                        ("Temporary/DelayAwaitable" or "Temporary/ProviderDelayAwaitable", "GetAwaiter" or "get_IsCompleted" or "GetResult"))
                         continue;
                     if (group && type.Scope.Name == "BflatLib" && type.FullName == "Temporary/Group" && call.Name == "Run")
                         continue;

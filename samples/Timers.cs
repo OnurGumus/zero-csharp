@@ -22,6 +22,10 @@ namespace TimersSample;
 
 public static class Program
 {
+#if UEFI
+    [System.Runtime.InteropServices.DllImport("libc")]
+    static safe extern ulong uefi_counter_frequency();
+#endif
     static int s_failures;
     static int s_sectionChecks;
     static int s_sectionFailures;
@@ -310,7 +314,15 @@ public static class Program
             long start = time.GetTimestamp();
             Fiber.Sleep(20);
             TimeSpan elapsed = time.GetElapsedTime(start);
-            Check("elapsed", elapsed.TotalMilliseconds >= 19 && elapsed.TotalMilliseconds < 5000);
+            bool onTime = elapsed.TotalMilliseconds >= 19 && elapsed.TotalMilliseconds < 5000;
+            if (!onTime)
+            {
+                Out.Line($"  slept 20 ms, measured {elapsed.Ticks} ticks (100 ns each)");
+#if UEFI
+                Out.Line($"  UEFI counter frequency {uefi_counter_frequency()} Hz");
+#endif
+            }
+            Check("elapsed", onTime);
             Check("now", time.GetUtcNow().Year >= 2024);
             int fired = 0;
             ITimer once = time.CreateTimer(_ => fired++, null,

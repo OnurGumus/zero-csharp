@@ -18,6 +18,7 @@ vector-type|Specified type is not supported
 span-slice|Span: slice out of range
 copy-too-short|ReadOnlySpan: destination too short
 hooks-catch-record|Catch.Run: out of memory tracking cleanup
+hooks-fiber-poll-error|Fiber.Run: poll failed on a worker completion pipe
 hooks-fiber-woken-twice|Fiber: fiber 1 was put on the run queue while on the run queue
 hooks-fiber-woken-asleep|Fiber: fiber 1 was put on the run queue while on the list of sleepers
 hooks-fiber-woken-running|Fiber: fiber 1 was woken while running

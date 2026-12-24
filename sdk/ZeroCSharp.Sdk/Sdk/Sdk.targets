@@ -156,6 +156,14 @@
     <PackageDownload Include="ZeroCSharp.Bflat.$(ZeroHostRid)" Version="[$(ZeroSdkVersion)]" />
   </ItemGroup>
 
+  <!-- Set this before the .NET SDK derives the compiler's output paths.
+       The same runtime may check a shared DLL or a target-specific one.
+       Include both targets so Compile cannot reuse the other DLL.
+       Keep BaseIntermediateOutputPath so restore still finds project.assets.json. -->
+  <PropertyGroup Condition="'$(_ZeroProofRuntime)' != ''">
+    <IntermediateOutputPath>$(BaseIntermediateOutputPath)prove/$(Configuration)/$(ZeroTarget)/$(_ZeroProofRuntime)/</IntermediateOutputPath>
+    <EmitCompilerGeneratedFiles>false</EmitCompilerGeneratedFiles>
+  </PropertyGroup>
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
 
   <!-- A source generator as a project (OutputItemType="Analyzer") is a .NET
@@ -424,7 +432,8 @@
     <_ZeroIlcFeatures Condition="'$(ZeroGuardPages)' == 'true'">$(_ZeroIlcFeatures) --feature:Zero.GuardPages=true</_ZeroIlcFeatures>
     <!-- Every ZeroTarget, between semicolons. -->
     <_ZeroKnownTargets>;linux-x64;linux-arm64;linux-musl-x64;linux-musl-arm64;win-x64;win-arm64;osx-arm64;iossimulator-arm64;android-arm64;uefi-x64;uefi-arm64;wasm;c64;cx16;pico2;r4;</_ZeroKnownTargets>
-    <_ZeroBitcodeTarget Condition="'$(ZeroTarget)' == 'wasm' or '$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16' or '$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">true</_ZeroBitcodeTarget>
+    <_ZeroBitcodeTargets>;wasm;c64;cx16;pico2;r4;</_ZeroBitcodeTargets>
+    <_ZeroBitcodeTarget Condition="$(_ZeroBitcodeTargets.Contains(';$(ZeroTarget);'))">true</_ZeroBitcodeTarget>
     <!-- Apple's platforms: bflat compiles a Mach-O object (as macOS), and the
          package's ld64.lld links it. The iOS simulator runs the same arm64
          code; its object is marked as built for it first (ZeroNativeBuild). -->
@@ -1442,8 +1451,10 @@
       <_ZeroGeneratedGlobs>$(_ZeroGeneratedFilesDir)**/*.cs</_ZeroGeneratedGlobs>
     </PropertyGroup>
   </Target>
+  <!-- Proofs compile generators in memory. Never prune the native build's
+       files when it supplies a custom CompilerGeneratedFilesOutputPath. -->
   <Target Name="ZeroGeneratedFilesStart" BeforeTargets="CoreCompile"
-          Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroBuildsNative)' == 'true'">
+          Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroBuildsNative)' == 'true' and '$(_ZeroProofRuntime)' == ''">
     <PropertyGroup>
       <_ZeroCompileStartTicks>$([System.DateTime]::UtcNow.Ticks)</_ZeroCompileStartTicks>
     </PropertyGroup>
@@ -2532,4 +2543,5 @@
     <Error Code="ZERO018"
            Text="This project builds several targets ($(_ZeroTargetList)); dotnet run and dotnet publish take one: add -p:ZeroTarget=&lt;target&gt;, one of those." />
   </Target>
+  <Import Project="ZeroProve.targets" Condition="'$(ZeroProve)' == 'true' or '$(_ZeroProofRuntime)' != ''" />
 </Project>

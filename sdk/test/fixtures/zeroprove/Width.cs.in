@@ -1,0 +1,14 @@
+using System.Diagnostics.Contracts;
+
+public static class Width
+{
+    public static long Widen(nint value)
+    {
+        Contract.Ensures(Contract.Result<long>() == (long)value);
+#if UEFI
+        return value;
+#else
+        return (int)value;
+#endif
+    }
+}

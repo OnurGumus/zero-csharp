@@ -105,6 +105,36 @@ let handle (id: int) = task {
         return copy.[0] + items.Count
 }
 
+type ManualClock() =
+    let tick = TaskCompletionSource<int>()
+    let mutable remaining = 0
+    member _.Advance(ms) =
+        remaining <- remaining - ms
+        if remaining = 0 then tick.SetResult(0)
+    interface ITimeProvider with
+        member _.Schedule(ms) =
+            remaining <- ms
+            tick.Task :> Task
+
+let provider : ITimeProvider = ManualClock() :> ITimeProvider
+
+let manual (id: int) = task {
+    do! Temporary.Delay(0, provider)
+    do! Temporary.Delay(10, provider)
+    return id
+}
+
+let testManual () =
+    let clock = provider :?> ManualClock
+    let handler = Temporary.AsyncHandler(fun id -> manual id)
+    let waiting = handler.RunAsync(42)
+    clock.Advance(9)
+    Fiber.Run()
+    if waiting.IsCompleted then failwith "early wake"
+    clock.Advance(1)
+    if waiting.Result <> 42 then failwith "manual delay"
+    clock.Advance(10)
+
 let timed (id: int) = task {
     let items = ResizeArray<int>()
     items.Add(id)
@@ -449,6 +479,7 @@ let main _ =
 #if NATIVE_TEST || MEASURE
     timerBudgets ()
 #endif
+    testManual ()
     zeroDelays ()
     timers ()
     let order = Temporary.AsyncHandler(fun dish -> countOrderAsync dish)

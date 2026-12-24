@@ -107,81 +107,6 @@ public enum SocketShutdown
     Both = 2,
 }
 
-/// <summary>Why a socket operation failed, with .NET's (Winsock's) numbers.</summary>
-public enum SocketError
-{
-    /// <summary>It worked.</summary>
-    Success = 0,
-    /// <summary>Something not listed here.</summary>
-    SocketError = -1,
-    /// <summary>The socket was closed while the operation waited.</summary>
-    OperationAborted = 995,
-    /// <summary>Interrupted.</summary>
-    Interrupted = 10004,
-    /// <summary>Not allowed (a port below 1024 without privileges, say).</summary>
-    AccessDenied = 10013,
-    /// <summary>A bad argument.</summary>
-    InvalidArgument = 10022,
-    /// <summary>The program has too many sockets open.</summary>
-    TooManyOpenSockets = 10024,
-    /// <summary>It would have to wait (only seen inside lib/).</summary>
-    WouldBlock = 10035,
-    /// <summary>Under way.</summary>
-    InProgress = 10036,
-    /// <summary>Already under way.</summary>
-    AlreadyInProgress = 10037,
-    /// <summary>Not a socket.</summary>
-    NotSocket = 10038,
-    /// <summary>No address to send to.</summary>
-    DestinationAddressRequired = 10039,
-    /// <summary>The message is too big.</summary>
-    MessageSize = 10040,
-    /// <summary>The protocol isn't supported.</summary>
-    ProtocolNotSupported = 10043,
-    /// <summary>The operation isn't supported.</summary>
-    OperationNotSupported = 10045,
-    /// <summary>The address family isn't supported.</summary>
-    AddressFamilyNotSupported = 10047,
-    /// <summary>Another socket has this address and port.</summary>
-    AddressAlreadyInUse = 10048,
-    /// <summary>This machine has no such address.</summary>
-    AddressNotAvailable = 10049,
-    /// <summary>The network is down.</summary>
-    NetworkDown = 10050,
-    /// <summary>The network can't be reached.</summary>
-    NetworkUnreachable = 10051,
-    /// <summary>The network dropped the connection.</summary>
-    NetworkReset = 10052,
-    /// <summary>The connection was aborted on this side.</summary>
-    ConnectionAborted = 10053,
-    /// <summary>The other end reset the connection.</summary>
-    ConnectionReset = 10054,
-    /// <summary>Out of buffer space.</summary>
-    NoBufferSpaceAvailable = 10055,
-    /// <summary>Already connected.</summary>
-    IsConnected = 10056,
-    /// <summary>Not connected.</summary>
-    NotConnected = 10057,
-    /// <summary>The socket was shut down for this direction.</summary>
-    Shutdown = 10058,
-    /// <summary>The other end didn't answer in time.</summary>
-    TimedOut = 10060,
-    /// <summary>Nothing listens at that address and port.</summary>
-    ConnectionRefused = 10061,
-    /// <summary>The host is down.</summary>
-    HostDown = 10064,
-    /// <summary>The host can't be reached.</summary>
-    HostUnreachable = 10065,
-    /// <summary>No such host name.</summary>
-    HostNotFound = 11001,
-    /// <summary>The name servers didn't answer; try again.</summary>
-    TryAgain = 11002,
-    /// <summary>The name servers failed.</summary>
-    NoRecovery = 11003,
-    /// <summary>The name has no address of the kind asked for.</summary>
-    NoData = 11004,
-}
-
 /// <summary>A socket failure. Thrown, it ends the program with its message, unless a Catch.Run is waiting for it.</summary>
 public class SocketException : Exception
 {
@@ -895,11 +820,12 @@ public partial class NetworkStream : Stream, ISocketWriteStatus
     /// where the next write's bytes begin, so writing stays failed (Write
     /// drops its bytes and sets Error again), and reading goes on.
     /// </summary>
-    public SocketError Error { get; internal set; }
+    public SocketError Error => (SocketError)Volatile.Read(ref _error);
+    int _error;
 
     // Why a write was cut off part way (Success: none was): later writes
     // are dropped. .NET's Write throws IOException instead.
-    internal SocketError WriteFailure;
+    SocketError WriteFailure;
 
     // Why the last Write dropped some or all of its bytes (Success: it sent
     // them all). SslStream checks it: a record that didn't go breaks TLS.
@@ -909,26 +835,49 @@ public partial class NetworkStream : Stream, ISocketWriteStatus
     // Whether a write may go ahead: Usable, and no write was cut off.
     internal bool Writable()
     {
-        if (!Usable())
-            return false;
-        if (WriteFailure == SocketError.Success)
-            return true;
-        Error = WriteFailure;
+        if (Usable())
+        {
+            if (SocketProgress.CanWrite(WriteFailure)) return true;
+            ReportError(WriteFailure);
+        }
+        LastWriteError = Error;
         return false;
     }
 
-    // Whether the next call may go ahead: not on a broken connection. A
-    // timeout or a canceled async call leaves the connection as it was.
-    internal bool Usable()
+    internal void ReportWrite(SocketError error, int sent, int length)
     {
-        if (Error == SocketError.Success)
-            return true;
-        if (Error == SocketError.TimedOut || (Error == SocketError.OperationAborted && Socket.Handle >= 0))
+        LastWriteError = SocketProgress.Result(error, sent, length);
+        ReportError(LastWriteError);
+        WriteFailure = SocketProgress.AfterWrite(WriteFailure, LastWriteError, sent, length);
+    }
+
+    // A read and a write can finish in either order. A successful call
+    // leaves the other call's error alone. A failure replaces a timeout
+    // or cancellation, but the first permanent error stays.
+    internal void ReportError(SocketError error)
+    {
+        if (error != SocketError.Success) TrySetError(error);
+    }
+
+    // An HTTP server can reply to a stalled upload. Clear only that
+    // timeout, leaving any intervening connection failure in place.
+    internal bool TryClearTimeout() =>
+        Interlocked.CompareExchange(ref _error, (int)SocketError.Success,
+            (int)SocketError.TimedOut) == (int)SocketError.TimedOut;
+
+    internal bool Usable() => TrySetError(SocketError.Success);
+
+    bool TrySetError(SocketError next)
+    {
+        while (true)
         {
-            Error = SocketError.Success;
-            return true;
+            SocketError previous = Error;
+            if (!SocketProgress.CanContinue(previous, Socket.Handle >= 0))
+                return false;
+            if (previous == next ||
+                Interlocked.CompareExchange(ref _error, (int)next, (int)previous) == (int)previous)
+                return true;
         }
-        return false;
     }
 
     /// <summary>True: a network stream's Read and Write can time out.</summary>
@@ -999,7 +948,7 @@ public partial class NetworkStream : Stream, ISocketWriteStatus
         int n = Socket.Receive(buffer, SocketFlags.None, out SocketError error);
         if (error != SocketError.Success)
         {
-            Error = error;
+            ReportError(error);
             return 0;
         }
         return n;
@@ -1020,18 +969,9 @@ public partial class NetworkStream : Stream, ISocketWriteStatus
     public override void Write(ReadOnlySpan<byte> buffer)
     {
         EnsureOpen();
-        if (!Writable())
-        {
-            LastWriteError = Error;
-            return;
-        }
+        if (!Writable()) return;
         int sent = Socket.Send(buffer, SocketFlags.None, out SocketError error);
-        LastWriteError = error;
-        if (error == SocketError.Success)
-            return;
-        Error = error;
-        if (sent > 0)
-            WriteFailure = error;
+        ReportWrite(error, sent, buffer.Length);
     }
 
     /// <summary>Nothing to do: sends aren't buffered here.</summary>
@@ -1562,9 +1502,10 @@ static class SocketNative
     static bool InProgress(int e) => e == (Mac ? 36 : 115);      // EINPROGRESS
     static bool Interrupted(int e) => e == 4;                    // EINTR
 
-    static SocketError LastError()
+    static SocketError LastError() => FromErrno(Errno);
+
+    internal static SocketError FromErrno(int e)
     {
-        int e = Errno;
         if (Mac)
         {
             return e switch
@@ -1670,6 +1611,8 @@ static class SocketNative
                 return SocketError.OperationAborted;
             if (revents == Fiber.TimedOut)
                 return SocketError.TimedOut;
+            if (revents < 0)
+                return FromErrno(-revents);
             if (revents != 0)
                 return SocketError.Success;
             // fd, and this thread's wake pipe: Close on another thread
@@ -1703,8 +1646,14 @@ static class SocketNative
                 *(int*)(entries + 1) = wake;
                 *((short*)(entries + 1) + 2) = POLLIN;
                 int ready = poll(entries, (nuint)count, timeout);
-                if (ready < 0 || *((short*)entries + 3) != 0)
-                    return SocketError.Success; // the call finds out
+                if (ready < 0)
+                {
+                    if (Interrupted(Errno)) continue;
+                    return LastError();
+                }
+                if (ready == 0) continue;
+                if (*((short*)entries + 3) != 0)
+                    return SocketError.Success;
                 if (wake >= 0 && *((short*)(entries + 1) + 3) != 0)
                     Wakes.Woken();
                 if (Fiber.Closing.Contains(fd))
@@ -1920,9 +1869,11 @@ static class SocketNative
                 while (sent < bytes.Length || (bytes.IsEmpty && to != null && sent == 0))
                 {
                     nint n = sendto(fd, p + sent, (nuint)(bytes.Length - sent), (int)flags | MSG_NOSIGNAL, to == null ? null : address, length);
+                    sent = SocketProgress.Sent(sent, (int)n);
                     if (n < 0)
                         return Failed();
-                    sent += (int)n;
+                    if (SocketProgress.Stalled(bytes.Length, (int)n))
+                        return SocketError.ConnectionReset;
                     if (bytes.IsEmpty)
                         break;
                 }
@@ -1950,14 +1901,13 @@ static class SocketNative
             // SAFETY: the address is on this stack and the buffer is fixed, of
             // the sizes recvfrom is told.
             byte* address = stackalloc byte[SockaddrSize];
-            received = 0;
             fixed (byte* p = buffer)
             {
                 uint length = SockaddrSize;
                 nint n = recvfrom(fd, p, (nuint)buffer.Length, (int)flags, from == null ? null : address, from == null ? null : &length);
+                received = SocketProgress.Received((int)n);
                 if (n < 0)
                     return Failed();
-                received = (int)n;
                 if (from != null)
                 {
                     IPEndPoint? source = Read(address);

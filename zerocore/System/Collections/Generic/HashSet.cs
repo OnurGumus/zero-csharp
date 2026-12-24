@@ -91,6 +91,17 @@ namespace System.Collections.Generic
         {
             if (collection == null)
                 throw new ArgumentNullException("collection");
+            if (!CollectionMemory.NeedsMark(_home)) { Populate(collection); return; }
+            Exception? error = CollectionMemory.Fill(Populate, collection);
+            if (error == null) return;
+            CollectionMemory.Free(_entries, _home);
+            CollectionMemory.Free(_buckets, _home);
+            throw error;
+        }
+
+        private void Populate(object input)
+        {
+            var collection = (IEnumerable<T>)input;
             if (collection is HashSet<T> other && EqualityComparersAreEqual(this, other))
             {
                 ConstructFrom(other);

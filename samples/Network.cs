@@ -1045,7 +1045,7 @@ public static class Program
         byte[] chunk = new byte[Chunk];
         for (int i = 0; i < 256 && writing.Error == SocketError.Success; i++)
             writing.Write(chunk);
-        Check("timed out", writing.Error == SocketError.TimedOut);
+        Check("timed out", writing.Error == SocketError.TimedOut && writing.LastWriteError == SocketError.TimedOut);
         // The other end reads some, so there's room for the next write.
         NetworkStream reading = far.GetStream();
         byte[] buffer = new byte[64 * 1024];
@@ -1054,7 +1054,8 @@ public static class Program
         int n;
         while (total < 64 * 1024 && (n = reading.Read(buffer)) > 0)
             total += n;
-        writing.Write("NEXT"u8);
+        writing.WriteAsync("NEXT"u8.ToArray()).GetAwaiter().GetResult();
+        bool reported = writing.LastWriteError == writing.Error;
         near.Client!.Shutdown(SocketShutdown.Send);
         while ((n = reading.Read(buffer)) > 0)
         {
@@ -1063,7 +1064,7 @@ public static class Program
         }
         // Either "NEXT" didn't go, or it went after a whole chunk.
         bool clean = last == 0 || (total - 4) % Chunk == 0;
-        Check($"nothing sent after a cut-off write ({total} bytes)", clean);
+        Check($"nothing sent after a cut-off write ({total} bytes)", clean && reported);
         far.Dispose();
         listener.Stop();
         Section("Cut-off write");

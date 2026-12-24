@@ -765,6 +765,8 @@ public class Process : IDisposable
             process._handle!.MarkKilled();
             process._handle.Kill();
             process._handle.Wait(0, default);
+            if (read == -1)
+                throw new IOException("Polling the program's output failed.");
             if (read == -3)
                 throw new OperationCanceledException(token);
             throw new TimeoutException();
@@ -877,6 +879,8 @@ public class Process : IDisposable
         var output = new Bytes();
         var errors = new Bytes();
         int read = ReadBoth(ref output, ref errors, deadline, token);
+        if (read == -1)
+            throw new IOException("Polling the program's output failed.");
         if (read == -3)
             throw new OperationCanceledException(token);
         if (read < 0)
@@ -933,6 +937,8 @@ public class Process : IDisposable
         while (outFd >= 0 || errFd >= 0)
         {
             int ready = ProcessNative.WaitEither(outFd, errFd, deadline, default);
+            if (ready == -1)
+                throw new IOException("Polling the program's output failed.");
             if (ready < 0)
                 throw new TimeoutException();
             if ((ready & 1) != 0 && !Pull(ref outFd, ref output, chunk))

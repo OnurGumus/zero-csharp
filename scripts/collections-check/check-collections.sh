@@ -71,6 +71,12 @@ namespace ZeroCollections
     {
         internal static T[] NewArray<T>(int length, CollectionHome home) => new T[length];
         internal static void Free(object array, CollectionHome home) { }
+        internal static bool NeedsMark(CollectionHome home) => false;
+        internal static System.Exception Fill(System.Action<object> populate, object source)
+        {
+            populate(source);
+            return null;
+        }
         internal static unsafe System.Exception CallUnderMark(ICallUnderMark target, void* state)
         {
             target.Call(state);
