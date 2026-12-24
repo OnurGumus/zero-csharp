@@ -71,30 +71,6 @@ static class Program
         finally { order = order * 10 + 3; }
     }
 
-    static int index = 1;
-
-    static void ScratchFailure(ScratchScope inner)
-    {
-        inner.AllocSpan<byte>(64);
-        throw new FormatException();
-    }
-
-    static int NestedScratch(ScratchScope outer)
-    {
-        Span<int> saved = default;
-        try
-        {
-            saved = outer.AllocSpan<int>(1);
-            saved[0] = 42;
-            Arena.Scratch(ScratchFailure);
-            return 1;
-        }
-        catch (FormatException) { outer.AllocSpan<int>(1)[0] = 1; }
-        try { Arena.ScratchOnStack(1024, ScratchFailure); return 2; }
-        catch (FormatException) { outer.AllocSpan<int>(1)[0] = 2; }
-        return saved[0] == 42 ? 0 : 3;
-    }
-
     static bool MonitorFinally(bool attempt)
     {
         object gate = new object();
@@ -199,6 +175,30 @@ static class Program
         return count == 0;
     }
 
+    static int index = 1;
+
+    static void ScratchFailure(ScratchScope inner)
+    {
+        inner.AllocSpan<byte>(64);
+        throw new FormatException();
+    }
+
+    static int NestedScratch(ScratchScope outer)
+    {
+        Span<int> saved = default;
+        try
+        {
+            saved = outer.AllocSpan<int>(1);
+            saved[0] = 42;
+            Arena.Scratch(ScratchFailure);
+            return 1;
+        }
+        catch (FormatException) { outer.AllocSpan<int>(1)[0] = 1; }
+        try { Arena.ScratchOnStack(1024, ScratchFailure); return 2; }
+        catch (FormatException) { outer.AllocSpan<int>(1)[0] = 2; }
+        return saved[0] == 42 ? 0 : 3;
+    }
+
     static int Main()
     {
         // No Catch.Run or earlier throw may prime the temporary tracker.
@@ -222,10 +222,10 @@ static class Program
             if (order != 11 || InScope(0) != 42 || order != 22 || error.Message == null)
                 return 2;
         }
-        if (!LockRecovery()) return 14;
+        if (!LockRecovery()) return 17;
         if (!MonitorFinally(false) || !MonitorFinally(true) ||
-            !DirectMonitorFinally(new object())) return 15;
-        if (!ScopedLock(true) || !ScopedLock(false)) return 16;
+            !DirectMonitorFinally(new object())) return 18;
+        if (!ScopedLock(true) || !ScopedLock(false)) return 19;
         var number = new Box<int>(42);
         if (number.Read(x => x + 1, 0) != 43 || number.Cleanups != 1) return 3;
         var text = new Box<string>("bad");
