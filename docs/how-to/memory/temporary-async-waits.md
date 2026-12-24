@@ -181,6 +181,21 @@ handler. `Temporary.Delay` starts the timer only when you await it. Without `awa
 - Canceling the handler doesn't end the wait early. If your program must react to a cancellation quickly,
   wait for a short time.
 
+### Advance time in a test
+
+Pass a clock to `Temporary.Delay(10, clock)`. Store it outside the handler in a
+`static readonly ITimeProvider` field or an F# module binding typed as `ITimeProvider`.
+Its `Schedule(int milliseconds)` returns a fresh task that completes successfully
+when you advance the clock far enough. Each await schedules once. Zero, discarding
+the value and asking for its awaiter schedule nothing.
+
+Prepare the clock and its completion sources outside the request. Native builds run
+`Schedule` outside the temporary allocator so the clock can keep its state. Reuse
+storage where possible. A callback on another thread must use a
+`ThreadCompletionSource` created on the handler's thread. Cancellation waits for
+the scheduled task, including in a child. The SDK still refuses manual continuation
+registration inside the handler.
+
 <a id="read-a-buffered-http-response"></a>
 
 ## Read a web page or its status

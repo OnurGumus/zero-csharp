@@ -46,25 +46,7 @@ namespace System.Collections.Generic
         {
             if (collection == null)
                 throw new ArgumentNullException("collection");
-            if (collection is ICollection<T> c)
-            {
-                int count = c.Count;
-                if (count > 0)
-                {
-                    _array = CollectionMemory.NewArray<T>(count, _home);
-                    c.CopyTo(_array, 0);
-                    _size = count;
-                }
-            }
-            else
-            {
-                foreach (T item in collection)
-                {
-                    if (_size == Capacity)
-                        SetCapacity(_size == 0 ? 4 : _size * 2);
-                    Items[_size++] = item;
-                }
-            }
+            _array = HeldBuffer<T>.FromCollection(collection, _home, out _size);
             _tail = _size == Capacity ? 0 : _size;
         }
 
@@ -349,25 +331,7 @@ namespace System.Collections.Generic
         {
             if (collection == null)
                 throw new ArgumentNullException("collection");
-            if (collection is ICollection<T> c)
-            {
-                int count = c.Count;
-                if (count > 0)
-                {
-                    _array = CollectionMemory.NewArray<T>(count, _home);
-                    c.CopyTo(_array, 0);
-                    _size = count;
-                }
-            }
-            else
-            {
-                foreach (T item in collection)
-                {
-                    if (_size == Capacity)
-                        SetCapacity(_size == 0 ? 4 : _size * 2);
-                    Items[_size++] = item;
-                }
-            }
+            _array = HeldBuffer<T>.FromCollection(collection, _home, out _size);
         }
 
         /// <summary>How many items there are.</summary>

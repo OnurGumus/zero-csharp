@@ -14,6 +14,14 @@ internal static class ChunkSize
         return remaining < 0 || remaining >= available ? available : (int)remaining;
     }
 
+    // The final CR of a partial line can pair with the next read's LF.
+    [Pure, NoAlloc, NoLock]
+    internal static int ResumeScan(int length) => length == 0 ? 0 : length - 1;
+
+    [Pure, NoAlloc, NoLock]
+    internal static int Digit(int c) => c >= '0' && c <= '9' ? c - '0' :
+        (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1;
+
     // One step of HTTP/1.1's hexadecimal chunk length parser. A negative
     // result rejects the chunk before the multiply can overflow.
     [Pure, NoAlloc, NoLock]

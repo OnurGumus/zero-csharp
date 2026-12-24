@@ -179,6 +179,12 @@ has the commands.
 A Windows program uses Windows' Universal C runtime. Its command line is turned into arguments
 in UTF-8, as on Linux. Text ends lines with `\r\n`, as Windows programs do.
 
+- For zero's sockets, the oldest supported Windows release is **Windows 10 version 2004**.
+  This applies to native programs and to `ZeroTarget=dotnet` with zero's sockets.
+  That is when [WSAPoll](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsapoll)
+  began reporting failed TCP connections with the events the scheduler waits for.
+  On earlier releases, a refused connection without a deadline may wait forever.
+  `ZeroDotnetTypes=Net` uses .NET's own sockets.
 - The SDK builds both from any of its hosts. Building on Windows arm64 itself isn't supported
   yet.
 - The tests run every x64 program under Wine and on Windows, with Windows' page heap checking

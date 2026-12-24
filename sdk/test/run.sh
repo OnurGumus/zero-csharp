@@ -279,6 +279,87 @@ run_limited() {
 
 # ---- Tests -------------------------------------------------------------------
 
+test_zero_prove() {
+    local dir name="ZeroProve" stamp shared plain
+    dir=$(fixture zeroprove)
+    shared="$dir/obj/prove/Debug/$HOST_RID"
+    stamp="$shared/wasm/$TFM/proved.stamp"
+    if ! (cd "$dir" && dotnet prove skill >/dev/null 2>&1); then
+        LOG=$WORK/prove-install.log
+        if ! (cd "$dir" && dotnet new tool-manifest && dotnet tool install DotNetProve --version 0.1.14) > "$LOG" 2>&1; then
+            fail "$name" "installing the local tool"; return
+        fi
+    fi
+    if ! run_in "$dir" prove-plain build -p:ZeroProve=false; then
+        fail "$name" "plain multi-target library"; return
+    fi
+    # The minimal Fedora image has od but no cmp. Compare every byte of the fixture.
+    if ! plain=$(od -An -v -tx1 "$dir/bin/Debug/$TFM/zeroprove.dll") ||
+       ! run_in "$dir" prove-ok build ||
+       [ "$plain" != "$(od -An -v -tx1 "$dir/bin/Debug/$TFM/zeroprove.dll")" ] ||
+       [ ! -f "$shared/uefi-x64/$TFM/zeroprove.dll" ] ||
+       grep -aq FirmwareOnly "$shared/uefi-x64/$TFM/zeroprove.dll" ||
+       ! grep -q 'ZeroProve checking zeroprove for uefi-x64 (64 bits)' "$LOG" ||
+       ! grep -q 'ZeroProve checking zeroprove for win-x64 (64 bits)' "$LOG" ||
+       ! grep -q 'ZeroProve checking zeroprove for wasm (32 bits)' "$LOG" ||
+       [ ! -f "$stamp" ]; then
+        fail "$name" "valid contract"; return
+    fi
+    if [ ! -f "$dir/obj/Debug/$TFM/zeroprove.dll" ] ||
+       grep -aq Ensures "$dir/obj/Debug/$TFM/zeroprove.dll" ||
+       ! grep -aq Ensures "$shared/wasm/$TFM/zeroprove.dll"; then
+        fail "$name" "contract assembly isolation"; return
+    fi
+    if ! run_in "$dir" prove-again build || grep -q 'ZeroProve checking' "$LOG"; then
+        fail "$name" "an unchanged project was checked again"; return
+    fi
+    # A single shared DLL truncates nint on 64-bit targets. Only an
+    # explicitly targeted UEFI build selects the non-truncating branch.
+    cp "$dir/Width.cs.in" "$dir/Width.cs"
+    if run_in "$dir" prove-width build -p:ZeroTargets=wasm%3Buefi-x64 ||
+       ! grep -q 'Widen (nint 32): proved' "$LOG" ||
+       [ -f "$shared/uefi-x64/$TFM/proved.stamp" ] ||
+       ! grep -Eq 'Width.cs\([0-9]+.*error PROVE001.*Widen .*64.*Ensures' "$LOG"; then
+        fail "$name" "missed truncation in the shared library"; return
+    fi
+    if ! run_in "$dir" prove-firmware build -p:ZeroTarget=uefi-x64 ||
+       ! grep -q 'Widen (nint 64): proved' "$LOG" ||
+       ! grep -aq FirmwareOnly "$dir/obj/prove/Debug/uefi-x64/uefi-x64/$TFM/zeroprove.dll"; then
+        fail "$name" "missed the explicit firmware build's symbols"; return
+    fi
+    sed -i.bak 's/? 0 : value/? -1 : value/' "$dir/Proof.cs"
+    if run_in "$dir" prove-fail build ||
+       ! grep -Eq 'Proof.cs\([0-9]+.*error' "$LOG" || [ -f "$stamp" ]; then
+        fail "$name" "broken contract did not fail at its source"; return
+    fi
+    if run_in "$dir/native" prove-native build -p:ZeroTarget="$HOST_RID" ||
+       ! grep -Eq 'Program.cs\([0-9]+.*error PROVE001.*Ensures' "$LOG"; then
+        fail "$name" "missed the native OS or architecture branch"; return
+    fi
+    if [ -z "$(find "$dir/native/obj/native-generated" -name LibraryImports.g.cs -print -quit)" ] ||
+       run_in "$dir/native" prove-native-again build -p:ZeroTarget="$HOST_RID" ||
+       ! grep -Eq 'Program.cs\([0-9]+.*error PROVE001.*Ensures' "$LOG"; then
+        fail "$name" "proof removed a native source generator's output"; return
+    fi
+    if run_in "$dir/caller" prove-caller build -p:ZeroTarget=wasm ||
+       ! grep -Eq 'Caller.cs\([0-9]+.*error PROVE001.*Requires' "$LOG"; then
+        fail "$name" "missed a referenced project's precondition"; return
+    fi
+    sed -i.bak '/Contract.Ensures/i\
+        Contract.Requires(value >= 0);
+' "$dir/caller/Caller.cs"
+    if ! run_in "$dir/caller" prove-caller-ok build -p:ZeroTarget=wasm ||
+       ! grep -q 'Measure (nint 32): proved' "$LOG"; then
+        fail "$name" "caller satisfying the referenced contract"; return
+    fi
+    if run_in "$dir/fsharp" prove-fsharp build -c Release -p:ZeroTarget=wasm ||
+       ! grep -Eq 'Proof.fs\([0-9]+.*error PROVE001.*Ensures' "$LOG" ||
+       ! grep -Eq 'Proof.fs\([0-9]+.*error PROVE001.*Assert' "$LOG"; then
+        fail "$name" "missed the F# assertion in Release"; return
+    fi
+    pass "$name"
+}
+
 test_hello_compiles() {
     local dir
     dir=$(fixture hello)
@@ -5646,7 +5727,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration
     pipelines http_server authentication script logging
     database

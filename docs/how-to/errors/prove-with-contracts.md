@@ -118,8 +118,10 @@ file, before `</Project>`:
 </PropertyGroup>
 ```
 
-F# needs the second symbol, `DEBUG`, too. The compiler removes `Contract.Assert` and `Contract.Assume`
-without it.
+This manual F# configuration uses `DEBUG` to keep `Contract.Assert` and
+`Contract.Assume`. It also selects every `#if DEBUG` branch. Use
+[`ZeroProve`](#prove-on-every-build) to check the Release branches with
+those assertions in place.
 
 </div>
 
@@ -238,6 +240,40 @@ let plain () = average 8 4
 calls in a method checked, give that method a contract too.
 [Write contracts](write-contracts.html#requires-what-the-caller-must-make-true) shows what the tool says
 then.
+
+## Prove on every build
+
+With the SDK built from this checkout, install DotNetProve with
+`dotnet tool install --global DotNetProve` or restore it from your project's
+tool manifest with `dotnet tool restore`. Add this to the project file.
+
+```xml
+<PropertyGroup>
+  <ZeroProve>true</ZeroProve>
+</PropertyGroup>
+```
+
+Run `dotnet build`. The SDK compiles a second copy with `CONTRACTS_FULL` under
+`obj/prove/`. Only that copy contains the calls to the contract methods.
+A failed proof reports a build error at the source line. An unchanged build
+reuses the last successful check.
+
+The proof uses the same conditional branches as the program. Native C#
+proofs include bflat's symbols. F# proofs keep assertions without turning
+on `DEBUG` in Release. For each project reference the SDK supplies a copy
+with contracts, so the caller must satisfy the referenced method's
+preconditions. Enable `ZeroProve` in the referenced project to check its
+implementation as well.
+
+With `ZeroTargets`, the SDK runs `dotnet prove` once per native target, using
+that target's zerocore and native integer width. When targets share a
+library DLL, every proof uses the compilation symbols of that DLL. A
+library built explicitly with `-p:ZeroTarget=uefi-x64` uses `UEFI` in both
+the shipped DLL and its proof.
+
+WebAssembly, C64, X16 and
+the microcontrollers use 32 bits. The other native targets use 64 bits.
+The SDK skips `ZeroTarget=dotnet` because it uses the .NET runtime.
 
 ## Check with one command
 

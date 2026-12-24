@@ -568,6 +568,13 @@ namespace Microsoft.FSharp.Control
                     source.CheckVersion(t._version)
                     r.Await(source, next))
 
+        member _.Bind(delay: Temporary.ProviderDelayAwaitable, f: unit -> TaskCode<'U>) : TaskCode<'U> =
+            (fun r k ->
+                if delay.IsCompleted then (f ()) r k
+                else
+                    let next () = (f ()) r k
+                    wait r (delay.Start()) next)
+
         member _.Bind(delay: Temporary.DelayAwaitable, f: unit -> TaskCode<'U>) : TaskCode<'U> =
             (fun r k ->
                 // A zero delay completes inline even at the Step yield threshold.

@@ -20,6 +20,16 @@ public class PriorityQueue<TElement, TPriority>
     public PriorityQueue(IEnumerable<(TElement Element, TPriority Priority)> items,
         IComparer<TPriority>? comparer = null) : this(0, comparer)
     {
+        if (!CollectionMemory.NeedsMark(_heap.Home)) { Populate(items); return; }
+        Exception? error = CollectionMemory.Fill(Populate, items);
+        if (error == null) return;
+        _heap.Abandon();
+        throw error;
+    }
+
+    private void Populate(object input)
+    {
+        var items = (IEnumerable<(TElement Element, TPriority Priority)>)input;
         if (items is ICollection<(TElement Element, TPriority Priority)> known) _heap.Capacity = known.Count;
         EnqueueRange(items);
     }

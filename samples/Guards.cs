@@ -194,6 +194,7 @@ public static class Program
 #if ZERO_TEST_HOOKS
             case "hooks-catch-record": CatchRecord(); break;
             // WebAssembly has no fibers: calling them there wouldn't link.
+            case "hooks-fiber-poll-error" when !OperatingSystem.IsWasi(): System.Net.Sockets.SocketTestHooks.FailedCompletionPipe(); break;
             case "hooks-fiber-woken-twice" when !OperatingSystem.IsWasi(): FiberTestHooks.WakeTwice(); break;
             case "hooks-fiber-woken-asleep" when !OperatingSystem.IsWasi(): FiberTestHooks.WakeSleeping(); break;
             case "hooks-fiber-woken-running" when !OperatingSystem.IsWasi(): FiberTestHooks.WakeItself(); break;

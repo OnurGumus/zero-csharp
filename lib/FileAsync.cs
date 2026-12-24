@@ -237,6 +237,7 @@ sealed partial class FileThread : Fiber.IoWaiter
     // The I/O thread said some jobs are done (poll found its byte).
     internal override void Ready(short revents)
     {
+        Fiber.CheckCompletionPipe(revents);
         _waiting = false;
         unsafe
         {

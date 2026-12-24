@@ -6,9 +6,7 @@
 // Compiled with clang for x86_64-pc-windows-msvc or aarch64-pc-windows-msvc.
 
 #include "efi.h"
-#if defined(__x86_64__)
 #include "tsc.h"
-#endif
 
 Handle efi_image;
 SystemTable *efi_system;
@@ -601,7 +599,7 @@ static u64 counter(void)
 #endif
 }
 
-static u64 counter_frequency(void)
+u64 uefi_counter_frequency(void)
 {
     static u64 frequency;
     if (frequency == 0) {
@@ -641,7 +639,7 @@ int clock_gettime(int clock, i64 *timespec)
         timespec[1] = t.nanosecond;
         return 0;
     }
-    u64 frequency = counter_frequency();
+    u64 frequency = uefi_counter_frequency();
     u64 count = counter();
     timespec[0] = (i64)(count / frequency);
     timespec[1] = (i64)((count % frequency) * 1000000000 / frequency);
@@ -836,8 +834,8 @@ int raise(int signal)
 
 int usleep(u32 microseconds)
 {
-    efi_system->boot_services->stall(microseconds);
-    return 0;
+    return stall_elapsed(microseconds, uefi_counter_frequency(), counter,
+                         efi_system->boot_services->stall);
 }
 
 // ---- lib/FileSystem.cs ----------------------------------------------------

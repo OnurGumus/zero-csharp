@@ -1192,12 +1192,25 @@ compile_bitcode() {
 
     # --directpinvoke binds [DllImport("libc")] and ("libm.so.6") at link time,
     # to the target's C library.
-    if ! "$WASM_ILC" "$obj/assemblies/$name.dll" "${refs[@]}" -r "$obj/assemblies/$(basename "$core")" --reflectiondata:none \
+    local ilc=("$WASM_ILC" "$obj/assemblies/$name.dll" "${refs[@]}" -r "$obj/assemblies/$(basename "$core")" --reflectiondata:none \
             --generateunmanagedentrypoints:System.Private.CoreLib \
             --targetos:wasi --targetarch:wasm "$optimize" --wasm-global-base:1024 \
             --codegenopt:Target=wasm32-unknown-wasip2 --codegenopt:LlvmExceptionHandlingModel=emulated \
-            --directpinvoke:libc --directpinvoke:libm.so.6 "$@" -o:"$obj/$name.bc" > "$obj/ilc.log" 2>&1; then
+            --directpinvoke:libc --directpinvoke:libm.so.6 "$@" -o:"$obj/$name.bc")
+    if ! "${ilc[@]}" > "$obj/ilc.log" 2>&1; then
         cat "$obj/ilc.log" >&2
+        # #683: the parallel scanner can crash during its first walk of
+        # a module. Retry only this signature, once, keeping both logs.
+        if grep -Fq 'System.NullReferenceException' "$obj/ilc.log" &&
+           grep -Fq 'LazyGenericsSupport.GraphBuilder.WalkMethod' "$obj/ilc.log" &&
+           grep -Fq 'ILScanner.CompileMultiThreaded' "$obj/ilc.log"; then
+            echo "ILC scanner crashed compiling $name. Retrying on one thread." >&2
+            mv "$obj/ilc.log" "$obj/ilc-parallel.log"
+            if "${ilc[@]}" --parallelism:1 > "$obj/ilc.log" 2>&1; then
+                return 0
+            fi
+            cat "$obj/ilc.log" >&2
+        fi
         report_layouts "$name" "$obj/ilc.log" bitcode
         exit 1
     fi
