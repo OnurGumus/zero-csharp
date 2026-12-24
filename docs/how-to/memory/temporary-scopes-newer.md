@@ -378,10 +378,11 @@ refuses `Exception.Message` because a subclass can override it.
   order and its lines there. The SDK checks the generated serializer and its registration.
 - **Fibers** can [keep objects across a sleep](../concurrency/use-fibers.html#free-what-a-fiber-makes).
   Pass a token to `Fiber.Sleep` to [stop early](../concurrency/cancel-work-and-set-timeouts.html#cancel-a-fibers-wait)
-  or use a local `PeriodicTimer` with `WaitForNextTick()` for a loop.
+  or [wait for ticks on a local timer](../concurrency/use-timers.html#repeat-short-timers).
 - **Channels and pipes** can [pass integers between fibers](../concurrency/use-channels.html#free-the-pipeline)
   and [copy bytes through a pipe](../concurrency/use-channels.html#stream-bytes-through-a-pipe).
-  Follow the `Fiber.Spawn` calls with `Fiber.Run()` so every worker finishes before disposal.
+  You can also [pass a running total](../concurrency/protect-shared-data.html#pass-the-total)
+  between two workers. Follow the `Fiber.Spawn` calls with `Fiber.Run()` so every worker finishes before disposal.
 - **Reflection** can [read a property by name](../libraries/use-reflection.html#read-properties-many-times)
   or call a constructor on a simple record with `int` and `string` fields. Get the descriptions
   inside the scope and return only the number you need.

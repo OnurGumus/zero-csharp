@@ -5784,6 +5784,47 @@ test_temporary_json_writer() {
     pass "$name"
 }
 
+test_temporary_rounds() {
+    local name="temporary timers and shared counters" lang project dir opt guard code
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "rounds-$lang")
+        cp "sdk/test/fixtures/temporaryrounds/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "rounds-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! grep -q '^rounds passed' "$LOG" || grep -qi unobserved "$LOG"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "rounds-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe rounds with Optimize=$opt"; return
+            fi
+            for guard in Save Outer Loop Wait Guard Cell; do
+                code=ZERO036
+                case "$guard-$lang" in
+                    Save-*|Loop-cs) code=ZERO035 ;;
+                    Guard-cs|Cell-cs) continue ;;
+                esac
+                local pattern="bad$guard( |@|>)"
+                # Optimized F# can inline badSave into the delegate.
+                if [ "$guard" = Save ]; then
+                    pattern="(badSave|saveParent@[0-9]+[.]Invoke) .*field 'saved'"
+                fi
+                if ! grep -Eqi "$code: .*$pattern" "$LOG"; then
+                    fail "$name" "$lang expected $code for $guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    pass "$name"
+}
+
 test_temporary_reflection() {
     local name="temporary reflection" lang project dir opt guard code cs
     local tools=${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode
@@ -7325,7 +7366,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_reflection temporary_channels temporary_waits temporary_compression temporary_database temporary_tensors temporary_processes temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_compression temporary_database temporary_tensors temporary_processes temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

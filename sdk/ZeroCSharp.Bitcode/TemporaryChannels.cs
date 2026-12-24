@@ -45,6 +45,16 @@ static partial class TemporaryCheck
             ReturnType.MetadataType: MetadataType.Int32 } spawn &&
         Takes(spawn, "!!0", "System.Action`1<!!0>", "System.Int32");
 
+    // Cecil can read separate TypeSpec instances for the same closed
+    // channel in the Spawn argument and the worker signature.
+    static bool SameFiberState(TypeReference state, TypeReference parameter)
+    {
+        static bool IntChannel(TypeReference t) => t is GenericInstanceType
+            { ElementType: { Scope.Name: "BflatLib", FullName: "FiberChannel`1" },
+              GenericArguments: [{ MetadataType: MetadataType.Int32 } n] } && FromCore(n);
+        return state == parameter || IntChannel(state) && IntChannel(parameter);
+    }
+
     // Between a spawn and its join, allow only discarding the id (F#
     // spills it), loading the next pair of locals and spawning again.
     // No branch, arbitrary call, allocation or exit can skip the join.
@@ -67,7 +77,7 @@ static partial class TemporaryCheck
             !inputs[0].IsAllocation || !inputs[1].IsAllocation ||
             inputs[1].Function is not { Target: { IsStatic: true, HasBody: true, Parameters.Count: 1,
                 ReturnType.MetadataType: MetadataType.Void } target } ||
-            ((GenericInstanceMethod)op.Operand).GenericArguments[0] != target.Parameters[0].ParameterType)
+            !SameFiberState(((GenericInstanceMethod)op.Operand).GenericArguments[0], target.Parameters[0].ParameterType))
             throw Unknown(method, op, "Fiber.Spawn without local state and a known static worker");
 
         for (var i = op.Next; ; i = i.Next)
@@ -89,7 +99,7 @@ static partial class TemporaryCheck
                 { OpCode.Code: Code.Call, Operand: MethodDefinition { IsStatic: true,
                     HasBody: true, Body.HasExceptionHandlers: true, Parameters.Count: 1,
                     ReturnType.MetadataType: MetadataType.Void } forwarded },
-                { OpCode.Code: Code.Ret }] && forwarded.Parameters[0].ParameterType == target.Parameters[0].ParameterType)
+                { OpCode.Code: Code.Ret }] && SameFiberState(forwarded.Parameters[0].ParameterType, target.Parameters[0].ParameterType))
             target = forwarded;
         if (!target.Body.HasExceptionHandlers)
             Apply(method, op, inputs[1], [state], 0, contracts);

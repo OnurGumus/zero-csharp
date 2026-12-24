@@ -214,7 +214,9 @@ The function must be a static method, and you must pass it by its name, as above
 
 - a `ResizeArray<int>`, with `Add`, `Count` and `list[0]`. An F# list, or a `ResizeArray<string>`, is
   refused;
-- `if` and `match`. A `for` or `while` loop and `let mutable` are refused;
+- `if` and `match`. SDK 0.27.0 refuses `for`, `while` and `let mutable`. A newer build also accepts
+  [a `while` loop with a mutable integer counter](../concurrency/use-timers.html#repeat-short-delays)
+  inside the handler. The counter must stay local to the request.
 - `+`, `-`, `*` and comparisons of numbers. `/` and `%` are refused;
 - waiting with `do! Task.Yield()`, or with `let!` for the task of a `TaskCompletionSource<int>` in a
   top-level value. That is an object with which another part of the program can send one number to the

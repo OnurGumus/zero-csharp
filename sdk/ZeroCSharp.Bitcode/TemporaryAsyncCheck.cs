@@ -255,6 +255,19 @@ static partial class TemporaryCheck
                         getter.Body.Instructions is [var load, var ret] &&
                         (Gate(load) || (loop ? StaticHandler(load) : Clock(load) || HttpInput(load))) && ret.OpCode.Code == Code.Ret)
                         continue;
+                    // A mutable F# counter captured by the guard and body is
+                    // a reference cell. Only scalar values cross its boundary.
+                    if (!loop && ScalarCell(call.DeclaringType) && call.HasThis &&
+                        (op.OpCode.Code == Code.Newobj && call.Name == ".ctor" && Takes(call, "!0") ||
+                         call.Name == "get_contents" && !call.HasParameters && call.ReturnType.FullName == "!0" ||
+                         call.Name == "set_contents" && Takes(call, "!0"))) continue;
+                    // CheckStep visits both the guard and the delayed body
+                    // through CheckFunction. Keep the loop in the same request.
+                    if (!loop && op.OpCode.Code == Code.Callvirt && IsLoop(call) &&
+                        call.Name == "While" && call.Parameters.Count == 2 &&
+                        op.Previous is { OpCode.Code: Code.Callvirt, Operand: MethodReference
+                            { DeclaringType: { Scope.Name: "FSharp.Control", FullName: TaskBuilder }, Name: "Delay" } } &&
+                        op.Previous.Previous is { } body && FunctionConstructor(body) != null) continue;
                     if (loop && LoopCall(call)) continue;
                     if (!loop && (HttpStatus(call) || MillisecondClock(call))) continue;
                     if (!loop && BufferedGet(call, true))

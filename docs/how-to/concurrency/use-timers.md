@@ -61,17 +61,88 @@ It prints `ticks: 3`. `WaitForNextTickAsync` gives `true` at each tick. After `D
 `false`, and this ends the loop. Other async methods run between the ticks, and waiting for a tick
 [allocates nothing](async-memory.html), so such a loop can run for ever.
 
-<div class="leak-note">
+<a id="repeat-short-timers"></a>
 
-⚠️ **The timer itself stays in memory**, also after `Dispose`. That is fine for one loop that runs for the
-whole program. If you need short loops again and again, run each one in a function with an
-[object scope](async-memory.html#wait-inside-an-object-scope).
+### Repeat a short timer loop
 
-</div>
+`Dispose` stops the timer. Its memory stays allocated. For a loop that lasts the whole
+program, one timer is enough. For many short runs, choose how you want to wait.
+The next two examples need a newer build than SDK 0.27.0.
 
-There is also `WaitForNextTick()`, which .NET doesn't have. It blocks instead of being awaited.
-Inside a [fiber](use-fibers.html) it lets the other fibers run. Outside one it puts the thread to
-sleep.
+**For ticks at regular intervals**, use a [temporary scope](../memory/temporary-scopes.html)
+in a synchronous function. In a [fiber](use-fibers.html), `WaitForNextTick()` lets other
+fibers run. Outside a fiber it sleeps the thread. This call is specific to Zero.
+Import `System` and `System.Threading`.
+
+<!-- sample: sdk/test/fixtures/temporaryrounds/Program.cs ticks -->
+```csharp
+static int ThreeTicks()
+{
+    using var scope = Temporary.Open();
+    using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(10));
+    int ticks = 0;
+    while (ticks < 3 && timer.WaitForNextTick()) ticks++;
+    return ticks;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryrounds/Program.fs ticks -->
+```fsharp no-check reason="the temporary_rounds SDK test builds and runs it"
+let threeTicks () =
+    use scope = Temporary.Open()
+    use timer = new PeriodicTimer(TimeSpan.FromMilliseconds(10.0))
+    let mutable ticks = 0
+    while ticks < 3 && timer.WaitForNextTick() do
+        ticks <- ticks + 1
+    ticks
+```
+
+The function returns 3. The timer is disposed first, then the scope frees it.
+Keep `WaitForNextTickAsync()` outside `Temporary.Open()`. The scope must close before an
+`await`.
+
+<a id="repeat-short-delays"></a>
+
+**For a pause between steps in an async function**, use
+[`Temporary.Delay` in a handler](../memory/temporary-async.html#wait-for-a-timer).
+Each pause starts when you reach it, so time spent working adds to the interval.
+Import `System.Threading.Tasks` too.
+
+<!-- sample: sdk/test/fixtures/temporaryrounds/Program.cs delays -->
+```csharp
+static async Task<int> CountPauses(int count)
+{
+    int done = 0;
+    while (done < count)
+    {
+        await Temporary.Delay(10);
+        done++;
+    }
+    return done;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryrounds/Program.fs delays -->
+```fsharp no-check reason="the temporary_rounds SDK test builds and runs it"
+let countPauses (count: int) = task {
+    let mutable doneCount = 0
+    while doneCount < count do
+        do! Temporary.Delay(10)
+        doneCount <- doneCount + 1
+    return doneCount
+}
+```
+
+Make one handler before the loop with `new Temporary.AsyncHandler(CountPauses)` in C#
+or `Temporary.AsyncHandler(fun n -> countPauses n)` in F#. If you call it `pauses`,
+use `int ticks = await pauses.RunAsync(3);` or `let! ticks = pauses.RunAsync(3)`.
+Wait for the result before calling the same handler again. Each run returns 3 and
+releases its temporary objects. For a loop that runs indefinitely, keep the single
+`PeriodicTimer` from the first example.
 
 <a id="fire-on-a-timer"></a>
 
@@ -133,18 +204,71 @@ import both namespaces, write the full name.
 
 </div>
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again**, about 240 bytes per timer in C# and 460 in F#. Make the timer
-and its handler once. After `Stop`, set `ticks` back to 0 and call `Start` on the same timer.
-
-</div>
-
 - Set `AutoReset = false` to fire only once. The timer is stopped before its handler runs, so the
   handler may start it again.
 - `Stop` ends the timer at once, even in the middle of a long interval.
 - A handler may use `Console`, `Fiber.Sleep` and [channels](use-channels.html). A second call of
   the handler never starts before the first one has returned.
+
+### Run the same five ticks again
+
+The SDK refuses `System.Timers.Timer` inside `Temporary.Open()`. To avoid allocating
+a new timer and handler on every run, make one `FiveTicks` before the loop.
+Its constructor attaches the handler once. Each call to `Run()` resets the counter,
+restarts the timer and returns 5.
+
+<!-- sample: sdk/test/fixtures/temporaryrounds/Program.cs events -->
+```csharp
+sealed class FiveTicks : IDisposable
+{
+    readonly System.Timers.Timer timer = new(20);
+    int ticks;
+
+    public FiveTicks()
+    {
+        timer.Elapsed += (_, _) =>
+        {
+            if (++ticks == 5) timer.Stop();
+        };
+    }
+
+    public int Run()
+    {
+        ticks = 0;
+        timer.Start();
+        Fiber.Run();
+        return ticks;
+    }
+
+    public void Dispose() => timer.Dispose();
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryrounds/Program.fs events -->
+```fsharp no-check reason="the temporary_rounds SDK test builds and runs it"
+type FiveTicks() =
+    let timer = new System.Timers.Timer(20.0)
+    let mutable ticks = 0
+
+    do timer.Elapsed.Add(fun _ ->
+        ticks <- ticks + 1
+        if ticks = 5 then timer.Stop())
+
+    member _.Run() =
+        ticks <- 0
+        timer.Start()
+        Fiber.Run()
+        ticks
+
+    interface IDisposable with
+        member _.Dispose() = timer.Dispose()
+```
+
+Use `using var events = new FiveTicks();` in C# or `use events = new FiveTicks()`
+in F# and call `events.Run()` once per round. Run the rounds one at a time.
+After warm-up, ten rounds left the heap the same size in both languages.
 
 ## Call a function once after a delay
 
@@ -225,9 +349,9 @@ A hundred reminders leave nothing on the heap. One timer has one time: if you ca
 before it fires, the old reminder is replaced. For several reminders at once, make as many timers as you
 need at the start.
 
-If the callback makes objects, such as strings, they stay in memory too. Then open an
-[object scope](use-fibers.html#free-what-a-fiber-makes) in the callback, on an arena that only this
-timer uses.
+If a callback builds strings or other short-lived objects, open a
+[temporary scope inside the callback](use-fibers.html#free-what-a-fiber-makes).
+Use the objects before returning. The timer itself must stay alive between calls.
 
 <a id="use-another-clock"></a>
 
@@ -314,3 +438,5 @@ This section is for people working on zero-csharp itself, not for SDK projects.
 - Timers are in `lib/Timers.cs` and `TimeProvider` in `lib/TimeProvider.cs`. `samples/Timers.cs`
   tests them, except for the `PeriodicTimer` loop, which is in `samples/Tasks.cs`. The F# examples
   are in `samples/Fibers.fs`.
+- `sdk/test/run.sh temporary_rounds` runs the short timer loops and the reusable event timer
+  in C# and F# and checks heap use after warm-up.
