@@ -116,6 +116,10 @@ namespace System.Globalization
         public object Clone()
         {
             DateTimeFormatInfo copy = new DateTimeFormatInfo();
+            // Only the invariant singleton omits the name arrays. Its
+            // writable clone needs the constructor's arrays for formatting.
+            if (_dayNames == null)
+                return copy;
             copy._amDesignator = _amDesignator;
             copy._pmDesignator = _pmDesignator;
             copy._dateSeparator = _dateSeparator;
