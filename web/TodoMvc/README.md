@@ -116,7 +116,10 @@ Rename a task to hit the breakpoint. Stop with Shift+F5 before switching profile
 
 [Worktree.targets](Worktree.targets) builds the local compiler tool and stages
 the WASM runtime for both clients. This supplies the temporary scope checks,
-debug symbols and WASM exception support missing from the pinned 0.25.0 SDK.
+debug symbols and WASM support for `Catch.Run` missing from the pinned 0.25.0
+SDK. This checkout disables native handler rewriting for that older runtime,
+which lacks the required helpers. Generated projects use a matching tool and
+runtime and keep native handlers enabled by default.
 
 </details>
 

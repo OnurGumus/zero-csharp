@@ -111,6 +111,25 @@ static class Program
         }
     }
 
+    static bool FixedBuffer()
+    {
+        int[] values = [1, 2];
+        // SAFETY: the fixed pointer stays inside the array's lifetime.
+        unsafe
+        {
+            fixed (int* p = values)
+            {
+                try
+                {
+                    p[0] = 40;
+                    throw new FormatException();
+                }
+                catch (FormatException) { p[0] += p[1]; }
+            }
+        }
+        return values[0] == 42;
+    }
+
     static void Finish(Arena arena)
     {
         // SAFETY: all callbacks have ended and no objects are retained.
@@ -151,6 +170,7 @@ static class Program
         for (int i = 0; i < 4; i++)
             if (!Nested(arena, second, (i & 1) != 0, i >= 2)) return 6;
         if (arena.Used != before || second.Used != 0) return 7;
+        if (!FixedBuffer()) return 8;
         Finish(second);
         Finish(arena);
         Console.WriteLine("PASS");

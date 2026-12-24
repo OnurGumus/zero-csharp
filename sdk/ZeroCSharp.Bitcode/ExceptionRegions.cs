@@ -95,9 +95,14 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
     readonly MethodReference byRefLike = module.ImportReference(core.GetType(
         "System.Runtime.CompilerServices.IsByRefLikeAttribute").Methods.Single(m => m.IsConstructor));
 
-    static MethodReference Helper(ModuleDefinition module, ModuleDefinition lib, string name) =>
-        module.ImportReference(lib.GetType("System.Runtime.CompilerServices.ExceptionRegion")
-            .Methods.Single(m => m.Name == name));
+    static MethodReference Helper(ModuleDefinition module, ModuleDefinition lib, string name)
+    {
+        var region = lib.GetType("System.Runtime.CompilerServices.ExceptionRegion");
+        var helper = region?.Methods.SingleOrDefault(m => m.Name == name);
+        if (helper == null)
+            throw Error($"BflatLib lacks ExceptionRegion.{name}. Use the runtime packaged with this SDK.");
+        return module.ImportReference(helper);
+    }
 
     // Adjacent catches share one try. C# emits try/catch/finally as a
     // try/catch nested in another try with a finally. Keep that nesting:
@@ -204,8 +209,14 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     stateType.GenericArguments.Add(p);
                 }
             }
-            if (source.Variables.Any(v => v.IsPinned || v.VariableType.FullName == "ScratchScope"))
-                throw Unsupported("pinned locals or scratch scopes in a method with handlers");
+            if (source.Variables.Any(v => v.VariableType.FullName == "ScratchScope"))
+                throw Unsupported("scratch scopes in a method with handlers");
+            // Pinned is a local signature modifier, invalid on a field.
+            // Only native Zero IL is rewritten. Objects cannot move here,
+            // and the pointer or byref still lives in the original frame.
+            foreach (var v in source.Variables)
+                if (v.VariableType is PinnedType pinned)
+                    v.VariableType = pinned.ElementType;
             if (source.Instructions.Any(i => i.OpCode.Code is Code.Jmp or Code.Tail or Code.Arglist))
                 throw Unsupported("explicit tail calls or variable arguments in a method with handlers");
 

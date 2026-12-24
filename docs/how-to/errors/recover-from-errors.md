@@ -53,7 +53,7 @@ write `try`. Check the size on small targets.
 
 The SDK reports [ZERO039](zero-messages.html) for unsupported cases such
 as conditional filters, iterators with handlers, and methods that combine
-handlers with pinned locals or `ScratchScope` locals. Allocate a stack
+handlers with `ScratchScope` locals. Allocate a stack
 buffer before entering a `try` or `using` block. A `stackalloc` inside
 the protected body could outlive its stack frame. Inside a protected
 block, have a helper return an `Arena.ObjectScope` by value. Writing
