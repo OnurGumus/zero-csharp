@@ -132,9 +132,35 @@ static class Program
         }
     }
 
-#if FIELD_SCOPE
+#if FIELD_SCOPE || WRAPPED_SCOPE || WRAPPED_CALL
     ref struct Holder { public Arena.ObjectScope Objects; }
 
+#if WRAPPED_SCOPE || WRAPPED_CALL
+    ref struct Wrapper
+    {
+        public Holder Inner;
+        public void Start(Arena arena) => Inner.Objects = Open(arena);
+    }
+
+    static Wrapper Make(Arena arena) =>
+        new Wrapper { Inner = new Holder { Objects = Open(arena) } };
+
+    static string WrappedScope(Arena arena)
+    {
+        Wrapper wrapper = default;
+        try
+        {
+#if WRAPPED_CALL
+            wrapper.Start(arena);
+#else
+            wrapper = Make(arena);
+#endif
+            throw new FormatException("wrapped" + index);
+        }
+        catch (FormatException e) { return wrapper.Inner.Objects.CopyOut(e.Message); }
+        finally { wrapper.Inner.Objects.Dispose(); }
+    }
+#else
     static string FieldScope(Arena arena)
     {
         Holder holder = default;
@@ -146,6 +172,7 @@ static class Program
         catch (FormatException e) { return holder.Objects.CopyOut(e.Message); }
         finally { holder.Objects.Dispose(); }
     }
+#endif
 #endif
 
     static bool FixedBuffer()

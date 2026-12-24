@@ -21,7 +21,9 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
     {
         Directory.CreateDirectory(directory);
         using var resolver = new DefaultAssemblyResolver();
-        resolver.AddSearchDirectory(Path.GetDirectoryName(Path.GetFullPath(corePath))!);
+        string refs = Path.GetDirectoryName(Path.GetFullPath(corePath))!;
+        resolver.AddSearchDirectory(refs);
+        resolver.AddSearchDirectory(Path.Combine(refs, "fsharp"));
         foreach (string path in references)
             resolver.AddSearchDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         var options = new ReaderParameters { AssemblyResolver = resolver };
@@ -280,6 +282,28 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         static bool ObjectScope(TypeReference? type) =>
             type is { FullName: "Arena/ObjectScope", Scope.Name: "BflatLib" };
 
+        // A helper can return a whole ref struct without a single stfld
+        // in the protected method. Only a direct scope slot can be retained
+        // and reactivated. Check nested fields as well as closed type arguments.
+        // BflatLib's Temporary.Scope has its own cleanup protocol.
+        static bool ContainsScope(TypeReference type, HashSet<TypeReference>? seen = null)
+        {
+            if (type is ByReferenceType byref) type = byref.ElementType;
+            if (ObjectScope(type)) return true;
+            if (!type.IsValueType || type.IsPrimitive || type is GenericParameter ||
+                type.Scope.Name is "BflatLib" or "System.Private.CoreLib") return false;
+            var definition = type.Resolve();
+            if (definition == null || !definition.CustomAttributes.Any(a =>
+                a.AttributeType.FullName == "System.Runtime.CompilerServices.IsByRefLikeAttribute"))
+                return false;
+            // A field can name its enclosing type as a generic argument.
+            seen ??= [];
+            if (!seen.Add(type)) return false;
+            return type is GenericInstanceType instance &&
+                    instance.GenericArguments.Any(t => ContainsScope(t, seen)) ||
+                definition.Fields.Any(f => !f.IsStatic && ContainsScope(f.FieldType, seen));
+        }
+
         // A helper can set an out/ref argument and then throw before
         // control returns to the caller. A check after the call is too late.
         static bool ScopeByReference(IMethodSignature call)
@@ -296,7 +320,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                              call is MethodReference { DeclaringType: GenericInstanceType host })
                         type = host.GenericArguments[p.Position];
                 }
-                if (ObjectScope(type)) return true;
+                if (ContainsScope(type)) return true;
             }
             return false;
         }
@@ -307,12 +331,16 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         int ScopeDepth(Op store)
         {
             var v = store.Operand;
-            if (!ObjectScope(originalTypes[slots[v]])) return 0;
+            var type = originalTypes[slots[v]];
+            if (!ContainsScope(type)) return 0;
             int at = Index(store);
             int levels = 0;
             foreach (var region in regions)
             {
                 if (at < region.Begin || at >= region.End || !LiveAfterExit(store, region)) continue;
+                if (!ObjectScope(type))
+                    throw Unsupported("keeping a ref struct containing Arena.ObjectScope across a protected block. " +
+                        "Keep the scope in a separate local variable");
                 levels++;
                 if (!region.Retained.Contains(slots[v])) region.Retained.Add(slots[v]);
             }
@@ -436,12 +464,18 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     k++;
                     switch (op.OpCode.Code)
                     {
-                        case Code.Stfld when state == null && ObjectScope(((FieldReference)op.Operand).FieldType):
+                        case Code.Stfld when state == null && ContainsScope(((FieldReference)op.Operand).FieldType):
                             throw owner.Unsupported("storing Arena.ObjectScope in a field inside a protected block. " +
                                 "Keep the scope in a local variable");
+                        // A struct instance call can write through its implicit ref this.
+                        case Code.Call or Code.Callvirt when state == null &&
+                            op.Operand is MethodReference { HasThis: true } receiver &&
+                            !ObjectScope(receiver.DeclaringType) && ContainsScope(receiver.DeclaringType):
+                            throw owner.Unsupported("calling a method by reference on a ref struct containing " +
+                                "Arena.ObjectScope inside a protected block. Keep the scope in a separate local variable");
                         case Code.Call or Code.Callvirt or Code.Calli or Code.Newobj
                             when state == null && ScopeByReference((IMethodSignature)op.Operand):
-                        case Code.Stobj or Code.Cpobj when state == null && ObjectScope((TypeReference)op.Operand):
+                        case Code.Stobj or Code.Cpobj when state == null && ContainsScope((TypeReference)op.Operand):
                             throw owner.Unsupported("passing or assigning Arena.ObjectScope by reference " +
                                 "inside a protected block. Return the scope by value instead");
                         case Code.Localloc when state == null:

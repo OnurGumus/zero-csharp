@@ -639,6 +639,12 @@ test_exception_state() {
        ! grep -q 'ZERO039.*FieldScope.*Arena.ObjectScope.*field' "$LOG"; then
         fail "$name" "missing object scope field diagnostic"; return
     fi
+    for alias in WRAPPED_SCOPE WRAPPED_CALL; do
+        if run_in "$dir" "exception-$alias" build -p:DefineConstants="$alias" ||
+           ! grep -q 'ZERO039.*WrappedScope.*ref struct containing Arena.ObjectScope' "$LOG"; then
+            fail "$name" "missing nested object scope diagnostic ($alias)"; return
+        fi
+    done
     dir=$(fixture exception-exports)
     if ! run_in "$dir" exception-exports run -c Release; then
         fail "$name" "plain async with a named export failed"; return
