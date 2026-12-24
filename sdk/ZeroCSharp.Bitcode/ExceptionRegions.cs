@@ -309,17 +309,52 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             var v = store.Operand;
             if (!ObjectScope(originalTypes[slots[v]])) return 0;
             int at = Index(store);
-            int last = source.Instructions.Where(i => i.Operand == v &&
-                    i.OpCode.Code is Code.Ldloc or Code.Ldloca or Code.Ldarg or Code.Ldarga)
-                .Select(Index).DefaultIfEmpty(at).Max();
             int levels = 0;
             foreach (var region in regions)
             {
-                if (at < region.Begin || at >= region.End || last < region.End) continue;
+                if (at < region.Begin || at >= region.End || !LiveAfterExit(store, region)) continue;
                 levels++;
                 if (!region.Retained.Contains(slots[v])) region.Retained.Add(slots[v]);
             }
             return levels;
+        }
+
+        // A handler can continue at a loop header before the assignment.
+        // Follow both normal and exceptional successors until this value
+        // is overwritten. A path may even re-enter the same try.
+        bool LiveAfterExit(Op store, Region owner)
+        {
+            var seen = new HashSet<(Op, bool)>();
+            var pending = new Stack<(Op?, bool)>();
+            pending.Push((store.Next, false));
+            while (pending.TryPop(out var item))
+            {
+                var (op, exited) = item;
+                if (op == null) continue;
+                int i = Index(op);
+                exited |= i < owner.Begin || i >= owner.End;
+                if (!seen.Add((op, exited))) continue;
+                if (op.Operand == store.Operand)
+                {
+                    if (op.OpCode.Code is Code.Stloc or Code.Starg) continue;
+                    if (op.OpCode.Code is Code.Ldloca or Code.Ldarga && op.Next?.OpCode == Initobj)
+                        continue;
+                    if (exited) return true;
+                }
+
+                // A leave reaches its destination via enclosing finally
+                // blocks. A throw can also skip nonmatching catches.
+                foreach (var region in regions)
+                    if (region.Begin <= i && i < region.End)
+                        foreach (var handler in region.Handlers)
+                            pending.Push((handler.HandlerStart, exited));
+                if (op.Operand is Op target) pending.Push((target, exited));
+                if (op.Operand is Op[] targets)
+                    foreach (var branch in targets) pending.Push((branch, exited));
+                if (op.OpCode.FlowControl is not (FlowControl.Branch or FlowControl.Return or FlowControl.Throw))
+                    pending.Push((op.Next, exited));
+            }
+            return false;
         }
 
         bool MultipleExits(int begin, int end)
@@ -401,6 +436,9 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     k++;
                     switch (op.OpCode.Code)
                     {
+                        case Code.Stfld when state == null && ObjectScope(((FieldReference)op.Operand).FieldType):
+                            throw owner.Unsupported("storing Arena.ObjectScope in a field inside a protected block. " +
+                                "Keep the scope in a local variable");
                         case Code.Call or Code.Callvirt or Code.Calli or Code.Newobj
                             when state == null && ScopeByReference((IMethodSignature)op.Operand):
                         case Code.Stobj or Code.Cpobj when state == null && ObjectScope((TypeReference)op.Operand):

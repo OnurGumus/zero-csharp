@@ -58,7 +58,8 @@ buffer before entering a `try` or `using` block. A `stackalloc` inside
 the protected body could outlive its stack frame. Inside a protected
 block, have a helper return an `Arena.ObjectScope` by value. Writing
 the scope through `out` or `ref` can leave it untracked if the helper
-throws, so the SDK reports ZERO039 for by-reference calls. The check also
+throws. Keep the scope in a local variable. The SDK reports ZERO039 for
+by-reference calls and stores to an object scope field. The check also
 covers methods in referenced Zero libraries, even unused ones. F# support
 includes the simple type test above. A desktop C# program that needs a
 handler rewrite must have a standard entry point and no named native exports.

@@ -111,6 +111,43 @@ static class Program
         }
     }
 
+    static string AcrossLoop(Arena arena)
+    {
+        Arena.ObjectScope scope = default;
+        string message = null;
+        while (true)
+        {
+            if (message != null)
+            {
+                string copy = scope.CopyOut(message);
+                scope.Dispose();
+                return copy;
+            }
+            try
+            {
+                scope = Open(arena);
+                throw new FormatException("loop" + index);
+            }
+            catch (FormatException e) { message = e.Message; }
+        }
+    }
+
+#if FIELD_SCOPE
+    ref struct Holder { public Arena.ObjectScope Objects; }
+
+    static string FieldScope(Arena arena)
+    {
+        Holder holder = default;
+        try
+        {
+            holder.Objects = Open(arena);
+            throw new FormatException("field" + index);
+        }
+        catch (FormatException e) { return holder.Objects.CopyOut(e.Message); }
+        finally { holder.Objects.Dispose(); }
+    }
+#endif
+
     static bool FixedBuffer()
     {
         int[] values = [1, 2];
@@ -171,6 +208,7 @@ static class Program
             if (!Nested(arena, second, (i & 1) != 0, i >= 2)) return 6;
         if (arena.Used != before || second.Used != 0) return 7;
         if (!FixedBuffer()) return 8;
+        if (AcrossLoop(arena) != "loop1" || arena.Used != before) return 9;
         Finish(second);
         Finish(arena);
         Console.WriteLine("PASS");

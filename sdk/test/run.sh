@@ -629,6 +629,10 @@ test_exception_state() {
             fail "$name" "missing scope alias diagnostic ($alias)"; return
         fi
     done
+    if run_in "$dir" exception-field build -p:DefineConstants=FIELD_SCOPE ||
+       ! grep -q 'ZERO039.*FieldScope.*Arena.ObjectScope.*field' "$LOG"; then
+        fail "$name" "missing object scope field diagnostic"; return
+    fi
     dir=$(fixture exception-exports)
     if ! run_in "$dir" exception-exports run -c Release; then
         fail "$name" "plain async with a named export failed"; return
