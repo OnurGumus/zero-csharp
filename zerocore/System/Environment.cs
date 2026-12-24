@@ -553,7 +553,14 @@ namespace System
         // comes first: that is often where it got to. The message is encoded
         // before that call, so no object reference is live across it, which
         // would also make FailFast take the shadow stack (see s_outBuffer).
+#if WASM
+        // Bitcode targets have no saved trace. Keep the whole failure
+        // path in one method so callers need only one call.
+        [DoesNotReturn]
+        public static void FailFast(string? message)
+#else
         private static void WriteFailureMessage(string? message)
+#endif
         {
             byte* buffer = stackalloc byte[256];
             int length = 0;
@@ -569,9 +576,9 @@ namespace System
             WritePendingOutput();
             if (length > 0)
                 Platform.write(2, buffer, (nuint)length);
+#if !WASM
         }
 
-#if !WASM
         // Only programs that resume a throw need to print a saved trace.
         [DoesNotReturn]
         internal static void FailFastResumed(string message, Exception error)
@@ -582,13 +589,11 @@ namespace System
             Platform.abort();
             while (true) { }
         }
-#endif
 
         [DoesNotReturn]
         public static void FailFast(string? message)
         {
             WriteFailureMessage(message);
-#if !WASM
             if (StackTraceSupported)
                 WriteTrace(message != null);
 #endif

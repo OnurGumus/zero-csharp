@@ -70,6 +70,7 @@ internal struct ScratchCheckpoint
     public void* Key;
     public ScratchThread* Buffer;
     public ScratchCheckpoint* Previous;
+    public unsafe delegate*<ScratchCheckpoint*, int, ref Arena.Mark, void> OnEnter;
     public Arena.Mark Mark;
     public int Depth;
 }
@@ -841,8 +842,8 @@ public partial struct Arena
                 thread = CreateOwnScratch();
             mark = thread->Arena.Save();
             ScratchCheckpoint* checkpoint = thread->Checkpoint;
-            if (checkpoint != null && checkpoint->Depth == thread->Depth)
-                checkpoint->Mark = mark;
+            if (checkpoint != null)
+                checkpoint->OnEnter(checkpoint, thread->Depth, ref mark);
             thread->Depth++;
             return thread;
         }
@@ -921,7 +922,6 @@ public partial struct Arena
                 arena._state->ThrowOnOutOfMemory = true;
             }
             thread->Arena = arena;
-            thread->Checkpoint = null;
             return thread;
         }
     }
@@ -1025,10 +1025,23 @@ public partial struct Arena
             ScratchThread* thread = InPlace(key);
             if (thread != null)
             {
+                saved->OnEnter = &SaveChildMark;
                 saved->Depth = thread->Depth;
                 saved->Previous = thread->Checkpoint;
                 thread->Checkpoint = saved;
             }
+        }
+    }
+
+    // Only ScratchBeforeCatch takes this address. Programs with no
+    // recovery points do not need the code that copies the mark.
+    static void SaveChildMark(ScratchCheckpoint* saved, int depth, ref Mark mark)
+    {
+        unsafe
+        {
+            // SAFETY: the enclosing recovery point owns saved until it returns.
+            if (saved->Depth == depth)
+                saved->Mark = mark;
         }
     }
 

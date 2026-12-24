@@ -203,6 +203,7 @@ namespace System.Runtime
             Environment.FailFast(UnhandledMessage(e));
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static string UnhandledMessage(Exception e)
         {
 #if WASM && INTERRUPTS
