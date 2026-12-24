@@ -29,19 +29,29 @@ a page, and the HTTP package. You need SDK 0.23.0 or later. This is the whole fi
 
 For F#, name it `Page.fsproj` and add `<Compile Include="Program.fs" />` to the `ItemGroup`.
 
-The program asks for the file `message.txt`:
+The function `ShowMessage` asks for the file `message.txt` and prints it:
 
 ```csharp no-sample
 using System;
 using System.Net.Http;
 
-using var client = new HttpClient();
-using var request =
-    new HttpRequestMessage(HttpMethod.Get, "/message.txt");
-if (client.TrySend(request, out var reply, out string error))
-    Console.WriteLine(reply.Content.ReadAsString());
-else
-    Console.WriteLine(error);
+static class Program
+{
+    // Made once, used by every call.
+    static readonly HttpClient s_client = new();
+
+    static void ShowMessage()
+    {
+        using var request =
+            new HttpRequestMessage(HttpMethod.Get, "/message.txt");
+        if (s_client.TrySend(request, out var reply, out string error))
+            Console.WriteLine(reply.Content.ReadAsString());
+        else
+            Console.WriteLine(error);
+    }
+
+    static void Main() => ShowMessage();
+}
 ```
 
 <div class="fs-alt"></div>
@@ -50,11 +60,16 @@ else
 open System
 open System.Net.Http
 
+// Made once, used by every call.
 let client = new HttpClient()
-let request = new HttpRequestMessage(HttpMethod.Get, "/message.txt")
-match client.TrySend(request) with
-| true, reply, _ -> Console.WriteLine(reply.Content.ReadAsString())
-| false, _, error -> Console.WriteLine(error)
+
+let showMessage () =
+    use request = new HttpRequestMessage(HttpMethod.Get, "/message.txt")
+    match client.TrySend(request) with
+    | true, reply, _ -> Console.WriteLine(reply.Content.ReadAsString())
+    | false, _, error -> Console.WriteLine(error)
+
+showMessage ()
 ```
 
 The address can start with `/` here. It then means the server that the page came from. In a native program you need the whole
@@ -97,6 +112,154 @@ hello from the server
 
 `dotnet run` doesn't work for a page. [Make web components](make-web-components.html) shows how to put text into the page
 instead of the console.
+
+## Free the memory of each request
+
+The program above sends one request, so it needs nothing more. But suppose that the page calls `ShowMessage` on every click, or
+every second. Each call makes a request, a reply and a text, and Zero has no garbage collector that frees them later. They stay in
+memory until the page is closed. `using` in C# and `use` in F# don't change that: they close an object, but don't free its memory.
+Here, each call leaves about 10.7 KB behind (measured with SDK 0.27.0 in Chrome).
+
+There are two ways to free this memory. Use the first one if your SDK accepts it.
+
+### Use a temporary scope
+
+A [temporary scope](../memory/temporary-scopes.html) frees everything that was created in it when the function ends, and the build
+checks that nothing is used after that. **It accepts `TrySend` only in builds newer than SDK 0.27.0.** You add one line to the
+function:
+
+```csharp no-sample
+static void ShowMessage()
+{
+    using var scope = Temporary.Open();
+    using var request =
+        new HttpRequestMessage(HttpMethod.Get, "/message.txt");
+    if (s_client.TrySend(request, out var reply, out string error))
+        Console.WriteLine(reply.Content.ReadAsString());
+    else
+        Console.WriteLine(error);
+}   // the request, the reply and its text are freed here
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with a build newer than SDK 0.27.0"
+let showMessage () =
+    use scope = Temporary.Open()
+    use request = new HttpRequestMessage(HttpMethod.Get, "/message.txt")
+    match client.TrySend(request) with
+    | true, reply, _ -> Console.WriteLine(reply.Content.ReadAsString())
+    | false, _, error -> Console.WriteLine(error)
+    // the request, the reply and its text are freed here
+```
+
+It prints the same text. In our test in Chrome, hundreds of calls left nothing in memory.
+
+SDK 0.27.0 stops with the error `ZERO036` here. Use an arena then.
+
+### Use an arena
+
+This works with every version, and also when you want to [return the text](#return-the-text). Open an **object scope**: while it is
+open, new objects go into an [arena](../../concepts/glossary.html#arena), a block of memory that you made before. When the scope
+closes, they are all freed together.
+
+```csharp no-sample
+using System;
+using System.Net.Http;
+
+static class Program
+{
+    // Made once, used by every call.
+    static readonly HttpClient s_client = new();
+    static readonly Arena s_requests = Arena.Create(64 * 1024);
+
+    static void ShowMessage()
+    {
+        Arena.ObjectScope scope;
+        // SAFETY: nothing from the request leaves the block.
+        unsafe { scope = s_requests.OpenObjectScope(); }
+        using (scope)
+        {
+            using var request =
+                new HttpRequestMessage(HttpMethod.Get, "/message.txt");
+            if (s_client.TrySend(request, out var reply, out string error))
+                Console.WriteLine(reply.Content.ReadAsString());
+            else
+                Console.WriteLine(error);
+        }   // the request, the reply and its text are freed here
+    }
+
+    static void Main() => ShowMessage();
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+open System
+open System.Net.Http
+
+// Made once, used by every call.
+let client = new HttpClient()
+let requests = Arena.Create(64un * 1024un)
+
+[<Safety "nothing from the request leaves the function">]
+let showMessage () =
+    use _ = requests.OpenObjectScope()
+    use request = new HttpRequestMessage(HttpMethod.Get, "/message.txt")
+    match client.TrySend(request) with
+    | true, reply, _ -> Console.WriteLine(reply.Content.ReadAsString())
+    | false, _, error -> Console.WriteLine(error)
+    // the request, the reply and its text are freed here
+
+showMessage ()
+```
+
+A call leaves nothing behind here either. The client and the arena are outside the function, because every call
+uses them again. Two calls must never use one arena at the same time. On a page they can't, because the module sends its requests
+one after another. In a native program, calls can overlap, so give each thread or task an arena of its own there.
+
+The build can't check that nothing uses the reply after the scope has closed. <span class="lang-text" data-lang="csharp">You promise it
+with `unsafe` and the `SAFETY` comment.</span><span class="lang-text" data-lang="fsharp">You promise it with `[<Safety "...">]`.</span>
+
+### Return the text
+
+If the caller needs the text, copy it before the scope closes. `scope.CopyOut` makes a copy outside the arena. This function goes
+into the same program:
+
+```csharp no-sample
+static string Fetch(string url)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only the copied string leaves the block.
+    unsafe { scope = s_requests.OpenObjectScope(); }
+    using (scope)
+    {
+        using var request =
+            new HttpRequestMessage(HttpMethod.Get, url);
+        if (!s_client.TrySend(request, out var reply, out _))
+            return null;
+        return scope.CopyOut(reply.Content.ReadAsString());
+    }
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+[<Safety "only the copied string leaves the function">]
+let fetch (url: string) =
+    use scope = requests.OpenObjectScope()
+    use request = new HttpRequestMessage(HttpMethod.Get, url)
+    match client.TrySend(request) with
+    | true, reply, _ -> scope.CopyOut(reply.Content.ReadAsString())
+    | false, _, _ -> null
+```
+
+It returns `null` if there was no answer. The copy itself stays in memory, 56 bytes for `hello from the server`. For large texts that you
+fetch again and again, use the text inside the scope instead, as `ShowMessage` does.
+
+[Run ordinary .NET code in an arena](../memory/run-dotnet-code-in-an-arena.html) explains object scopes from the start.
 
 <a id="webassembly-pages"></a>
 

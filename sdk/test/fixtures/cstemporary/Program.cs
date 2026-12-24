@@ -429,6 +429,89 @@ static class Program
 
     static int CountItems([Borrowed] List<string> order) => order.Count;
 
+    // An if, an early return and a value that only one branch makes.
+    static int Width(string row, bool trim)
+    {
+        using var scope = Temporary.Open();
+        string text = trim ? row.Trim() : row;
+        if (text == "") return 0;
+        if (text.Length > 100) text = text.Substring(0, 100);
+        return text.Length;
+    }
+
+    // The end of each round runs after a continue and a return, too.
+    static int s_rounds;
+
+    static void PrintTrimmed(string row)
+    {
+        using var scope = Temporary.Open();
+        try { Console.Write(row.Trim()); }
+        finally { s_rounds++; }
+    }
+
+    static int WidthUntilStop(string[] rows)
+    {
+        using var scope = Temporary.Open();
+        int total = 0;
+        string text = "none";
+        foreach (string row in rows)
+        {
+            try
+            {
+                if (row.Length == 0) continue;
+                text = row.Trim();
+                if (text == "stop") return total;
+                total += text.Length;
+            }
+            finally { s_rounds++; }
+        }
+        return total + text.Length;
+    }
+
+#if BRANCH_LATE
+    static string LateOnOnePath(string row, bool trim)
+    {
+        using var scope = Temporary.Open();
+        string text = row;
+        if (trim) text = row.Trim();
+        return text;
+    }
+#elif BRANCH_CARRY
+    static void CarryOnOnePath(string[] rows)
+    {
+        string last = "none";
+        foreach (string row in rows)
+        {
+            using var scope = Temporary.Open();
+            if (row.Length > 3) last = row.Trim();
+            Console.WriteLine(last);
+        }
+    }
+#elif FINALLY_FIELD
+    static string? s_text;
+    static void SaveInFinally(string row)
+    {
+        using var scope = Temporary.Open();
+        string text = "none";
+        try { text = row.Trim(); }
+        finally { s_text = text; }
+    }
+#elif FINALLY_LOOP
+    static string? s_text;
+    static void SaveNextTime(string[] rows)
+    {
+        using var scope = Temporary.Open();
+        string text = "none";
+        foreach (string row in rows)
+        {
+            // Only the second iteration can publish a temporary.
+            try { Console.WriteLine(row); }
+            finally { s_text = text; }
+            text = row.Trim();
+        }
+    }
+#endif
+
 #if SAVE_FIELD
     static string? s_item;
 #elif SAVE_ARRAY
@@ -545,6 +628,10 @@ static class Program
         for (int i = 0; i < 1000; i++)
             if (ItemLength(row) != 9) return 1;
         if (GC.GetTotalAllocatedBytes() != before) return 1;
+        if (Width("  ab ", true) != 2 || Width("  ab ", false) != 5 || Width(" ", true) != 0) return 1;
+        if (WidthUntilStop([" ab", "", "c "]) != 4 || WidthUntilStop([" ab", "", "stop ", "c"]) != 2 || s_rounds != 6) return 1;
+        PrintTrimmed("  ");
+        if (s_rounds != 7) return 1;
         if (CountDishes() != 2 || CountLunch() != 2) return 1;
         if (Temporary.Run(static () => Receive(8).Length) != 8) return 1;
         if (Temporary.Run(static () => Receive(4)).Length != 4) return 1;

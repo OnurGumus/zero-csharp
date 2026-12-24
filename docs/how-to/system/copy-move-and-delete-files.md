@@ -48,6 +48,12 @@ False
 True
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `Copy`, `Move` and the other calls that take strings make new strings with the full paths, about 1 KB for one `Copy`. [Back up a file again and again](#back-up-a-file-again-and-again) shows calls that create nothing.
+
+</div>
+
 `Copy` leaves the first file where it is. `Move` gives a file a new name, a new folder, or both, so `copy.txt` is
 gone afterwards.
 
@@ -69,6 +75,9 @@ File.Delete("work/old.txt");
 ```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
 File.Delete("work/old.txt")
 ```
+
+`File.Delete` makes a string with the full path. In a loop, call `File.Remove` instead, which creates nothing. The
+[table below](#when-something-goes-wrong) says what it returns.
 
 If the file isn't there, nothing happens, so you don't have to check first. If the *folder* isn't there, you get a
 `DirectoryNotFoundException`. `File.Delete` can't delete a directory. Use
@@ -96,6 +105,12 @@ printfn "%s" (info.LastWriteTimeUtc.ToString("yyyy-MM-dd HH:mm"))
 notes.txt: 6 bytes
 2026-12-22 06:42
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The `FileInfo` and the text of the date stay in memory, together about 660 bytes. [`File.GetInfo`](#back-up-a-file-again-and-again) gives you the same numbers and creates nothing.
+
+</div>
 
 **A `FileInfo` doesn't notice later changes.** It asks the system once, when you read the first of these properties,
 and remembers the answer. If you then add five bytes to the file, `info.Length` is still 6. Call `info.Refresh()` to
@@ -153,6 +168,7 @@ These are the possible values:
 | `NotEmpty` | the directory still has something in it (only when you delete one) |
 | `InvalidPath` | the path is empty, too long, or not a valid name on this system |
 | `NoSpace` | the disk is full |
+| `OutOfMemory` | the program has no memory left to open the file, and nothing was changed |
 | `Other` | any other reason |
 
 Compare the value with these names, as in the example. If you print it, you get a number.
@@ -171,6 +187,51 @@ the last change in milliseconds since 1970. It creates no object.
 
 `File.Remove` returns `NotFound` for a file that isn't there. `File.Delete` treats that as a success.
 `File.Delete(path.AsSpan())` returns only `true` or `false`, and it is `false` for a missing file.
+
+## Back up a file again and again
+
+A native Zero program has no garbage collector. If it copies a file every minute, everything that a copy creates stays in
+memory until the program ends. The calls that return a `FileError` create nothing, so they are the right ones here.
+
+This function copies a file and returns its size, or -1 if that didn't work:
+
+```csharp no-sample
+static long Backup(string path, string copy)
+{
+    if (File.GetInfo(path, out FileStatus status) != FileError.None)
+        return -1;
+    FileError error =
+        File.Copy(path.AsSpan(), copy, overwrite: true);
+    return error == FileError.None ? status.Length : -1;
+}
+
+Console.WriteLine(Backup("work/notes.txt", "work/notes.bak"));
+Console.WriteLine(Backup("work/missing.txt", "work/missing.bak"));
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let backup (path: string) (copy: string) =
+    let mutable status = FileStatus()
+    if File.GetInfo(path, &status) <> FileError.None then
+        -1L
+    else
+        match File.Copy(path.AsSpan(), copy, overwrite = true) with
+        | FileError.None -> status.Length
+        | _ -> -1L
+
+Console.WriteLine(backup "work/notes.txt" "work/notes.bak")
+Console.WriteLine(backup "work/missing.txt" "work/missing.bak")
+```
+
+```text
+6
+-1
+```
+
+100 calls left 0 bytes behind. With `File.Copy(path, copy, overwrite: true)`, where the first path is a string, each call
+left about 1 KB (SDK 0.27.0, on a Mac, with paths of about 75 characters).
 
 ## Where this works
 

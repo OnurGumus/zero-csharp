@@ -102,8 +102,36 @@ Compile a rule once, and call `Start` and `Run` again for each customer. That sa
 needed only when the text changes. `Compile` always throws away the rule that was there before, also when the new
 one has a mistake.
 
-In this example any problem throws an exception. In a real program you would look at the status and, for
-example, use the full price when the rule fails.
+So make the engine at the start of the program, and pass it to the function that works out a price:
+
+```csharp no-sample
+static int PriceFor(ScriptEngine vm, int cents, string tier)
+{
+    if (vm.Start(input: cents, text: tier, fuel: 100)
+            != ScriptStatus.Running ||
+        vm.Run() != ScriptStatus.Completed)
+        return cents;   // the rule failed: the full price
+    return vm.Value;
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+let priceFor (vm: ScriptEngine) (cents: int) (tier: string) =
+    if vm.Start(input = cents, text = tier, fuel = 100)
+       = ScriptStatus.Running
+       && vm.Run() = ScriptStatus.Completed then
+        vm.Value
+    else
+        cents   // the rule failed: the full price
+```
+
+In a zero program this matters for memory too. There is no garbage collector, so a new engine for each customer would
+leave about 18 KB each time. `Start` and `Run` create no objects: 100 calls of this function grew the heap by 0 bytes.
+
+In the first example any problem throws an exception. The function looks at the status instead, and uses the full
+price when the rule fails.
 
 ## Find out what went wrong
 

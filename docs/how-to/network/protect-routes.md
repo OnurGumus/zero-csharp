@@ -97,6 +97,10 @@ These are the answers for the different users:
 `UseAuthentication` finds out who sent the request, and `UseAuthorization` checks whether that
 person may use the route. Call them in this order, before the server starts.
 
+`FindUser` and `CheckToken` make new objects for every request, and this doesn't leak: the server frees what a request created
+after its answer. If you keep users in memory instead, make them before the server starts. [Keep data between
+requests](serve-http.html#keep-data-between-requests) explains why.
+
 ## Describe a user
 
 A user is a `ClaimsPrincipal`. It holds a list of *claims*. A claim is one fact about the user, with

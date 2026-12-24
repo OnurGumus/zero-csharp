@@ -112,6 +112,76 @@ takes the value.
 
 </div>
 
+<a id="free-the-channel"></a>
+
+### Free the channel and its tasks
+
+A channel that lives as long as the program, with one reader and one writer that loop, uses no new
+memory for each value. But if you make a new channel for each piece of work, as in this example, the
+channel and the two tasks stay in memory each time: about 1,100 bytes in C# and 5,900 in F#. Zero has
+no garbage collector to free them.
+
+Then do the work in an ordinary function that opens an
+[object scope](../../concepts/glossary.html#object-scope). While it is open, all new objects go into
+an [arena](../../concepts/glossary.html#arena), a block of memory that the caller made
+before. When it closes, they are freed:
+
+```csharp no-sample
+static int SumNumbers(Arena work)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: both tasks end in the block; only a number leaves it.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        Channel<int> channel = Channel.CreateBounded<int>(2);
+        Task writing = Produce(channel);
+        Task<int> reading = Consume(channel);
+        Task.WhenAll(writing, reading).Wait();
+        return reading.Result;
+    }   // the channel and both tasks are freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+[<Safety "both tasks end in the scope; only a number leaves it">]
+let sumNumbers (work: Arena) =
+    arena work {
+        let channel = Channel.CreateBounded<int>(2)
+        let writing = produce channel
+        let reading = consume channel
+        Task.WhenAll(writing, reading :> Task).Wait()
+        return reading.Result
+    }   // the channel and both tasks are freed here
+```
+
+```csharp no-sample
+Arena work = Arena.Create(16 * 1024);     // once, before any loop
+Console.WriteLine($"sum {SumNumbers(work)}");     // sum 55
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
+let work = Arena.Create(16un * 1024un)     // once, before any loop
+System.Console.Write("sum ")
+System.Console.WriteLine(sumNumbers work)     // sum 55
+```
+
+A hundred calls leave nothing on the heap.
+
+- Both tasks must end inside the scope. `WhenAll(...).Wait()` makes sure of that. A scope can't stay
+  open across an `await`.
+- Calls that use the same arena must run one after another, or the program crashes. Give each task,
+  fiber or thread that calls the function
+  [an arena of its own](async-memory.html#wait-inside-an-object-scope).
+- If the values are objects, such as strings, they are freed with the scope too.
+
+SDK 0.27.0 doesn't accept channels in a [temporary scope](../memory/temporary-scopes.html)
+(`ZERO036`), so this example uses an arena.
+
 ### Choose how far the writer can get ahead
 
 | How you make the channel | What happens when the reader is slower |
@@ -236,6 +306,16 @@ Fiber.Run()
 
 When `Fiber.Run()` returns, the total is 338350, the sum of the squares of 1 to 100.
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again**, about 240 bytes per run in C# and 440 in F#. Do it, with its
+`Fiber.Run()`, in a function with an [object scope](#free-the-channel). In C#, keep the three functions
+in `static readonly` fields then, because the compiler
+[keeps such a lambda](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope)
+for the whole program, and it must not be made inside the scope.
+
+</div>
+
 - `Fiber.Spawn` creates a fiber, and `Fiber.Run` runs all of them until they have ended.
 - `Send` puts a value into the channel. It waits while the channel is full.
 - `Receive` takes a value out. It waits while the channel is empty. It returns `false` when the
@@ -327,6 +407,16 @@ It prints:
 42 in all
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again**, because each run makes a new arena. Make the arena once and
+pass it to a function that opens an [object scope](#free-the-channel) on it, makes the pipe from the
+same arena and calls `Fiber.Run()`. The scope then frees the pipe and its buffer. In C#, keep the two
+functions in `static readonly` fields, as above. A fiber doesn't use its creator's scope, so what the
+fibers themselves make, such as the strings in F#, [needs an arena of its own](use-fibers.html#free-what-a-fiber-makes).
+
+</div>
+
 `Write` puts in as much as fits, and then waits until the reader has made room for the rest.
 `Read` takes whatever is there, at least one byte, and waits while the pipe is empty. That is why
 the reader gets 16 bytes at a time, and not one line at a time.
@@ -377,6 +467,15 @@ Fiber.Spawn((), fun () ->
 Fiber.Spawn((), fun () -> streamed.AsStream().CopyTo(copy)) |> ignore
 Fiber.Run()
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The arena, the pipe, the `MemoryStream` and the two streams
+stay in memory. Use one arena and an [object scope](#free-the-channel), as for the pipe above. The
+stream that each fiber gets from `AsStream` is made in the fiber, so it needs
+[an arena of its own](use-fibers.html#free-what-a-fiber-makes).
+
+</div>
 
 The copy has all 100 bytes. The writer's `using` (`use` in F#) disposes its stream, which closes
 the pipe, and that is how `CopyTo` knows that it has reached the end. [Use

@@ -31,6 +31,9 @@ Half product = (Half)Opaque(1.5f) * (Half)2.5f;
 Check("arithmetic, rounded to Half", (float)product == 3.75f);
 ```
 
+`ToString` makes a new string each time. To print a `Half`, write `Console.WriteLine($"{pi}")`, which makes
+none.
+
 ## Count and find bits: BitOperations
 
 `BitOperations` counts and finds bits, for example with `PopCount` and `LeadingZeroCount`. It
@@ -65,8 +68,57 @@ var oddPrimes = new BitArray(primes).And(odd);
 Check("And", !oddPrimes[2] && oddPrimes[3] && !oddPrimes[9]);
 ```
 
-`foreach` over a `BitArray` gives each value as an `object`, so it allocates once per value. In
-code that runs often, use a `for` loop and `primes[i]`, which allocates nothing.
+`foreach` over a `BitArray` gives each value as an `object`, so it allocates once per value. A
+`for` loop and `primes[i]` allocate nothing.
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** It leaves about 2,700 bytes each time: 2,400 for the 100 objects of the `foreach`, and the rest for the three arrays. The next section shows the same work without a leak.
+
+</div>
+
+### Use one BitArray again and again
+
+A program that counts primes many times doesn't need a new array each time. Make one `BitArray`
+before the loop, pass it to the function, and let `SetAll` fill it again:
+
+```csharp no-sample
+// Pass the same array for every call. Its length is the limit.
+static int CountPrimes(BitArray primes)
+{
+    primes.SetAll(true);
+    int count = 0;
+    for (int i = 2; i < primes.Length; i++)
+    {
+        if (!primes[i])
+            continue;
+        count++;
+        for (int j = i + i; j < primes.Length; j += i)
+            primes[j] = false;
+    }
+    return count;
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+// Pass the same array for every call. Its length is the limit.
+let countPrimes (primes: BitArray) =
+    primes.SetAll(true)
+    let mutable count = 0
+    for i in 2 .. primes.Length - 1 do
+        if primes[i] then
+            count <- count + 1
+            let mutable j = i + i
+            while j < primes.Length do
+                primes[j] <- false
+                j <- j + i
+    count
+```
+
+With `new BitArray(100)` it returns 25, and a call leaves nothing behind. The function changes the
+array, so if two threads count at the same time, give each one an array of its own.
 
 <a id="binary-formats-hex-and-base64"></a>
 
@@ -113,9 +165,35 @@ Check("Base64 into a span",
     && written == 4 && decoded[3] == 0xEF);
 ```
 
-The methods that return a string or an array allocate it. The `Try` methods write into a span
-that you give them and allocate nothing. For text that isn't valid, a `Try` method returns
-`false`, and the others throw as in .NET.
+The methods that return a string or an array allocate it, and it stays in memory. The `Try` methods
+write into a span that you give them and allocate nothing. So a function that prints bytes as
+hexadecimal needs no string:
+
+```csharp no-sample
+static void PrintHex(ReadOnlySpan<byte> data)
+{
+    Span<char> text = stackalloc char[64];   // room for 32 bytes
+    if (Convert.TryToHexString(data, text, out int length))
+        Console.WriteLine(text.Slice(0, length));
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let printHex (data: byte[]) =
+    let text = Span.stackalloc<char> 64   // room for 32 bytes
+    let mutable length = 0
+    if Convert.TryToHexString(data, text, &length) then
+        Console.WriteLine(Span.asReadOnly (text.Slice(0, length)))
+```
+
+`stackalloc` takes the space for the characters from the method's own memory, which is free again
+when the method returns. You can call `PrintHex` as often as you like. The same line with
+`Convert.ToHexString(data)` leaves a string of 38 bytes for these four bytes on every call.
+
+If the text doesn't fit into the span, or isn't valid, a `Try` method returns `false`. For text that
+isn't valid, the others throw as in .NET.
 
 If Base64 data arrives in pieces, use `System.Buffers.Text.Base64`. It works on UTF-8 bytes,
 takes `isFinalBlock: false` for every piece but the last, and returns an `OperationStatus` that

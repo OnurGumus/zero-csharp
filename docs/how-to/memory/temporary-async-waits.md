@@ -298,6 +298,40 @@ let menuLength (client: HttpClient) (url: string) =
 Here the client can be an ordinary parameter. If you return the response itself, or store it in a field, the
 build stops with `ZERO035`, because the response is freed with the scope.
 
+### Handle a request that fails
+
+`Get` and `GetString` throw if there is no answer. `TrySend` returns `false` instead, with the reason in `error`. The
+request, the answer and its text are all freed at the end of the function:
+
+<!-- sample: sdk/test/fixtures/cstemporaryhttp/Program.cs try-send -->
+```csharp no-check reason="Built by the temporary_http SDK test with the NuGet packages"
+static void ShowMessage(HttpClient client, string url)
+{
+    using var scope = Temporary.Open();
+    using var request = new HttpRequestMessage(HttpMethod.Get, url);
+    if (client.TrySend(request, out var reply, out string error))
+        Console.WriteLine(reply.Content.ReadAsString());
+    else
+        Console.WriteLine(error);
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/fstemporaryhttp/Program.fs try-send -->
+```fsharp no-check reason="Built by the temporary_http SDK test with the NuGet packages"
+let showMessage (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    use request = new HttpRequestMessage(HttpMethod.Get, url)
+    match client.TrySend(request) with
+    | true, reply, _ -> Console.WriteLine(reply.Content.ReadAsString())
+    | false, _, error -> Console.WriteLine(error)
+```
+
+Make the request inside the scope. The build refuses one from outside, because it could keep something that is freed
+here. In the scope you can add headers to the request, give it a `StringContent` or `ByteArrayContent` as its body, and
+read the status and the text or bytes of the answer.
+
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself, not for SDK projects.

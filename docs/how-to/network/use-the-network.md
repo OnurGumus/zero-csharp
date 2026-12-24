@@ -127,7 +127,7 @@ using var client = new TcpClient("127.0.0.1", 7007);
 NetworkStream stream = client.GetStream();
 stream.Write("hello"u8);
 
-byte[] reply = new byte[5];
+Span<byte> reply = stackalloc byte[5];   // on the stack: frees itself
 stream.ReadExactly(reply);
 Console.WriteLine(Encoding.UTF8.GetString(reply));
 ```
@@ -136,11 +136,90 @@ Console.WriteLine(Encoding.UTF8.GetString(reply));
 hello
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The client and the text of the reply stay in memory. [Connect again and again](#connect-again-and-again) shows a function that frees them.
+
+</div>
+
 `"hello"u8` is the text as UTF-8 bytes. The constructor also accepts a name, such as
 `"example.com"`: it looks up the addresses and tries them one after the other. A client doesn't need
 a fiber. Without one, a call that waits simply stops the program until it can go on.
 
 If the server isn't running, the program ends with `SocketException: connection refused`.
+
+### Connect again and again
+
+A program that asks a server every second should free what each connection creates. Open an
+[object scope](../../concepts/glossary.html#object-scope). Everything made in it goes into an
+[arena](../../concepts/glossary.html#arena), a block of memory that is freed when the scope closes:
+
+```csharp no-sample
+static void Ask(Arena work, int port)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: the reply is printed here, and nobody keeps it.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        using var client = new TcpClient();
+        if (!client.Client.TryConnect(
+            new IPEndPoint(IPAddress.Loopback, port), out _))
+        {
+            Console.WriteLine("no connection");
+            return;
+        }
+        client.ReceiveTimeout = 5000;   // milliseconds
+        NetworkStream stream = client.GetStream();
+        stream.Write("hello"u8);
+        Span<byte> reply = stackalloc byte[5];
+        stream.ReadExactly(reply);
+        Console.WriteLine(Encoding.UTF8.GetString(reply));
+    }   // the client and the text are freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "the reply is printed here, and nobody keeps it">]
+let ask (work: Arena) (port: int) =
+    arena work {
+        use client = new TcpClient()
+        let server = IPEndPoint(IPAddress.Loopback, port)
+        match client.Client.TryConnect(server) with
+        | false, _ -> Console.WriteLine("no connection")
+        | true, _ ->
+            client.ReceiveTimeout <- 5000   // milliseconds
+            let stream = client.GetStream()
+            stream.Write(ReadOnlySpan<byte>("hello"B))
+            let reply: byte[] = Array.zeroCreate 5
+            stream.ReadExactly(Span<byte>(reply))
+            Console.WriteLine(Encoding.UTF8.GetString(reply))
+    }   // the client, the array and the text are freed here
+```
+
+Make the arena once, before the loop:
+
+```csharp no-sample
+Arena work = Arena.Create(16 * 1024);
+for (int i = 0; i < 3; i++)
+    Ask(work, 7007);     // prints hello
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let work = Arena.Create(16un * 1024un)
+for _ in 1 .. 3 do
+    ask work 7007     // prints hello
+```
+
+A call leaves nothing in memory. In a program with fibers or threads, each one that connects needs [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena),
+because the others run while this one waits. `TryConnect` returns `false` if the server isn't running. But `ReadExactly` throws if the server closes the connection too early
+or is silent for 5 seconds. If your program should go on then, write a method with a [`Catch.Run`](../errors/recover-from-errors.html) and
+call it inside the scope. It must be a method of its own: C# makes the object for a lambda's variables at the start of the
+method, and here that would be before the scope opens.
 
 ### Why ReadExactly, and not Read?
 
@@ -233,8 +312,11 @@ Fiber.Run();
 `Same` compares two pieces of bytes.
 
 There are two forms of `Receive`. The one with a buffer writes into it and returns the number of
-bytes. The one with only `ref from` returns a new array each time, as in .NET. In a program that
-receives many datagrams, use the first. If the datagram is larger than the buffer, the rest of it is
+bytes. The one with only `ref from` returns a new array each time, as in .NET.
+Both make a new object for the sender's address. A program that receives many datagrams should use
+the form with a buffer, and handle each datagram in an [object
+scope](../../concepts/glossary.html#object-scope), as [above](#connect-again-and-again). The
+address is then freed too. If the datagram is larger than the buffer, the rest of it is
 lost.
 
 <a id="addresses"></a>
@@ -268,6 +350,12 @@ makes one that takes both kinds.
 foreach (IPAddress address in Dns.GetHostAddresses("example.com"))
     Console.WriteLine(address);
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The list of addresses and the texts stay in memory. Look a name up once and keep the address, or call this inside an object scope, as in [Connect again and again](#connect-again-and-again).
+
+</div>
 
 If the name doesn't exist, it throws. `Dns.TryGetHostAddresses` returns `false` with the reason:
 `HostNotFound`, `NoData`, or `TryAgain` for a temporary problem.

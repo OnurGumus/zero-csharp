@@ -249,6 +249,7 @@ printfn "%M" (List.average [ 1M; 2M; 4M ])
 | `%A` in a format | Error FS0741 | `%O`, or print the fields yourself |
 | `try ... with` outside `async` and `task` | It compiles, but the exception ends the program with its message | [`Catch.result`](write-fsharp.html#exceptions-outside-async-and-task) |
 | `dict` | Error FS0039: it isn't defined | `Dictionary`, `Map`, or the library's `Dict` ([Choose a collection](../memory/choose-a-collection.html)) |
+| `Event<'T>`, to declare an event of your own | Error FS0039: it isn't defined. You can handle events from other types | A `ResizeArray` of functions that you call one after the other |
 | `Map` as an `IDictionary` | Not there | `Map`'s own functions |
 | `asin`, `acos`, `atan`, `sinh`, `cosh` and `tanh` | Error FS0039. The other math functions are there | `Math.Asin` and the rest |
 | `MailboxProcessor.Error`, `AggregateException` | Not there | Catch inside the agent's loop ([what differs from .NET](fsharp-async-and-agents.html#what-differs-from.net)) |

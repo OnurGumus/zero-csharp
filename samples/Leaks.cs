@@ -4,7 +4,8 @@
 // once from the same place: arenas never destroyed, object scopes never
 // disposed, NativeMemory blocks never freed, each with where it was made.
 // What it kept once on purpose (an arena for the whole program, a buffer)
-// isn't listed.
+// isn't listed. Nor is what lib/ and zerocore held when they ran out of
+// memory inside a Catch.Run: they must give it back.
 //
 // And while it runs, the growth watch: an arena that goes back, after each
 // pass of a loop, to a higher level than before (something allocated
@@ -17,7 +18,9 @@ using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Net.Sockets;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -159,6 +162,297 @@ public static class Program
                         frame.Alloc(32);
                 }
             }
+        }
+    }
+
+    // What a Catch.Run callback below works on.
+    struct Job
+    {
+        public Arena Memory;
+        public string Path;
+        public CompareInfo Rules;
+        public string Text;
+        public int What;
+        public bool Failed;
+    }
+
+    // Calls that hold native memory (a path too long for the stack) when
+    // making their result or their exception runs out of memory: the throw
+    // jumps over what would free it, and the Catch.Run does it instead.
+    static int PathsOutOfMemory()
+    {
+        var job = new Job
+        {
+            Memory = Arena.Create(64, throwOnOutOfMemory: true, maxCapacity: 64),
+            // In directories that don't exist: deleting a file that's only
+            // missing itself is no error.
+            Path = string.Join('/', new string('x', 200), new string('y', 200), new string('z', 200)),
+        };
+        int wrong = 0;
+        for (int i = 0; i < 3 * 6; i++)
+        {
+            job.What = i % 6;
+            Exception? error = Catch.Run(ref job, static (ref Job j) =>
+            {
+                Arena.ObjectScope scope;
+                unsafe { scope = j.Memory.OpenObjectScope(); } // SAFETY: nothing made inside is kept
+                using (scope)
+                {
+#if ZERO_TEST_HOOKS
+                    // Not even a record to say what to free can be made.
+                    CatchTestHooks.FailRecordAllocation = true;
+#endif
+                    switch (j.What)
+                    {
+                        case 0: global::Path.GetFullPath(j.Path); break;
+                        case 1: File.Delete(j.Path); break;
+                        case 2: Directory.Delete(j.Path); break;
+                        case 3: Directory.SetCurrentDirectory(j.Path); break;
+                        case 4: Directory.Move(j.Path, j.Path); break;
+                        default: File.Copy(j.Path, j.Path); break;
+                    }
+                }
+            });
+#if ZERO_TEST_HOOKS
+            CatchTestHooks.FailRecordAllocation = false;
+#endif
+            if (error is not OutOfMemoryException)
+            {
+                Console.WriteLine($"call {job.What} didn't run out of memory: {error?.Message ?? "no exception"}");
+                wrong++;
+            }
+            unsafe { job.Memory.Reset(); } // SAFETY: as above
+        }
+        unsafe { job.Memory.Destroy(); } // SAFETY: as above
+        return wrong;
+    }
+
+    // Reads whose text, lines or bytes don't fit in the arena: what holds the
+    // file meanwhile must go back too.
+    static int ReadsOutOfMemory()
+    {
+        // Linux's files in /proc say their length is 0, so reading all their
+        // bytes goes on to the end instead.
+        int calls = OperatingSystem.IsLinux() ? 4 : 3;
+        const string name = "Leaks.tmp";
+        File.WriteAllText(name, string.Concat("short\n", new string('l', 5000), "\nlast"));
+        var job = new Job { Memory = Arena.Create(256, throwOnOutOfMemory: true, maxCapacity: 256), Path = name };
+        int wrong = 0;
+        for (int i = 0; i < 3 * calls; i++)
+        {
+            job.What = i % calls;
+            Exception? error = Catch.Run(ref job, static (ref Job j) =>
+            {
+                Arena.ObjectScope scope;
+                unsafe { scope = j.Memory.OpenObjectScope(); } // SAFETY: nothing made inside is kept
+                using (scope)
+                {
+                    switch (j.What)
+                    {
+                        case 0: File.ReadAllText(j.Path); break;
+                        case 1: File.ReadAllLines(j.Path); break;
+                        case 2: File.ReadAllBytes(j.Path); break;
+                        default: File.ReadAllBytes("/proc/self/status"); break;
+                    }
+                }
+            });
+            if (error is not OutOfMemoryException)
+            {
+                Console.WriteLine($"read {job.What} didn't run out of memory: {error?.Message ?? "no exception"}");
+                wrong++;
+            }
+            unsafe { job.Memory.Reset(); } // SAFETY: as above
+        }
+        unsafe { job.Memory.Destroy(); } // SAFETY: as above
+        File.Delete(name);
+        return wrong;
+    }
+
+#if ZERO_TEST_HOOKS
+    // Files, directories and sockets opened inside a Catch.Run when there is
+    // no memory left to remember that they must be closed. Nothing is opened
+    // then: the calls that return why they failed do, the others throw, and
+    // no file is made or changed. With memory again, the same calls work.
+    static int RecordsOutOfMemory()
+    {
+        const string name = "Leaks.tmp", other = "Leaks2.tmp";
+        File.WriteAllText(name, "text");
+        File.Delete(other);
+        // The number the system gives the next file or socket: the same again
+        // afterwards if nothing was left open.
+        nint number = NextNumber();
+        var job = new Job { Path = name, Text = other, Memory = Arena.Create(4096) };
+        int wrong = 0;
+        for (int i = 0; i < 2 * 13; i++)
+        {
+            bool fail = i % 2 == 0;
+            job.What = i / 2;
+            job.Failed = false;
+            CatchTestHooks.FailRecordAllocation = fail;
+            // Copying opens the file it copies first: only the copy fails.
+            CatchTestHooks.RecordsLeft = job.What is 6 or 7 ? 1 : 0;
+            Exception? error = Catch.Run(ref job, static (ref Job j) =>
+            {
+                FileError why = FileError.OutOfMemory;
+                switch (j.What)
+                {
+                    // These return.
+                    case 0: unsafe { j.Failed = !File.TryReadAllBytes(j.Memory, j.Path, out _); } break; // SAFETY: not used
+                    case 1: j.Failed = !File.TryReadAllText(j.Memory, j.Path, out _); break;
+                    case 2: j.Failed = Close(File.OpenRead(j.Path.AsSpan(), out why)); break;
+                    case 3: j.Failed = Close(File.CreateNew(j.Text, out why)); break;
+                    case 4: j.Failed = Close(File.OpenAppend(j.Text.AsSpan())); break;
+                    case 5:
+                        j.Failed = !FileStream.TryOpen(j.Text, FileMode.CreateNew, FileAccess.Write, out FileStream? stream, out why);
+                        stream?.Dispose();
+                        break;
+                    case 6: j.Failed = (why = File.Copy(j.Path.AsSpan(), j.Text.AsSpan())) != FileError.None; break;
+                    // And these throw.
+                    case 7: File.Copy(j.Path, j.Text); break;
+                    case 8: new FileStream(j.Text, FileMode.CreateNew).Dispose(); break;
+                    case 9: File.WriteAllText(j.Path, "text"); break;
+                    case 10: File.OpenRead(j.Path).Dispose(); break;
+                    case 11: foreach (string file in Directory.EnumerateFiles(".")) { } break;
+                    default: new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp).Dispose(); break;
+                }
+                if (j.Failed && why != FileError.OutOfMemory)
+                    throw new InvalidOperationException("the wrong reason");
+            });
+            CatchTestHooks.FailRecordAllocation = false;
+            bool asExpected = job.What < 7 ? error == null && job.Failed == fail
+                : fail ? error is OutOfMemoryException : error == null;
+            bool made = File.Exists(other);
+            if (!asExpected || File.ReadAllText(name) != "text" || NextNumber() != number
+                || made != (!fail && job.What is 3 or 4 or 5 or 6 or 7 or 8))
+            {
+                Console.WriteLine($"without a record: {fail}, {job.What}: {error?.Message ?? "no exception"}, failed: {job.Failed}, made a file: {made}");
+                wrong++;
+            }
+            File.Delete(other);
+        }
+
+        // An open that fails gives its record back.
+        int records = CatchTestHooks.RecordsMade;
+        for (int i = 0; i < 20; i++)
+        {
+            Exception? error = Catch.Run(static () =>
+            {
+                File.OpenRead("Leaks.missing".AsSpan());
+                File.Copy("Leaks.tmp".AsSpan(), "Leaks.missing/x".AsSpan());
+                File.Copy("Leaks.tmp".AsSpan(), "Leaks.tmp".AsSpan(), true);
+                if (Catch.Run(static () => { foreach (string file in Directory.EnumerateFiles("Leaks.missing")) { } }) == null)
+                    throw new InvalidOperationException("found a missing directory");
+                new Socket((AddressFamily)99, SocketType.Stream, ProtocolType.Tcp);
+            });
+            if (error is not SocketException)
+            {
+                Console.WriteLine($"opening what can't be: {error?.Message ?? "no exception"}");
+                wrong++;
+            }
+        }
+        if (CatchTestHooks.RecordsMade - records > 2)
+        {
+            Console.WriteLine($"{CatchTestHooks.RecordsMade - records} records made for what wasn't opened");
+            wrong++;
+        }
+
+        // A copy that fails this way leaves nothing: the path isn't made into
+        // a string for an exception that has no use for it.
+        long before = 0;
+        for (int i = 0; i < 6; i++)
+        {
+            if (i == 1) // the first makes what is kept
+                before = GC.GetTotalAllocatedBytes();
+            CatchTestHooks.FailRecordAllocation = true;
+            CatchTestHooks.RecordsLeft = 0;
+            Exception? error = Catch.Run(static () => File.Copy("Leaks.tmp", "Leaks2.tmp"));
+            CatchTestHooks.FailRecordAllocation = false;
+            if (error is not OutOfMemoryException)
+                wrong++;
+        }
+        long left = GC.GetTotalAllocatedBytes() - before;
+        if (left != 0)
+        {
+            Console.WriteLine($"copies without a record left {left} bytes");
+            wrong++;
+        }
+        File.Delete(name);
+        unsafe { job.Memory.Destroy(); } // SAFETY: nothing points into it
+        return wrong;
+    }
+
+    // True if the file isn't open.
+    static bool Close(File file)
+    {
+        bool failed = !file.IsOpen;
+        unsafe { file.Close(); } // SAFETY: the caller has no other copy
+        return failed;
+    }
+
+    static nint NextNumber()
+    {
+        using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        return socket.Handle;
+    }
+#endif
+
+    // Comparing and searching by a culture's rules when the system has no
+    // more memory: Linux can be told to give the program only so much. Each
+    // limit stops the work at another point.
+    static int ComparingOutOfMemory()
+    {
+        if (!OperatingSystem.IsLinux())
+            return 0;
+        var job = new Job { Rules = CultureInfo.GetCultureInfo("fr-FR").CompareInfo, Text = new string('a', 1_000_000) };
+        job.Rules.Compare("a", "b"); // makes the tables, which stay
+        int thrown = 0, wrong = 0;
+        for (int i = 0; i < 3 * 3 * 8; i++)
+        {
+            job.What = i % 3;
+            Limit((ulong)(i / 9 + 1) * 8 * 1024 * 1024);
+            Exception? error = Catch.Run(ref job, static (ref Job j) =>
+            {
+                switch (j.What)
+                {
+                    case 0: j.Rules.Compare(j.Text, j.Text); break;
+                    case 1: j.Rules.GetHashCode(j.Text, CompareOptions.None); break;
+                    default: j.Rules.IndexOf(j.Text, "é", CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreSymbols); break;
+                }
+            });
+            Limit(0);
+            if (error is OutOfMemoryException)
+                thrown++;
+            else if (error != null)
+            {
+                Console.WriteLine($"comparing without memory threw something else: {error.Message}");
+                wrong++;
+            }
+        }
+        return thrown > 0 ? wrong : wrong + 1;
+    }
+
+    [DllImport("libc")] static unsafe extern int getrlimit(int resource, ulong* limits);
+    [DllImport("libc")] static unsafe extern int setrlimit(int resource, ulong* limits);
+
+    // Lets the program have more bytes than now, or with 0 as many as it likes.
+    static void Limit(ulong more)
+    {
+        ulong kilobytes = 0;
+        if (more != 0)
+        {
+            string status = File.ReadAllText("/proc/self/status");
+            for (int i = status.IndexOf("VmSize:", StringComparison.Ordinal) + 7; status[i] != 'k'; i++)
+                if (char.IsAsciiDigit(status[i]))
+                    kilobytes = kilobytes * 10 + (ulong)(status[i] - '0');
+        }
+        unsafe
+        {
+            // SAFETY: RLIMIT_AS (9) is two numbers, the limit now and the
+            // most it can be raised to.
+            ulong* limits = stackalloc ulong[2];
+            getrlimit(9, limits);
+            limits[0] = more == 0 ? limits[1] : kilobytes * 1024 + more;
+            setrlimit(9, limits);
         }
     }
 
@@ -321,6 +615,10 @@ public static class Program
 
     public static int Main()
     {
+        int wrong = PathsOutOfMemory() + ReadsOutOfMemory() + ComparingOutOfMemory();
+#if ZERO_TEST_HOOKS
+        wrong += RecordsOutOfMemory();
+#endif
         s_forever = Arena.Create(name: "forever");
         unsafe { s_buffer = (nint)NativeMemory.Alloc(256); } // SAFETY: kept until the end
         Arena kept = Arena.Create(name: "kept by Main");
@@ -369,6 +667,6 @@ public static class Program
         OpenAndForget(s_forever);
         OpenHere(s_forever);
         OpenThere(s_forever);
-        return 0;
+        return wrong;
     }
 }

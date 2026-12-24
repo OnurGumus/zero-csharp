@@ -270,6 +270,20 @@ namespace System.Runtime
         public int Claims;           // lib/Arena.cs's DebugChecks claims held when the mark was made
     }
 
+    // Runtime/HeldMemory.cs: .NET runs the finally blocks that free it.
+    internal static class HeldMemory
+    {
+        internal static unsafe void* Alloc(int count, int size)
+        {
+            unsafe { return InteropServices.NativeMemory.Alloc((nuint)count, (nuint)size); } // SAFETY: Free frees it
+        }
+
+        internal static unsafe void Free(void* memory)
+        {
+            unsafe { InteropServices.NativeMemory.Free(memory); } // SAFETY: from Alloc, or null
+        }
+    }
+
     internal static class CatchFrames
     {
         [ThreadStatic] static unsafe CatchFrame* t_innermost;

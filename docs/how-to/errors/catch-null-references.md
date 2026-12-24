@@ -57,6 +57,9 @@ The messages of these exceptions are shorter than in .NET, for example `NullRefe
 `Span: range out of bounds`. The long sentences of .NET would take space in every program, and the
 smallest machines have little of it. So test the type of the exception, not its message.
 
+Each exception is a new object that stays in memory until the program ends. A server that goes on after
+mistakes should free it: [Free memory after an error](free-memory-after-an-error.html) shows how.
+
 ## Call `Catch.Run` once, early
 
 On Linux, macOS, Android and Windows, a null reference is only turned into an exception after the

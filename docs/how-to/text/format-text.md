@@ -44,6 +44,12 @@ Hello, world!
 1.5 0.1 18446744073709551615
 ```
 
+<div class="leak-note">
+
+⚠️ **One kind of line here leaks if it runs again and again.** `Console.WriteLine("Hello, {0}!", ...)` makes strings on the way, 168 bytes for this line. In F#, `Console.WriteLine($"...")` does too. In C#, the `$"..."` form leaves nothing. [Print from a function](#print-from-a-function-that-runs-often) shows what to write.
+
+</div>
+
 Look at the second line of the output. The brackets are there only to make the spaces visible.
 
 - `{42,5}` writes 42 in a space that is 5 characters wide. 42 has two digits, so three spaces come
@@ -98,6 +104,65 @@ Some more examples:
 | `{0.1 + 0.2}` | `0.30000000000000004` | without a format, a `double` shows enough digits to read the same value back |
 | `{0.000001}` | `1E-06` | a `double` below 0.0001, or from 10^17 up, is written with an exponent |
 | `{true}` | `True` | as in .NET |
+
+### Print from a function that runs often
+
+A program in [zero mode](../../concepts/glossary.html#zero-mode) has no garbage collector. A string that you
+create stays in memory until the program ends. So a function that prints a row a thousand times must not leave
+strings behind:
+
+```csharp no-sample
+using System;
+
+PrintRow("apple", 3, 1.25);
+PrintRow("melon", 12, 0.5);
+
+static void PrintRow(string item, int count, double price)
+{
+    Console.WriteLine($"{item,-8}|{count,5}|{price,9:F2}");
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System
+
+[<Safety "nothing made in the scope is used after it">]
+let printRow (work: Arena) (item: string) (count: int) (price: float) =
+    arena work {
+        printfn "%-8s|%5d|%9.2f" item count price
+    }
+
+let work = Arena.Create(4096un) // once, not in the function
+printRow work "apple" 3 1.25
+printRow work "melon" 12 0.5
+```
+
+```text
+apple   |    3|     1.25
+melon   |   12|     0.50
+```
+
+<div class="lang-text" data-lang="csharp">
+
+This needs nothing special. `Console.WriteLine($"...")` writes each value directly to the output, and 100 calls
+leave nothing in memory. But don't store the row first: with `string row = $"..."` and
+`Console.WriteLine(row)`, each call would leave about 340 bytes.
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+`printfn` makes no string for the row, but it leaves a small object, 88 bytes in each call. In `arena work { }`,
+that object goes into an [arena](../../concepts/glossary.html#arena), a block of memory that you made before, and
+is freed at the closing brace. So 100 calls leave nothing. (A
+[temporary scope](../memory/temporary-scopes.html) refuses `printfn` with error `ZERO036`.)
+
+Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
+can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+
+</div>
 
 <a id="holes-values-alignment-and-format"></a>
 
@@ -179,6 +244,12 @@ double celsius = 21.456;
 Is($"{celsius:F1} °C", "21.5 °C");
 Is($"|{255,-6:x}|{5,6:B4}|", "|ff    |  0101|");
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `ToString` and `string.Format` make a new string each time, and so does a `$"..."` that isn't printed directly. To print, put the value and its format [into the hole](#print-from-a-function-that-runs-often): `Console.WriteLine($"{sum:F2}")` in C#. To use the text in another way, write it into a buffer with [`TryFormat`](#write-into-memory-you-already-have-tryformat).
+
+</div>
 
 `StringBuilder.AppendFormat` takes the same numbered holes.
 
@@ -282,6 +353,12 @@ string? hex = Str.Format(arena,
     + $"{Hex.Of(171).Lower}|{Hex.Of(10, 4),6}");
 Check("Hex.Of", hex == "00FF|FFFFFFFF|FE|ab|  000A");
 ```
+
+<div class="leak-note">
+
+⚠️ **The string stays in the arena** until you empty it. In a function that runs often, call `Reset` when you have used [the string](build-strings.html#empty-the-arena-after-each-string).
+
+</div>
 
 `Str.Format(arena, ...)` creates the string in an [arena](../../concepts/glossary.html#arena), as
 [Build a string](build-strings.html) explains.

@@ -47,6 +47,116 @@ static partial class TemporaryCheck
         };
     }
 
+    const string Request = "System.Net.Http.HttpRequestMessage";
+    const string Content = "System.Net.Http.HttpContent";
+    const string Headers = "System.Net.Http.Headers.HttpHeaders";
+
+    static bool Takes(MethodReference call, params string[] types) =>
+        call.Parameters.Select(p => p.ParameterType.FullName).SequenceEqual(types);
+
+    static bool IsTrySend(MethodReference call) =>
+        call is { HasThis: true, Name: "TrySend", DeclaringType.Scope.Name: HttpAssembly,
+            DeclaringType.FullName: Client } && Takes(call, Request, Response + "&", "System.String&");
+
+    // TrySend writes both locals before it returns and keeps no address.
+    // Require the compilers' exact shape, so an address of anything else,
+    // or one chosen by a branch, isn't taken for one of these locals.
+    static bool IsTrySendOut(Op op)
+    {
+        static bool Address(Op? load) => load?.OpCode.Code is Code.Ldloca or Code.Ldloca_S;
+        return Address(op) && (op.Next?.Operand is MethodReference second && IsTrySend(second) && Address(op.Previous) ||
+            Address(op.Next) && op.Next?.Next?.Operand is MethodReference first && IsTrySend(first));
+    }
+
+    // Unoptimized F# collects the results of TrySend in this tuple.
+    static bool IsReplyTuple(TypeReference type) =>
+        type.FullName == $"System.Tuple`3<System.Boolean,{Response},System.String>" &&
+        FromCore(type);
+
+    // Not a type of the same name in the program, which can do anything.
+    static bool FromCore(TypeReference type) =>
+        type.Scope.Name is "System.Private.CoreLib" or "System.Runtime" or "System.Runtime.Extensions";
+
+    static bool IsHttpValue(MethodReference ctor) => IsReplyTuple(ctor.DeclaringType) ||
+        ctor.DeclaringType.Scope.Name == HttpAssembly && (ctor.DeclaringType.FullName switch
+        {
+            Request => Takes(ctor, "System.Net.Http.HttpMethod", "System.String"),
+            "System.Net.Http.StringContent" => Takes(ctor, "System.String", "System.Text.Encoding", "System.String"),
+            "System.Net.Http.ByteArrayContent" => Takes(ctor, "System.Byte[]"),
+            _ => false
+        });
+
+    // made: the constructor's arguments, after the new object itself.
+    static Value NewHttpValue(MethodDefinition method, Op op, MethodReference ctor, Value[] made)
+    {
+        // A program can derive from Encoding, and this constructor calls it.
+        if (ctor.DeclaringType.FullName == "System.Net.Http.StringContent" && made[2].Receiver != TemporaryReceiver.Constant)
+            throw Unknown(method, op, "an encoding other than Encoding.UTF8");
+        return !IsReplyTuple(ctor.DeclaringType) || made[2].Is(TemporaryReceiver.Http)
+            ? made[0] with { Receiver = TemporaryReceiver.Http } : made[0];
+    }
+
+    // The result of a call on a request or a reply made in this scope, or
+    // null for another call. An older request can keep what is stored in it,
+    // and an older content object can fill its buffer on the first read.
+    static Value? CheckHttp(MethodDefinition method, Op op, MethodReference call, Value[] inputs, Value fresh)
+    {
+        string type = call.DeclaringType.FullName;
+        Value nothing = default;
+        if (type == "System.Text.Encoding" && call.Name == "get_UTF8" && !call.HasThis &&
+            call.Parameters.Count == 0 && FromCore(call.DeclaringType))
+            return nothing with { Receiver = TemporaryReceiver.Constant };
+        Value Mine(int index = 0) => inputs[index].Is(TemporaryReceiver.Http) ? inputs[index]
+            : throw Unknown(method, op, $"{call.DeclaringType.Name}.{call.Name} on an object from outside the scope");
+        if (IsReplyTuple(call.DeclaringType))
+            return call.Name switch
+            {
+                "get_Item1" => nothing,
+                "get_Item2" => inputs[0].Is(TemporaryReceiver.Http) ? inputs[0] : inputs[0].Read(),
+                "get_Item3" => inputs[0].Read(),
+                _ => null
+            };
+        if (type == "System.IDisposable" && call.Name == "Dispose" && Takes(call) && FromCore(call.DeclaringType))
+            return inputs[0].Is(TemporaryReceiver.Http) ? nothing : null;
+        if (call.DeclaringType.Scope.Name != HttpAssembly) return null;
+        if (type == "System.Net.Http.HttpMethod" && !call.HasThis && call.Parameters.Count == 0 &&
+            call.Name is "get_Get" or "get_Head" or "get_Post" or "get_Put" or "get_Delete" or "get_Patch" or "get_Options")
+            return nothing;
+        if (IsTrySend(call))
+        {
+            Mine(1);
+            if (!IsTrySendOut(op.Previous) || IsTarget(method, op) || IsTarget(method, op.Previous))
+                throw Unknown(method, op, "HttpClient.TrySend with a result that isn't a local variable");
+            return nothing;
+        }
+        switch (type, call.Name)
+        {
+            case (Request or Response or Content, "get_Headers") when Takes(call):
+            case (Request or Response, "get_Content") when Takes(call):
+                return Mine();
+            case (Response, "get_ReasonPhrase") when Takes(call):
+                return inputs[0].Read();
+            case (Request or Response or Content, "Dispose") when Takes(call):
+                Mine();
+                return nothing;
+            case (Request, "set_Content") when Takes(call, Content):
+                Mine();
+                if (inputs[1].Receiver != TemporaryReceiver.Constant && !inputs[1].Is(TemporaryReceiver.Http))
+                    throw Unknown(method, op, "a request body from outside the scope");
+                return nothing;
+            case (Headers, "Add") when Takes(call, "System.String", "System.String"):
+                Mine();
+                return nothing;
+            case (Content, "ReadAsString" or "ReadAsByteArray") when Takes(call):
+                Mine();
+                return fresh;
+            default: return null;
+        }
+    }
+
+    static bool IsTarget(MethodDefinition method, Op op) => method.Body.Instructions.Any(i =>
+        i.Operand == op || i.Operand is Op[] targets && targets.Contains(op));
+
     static bool HttpInput(Op load) => load.OpCode.Code == Code.Ldsfld &&
         load.Operand is FieldDefinition { IsStatic: true, IsInitOnly: true } field &&
         (field.FieldType is { Scope.Name: HttpAssembly, FullName: Client } ||

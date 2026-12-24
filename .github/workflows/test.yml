@@ -244,8 +244,10 @@ jobs:
           ZERO_FIBER_WATCHDOG: 1
         run: ./test.sh
       # ZERO_TEST_HOOKS lets NetworkRaces force cross-thread closes and
-      # Guards fail a cleanup allocation without exhausting the machine and
-      # make mistakes in the fiber scheduler (Guards.fail's hooks- lines).
+      # Guards and Leaks fail a cleanup allocation without exhausting the
+      # machine: opening a scope stops the program (Guards), opening a file or
+      # a socket fails before anything is opened (Leaks). Guards also makes
+      # mistakes in the fiber scheduler (Guards.fail's hooks- lines).
       # FiberOrder runs fibers in random orders: the same 20000 seeds for a
       # pull request, and on master 20000 new ones each run. When it stops,
       # it runs again to name the check and the seed.
@@ -255,7 +257,11 @@ jobs:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
           ZERO_TEST_HOOKS: 1
         run: |
-          ./build.sh NetworkRaces Guards FiberOrder
+          ./build.sh NetworkRaces Guards Leaks FiberOrder
+          bin/Leaks > bin/Leaks.raw 2>&1 || { cat bin/Leaks.raw; exit 1; }
+          # Traces differ with every build: one line each, as in test.sh.
+          awk '/^(at \+0x|   at )/ { if (!t) print "   at ..."; t = 1; next } { t = 0; print }' bin/Leaks.raw > bin/Leaks.out
+          diff bin/Leaks.out tests/expected/Leaks.txt
           bin/NetworkRaces | tee bin/NetworkRaces.out
           diff bin/NetworkRaces.out tests/expected/NetworkRaces.txt
           first=1
@@ -1197,8 +1203,10 @@ jobs:
         run: ./test.sh --riscv
 
   # The one check master requires before a pull request merges: passes when
-  # every job above passed or was skipped (nothing to test), fails when any
-  # failed or was cancelled, or when changes couldn't tell.
+  # every job above passed or was skipped (nothing to test), fails on any other
+  # result, or when changes couldn't tell. It names what may pass, not what
+  # must fail: a job that never got a runner is "abandoned" here, though the
+  # run's page says cancelled, and once passed without its tests having run.
   all-tests:
     name: all tests
     needs: [changes, bflat, linux, windows, windows-native, windows-arm64, windows-arm64-native, uefi, mac-objects, macos, wasm, dos, c64, dotnet, dotnet-compat, dotnet-windows, harnesses, prove, microcontrollers, riscv]
@@ -1210,4 +1218,4 @@ jobs:
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.value.result)\t\(.key)"'
           echo "$NEEDS" | jq -e '.changes.result == "success"
-              and ([.[] | select(.result == "failure" or .result == "cancelled")] | length == 0)' > /dev/null
+              and all(.[]; .result == "success" or .result == "skipped")' > /dev/null

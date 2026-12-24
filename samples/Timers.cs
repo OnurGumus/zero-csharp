@@ -451,6 +451,9 @@ public static class Program
         // Stopped and started again by another fiber while its handler
         // sleeps: the timer goes on from the same fiber once the handler
         // returns, so two calls of its handlers still never overlap.
+        // The lock is for .NET's own timers (--bcl-types), which two threads
+        // mustn't use at once: a Stop during a Start can leave the timer
+        // running for good, and Fiber.Run waits for it.
         {
             var timer = new Timer(10);
             var counts = new int[3]; // inside now, most inside at once, ticks
@@ -466,10 +469,18 @@ public static class Program
                     Fiber.Sleep(100);
                 Interlocked.Decrement(ref counts[0]);
                 if (tick >= 3)
-                    timer.Stop();
+                    lock (timer) timer.Stop();
             };
             timer.Start();
-            Fiber.Spawn(timer, static t => { Fiber.Sleep(40); t.Stop(); t.Start(); });
+            Fiber.Spawn(timer, static t =>
+            {
+                Fiber.Sleep(40);
+                lock (t)
+                {
+                    t.Stop();
+                    t.Start();
+                }
+            });
             Fiber.Run();
             // Done by now; with .NET's own timers (dotnet/test.sh
             // --bcl-types) the handler runs on a pool thread.

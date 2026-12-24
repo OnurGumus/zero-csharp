@@ -122,7 +122,31 @@ warning ZERO027: Handlers.Prints runs in an interrupt and allocates:
 
 The part after "allocates" is the chain of calls that leads to the allocation. Read it from
 left to right: your method called `Int32.ToString`, which called something in the library that
-allocates. The fix is to count in the handler and to print in `Main`.
+allocates. The fix is to count in the handler and to print in `Main`:
+
+```csharp no-sample
+[UnmanagedCallersOnly]
+static void OnTick() => s_ticks++;
+
+// Main calls this after StartTicks. It prints every tick once.
+static void PrintTicks()
+{
+    int seen = 0;
+    while (seen < 30)
+    {
+        Board.WaitForInterrupt();
+        while (seen < s_ticks)    // more than one may have come
+        {
+            seen++;
+            Console.WriteLine($"tick {seen}");
+        }
+    }
+}
+```
+
+`Main` may create objects, but it runs in a loop, and nothing frees them. On a board with a few hundred KB,
+that soon fills the memory. `Console.WriteLine($"...")` writes the number directly and creates no string. In the emulator,
+the loop left 0 bytes behind.
 
 The check looks at every method that you pass to `Board.StartTicks`, `Interrupts.Attach` or
 `Pin.OnChange`, and at the methods those call. It has some limits:
