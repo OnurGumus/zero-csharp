@@ -1444,9 +1444,19 @@ public static partial class Catch
     {
         unsafe
         {
-            // SAFETY: handles belong to the step, even if an SDK try
-            // around the await has installed an inner recovery point.
-            CatchFrame* mark = Listing(CatchFrames.Innermost);
+            // SAFETY: the marks are still on this step's stack.
+            CatchFrame* mark = CatchFrames.Innermost;
+#if ZERO_SDK
+            // A successful return would hand these scopes and callbacks
+            // out to the step after its list was saved. Do it now, in the
+            // same inside-out order, before detaching the step's list.
+            while (mark != null && mark->Kind == CatchKind.Region)
+            {
+                HandOver(mark, keepCallbacks: true);
+                mark = mark->Outer;
+            }
+#endif
+            mark = Listing(mark);
             if (mark == null || mark->Handles == null)
                 return 0;
             OpenHandle* head = Rent();

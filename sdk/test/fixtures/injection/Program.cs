@@ -346,6 +346,15 @@ static class Log
 #endif
             lock (s_lines) s_lines.Add(string.Concat(line, " "));
     }
+#if ZERO && !ZERO_DOTNET
+    public static void CheckRollback()
+    {
+        if (s_lines.Count != 3 || s_lines[0] != "rollback " ||
+            s_lines[1] != "close the work " || s_lines[2] != "finished ")
+            Flush("wrong rollback order");
+        s_lines.Clear();
+    }
+#endif
     // Sorted where .NET's threads decide the order.
     public static void Flush(string title, bool sorted = false)
     {
@@ -801,7 +810,29 @@ static partial class Program
 #endif
         });
         Log.Flush("work");
+#if ZERO && !ZERO_DOTNET
+        var error = Catch.Run(() => RollbackAfterAwait(provider).GetAwaiter().GetResult());
+        if (error?.Message != "no order") Console.WriteLine("missing async failure");
+        Log.CheckRollback();
+#endif
     }
+
+#if ZERO && !ZERO_DOTNET
+    // The inner try owns both the scope and its rollback when the task
+    // suspends. The resumed step must run the rollback before disposal.
+    static async Task RollbackAfterAwait(IServiceProvider provider)
+    {
+        try
+        {
+            using var scope = provider.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<Shop.Work>();
+            Catch.Defer(work.Rollback);
+            await Task.Yield();
+            throw new InvalidOperationException("no order");
+        }
+        finally { Log.Add("finished"); }
+    }
+#endif
 
     // The callback comes from a factory in the factory that has the scope.
     static void RollsBackInFactories()
