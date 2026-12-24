@@ -17,7 +17,7 @@ internal enum TemporaryReceiver
     XDocument, XElement, XAttribute, XElements, XIterator,
     DomDocument, DomNode, DomList, DomIterator, StringWriter, JsonNode, JsonSettings, XmlSerializer, XmlNamespaces,
     WorkArena, StrBuilder, FormatHandler, AppendHandler, BoxedScalar, InvariantCulture, StreamWriter, Process, StringArray, Database, Zip, PeriodicTimer,
-    Properties, Constructors, Property, Constructor, ReflectedValue, AsyncHandler
+    Properties, Constructors, Property, Constructor, ReflectedValue, AsyncHandler, FileInfo
 }
 
 internal static class TemporaryFlow
@@ -36,7 +36,7 @@ internal static class TemporaryFlow
             TemporaryReceiver.AlternateLookup or TemporaryReceiver.Http or
             TemporaryReceiver.Stream or TemporaryReceiver.StreamReader or TemporaryReceiver.StreamWriter or
             TemporaryReceiver.Process or TemporaryReceiver.Database or TemporaryReceiver.Zip or TemporaryReceiver.PeriodicTimer or
-            TemporaryReceiver.AsyncHandler or
+            TemporaryReceiver.AsyncHandler or TemporaryReceiver.FileInfo or
             TemporaryReceiver.ByteBuffer or TemporaryReceiver.JsonWriter or TemporaryReceiver.JsonReader or
             TemporaryReceiver.StringReader or TemporaryReceiver.XmlSettings or
             TemporaryReceiver.XmlReader or TemporaryReceiver.XmlWriter or

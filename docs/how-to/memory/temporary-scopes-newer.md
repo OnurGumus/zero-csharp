@@ -404,6 +404,9 @@ refuses `Exception.Message` because a subclass can override it.
 - **Child programs** can [run once per scope](../system/start-programs.html#run-a-program-again-and-again).
   Pass a string array to `Process.Run` or `Process.RunAndCaptureText`. Read the output and wait
   for the child inside the scope, then return the exit code. Keep `RunAsync` outside it.
+- **Files** can be [copied, moved and deleted](../system/copy-move-and-delete-files.html#build-the-paths)
+  using paths built inside the scope. Create a [`FileInfo`](../system/copy-move-and-delete-files.html#free-the-details)
+  there to print its name and last write time. You can return the length.
 - **Streams** can live in a temporary scope. Create a `FileStream` or `MemoryStream` inside it,
   then use a `StreamReader` to [count lines](../system/use-streams.html#free-each-stream).
   You can also [write lines](../system/use-streams.html#read-and-write-text) with a `StreamWriter`

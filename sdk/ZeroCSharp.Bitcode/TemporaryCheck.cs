@@ -982,6 +982,12 @@ static partial class TemporaryCheck
                         stack.Add(init[0] with { Receiver = TemporaryReceiver.Stream });
                         break;
                     }
+                    if (contracts != null && ctor.DeclaringType.Scope.Name == "BflatLib" &&
+                        ctor.FullName == NewFileInfo && contracts.Value.Contains(NewFileInfo))
+                    {
+                        stack.Add(init[0] with { Receiver = TemporaryReceiver.FileInfo });
+                        break;
+                    }
                     if (StreamConstructor(ctor, init, contracts) is { } stream)
                     {
                         stack.Add(stream);
@@ -1176,6 +1182,8 @@ static partial class TemporaryCheck
                         result = default;
                     else if (contracts != null && ArchiveCall(call, inputs, contracts, Fresh()) is { } archiveResult)
                         result = archiveResult;
+                    else if (contracts != null && FileCall(call, inputs, contracts) is { } fileResult)
+                        result = fileResult;
                     else if (contracts != null && StreamCall(call, inputs, method, op, contracts) is { } streamResult)
                         result = streamResult;
                     else if (contracts != null && WriterCall(call, inputs, contracts) is { } writeResult)

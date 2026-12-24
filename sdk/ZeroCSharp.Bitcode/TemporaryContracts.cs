@@ -159,6 +159,7 @@ static partial class TemporaryCheck
             throw new ToolFailure("temporary-contracts", "Cannot verify StreamReader disposal dispatch.");
         Verify(implementation, [reader, default]);
         Verify(entry, [reader]);
+        VerifyFileOperations(module, signatures);
         VerifyStreamOutput(module, signatures);
         VerifySynchronousWaits(module, signatures);
         VerifyFiberGroup(module, signatures);
