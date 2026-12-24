@@ -318,6 +318,10 @@ freed.
 
 ## Use other objects
 
+- **Streams** can live in a temporary scope. Create a `FileStream` or `MemoryStream` inside it,
+  then use a `StreamReader` to [count lines](../system/use-streams.html#free-each-stream).
+  Keep the reader, the stream and the text inside the scope. To keep the bytes,
+  [pass in your own array](../system/use-streams.html#keep-data-in-memory).
 - **`System.Uri`:** you can make one in the scope and return a number from it, such as `Port`. Its strings, such as `Host`, are temporary. That is
   true even for a `Uri` from outside the scope, because reading a property can make a new string.
 - **Your own classes:** you can make an object and read its fields. The build follows simple constructors in the same project, but it

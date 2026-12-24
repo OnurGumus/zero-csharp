@@ -81,7 +81,8 @@ static class Program
                zero-bitcode arm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...]
                zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR pico2|r4 QEMU.elf [BOARD.elf BOARD.uf2] [--arm DIR]
                zero-bitcode arm-ir FILE.ll...
-               zero-bitcode check-temporary ASSEMBLY.dll...
+               zero-bitcode temporary-contracts BflatLib.dll OUTPUT
+               zero-bitcode check-temporary ASSEMBLY.dll... [--references REFERENCE.dll...]
                zero-bitcode temporary-loops ASSEMBLY.dll OUTPUT.dll|--diagnose-only CONTROL.dll [REFERENCE.dll...]
                zero-bitcode check-volatile ASSEMBLY.dll...
                zero-bitcode tools ilc|llvm-mos|arm|wasi-sdk|wasmtime
@@ -226,8 +227,15 @@ static class Program
                     return 0;
                 case "temporary-loops" when args.Length >= 4:
                     return TemporaryCheck.Run(args[1], args[2] == "--diagnose-only" ? null : args[2], args[3], args[4..]);
+                case "temporary-contracts" when args.Length == 3:
+                    TemporaryCheck.WriteContracts(args[1], args[2]);
+                    return 0;
                 case "check-temporary" when args.Length >= 2:
-                    return args.Skip(1).Distinct().Any(file => TemporaryCheck.Run(file) != 0) ? 1 : 0;
+                    int split = Array.IndexOf(args, "--references");
+                    if (split == 1 || split == args.Length - 1) throw new ToolFailure("check-temporary", Usage);
+                    string[] references = split < 0 ? [] : args[(split + 1)..];
+                    return args[1..(split < 0 ? args.Length : split)].Distinct()
+                        .Any(file => TemporaryCheck.Run(file, references: references) != 0) ? 1 : 0;
                 case "check-volatile" when args.Length >= 2:
                     VolatileFields.Check(args[1..]);
                     return 0;
