@@ -14,8 +14,23 @@ public static class Program
         // SAFETY: all scopes have closed. Only the status code survives.
         unsafe { scratch.Destroy(); }
         if (status != 0) return status;
+        if (!LongText()) return 20;
         Console.WriteLine("PASS network URIs");
         return 0;
+    }
+
+    // Printing a long address leaves nothing behind that a loop would add up.
+    // Outside the scopes: what goes to an arena isn't counted.
+    static bool LongText()
+    {
+        var far = new Uri("http://h/" + new string('p', 150));
+        long before = GC.GetTotalAllocatedBytes(true);
+        Console.WriteLine($"{far,160}");
+#if ZERO_DOTNET
+        return before >= 0;
+#else
+        return GC.GetTotalAllocatedBytes(true) == before;
+#endif
     }
 
     static int CheckGroups(Arena scratch)
@@ -255,13 +270,6 @@ public static class Program
             return false;
         // Longer than the buffers on the stack.
         string path = "/" + new string('p', 150);
-        var far = new Uri("http://h" + path);
-        long before = GC.GetTotalAllocatedBytes(true);
-        Console.WriteLine($"{far,160}");
-#if !ZERO_DOTNET
-        // Printing leaves nothing behind that a loop would add up.
-        if (GC.GetTotalAllocatedBytes(true) != before) return false;
-#endif
         return new Uri("http://h" + path + "%20").ToString() == "http://h" + path + " " &&
             $"{new Uri("http://h" + path)}" == "http://h" + path;
     }
