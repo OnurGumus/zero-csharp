@@ -266,15 +266,40 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             h.CatchType = (TypeReference)ops[3].Operand;
         }
 
+        static bool ObjectScope(TypeReference? type) =>
+            type is { FullName: "Arena/ObjectScope", Scope.Name: "BflatLib" };
+
+        // A helper can set an out/ref argument and then throw before
+        // control returns to the caller. A check after the call is too late.
+        static bool ScopeByReference(IMethodSignature call)
+        {
+            foreach (var parameter in call.Parameters)
+            {
+                if (parameter.ParameterType is not ByReferenceType byref) continue;
+                var type = byref.ElementType;
+                if (type is GenericParameter p)
+                {
+                    if (p.Type == GenericParameterType.Method && call is GenericInstanceMethod method)
+                        type = method.GenericArguments[p.Position];
+                    else if (p.Type == GenericParameterType.Type &&
+                             call is MethodReference { DeclaringType: GenericInstanceType host })
+                        type = host.GenericArguments[p.Position];
+                }
+                if (ObjectScope(type)) return true;
+            }
+            return false;
+        }
+
         // The local lives in the original method. A try may assign it
         // for an enclosing handler to read or dispose. Count only marks
         // between that assignment and its outermost use in this method.
         int ScopeDepth(Op store)
         {
-            if (store.Operand is not VariableDefinition v || v.VariableType.FullName != "Arena/ObjectScope" ||
-                v.VariableType.Scope.Name != "BflatLib") return 0;
+            var v = store.Operand;
+            if (!ObjectScope(originalTypes[slots[v]])) return 0;
             int at = Index(store);
-            int last = source.Instructions.Where(i => i.Operand == v && i.OpCode.Code is Code.Ldloc or Code.Ldloca)
+            int last = source.Instructions.Where(i => i.Operand == v &&
+                    i.OpCode.Code is Code.Ldloc or Code.Ldloca or Code.Ldarg or Code.Ldarga)
                 .Select(Index).DefaultIfEmpty(at).Max();
             int levels = 0;
             foreach (var region in regions)
@@ -365,6 +390,11 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     k++;
                     switch (op.OpCode.Code)
                     {
+                        case Code.Call or Code.Callvirt or Code.Calli or Code.Newobj
+                            when state == null && ScopeByReference((IMethodSignature)op.Operand):
+                        case Code.Stobj or Code.Cpobj when state == null && ObjectScope((TypeReference)op.Operand):
+                            throw owner.Unsupported("passing or assigning Arena.ObjectScope by reference " +
+                                "inside a protected block. Return the scope by value instead");
                         case Code.Localloc when state == null:
                             // The pointer could outlive the outlined try body.
                             throw owner.Unsupported("stackalloc inside a protected block");

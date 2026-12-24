@@ -622,6 +622,13 @@ test_exception_state() {
             fail "$name" "WinExe object scope cleanup failed ($cfg): $out"; return
         fi
     done
+    local alias
+    for alias in OUT_SCOPE REF_SCOPE; do
+        if run_in "$dir" "exception-$alias" build -p:DefineConstants="$alias" ||
+           ! grep -q 'ZERO039.*CopyFromCatch.*Arena.ObjectScope by reference' "$LOG"; then
+            fail "$name" "missing scope alias diagnostic ($alias)"; return
+        fi
+    done
     dir=$(fixture exception-exports)
     if ! run_in "$dir" exception-exports run -c Release; then
         fail "$name" "plain async with a named export failed"; return

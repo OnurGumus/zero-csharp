@@ -31,13 +31,31 @@ static class Program
         }
     }
 
+    static Arena.ObjectScope Open(Arena arena)
+    {
+        // SAFETY: the caller closes the returned scope.
+        unsafe { return arena.OpenObjectScope(); }
+    }
+
+#if OUT_SCOPE
+    static void Assign(Arena arena, out Arena.ObjectScope scope) => scope = Open(arena);
+#elif REF_SCOPE
+    static void Assign(Arena arena, ref Arena.ObjectScope scope) => scope = Open(arena);
+#endif
+
     static string CopyFromCatch(Arena arena)
     {
         Arena.ObjectScope objects = default;
         try
         {
             // SAFETY: only the copy in the parent leaves the scope.
-            unsafe { objects = arena.OpenObjectScope(); }
+#if OUT_SCOPE
+            Assign(arena, out objects);
+#elif REF_SCOPE
+            Assign(arena, ref objects);
+#else
+            objects = Open(arena);
+#endif
             throw new FormatException("caught" + index);
         }
         catch (FormatException e)

@@ -55,7 +55,10 @@ The SDK reports [ZERO039](zero-messages.html) for unsupported cases such
 as conditional filters, iterators with handlers, and methods that combine
 handlers with pinned locals or `ScratchScope` locals. Allocate a stack
 buffer before entering a `try` or `using` block. A `stackalloc` inside
-the protected body could outlive its stack frame. The check also
+the protected body could outlive its stack frame. Inside a protected
+block, have a helper return an `Arena.ObjectScope` by value. Writing
+the scope through `out` or `ref` can leave it untracked if the helper
+throws, so the SDK reports ZERO039 for by-reference calls. The check also
 covers methods in referenced Zero libraries, even unused ones. F# support
 includes the simple type test above. A desktop C# program that needs a
 handler rewrite must have a standard entry point and no named native exports.
