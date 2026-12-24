@@ -434,6 +434,36 @@ public static partial class Catch
     {
         unsafe delegate*<void*, nuint, void*> _allocate;
         unsafe void* _context;
+#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+        ulong _openedThrough;
+
+        // Dispose can complete inside a try before a later throw. Move
+        // every affected snapshot out one level while this generation
+        // still owns its record. A newer scope can use the same arena
+        // without having been active when the snapshot was taken.
+        internal static unsafe void ScopeClosed(Arena.ScopeRecord* scope,
+            delegate*<void*, nuint, void*> allocate)
+        {
+            unsafe
+            {
+                // SAFETY: these marks and their recovery locals are live
+                // on this stack. Cleanup marks have no allocator snapshot.
+                if (CatchFrames.s_throw == null || CatchFrames.InInterrupt) return;
+                for (var mark = CatchFrames.Innermost; mark != null; mark = mark->Outer)
+                {
+                    if (mark->Kind == CatchKind.Cleanup) continue;
+                    Recovery* saved = mark->Kind == CatchKind.Region
+                        ? (Recovery*)mark->Locks : ((HeldLocks*)mark->Locks)->Snapshot;
+                    if (scope->Opened <= saved->_openedThrough &&
+                        saved->_allocate == allocate && saved->_context == scope->State)
+                    {
+                        saved->_allocate = scope->Parent.Allocate;
+                        saved->_context = scope->Parent.Context;
+                    }
+                }
+            }
+        }
+#endif
 #if !ZERO_DOTNET
         bool _guarded;
         bool _interrupt;
@@ -452,6 +482,10 @@ public static partial class Catch
                 _guarded = ObjectAllocator.HeapGuard.Enabled && ObjectAllocator.HeapGuard.Active;
 #endif
                 ObjectAllocator.Get(out _allocate, out _context);
+#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+                if (_allocate != null)
+                    _openedThrough = Interlocked.Read(in Arena.ScopeRecords.Sequence);
+#endif
                 ScratchForCatch? rules = ScratchForCatch.s_instance;
                 if (rules != null)
                     rules.Before(scratch);
@@ -514,6 +548,9 @@ public static partial class Catch
             HeldLocks locks = default;
             mark.Locks = &locks;
             Recovery recovery = default;
+#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+            locks.Snapshot = &recovery;
+#endif
             ScratchCheckpoint scratch = default;
             recovery.Capture(&scratch);
             CatchFrames.Run(&mark, &Trampoline, &call);
@@ -558,6 +595,9 @@ public static partial class Catch
         public int Capacity;            // of More
         public unsafe nint* More;       // entries past InMark
         public nint E0, E1, E2, E3;
+#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+        internal unsafe Recovery* Snapshot;
+#endif
     }
 
     // Set by the first HoldLock: what Invoke calls when its list isn't empty,

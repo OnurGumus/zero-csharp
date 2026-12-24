@@ -59,7 +59,9 @@ the protected body could outlive its stack frame. Inside a protected
 block, have a helper return an `Arena.ObjectScope` by value. Writing
 the scope through `out` or `ref` can leave it untracked if the helper
 throws. Keep the scope in a local variable. The SDK reports ZERO039 for
-by-reference calls and stores to an object scope field. If a ref struct
+by-reference calls and stores to an object scope field. When assigning
+a scope in a protected block, use the local directly. A `ref` alias can
+hide its use in a handler and also gets ZERO039. If a ref struct
 contains a scope, calling its instance methods inside a protected block
 or carrying a value assigned there into a handler also gets ZERO039.
 The check covers methods in referenced Zero libraries, even unused ones.

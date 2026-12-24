@@ -629,7 +629,7 @@ test_exception_state() {
         fi
     done
     local alias
-    for alias in OUT_SCOPE REF_SCOPE; do
+    for alias in OUT_SCOPE REF_SCOPE REF_ALIAS; do
         if run_in "$dir" "exception-$alias" build -p:DefineConstants="$alias" ||
            ! grep -q 'ZERO039.*CopyFromCatch.*Arena.ObjectScope by reference' "$LOG"; then
             fail "$name" "missing scope alias diagnostic ($alias)"; return

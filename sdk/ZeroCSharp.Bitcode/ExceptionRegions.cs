@@ -333,6 +333,11 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             var v = store.Operand;
             var type = originalTypes[slots[v]];
             if (!ContainsScope(type)) return 0;
+            // A ref local can already point at the destination when the
+            // try starts. Reads via that alias never name the stored slot.
+            if (source.Variables.Any(v => v.VariableType is ByReferenceType alias && ContainsScope(alias)))
+                throw Unsupported("aliasing Arena.ObjectScope by reference while assigning a scope " +
+                    "inside a protected block. Use the scope local directly");
             int at = Index(store);
             int levels = 0;
             foreach (var region in regions)

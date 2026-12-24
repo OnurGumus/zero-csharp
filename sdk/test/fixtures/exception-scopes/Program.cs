@@ -46,6 +46,9 @@ static class Program
     static string CopyFromCatch(Arena arena)
     {
         Arena.ObjectScope objects = default;
+#if REF_ALIAS
+        ref Arena.ObjectScope alias = ref objects;
+#endif
         try
         {
             // SAFETY: only the copy in the parent leaves the scope.
@@ -63,9 +66,15 @@ static class Program
             nuint before = arena.Used;
             string message = e.Message + index;
             if (arena.Used <= before) return "wrong allocator";
+#if REF_ALIAS
+            return alias.CopyOut(message);
+        }
+        finally { alias.Dispose(); }
+#else
             return objects.CopyOut(message);
         }
         finally { objects.Dispose(); }
+#endif
     }
 
     static bool Nested(Arena first, Arena second, bool closeInner, bool reverse)
@@ -175,6 +184,55 @@ static class Program
 #endif
 #endif
 
+    static bool CloseBeforeThrow(Arena parent, Arena child, bool useCopy)
+    {
+        nuint initial = child.Used;
+        var outer = Open(parent);
+        var scope = Open(child);
+        try
+        {
+            if (useCopy)
+            {
+                using (scope) throw new FormatException("nested" + index);
+            }
+            scope.Dispose();
+            // Reuse the record before recovery. Closing the replacement
+            // must not change the allocator saved for the parent.
+            var replacement = Open(child);
+            replacement.Dispose();
+            throw new FormatException("direct" + index);
+        }
+        catch (FormatException e)
+        {
+            nuint before = parent.Used;
+            string text = e.Message + index;
+            return parent.Used > before && child.Used == initial &&
+                text == (useCopy ? "nested11" : "direct11");
+        }
+        finally { outer.Dispose(); }
+    }
+
+    static bool SameArena(Arena first, Arena second)
+    {
+        var outer = Open(first);
+        try
+        {
+            // Leave the middle scope for recovery. Closing the newer
+            // first-arena scope must not switch the snapshot to second.
+            _ = Open(second);
+            var inner = Open(first);
+            inner.Dispose();
+            throw new FormatException();
+        }
+        catch (FormatException)
+        {
+            nuint before = first.Used;
+            string text = "again" + index;
+            return first.Used > before && text == "again1";
+        }
+        finally { outer.Dispose(); }
+    }
+
     static bool FixedBuffer()
     {
         int[] values = [1, 2];
@@ -236,6 +294,9 @@ static class Program
         if (arena.Used != before || second.Used != 0) return 7;
         if (!FixedBuffer()) return 8;
         if (AcrossLoop(arena) != "loop1" || arena.Used != before) return 9;
+        if (!CloseBeforeThrow(second, arena, false)) return 10;
+        if (!CloseBeforeThrow(second, arena, true)) return 11;
+        if (!SameArena(second, arena)) return 12;
         Finish(second);
         Finish(arena);
         Console.WriteLine("PASS");

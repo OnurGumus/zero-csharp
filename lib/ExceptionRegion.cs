@@ -42,6 +42,11 @@ namespace System.Runtime.CompilerServices
             unsafe
             {
                 ScratchCheckpoint scratch = default;
+#if ZERO_CHECKED_TEMPORARY
+                // Only public marks own locks. A region uses this slot
+                // to let a completed Dispose update its saved allocator.
+                mark.Locks = &recovery;
+#endif
                 recovery.Capture(&scratch);
                 CatchFrames.Run(&mark, body, state);
                 if (mark.Exception != null)
