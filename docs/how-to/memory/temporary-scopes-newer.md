@@ -312,8 +312,9 @@ When the scope closes, the arena is as full as it was before:
 The arena still belongs to you, and you free it when you don't need it any more. While the scope is open:
 
 - **Don't change collections that were in the arena before.**
-- **Don't use `await`.** Close the scope before an `await`, and before you let another fiber run. In C#, put the scope in a
-  function that isn't `async`.
+- **Don't use `await`.** Close the scope before an `await`. In C#, put the scope in a function that isn't
+  `async`. A [synchronous wait](temporary-scopes.html#if-the-work-waits-or-uses-other-threads)
+  can let other fibers run while the calling fiber keeps its own arena.
 - **Use one arena for each worker.** If several threads or fibers do such work, each needs its own.
 
 If the code throws and a `Catch.Run` outside the scope catches it, you can still use the exception. It is copied before the memory is
@@ -375,6 +376,9 @@ refuses `Exception.Message` because a subclass can override it.
   in a native C# executable with only the core library and BflatLib. Construct the
   serializer inside the scope with `new XmlSerializer(typeof(Order))`. Keep the
   order and its lines there. The SDK checks the generated serializer and its registration.
+- **Child programs** can [run once per scope](../system/start-programs.html#run-a-program-again-and-again).
+  Pass a string array to `Process.Run` or `Process.RunAndCaptureText`. Read the output and wait
+  for the child inside the scope, then return the exit code. Keep `RunAsync` outside it.
 - **Streams** can live in a temporary scope. Create a `FileStream` or `MemoryStream` inside it,
   then use a `StreamReader` to [count lines](../system/use-streams.html#free-each-stream).
   You can also [write lines](../system/use-streams.html#read-and-write-text) with a `StreamWriter`

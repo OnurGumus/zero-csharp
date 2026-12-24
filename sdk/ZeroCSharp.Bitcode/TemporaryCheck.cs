@@ -476,6 +476,7 @@ static partial class TemporaryCheck
                                 $"'{source.Source}' may be used after disposal. Use it before closing the scope.");
                         if (method.Body.Instructions.Any(i => Local(i) == local &&
                             (i.OpCode.Code is Code.Ldloca or Code.Ldloca_S) && !DictionaryOutput(i) && !IsTrySendOut(i) &&
+                            !ProcessAddress(i, region, targets) &&
                             BigIntegerRead(i, region, targets) == null && JsonRead(i, region, targets, contracts) == null &&
                             ReaderInitialization(i, region, targets, contracts) == null && !TextLocal(method, i, region)))
                             throw Unknown(method, op, "an address-taken temporary local");
@@ -545,9 +546,12 @@ static partial class TemporaryCheck
                 case Code.Ldarg_S: case Code.Ldarg:
                     int arg = op.Operand is ParameterDefinition p ? p.Index + (method.HasThis ? 1 : 0)
                         : op.OpCode.Code - Code.Ldarg_0;
+                    var loadedArg = args.ElementAtOrDefault(arg);
+                    if (!library && LoadedParameter(method, op)?.ParameterType.FullName == "System.String[]")
+                        loadedArg = loadedArg with { Receiver = TemporaryReceiver.StringArray };
                     stack.Add(work != null && LoadedParameter(method, op) == work
                         ? new Value(TemporaryOrigin.Outside, null, TemporaryReceiver.WorkArena)
-                        : args.ElementAtOrDefault(arg));
+                        : loadedArg);
                     break;
                 case Code.Ldsfld when FunctionConstructor(op) is { } singleton &&
                     FSharpInvoke(singleton) is { } invoke:
@@ -585,6 +589,35 @@ static partial class TemporaryCheck
                     break;
                 case Code.Ldarga: case Code.Ldarga_S:
                 case Code.Ldloca: case Code.Ldloca_S:
+                    if (!library && op.Operand is VariableDefinition { VariableType: { FullName: ProcessTimeout } timeout } &&
+                        FromCore(timeout) && region.Contains(op.Next) && !targets.Contains(op.Next) &&
+                        op.Next is { OpCode.Code: Code.Initobj, Operand: TypeReference { FullName: ProcessTimeout } zero } &&
+                        FromCore(zero))
+                    {
+                        Assign(local, default);
+                        Follow(op.Next.Next, frame);
+                        continue;
+                    }
+                    if (contracts != null && PipeCreation(op, region, targets) is { } pipe &&
+                        contracts.Value.Contains(MakePipe))
+                    {
+                        var end = Fresh() with { Receiver = TemporaryReceiver.Process };
+                        Assign(local, end);
+                        Assign(Local(op.Next), end);
+                        if (mayBorrow) frame.EndDictionaryLoans();
+                        Follow(pipe.Next, frame);
+                        continue;
+                    }
+                    if (contracts != null && LineRead(op, region, targets) &&
+                        frame.Locals[local].Value.Is(TemporaryReceiver.Process) &&
+                        op.Next.Operand is MethodReference getter && contracts.Value.Contains(getter.FullName))
+                    {
+                        CheckRead(op);
+                        stack.Add(Fresh().Read(CollectionScalar(getter.ReturnType)));
+                        if (mayBorrow) frame.EndDictionaryLoans();
+                        Follow(op.Next.Next, frame);
+                        continue;
+                    }
                     if (contracts != null && local >= 0 && TextLocal(method, op, region))
                     {
                         CheckRead(op);
@@ -854,7 +887,14 @@ static partial class TemporaryCheck
                         stack.Add(writer);
                         break;
                     }
-                    if (!library && DateOperation(ctor))
+                    if (contracts != null && ctor.DeclaringType is { Scope.Name: "BflatLib", FullName: StartInfo } &&
+                        ProcessEntry(ctor) && contracts.Value.Contains(ctor.FullName) && ChildArguments(init[2]))
+                    {
+                        stack.Add(init[0] with { Receiver = TemporaryReceiver.Process });
+                        break;
+                    }
+                    if (!library && (DateOperation(ctor) || FromCore(ctor.DeclaringType) &&
+                        ctor.FullName == "System.Void System.Nullable`1<System.TimeSpan>::.ctor(!0)"))
                     {
                         stack.Add(default);
                         break;
@@ -896,6 +936,10 @@ static partial class TemporaryCheck
                     if (mayBorrow) frame.EndDictionaryLoans();
                     Follow(composite.Next, frame);
                     continue;
+                case Code.Newarr when !library && op.Operand is TypeReference { MetadataType: MetadataType.String }:
+                    Pop();
+                    stack.Add(Fresh() with { Receiver = TemporaryReceiver.StringArray });
+                    break;
                 case Code.Newarr: Pop(); stack.Add(Fresh()); break;
                 case Code.Box when !library && op.Operand is TypeReference boxed &&
                     FromCore(boxed) && CollectionScalar(boxed):
@@ -998,6 +1042,8 @@ static partial class TemporaryCheck
                         result = serialized;
                     else if (contracts != null && BuilderCall(call, inputs, contracts, Fresh()) is { } built)
                         result = built;
+                    else if (contracts != null && ProcessCall(call, inputs, contracts, Fresh()) is { } processResult)
+                        result = processResult;
                     else if (!library && !call.HasThis && DateOperation(call))
                         result = default;
                     else if (!library && FromCore(call.DeclaringType) && call.FullName == InvariantGetter)

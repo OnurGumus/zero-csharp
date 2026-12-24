@@ -27,7 +27,7 @@ static partial class TemporaryCheck
         if (call.DeclaringType.Scope.Name != "BflatLib" ||
             call.DeclaringType.FullName is not (StreamWriterType or TextWriterType) ||
             call.ReturnType.MetadataType != MetadataType.Void) return false;
-        if (call.FullName == TextDispose) return contracts.Contains(TextDispose);
+        if (call.FullName is TextDispose or "System.Void System.IO.TextWriter::Close()") return contracts.Contains(call.FullName);
         if (call.Name == "WriteLine" && Takes(call, "System.String"))
             return contracts.Contains(call.FullName);
         // A nonvirtual call to TextWriter.Write would bypass the override.
@@ -49,7 +49,7 @@ static partial class TemporaryCheck
         if (writer.BaseType != text || text.BaseType.FullName != "System.Object" ||
             !text.Interfaces.Any(i => FromCore(i.InterfaceType) && i.InterfaceType.FullName == "System.IDisposable") ||
             writer.Interfaces.Any(i => i.InterfaceType.FullName == "System.IDisposable") ||
-            writer.Methods.Any(m => m.Name is "WriteLine" or "get_NewLine" || m.Name == "Dispose" && Takes(m)) ||
+            writer.Methods.Any(m => m.Name is "WriteLine" or "get_NewLine" or "Close" || m.Name == "Dispose" && Takes(m)) ||
             writer.Methods.Concat(text.Methods).Any(m => m.HasOverrides) ||
             text.Methods.Single(m => m.FullName == TextDispose) is not
                 { IsPublic: true, IsVirtual: true, IsFinal: true })
@@ -68,11 +68,12 @@ static partial class TemporaryCheck
         }
         foreach (var m in stream.Methods.Where(m => m.FullName is CopyStream or CopyChunks))
             Verify(m);
+        Visit(writer.Methods.Single(m => m.FullName == "System.Void System.IO.StreamWriter::set_AutoFlush(System.Boolean)"));
         foreach (var m in writer.Methods.Where(m => m.IsConstructor && m.IsPublic ||
             m.FullName is "System.Void System.IO.StreamWriter::Write(System.String)" or
                 "System.Void System.IO.StreamWriter::Flush()"))
             Verify(m);
-        foreach (var m in text.Methods.Where(m => m.FullName is TextDispose or
+        foreach (var m in text.Methods.Where(m => m.FullName is TextDispose or "System.Void System.IO.TextWriter::Close()" or
             "System.Void System.IO.TextWriter::WriteLine(System.String)"))
             Verify(m);
 

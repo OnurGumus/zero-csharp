@@ -16,7 +16,7 @@ static partial class TemporaryCheck
     static bool DateOperation(MethodReference call) =>
         DateValue(call.DeclaringType) &&
         (call.HasThis ? call.Name == ".ctor" :
-            call.Name is "FromHours" or "FromMinutes" or "FromUnixTimeSeconds" or
+            call.Name is "FromHours" or "FromMinutes" or "FromMilliseconds" or "FromUnixTimeSeconds" or
                 "op_Equality" or "op_Subtraction" or "op_Multiply") &&
         call.Parameters.All(p => CollectionScalar(p.ParameterType) || DateValue(p.ParameterType) ||
             FromCore(p.ParameterType) && p.ParameterType.FullName == "System.DateTimeKind") &&

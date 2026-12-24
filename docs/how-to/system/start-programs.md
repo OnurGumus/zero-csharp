@@ -66,82 +66,68 @@ Pass `silent: true` to throw the child's output away.
 
 ### Run a program again and again
 
-A native Zero program has no garbage collector. Every object that a call creates stays in memory until the program ends:
-the result, the text, and the buffers that read it. For `git --version`, one call of `RunAndCaptureText` leaves about 33 KB
-behind, and one `Process.Run` about 6 KB (SDK 0.27.0, on a Mac). If you start one program, that doesn't matter. If you start
-one every second, it does.
+In a native Zero program, each call makes objects that stay in memory. For example,
+running `git --version` once on a Mac with SDK 0.27.0 left about 33 KB for
+`RunAndCaptureText` and 6 KB for `Run`. In a loop that adds up.
 
-This function frees everything but the text that it returns:
+**With a native SDK build newer than 0.27.0**, open a [temporary scope](../memory/temporary-scopes.html)
+for each child. Print its output while the scope is open and return the exit code.
+The result, its strings and the buffers are freed together when the function returns.
+SDK 0.27.0 stops at these calls with `ZERO036`.
 
-```csharp no-sample
-using System;
-using System.Diagnostics;
-
-static class Program
+<!-- sample: sdk/test/fixtures/temporaryprocesses/Program.cs capture -->
+```csharp
+static int ShowOutput(string program, string[] args)
 {
-    static string OutputOf(Arena work, string program, string[] args)
-    {
-        Arena.ObjectScope scope;
-        // SAFETY: only the copied string leaves the block.
-        unsafe { scope = work.OpenObjectScope(); }
-        using (scope)
-        {
-            ProcessTextOutput result =
-                Process.RunAndCaptureText(program, args);
-            return scope.CopyOut(result.StandardOutput);
-        }   // the result and all buffers are freed here
-    }
-
-    static void Main()
-    {
-        Arena work = Arena.Create(64 * 1024);   // made once
-        string[] version = { "--version" };
-        for (int i = 0; i < 3; i++)
-            Console.Write(OutputOf(work, "git", version));
-    }
+    using var scope = Temporary.Open();
+    var result = Process.RunAndCaptureText(program, args);
+    Console.Write(result.StandardOutput);
+    Console.Write(result.StandardError);
+    return result.ExitStatus.ExitCode;
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-open System
-open System.Diagnostics
-
-[<Safety "only the copied string leaves the block">]
-let outputOf (work: Arena) (program: string) (args: string[]) =
-    arena work {
-        let result = Process.RunAndCaptureText(program, args)
-        return result.StandardOutput
-    }   // the result and all buffers are freed here
-
-let work = Arena.Create(64un * 1024un) // made once
-let version = [| "--version" |]
-for _ in 1 .. 3 do
-    Console.Write(outputOf work "git" version)
+<!-- sample: sdk/test/fixtures/temporaryprocesses/Program.fs capture -->
+```fsharp no-check reason="the temporary_processes SDK test builds and runs it"
+let showOutput (program: string) (args: string[]) =
+    use scope = Temporary.Open()
+    let result = Process.RunAndCaptureText(program, args)
+    Console.Write(result.StandardOutput)
+    Console.Write(result.StandardError)
+    result.ExitStatus.ExitCode
 ```
 
-```text
-git version 2.44.0
-git version 2.44.0
-git version 2.44.0
+For example, call this function with `"git"` and an array containing `"--version"`.
+If you need only the exit code, discard both output streams.
+
+<!-- sample: sdk/test/fixtures/temporaryprocesses/Program.cs run -->
+```csharp
+static int RunOnce(string program, string[] args)
+{
+    using var scope = Temporary.Open();
+    return Process.Run(program, args, silent: true).ExitCode;
+}
 ```
 
-The **object scope** sends all new objects to an [arena](../../concepts/glossary.html#arena), a block of memory that you made
-before, and frees them when it closes. <span class="lang-text" data-lang="csharp">`CopyOut`</span><span class="lang-text" data-lang="fsharp">`return`</span>
-makes a copy of the text outside the arena. That copy stays, 60 bytes for this line. If you need only a number, such as the exit
-code, return that, and nothing stays.
-[Run ordinary .NET code in an arena](../memory/run-dotnet-code-in-an-arena.html) explains object scopes from the start. A
-[temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check these calls in it and stops with
-`ZERO036`.
+<div class="fs-alt"></div>
 
-Two calls that run at the same time must not use the same arena, because the first to finish would free the other's memory.
-Give each thread, and each task or fiber that calls the function, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+<!-- sample: sdk/test/fixtures/temporaryprocesses/Program.fs run -->
+```fsharp no-check reason="the temporary_processes SDK test builds and runs it"
+let runOnce (program: string) (args: string[]) =
+    use scope = Temporary.Open()
+    Process.Run(program, args, true).ExitCode
+```
 
-**An exception must not leave the scope**, or the objects stay in the arena. If the program may be missing, put the
-`Catch.Run` [inside the scope](#when-a-program-cant-start).
+You can reuse a string array across calls. A custom sequence could run your own
+code while the arguments are read, so the SDK refuses it. Create any
+`ProcessStartInfo`, streams and handles inside the scope. If you need the text
+afterwards, [return a copy](../memory/temporary-scopes.html#return-a-string).
+Each copy takes space in the caller.
 
-The examples below are parts of such a function. A ⚠️ below an example says so.
+The examples below that use `Temporary.Open()` need the same newer SDK.
+If the program may be missing, [handle the error inside the scope](#when-a-program-cant-start).
 
 ## Pass arguments
 
@@ -179,11 +165,29 @@ Check("exit code 0", result.ExitStatus.ExitCode == 0);
 
 Give `Process.Run` a timeout. When the time is up, it kills the child and sets `Canceled`:
 
-<!-- sample: samples/Processes.cs timeout -->
+For example, run the sample with the arguments `"sleep"` and `"10000"`. It tries
+to sleep for ten seconds. This function stops it after 200 milliseconds and returns
+`true`.
+
+<!-- sample: sdk/test/fixtures/temporaryprocesses/Program.cs timeout -->
 ```csharp
-ProcessExitStatus slow = Process.Run(s_self, new[] { "sleep", "10000" },
-    timeout: TimeSpan.FromMilliseconds(200));
-Check("killed after the timeout", slow.Canceled);
+static bool TimedOut(string program, string[] args)
+{
+    using var scope = Temporary.Open();
+    var slow = Process.Run(program, args,
+        timeout: TimeSpan.FromMilliseconds(200));
+    return slow.Canceled;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryprocesses/Program.fs timeout -->
+```fsharp no-check reason="the temporary_processes SDK test builds and runs it"
+let timedOut (program: string) (args: string[]) =
+    use scope = Temporary.Open()
+    let limit = Nullable(TimeSpan.FromMilliseconds(200L))
+    Process.Run(program, args, false, limit).Canceled
 ```
 
 `RunAndCaptureText` takes a timeout as its third argument. It also kills the child, but then it
@@ -215,29 +219,49 @@ To write to a child while it runs, start it with `Process.Start` and say which o
 you want: `RedirectStandardInput`, `RedirectStandardOutput` and `RedirectStandardError`. In this
 example the child copies its input to its output in capital letters:
 
-<!-- sample: samples/Processes.cs streams -->
+<!-- sample: sdk/test/fixtures/temporaryprocesses/Program.cs streams -->
 ```csharp
-var start = new ProcessStartInfo(s_self, new[] { "cat" })
+static int Talk(string program)
 {
-    RedirectStandardInput = true,
-    RedirectStandardOutput = true,
-};
-using Process cat = Process.Start(start)!;
-cat.StandardInput.WriteLine("hello");
-cat.StandardInput.Write("world\n");
-cat.StandardInput.Close();          // the end of its input
-string first = cat.StandardOutput.ReadLine()!;
-string rest = cat.StandardOutput.ReadToEnd();
-cat.WaitForExit();
+    using var scope = Temporary.Open();
+    var start = new ProcessStartInfo(program, new[] { "cat" })
+    {
+        RedirectStandardInput = true,
+        RedirectStandardOutput = true
+    };
+    using Process cat = Process.Start(start)!;
+    cat.StandardInput.WriteLine("hello");
+    cat.StandardInput.Write("world\n");
+    cat.StandardInput.Close();
+    Console.WriteLine(cat.StandardOutput.ReadLine());
+    Console.Write(cat.StandardOutput.ReadToEnd());
+    cat.WaitForExit();
+    return cat.ExitCode;
+}
 ```
 
-Afterwards `first` is `"HELLO"` and `rest` is `"WORLD\n"`.
+<div class="fs-alt"></div>
 
-<div class="leak-note">
+<!-- sample: sdk/test/fixtures/temporaryprocesses/Program.fs streams -->
+```fsharp no-check reason="the temporary_processes SDK test builds and runs it"
+let talk (program: string) =
+    use scope = Temporary.Open()
+    let start = ProcessStartInfo(program, [| "cat" |])
+    start.RedirectStandardInput <- true
+    start.RedirectStandardOutput <- true
+    use cat = Process.Start(start)
+    cat.StandardInput.WriteLine("hello")
+    cat.StandardInput.Write("world\n")
+    cat.StandardInput.Close()
+    Console.WriteLine(cat.StandardOutput.ReadLine())
+    Console.Write(cat.StandardOutput.ReadToEnd())
+    cat.WaitForExit()
+    cat.ExitCode
+```
 
-⚠️ **This leaks if it runs again and again.** The `Process`, its streams and the two strings stay in memory, about 22 KB. `using` closes them, but doesn't free them. Do this in [a function with an object scope](#run-a-program-again-and-again).
-
-</div>
+Pass the path of the `Processes` sample as `program`. Its `cat` command prints
+`HELLO` and `WORLD` on separate lines. The child is disposed before the scope
+frees the streams and text.
 
 **Close `StandardInput` when you have sent everything.** Many programs read until their input ends.
 If you don't close it, the child waits for more input and your program waits for the child.
@@ -266,56 +290,98 @@ These methods read both at the same time, so that can't happen:
 | `ReadAllBytes()` | the bytes of each stream |
 | `ReadAllLines()` | the lines as they arrive. Each one says which stream it came from |
 
-For example, this prints every line as soon as the child writes it:
+For example, pass `"git"` and an array containing `"fetch"` and `"--verbose"`.
+This function prints each line as it arrives and marks lines from standard error.
+The scope keeps all the lines until the function returns, so allow room for the
+complete output.
 
-```csharp no-sample
-var info = new ProcessStartInfo("git", new[] { "fetch", "--verbose" })
+<!-- sample: sdk/test/fixtures/temporaryprocesses/Program.cs lines -->
+```csharp
+static int ShowLines(string program, string[] args)
 {
-    RedirectStandardOutput = true,
-    RedirectStandardError = true,
-};
-using Process git = Process.Start(info)!;
-foreach (ProcessOutputLine line in git.ReadAllLines())
-    Console.WriteLine(line.StandardError ? "error: " + line.Content
-                                         : line.Content);
-git.WaitForExit();
+    using var scope = Temporary.Open();
+    var info = new ProcessStartInfo(program, args)
+    {
+        RedirectStandardOutput = true,
+        RedirectStandardError = true
+    };
+    using Process child = Process.Start(info)!;
+    foreach (ProcessOutputLine line in child.ReadAllLines())
+        Console.WriteLine(line.StandardError ? "error: " + line.Content
+                                             : line.Content);
+    child.WaitForExit();
+    return child.ExitCode;
+}
 ```
 
-<div class="leak-note">
+<div class="fs-alt"></div>
 
-⚠️ **This leaks if it runs again and again.** Every line is a new string, and `"error: " + line.Content` is another one. Put the whole example in [a function with an object scope](#run-a-program-again-and-again).
-
-</div>
+<!-- sample: sdk/test/fixtures/temporaryprocesses/Program.fs lines -->
+```fsharp no-check reason="the temporary_processes SDK test builds and runs it"
+let showLines (program: string) (args: string[]) =
+    use scope = Temporary.Open()
+    let info = ProcessStartInfo(program, args)
+    info.RedirectStandardOutput <- true
+    info.RedirectStandardError <- true
+    use child = Process.Start(info)
+    for line in child.ReadAllLines() do
+        if line.StandardError then Console.Write("error: ")
+        Console.WriteLine(line.Content)
+    child.WaitForExit()
+    child.ExitCode
+```
 
 `Process.RunAndCaptureText` reads both streams for you, so it is safe too.
 
 ## Environment and working directory
 
 A child gets a copy of your program's environment variables and starts in your current directory.
-Change either one in the `ProcessStartInfo`:
+Create the `ProcessStartInfo` inside the scope so the copy of the environment
+is freed with the result.
 
-```csharp no-sample
-var info = new ProcessStartInfo("sh", new[] { "-c", "echo $NAME; pwd" })
+<!-- sample: sdk/test/fixtures/temporaryprocesses/Program.cs environment -->
+```csharp
+static int WithName(string program, string[] args, string directory)
 {
-    WorkingDirectory = "/",
-    RedirectStandardOutput = true,
-    RedirectStandardError = true,
-};
-info.Environment["NAME"] = "Ada";
-info.Environment.Remove("HOME");
-Console.Write(Process.RunAndCaptureText(info).StandardOutput);
+    using var scope = Temporary.Open();
+    var info = new ProcessStartInfo(program, args)
+    {
+        WorkingDirectory = directory,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true
+    };
+    info.Environment["NAME"] = "Ada";
+    info.Environment.Remove("HOME");
+    var result = Process.RunAndCaptureText(info);
+    Console.Write(result.StandardOutput);
+    return result.ExitStatus.ExitCode;
+}
 ```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryprocesses/Program.fs environment -->
+```fsharp no-check reason="the temporary_processes SDK test builds and runs it"
+let withName (program: string) (args: string[]) (directory: string) =
+    use scope = Temporary.Open()
+    let info = ProcessStartInfo(program, args)
+    info.WorkingDirectory <- directory
+    info.RedirectStandardOutput <- true
+    info.RedirectStandardError <- true
+    info.Environment["NAME"] <- "Ada"
+    info.Environment.Remove("HOME") |> ignore
+    let result = Process.RunAndCaptureText(info)
+    Console.Write(result.StandardOutput)
+    result.ExitStatus.ExitCode
+```
+
+On a Unix system, pass `"sh"` as the program, `"-c"` and `"echo $NAME; pwd"` as
+the two arguments, and `"/"` as the directory. The child prints
 
 ```text
 Ada
 /
 ```
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The `ProcessStartInfo` has a copy of all environment variables. Make it and use it in [a function with an object scope](#run-a-program-again-and-again).
-
-</div>
 
 Your own program's variables and directory don't change.
 
@@ -332,58 +398,41 @@ In a native Zero program an exception ends the program, and a `catch` block neve
 [`Catch.Run`](../errors/recover-from-errors.html) in place of `try`/`catch`. It runs your code and
 returns the exception, or `null` if there was none:
 
-<!-- sample: samples/Processes.cs missing -->
+This function **runs** the program without arguments. It returns `false` if
+the call throws. A child that starts and exits with a nonzero code still counts
+as having started.
+
+<!-- sample: sdk/test/fixtures/temporaryprocesses/Program.cs missing -->
 ```csharp
-Exception? missing = Catch.Run(() => Process.Run("no-such-program-anywhere"));
-Check("a missing program: Win32Exception", missing is Win32Exception);
-```
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The exception and its message stay in memory, about 10 KB. Use `TryRun` below inside [an object scope](#run-a-program-again-and-again).
-
-</div>
-
-Handle the `TimeoutException` of `RunAndCaptureText` in the same way.
-
-To try programs again and again, put the `Catch.Run` in a method of its own, and call that method inside the scope:
-
-```csharp no-sample
-static int ExitCodeOf(Arena work, string program, string[] args)
+static bool CanStart(string program)
 {
-    Arena.ObjectScope scope;
-    // SAFETY: only a number leaves the block.
-    unsafe { scope = work.OpenObjectScope(); }
-    using (scope)
-        return TryRun(program, args);
+    using var scope = Temporary.Open();
+    return TryStart(program);
 }
 
-// The exit code, or -1 if the program couldn't start.
-static int TryRun(string program, string[] args)
+static bool TryStart(string program)
 {
-    Exception error = Catch.Run(
-        () => Process.Run(program, args), out ProcessExitStatus status);
-    return error == null ? status.ExitCode : -1;
+    return Catch.Run(() => Process.Run(program)) == null;
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-[<Safety "only a number leaves the block">]
-let exitCodeOf (work: Arena) (program: string) (args: string[]) =
-    arena work {
-        match Catch.result (fun () -> Process.Run(program, args)) with
-        | Ok status -> return status.ExitCode
-        | Error _ -> return -1
-    }
+<!-- sample: sdk/test/fixtures/temporaryprocesses/Program.fs missing -->
+```fsharp no-check reason="the temporary_processes SDK test builds and runs it"
+let tryStart (program: string) =
+    let error = Catch.Run(Action(fun () -> Process.Run(program) |> ignore))
+    match error with null -> true | _ -> false
+
+let canStart (program: string) =
+    use scope = Temporary.Open()
+    tryStart program
 ```
 
-100 calls with a missing program left 0 bytes behind.
-<span class="lang-text" data-lang="csharp">Keep the two methods apart: the lambda uses `program` and `args`, so its object is made at the start of
-the method that has these parameters. In `ExitCodeOf` that would be before the scope opens. A lambda that uses no variable
-from around it is worse: the compiler [keeps it for later calls](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope),
-and if it was made inside a scope, the program crashes.</span>
+Keep the two functions separate. The helper makes the callback that captures
+`program` after the scope has opened. When the outer function returns, it frees
+the callback and any exception and message together. You can handle a
+`TimeoutException` from `RunAndCaptureText` the same way.
 
 If you give a name without a directory, such as `git`, the system searches for it. On Linux, macOS
 and Android it looks next to your program, then in the current directory, then in each directory of
@@ -421,13 +470,39 @@ await counter;
 
 The sample checks that `ticks` is at least 5 at the end, so the counter really ran during the wait.
 
-<div class="leak-note">
+One `RunAsync` left about 6 KB in the native SDK 0.27.0 example. A temporary scope
+cannot cross an `await`. For repeated runs, start **one task for the batch** and
+call [the synchronous helper](#run-a-program-again-and-again) once per child.
+Each call opens and closes its own scope on the worker. The loop stops at the first
+nonzero exit code. Import `System.Threading.Tasks` for `Task`.
 
-⚠️ **This leaks if it runs again and again.** One `RunAsync` leaves about 6 KB, and an object scope can't stay open across an `await`. Instead, call [a function with an object scope](#run-a-program-again-and-again) in a fiber: `Task.Run(() => { ... })`, with the loop and the arena inside it. While it waits there, your other tasks go on.
+<!-- sample: sdk/test/fixtures/temporaryprocesses/Program.cs batch -->
+```csharp
+static Task StartBatch(string program, string[] args, int count)
+{
+    return Task.Run(() =>
+    {
+        for (int i = 0; i < count; i++)
+            if (RunOnce(program, args) != 0) break;
+    });
+}
+```
 
-</div>
+<div class="fs-alt"></div>
 
-Here `Task.Run` starts the counter on a [fiber](../../concepts/glossary.html#fiber): a small thread
+<!-- sample: sdk/test/fixtures/temporaryprocesses/Program.fs batch -->
+```fsharp no-check reason="the temporary_processes SDK test builds and runs it"
+let startBatch (program: string) (args: string[]) count =
+    Task.Run(Action(fun () ->
+        let mutable i = 0
+        while i < count && runOnce program args = 0 do
+            i <- i + 1))
+```
+
+Wait for the returned task outside the scope. The task and its callback live
+outside it too, so creating a new task for every child would still use more memory.
+
+In the first example, `Task.Run` starts the counter on a [fiber](../../concepts/glossary.html#fiber): a small thread
 that the program switches itself. All fibers of the main thread take turns on it, and one that waits
 lets the others run. This is why the counter calls `Fiber.Sleep` and doesn't only loop.
 [Use fibers](../concurrency/use-fibers.html) explains fibers.
@@ -443,33 +518,57 @@ You can pass a `CancellationToken` to the async forms. What happens when it is c
 
 In a shell, `a | b` sends the output of `a` into `b`. To do the same, create a pipe and give one end
 to each program. A pipe is a channel in the system: what is written into one end comes out of the
-other. `Self(...)` in this example makes a `ProcessStartInfo` that starts the sample itself:
+other. Import `Microsoft.Win32.SafeHandles` for the two handle types.
 
-<!-- sample: samples/Processes.cs pipe -->
+Pass the path of the `Processes` sample as `program`. The first child prints
+`pipe`. The second reads it and prints `PIPE`. The function waits for both
+children and returns the second child's exit code.
+
+<!-- sample: sdk/test/fixtures/temporaryprocesses/Program.cs pipe -->
 ```csharp
-// The first child's output is the second one's input.
-SafeFileHandle.CreateAnonymousPipe(out SafeFileHandle read,
-    out SafeFileHandle write);
-var producer = Self("echo", "piped", "text");
-producer.StandardOutputHandle = write;
-var consumer = Self("cat");
-consumer.StandardInputHandle = read;
-consumer.RedirectStandardOutput = true;
-consumer.RedirectStandardError = true;
-using SafeProcessHandle first = SafeProcessHandle.Start(producer);
-write.Dispose(); // the children have their own copies now
-ProcessTextOutput piped = Process.RunAndCaptureText(consumer);
-read.Dispose();
-first.WaitForExit();
+static int Pipe(string program)
+{
+    using var scope = Temporary.Open();
+    SafeFileHandle.CreateAnonymousPipe(out var read, out var write);
+    var producer = new ProcessStartInfo(program, new[] { "echo", "pipe" });
+    producer.StandardOutputHandle = write;
+    var consumer = new ProcessStartInfo(program, new[] { "cat" });
+    consumer.StandardInputHandle = read;
+    consumer.RedirectStandardOutput = true;
+    consumer.RedirectStandardError = true;
+    using var first = SafeProcessHandle.Start(producer);
+    write.Dispose();
+    var result = Process.RunAndCaptureText(consumer);
+    read.Dispose();
+    first.WaitForExit();
+    Console.Write(result.StandardOutput);
+    return result.ExitStatus.ExitCode;
+}
 ```
 
-`piped.StandardOutput` is `"PIPED|TEXT\n"`.
+<div class="fs-alt"></div>
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The two `ProcessStartInfo`s, the handles and the result stay in memory. Put the whole example in [a function with an object scope](#run-a-program-again-and-again).
-
-</div>
+<!-- sample: sdk/test/fixtures/temporaryprocesses/Program.fs pipe -->
+```fsharp no-check reason="the temporary_processes SDK test builds and runs it"
+let pipe (program: string) =
+    use scope = Temporary.Open()
+    let mutable read: SafeFileHandle = null
+    let mutable write: SafeFileHandle = null
+    SafeFileHandle.CreateAnonymousPipe(&read, &write, false, false)
+    let producer = ProcessStartInfo(program, [| "echo"; "pipe" |])
+    producer.StandardOutputHandle <- write
+    let consumer = ProcessStartInfo(program, [| "cat" |])
+    consumer.StandardInputHandle <- read
+    consumer.RedirectStandardOutput <- true
+    consumer.RedirectStandardError <- true
+    use first = SafeProcessHandle.Start(producer)
+    write.Dispose()
+    let result = Process.RunAndCaptureText(consumer)
+    read.Dispose()
+    first.WaitForExit() |> ignore
+    Console.Write(result.StandardOutput)
+    result.ExitStatus.ExitCode
+```
 
 `SafeProcessHandle.Start` starts a program without creating a `Process` object. The child uses your
 program's streams, or the handles you set.
@@ -532,3 +631,5 @@ This section is for people working on zero-csharp itself, not for SDK projects.
   and `StreamWriter` are in `lib/TextStreams.cs`.
 - `samples/Processes.cs` runs the examples with `Check` and `s_self`. Run it with
   `./run.sh Processes`. On Linux the fiber waits on a pidfd in `Fiber.Run`'s poll.
+- The C# and F# examples with temporary scopes are in `sdk/test/fixtures/temporaryprocesses/`.
+  Run them with `sdk/test/run.sh temporary_processes` or `sdk/test/linux.sh temporary_processes`.
