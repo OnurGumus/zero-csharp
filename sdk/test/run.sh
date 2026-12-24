@@ -5784,6 +5784,85 @@ test_temporary_json_writer() {
     pass "$name"
 }
 
+test_temporary_reflection() {
+    local name="temporary reflection" lang project dir opt guard code cs
+    local tools=${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode
+    local tool=$tools/zero-bitcode.dll ref=$tools/../../ref
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "reflection-$lang")
+        cp "sdk/test/fixtures/temporaryreflection/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "reflection-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroReflection=Automatic -p:ZeroDebugChecks=true -p:ZeroGuardPages=true -p:DefineConstants=CHECK_HEAP; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 40 "$LOG" "$(exe "bin/Debug/$TFM/$project")"); then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            without_cr "$LOG"
+            if [ "$(grep -cx 'Tier = gold' "$LOG")" != 102 ] || [ "$(grep -cx 'Total = 42' "$LOG")" != 201 ] ||
+                ! grep -qx 'reflection passed' "$LOG" || grep -q 'Color' "$LOG"; then
+                fail "$name" "$lang output with Optimize=$opt"; return
+            fi
+            if [ "$lang" = cs ]; then
+                cs=$dir
+                cp "$dir/obj/Debug/$TFM/$project.dll" "$dir/original.dll"
+            fi
+            if run_in "$dir" "reflection-$lang-$opt-reject" build -p:ZeroReflection=Automatic \
+                -p:ZeroBuildsNative=false -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe reflection with Optimize=$opt"; return
+            fi
+            # PrintAll must reject the newly registered retaining getter as well.
+            for guard in BadGetter BadConstructor BadOutside BadInvoke BadArray BadSetter PrintAll \
+                         BadBox BadDescriptor BadInstance BadLate; do
+                code=ZERO036
+                case "$guard" in BadBox|BadDescriptor|BadInstance|BadLate) code=ZERO035 ;; esac
+                if ! grep -qi "$code: .*$guard " "$LOG"; then
+                    fail "$name" "$lang expected $code for $guard with Optimize=$opt"; return
+                fi
+            done
+        done
+        # The leaking getter exists in both builds, but only Full registers it.
+        if ! run_in "$dir" "reflection-$lang-auto" build -p:ZeroReflection=Automatic \
+                -p:ZeroBuildsNative=false -p:DefineConstants=FULL_ONLY ||
+           run_in "$dir" "reflection-$lang-full" build -p:ZeroReflection=Full \
+                -p:ZeroBuildsNative=false -p:DefineConstants=FULL_ONLY ||
+           ! grep -qi 'ZERO036: .*PrintAll ' "$LOG"; then
+            fail "$name" "$lang did not check the runtime lookup against the selected types"; return
+        fi
+        if dotnet_target_usable; then
+            if ! run_in "$dir" "reflection-$lang-dotnet" build -p:ZeroReflection=Automatic \
+                -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net -c Release ||
+                ! dotnet "$dir/bin/Release/net11.0/$project.dll" > "$dir/dotnet.out" ||
+                ! grep -q 'reflection passed' "$dir/dotnet.out"; then
+                fail "$name" "$lang .NET 11 comparison"; return
+            fi
+        fi
+    done
+    LOG=$cs/modified.log
+    local api=$ref/Zero.Reflection.dll input=$cs/generated.dll
+    local refs=("$ref/BflatLib.dll" "$ref/System.Private.CoreLib.dll")
+    if ! dotnet "$tool" reflect "$cs/original.dll" "$input" "$api" "${refs[@]}" > "$LOG" 2>&1 ||
+       ! dotnet "$tool" check-temporary "$input" --references "${refs[@]}" "$api" >> "$LOG" 2>&1 ||
+       ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec sdk/test/fixtures/temporaryreflection/Retain.fsx \
+           "$api" "$input" "$cs" >> "$LOG" 2>&1; then
+        fail "$name" "could not prepare altered libraries"; return
+    fi
+    for guard in GetValue Call Getter; do
+        local program=$input
+        local extra=$api
+        if [ "$guard" = Getter ]; then program=$cs/Getter.dll; else extra=$cs/$guard.dll; fi
+        if dotnet "$tool" check-temporary "$program" --references "${refs[@]}" "$api" "$extra" > "$LOG" 2>&1 ||
+           ! grep -q 'ZERO036: .*unverified reflection factory' "$LOG"; then
+            fail "$name" "accepted a retaining $guard"; return
+        fi
+    done
+    pass "$name"
+}
+
 test_temporary_channels() {
     local name="temporary fiber channels and pipes" lang project dir opt guard code
     local tools=${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode
@@ -7246,7 +7325,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_channels temporary_waits temporary_compression temporary_database temporary_tensors temporary_processes temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_reflection temporary_channels temporary_waits temporary_compression temporary_database temporary_tensors temporary_processes temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

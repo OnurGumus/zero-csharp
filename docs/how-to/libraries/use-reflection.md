@@ -75,73 +75,57 @@ dotnet run -- Color    # prints nothing: there is no such property
 `Reflect.GetProperties<Order>()` returns one description for each property of `Order`. It has the property's
 name in `Name` and its type in `PropertyType`. `GetValue` reads the property from the object you give it.
 
+<a id="read-properties-many-times"></a>
+
 ### Read properties many times
 
-The program above does its work once. If yours prints a column for every order, think about memory: a zero program has
-no garbage collector, and printing one column leaves more than 300 bytes. The list of properties is new in each call of
-`GetProperties`, `GetValue` puts the number in an object, and `+` makes a string.
+Each call to `GetProperties` makes a new array of property descriptions. Reading an `int`
+also puts the number in an object. If you print one column for every order, open a
+[temporary scope](../memory/temporary-scopes.html) for each call. It frees the array,
+the descriptions, the boxed number and the text you made for printing.
 
-Two changes fix that. Get the list once and keep it. And open an **object scope** for the rest: while it is open, new
-objects go into an [arena](../../concepts/glossary.html#arena), a block of memory that you make once, and they are all
-freed when it closes:
+**The temporary examples on this page need a newer build than SDK 0.27.0.** Keep
+`ZeroReflection` set to `Automatic` and use the same `Order` as above. In F#, add
+`open System` for `Temporary` and `Console`.
 
-```csharp no-sample
-static void PrintColumn(Arena work, Property[] columns, Order order,
-                        string column)
+<!-- sample: sdk/test/fixtures/temporaryreflection/Program.cs column -->
+```csharp
+static void PrintColumn(Order order, string column)
 {
-    Arena.ObjectScope scope;
-    // SAFETY: the value and the text are only printed.
-    unsafe { scope = work.OpenObjectScope(); }
-    using (scope)
+    using var scope = Temporary.Open();
+    foreach (var property in Reflect.GetProperties<Order>())
     {
-        foreach (var property in columns)
-            if (property.Name == column)
-                Console.WriteLine(
-                    column + " = " + property.GetValue(order));
-    }   // the value and the text are freed here
+        if (property.Name != column) continue;
+        Console.Write(column + " = ");
+        Console.WriteLine(property.GetValue(order));
+    }
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-[<Safety "the value and the text are only printed">]
-let printColumn (work: Arena) (columns: Property[]) (order: Order)
-                (column: string) =
-    arena work {
-        for property in columns do
-            if property.Name = column then
-                printfn "%s = %O" column (property.GetValue order)
-    }   // the value and the text are freed here
+<!-- sample: sdk/test/fixtures/temporaryreflection/Program.fs column -->
+```fsharp no-check reason="the temporary_reflection SDK test builds and runs it"
+let printColumn (order: Order) (column: string) =
+    use scope = Temporary.Open()
+    for property in Reflect.GetProperties<Order>() do
+        if property.Name = column then
+            Console.Write(column + " = ")
+            Console.WriteLine(property.GetValue order)
 ```
 
-Call it like this:
+For the order above, passing `"Tier"` prints `Tier = gold`. Passing `"Color"` prints
+nothing. The caller can keep using the order. After warm-up, 100 calls left the heap
+the same size.
 
-```csharp no-sample
-var columns = Reflect.GetProperties<Order>();   // made once
-Arena work = Arena.Create(4096);                // made once
-PrintColumn(work, columns, new Order(42, "gold"), "Tier");
-PrintColumn(work, columns, new Order(7, "silver"), "Total");
-```
+The SDK checks each getter the lookup can call. Use a sealed type in your program
+that derives directly from `object`, has no static constructor and whose getters
+just read `int` or `string` fields, like `Order` above.
 
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-let columns = Reflect.GetProperties<Order>()   // made once
-let work = Arena.Create(4096un)                // made once
-printColumn work columns { Total = 42; Tier = "gold" } "Tier"
-printColumn work columns { Total = 7; Tier = "silver" } "Total"
-```
-
-```text
-Tier = gold
-Total = 7
-```
-
-After 100 calls the heap had grown 0 bytes. A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the
-SDK can't check `GetValue` in it and stops with `ZERO036`. Calls that use the same arena must run one after another.
-Give each thread, and each task or fiber that can wait in the middle,
-[an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+Get the array inside the scope and read it directly. A cached array can hold
+other getters, so the SDK refuses it with `ZERO036`. If you need to cache the array,
+use an [object scope](../memory/run-dotnet-code-in-an-arena.html) only after checking
+that the getters and the caller keep no references to temporary objects.
 
 ## Use the value as its real type
 
@@ -172,12 +156,36 @@ for property in fields do
 `total` is 42 at the end. If there were no `int` property called `Total`, it would still be 0. If 0 can also be
 a real answer in your program, use a second variable that says whether you found the property.
 
-<div class="leak-note">
+To repeat the lookup, check the value itself inside the scope and return just the
+number. The caller gets 42 even after the scope frees the object that held it.
 
-⚠️ **This leaks if it runs again and again.** Each round leaves about 260 bytes. Get the list of properties once, and read the value
-in a function with an [object scope](#read-properties-many-times). Return the `int`.
+<!-- sample: sdk/test/fixtures/temporaryreflection/Program.cs total -->
+```csharp
+static int ReadTotal(Order order)
+{
+    using var scope = Temporary.Open();
+    int total = 0;
+    foreach (var property in Reflect.GetProperties<Order>())
+        if (property.Name == "Total" && property.GetValue(order) is int n)
+            total = n;
+    return total;
+}
+```
 
-</div>
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryreflection/Program.fs total -->
+```fsharp no-check reason="the temporary_reflection SDK test builds and runs it"
+let readTotal (order: Order) =
+    use scope = Temporary.Open()
+    let mutable total = 0
+    for property in Reflect.GetProperties<Order>() do
+        if property.Name = "Total" then
+            match property.GetValue order with
+            | :? int as n -> total <- n
+            | _ -> ()
+    total
+```
 
 ## Set a property, call a method, make an object
 
@@ -191,28 +199,36 @@ There is one call for each kind of thing you can ask about:
 | `Reflect.GetUnionCases<T>()` | the cases of a public F# union (a class, not a struct), in the order of their tags | `Create(fields)` makes that case; `Name`, `Tag` and the field types describe it |
 | `Reflect.GetTypeInfo<T>()` | one description of the type | read its type, its short name, its base type and its interfaces |
 
-For example, this makes an order through its constructor:
+If you only need the new order for a calculation, call its constructor inside
+the scope. Passing `7` and `"silver"` gives you 7. The scope frees the constructor
+descriptions, the argument array and the new order. Returning the order itself
+would leave the caller pointing at freed memory, so the SDK refuses that.
 
-```csharp no-sample
-var constructor = Reflect.GetConstructors<Order>()[0];
-var made = (Order)constructor.Invoke(7, "silver");
-Console.WriteLine(made.Total);   // 7
+<!-- sample: sdk/test/fixtures/temporaryreflection/Program.cs make -->
+```csharp
+static int MakeOrder(int total, string tier)
+{
+    using var scope = Temporary.Open();
+    var constructor = Reflect.GetConstructors<Order>()[0];
+    var made = (Order)constructor.Invoke(total, tier);
+    return made.Total;
+}
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-let constructor = Reflect.GetConstructors<Order>()[0]
-let made = constructor.Invoke(box 7, box "silver") :?> Order
-printfn "%d" made.Total // 7
+<!-- sample: sdk/test/fixtures/temporaryreflection/Program.fs make -->
+```fsharp no-check reason="the temporary_reflection SDK test builds and runs it"
+let makeOrder (total: int) (tier: string) =
+    use scope = Temporary.Open()
+    let constructor = Reflect.GetConstructors<Order>()[0]
+    let made = constructor.Invoke(box total, box tier) :?> Order
+    made.Total
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Keep the constructor in a variable instead of asking for it each time. If you need the new
-object only for a moment, make it inside an [object scope](#read-properties-many-times).
-
-</div>
+This works for a constructor like the one on `Order` that just initializes fields
+from `int` and `string` arguments. Setters and reflected method calls still need to
+stay outside the temporary scope.
 
 Things to know about these calls:
 
@@ -226,34 +242,40 @@ Things to know about these calls:
 
 ## Ask about a type you only know at run time
 
-A call such as `Reflect.GetProperties<Order>()` names the type, so the build knows what to add. Sometimes the
-type is known only when the program runs, for example when you have an `object` and want the properties of
-whatever it is:
+Sometimes you have an `object` and want to print all its properties. Ask for the
+descriptions using the object's type. For the order above, this prints `Total = 42`
+and `Tier = gold` on separate lines.
 
-```csharp no-sample
+<!-- sample: sdk/test/fixtures/temporaryreflection/Program.cs all -->
+```csharp
 static void PrintAll(object item)
 {
+    using var scope = Temporary.Open();
     foreach (var property in Reflect.GetProperties(item.GetType()))
-        Console.WriteLine(property.Name + " = " + property.GetValue(item));
+    {
+        Console.Write(property.Name + " = ");
+        Console.WriteLine(property.GetValue(item));
+    }
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+<!-- sample: sdk/test/fixtures/temporaryreflection/Program.fs all -->
+```fsharp no-check reason="the temporary_reflection SDK test builds and runs it"
 let printAll (item: obj) =
+    use scope = Temporary.Open()
     for property in Reflect.GetProperties(item.GetType()) do
-        printfn "%s = %O" property.Name (property.GetValue item)
+        Console.Write(property.Name + " = ")
+        Console.WriteLine(property.GetValue item)
 ```
 
-<div class="leak-note">
+With `Automatic`, keep a call to `Reflect.GetProperties<Order>()` elsewhere in
+the program or register `Order` as shown below. The SDK checks **every** getter
+that the run-time lookup could reach. One unchecked getter on another registered
+type can cause `ZERO036` even if you only pass orders.
 
-⚠️ **This leaks if it runs again and again.** Call `PrintAll` in an [object scope](#read-properties-many-times). It frees
-the list of properties, the values and the strings.
-
-</div>
-
-Now the build can't know which types to add. The setting in the project file and an attribute decide it:
+The project setting and any attributes decide which types the lookup can find.
 
 | `ZeroReflection` | Types that are added |
 |---|---|
@@ -322,9 +344,8 @@ about the interface.
 - Signed assemblies, GPU projects, and C# programs for the desktop that export named native functions can't use
   it.
 - With reflection on, the SDK leaves out one of its optimizations of loops.
-- The descriptions, the argument arrays and the values returned as `object` are ordinary objects. If you make them
-  inside an [object scope](../../concepts/glossary.html#object-scope), a block that frees its objects at the end,
-  don't use them after it.
+- The descriptions, argument arrays and boxed values are ordinary objects. In a
+  [temporary scope](#read-properties-many-times), use them before the scope closes.
 
 <a id="run-the-examples-from-source"></a>
 
@@ -334,7 +355,9 @@ The [C# program](https://github.com/OnurGumus/zero-csharp/tree/master/sdk/test/f
 [F# program](https://github.com/OnurGumus/zero-csharp/tree/master/sdk/test/fixtures/fsreflect) that test this
 feature are in the repository, and so is the
 [source of `Zero.Reflection`](https://github.com/OnurGumus/zero-csharp/tree/master/sdk/ZeroCSharp.Reflection).
-The rest of this section is for people who want to run these tests.
+Add `temporary_reflection` after `reflection` in the commands below to run the
+[C# and F# temporary examples](https://github.com/OnurGumus/zero-csharp/tree/master/sdk/test/fixtures/temporaryreflection)
+and check that unsafe uses fail to build.
 
 Follow [Build from the repository](../platforms/build-from-the-repository.html) to build the bflat fork next to
 zero-csharp. Run the commands below from the zero-csharp root. Packing the SDK needs

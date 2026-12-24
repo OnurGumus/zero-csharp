@@ -2559,6 +2559,7 @@
       <_ZeroTemporaryCommand Condition="'$(_ZeroLoopOutput)' != ''">temporary-loops</_ZeroTemporaryCommand>
       <_ZeroLoopArgs>--references @(ReferencePath->'&quot;%(FullPath)&quot;', ' ')</_ZeroLoopArgs>
       <_ZeroLoopArgs Condition="'$(_ZeroLoopOutput)' != ''">&quot;$(_ZeroLoopOutput)&quot; &quot;$(ZeroRefDir)FSharp.Control.dll&quot; @(ReferencePath->'&quot;%(FullPath)&quot;', ' ')</_ZeroLoopArgs>
+      <_ZeroLoopArgs Condition="'$(_ZeroReflectionEnabled)' == 'true' and '$(ZeroReflection)' == 'Full'">$(_ZeroLoopArgs) --reflection-full</_ZeroLoopArgs>
     </PropertyGroup>
     <WriteLinesToFile File="$(IntermediateOutputPath)zero-temporary.rsp" Overwrite="true" WriteOnlyWhenDifferent="true"
                       Lines="$(_ZeroTemporaryCommand);@(IntermediateAssembly->'&quot;%(FullPath)&quot;');$(_ZeroLoopArgs)" />

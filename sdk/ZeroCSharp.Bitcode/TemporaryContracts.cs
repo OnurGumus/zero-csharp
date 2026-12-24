@@ -25,6 +25,7 @@ static partial class TemporaryCheck
         string[] lines = File.ReadAllLines(path);
         bool found = false, local = true;
         bool core = false, matches = true;
+        bool reflection = false, reflectionMatches = true, fsharp = false, fsharpMatches = true;
         bool dataMatches = true, compression = false, compressionMatches = true;
         HashSet<string> providers = new(StringComparer.Ordinal);
         foreach (string file in references.Distinct())
@@ -41,6 +42,16 @@ static partial class TemporaryCheck
                 if (!string.Equals(name, "BflatLib", StringComparison.OrdinalIgnoreCase))
                 {
                     local = false;
+                    if (string.Equals(name, "FSharp.Core", StringComparison.OrdinalIgnoreCase))
+                    {
+                        fsharp = true;
+                        fsharpMatches &= lines.Contains(ReflectionUnbox + Fingerprint(file));
+                    }
+                    if (string.Equals(name, ReflectionApi, StringComparison.OrdinalIgnoreCase))
+                    {
+                        reflection = true;
+                        reflectionMatches &= lines.Contains(ReflectionApi + " " + Fingerprint(file));
+                    }
                     if (string.Equals(name, CompressionPackage, StringComparison.OrdinalIgnoreCase))
                     {
                         compression = true;
@@ -68,6 +79,11 @@ static partial class TemporaryCheck
             throw new ToolFailure("temporary-contracts", "Cannot verify temporary contracts without a BflatLib reference.");
         var contracts = new HashSet<string>(lines.Skip(1), StringComparer.Ordinal);
         if (tensors && core && matches) contracts.Add(TensorCore);
+        if (reflection && reflectionMatches)
+        {
+            contracts.Add(ReflectionApi);
+            if (fsharp && fsharpMatches) contracts.Add(ReflectionUnbox);
+        }
         if (compression && compressionMatches) contracts.Add(CompressionPackage);
         if (dataMatches) contracts.UnionWith(providers);
         if (local) contracts.Add(ClosedXmlProgram);
@@ -169,6 +185,10 @@ static partial class TemporaryCheck
             var core = Path.Combine(refs, layout, "System.Private.CoreLib.dll");
             if (File.Exists(core)) signatures.Add(TensorCore + Fingerprint(core));
         }
+        string reflection = Path.Combine(refs, ReflectionApi + ".dll");
+        if (File.Exists(reflection)) VerifyReflectionApi(reflection, signatures);
+        var fsharp = Path.Combine(refs, "fsharp", "FSharp.Core.dll");
+        if (File.Exists(fsharp)) VerifyReflectionUnbox(fsharp, signatures);
         if (packages.Length >= 3) DatabaseContracts(packages, signatures);
         if (packages.Length is 1 or 4) CompressionContracts(packages[^1], signatures);
         File.WriteAllLines(output, signatures);

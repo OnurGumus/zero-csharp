@@ -5,6 +5,23 @@ using ZeroBitcode;
 static class BclSpecs
 {
     [Prove, NoAlloc]
+    static bool TemporaryDescriptorLifetime(int first, int second, int a, int b)
+    {
+        var origin = TemporaryFlow.Join((TemporaryOrigin)first, (TemporaryOrigin)second);
+        var array = TemporaryFlow.JoinReceiver((TemporaryReceiver)a, (TemporaryReceiver)b);
+        var descriptor = TemporaryFlow.Descriptor(origin, array);
+        var element = TemporaryFlow.Read(origin, false);
+        bool local = first == (int)TemporaryOrigin.Allocation && first == second && a == b;
+        return (descriptor == TemporaryReceiver.Property) ==
+                (local && a == (int)TemporaryReceiver.Properties) &&
+            (descriptor == TemporaryReceiver.Constructor) ==
+                (local && a == (int)TemporaryReceiver.Constructors) &&
+            (descriptor == TemporaryReceiver.Unknown ||
+                (!TemporaryFlow.CanStore(TemporaryOrigin.Outside, element) &&
+                 !TemporaryFlow.CanStore(element, TemporaryOrigin.Allocation)));
+    }
+
+    [Prove, NoAlloc]
     static bool TemporaryFiberLifetime(int first, int second)
     {
         // A static worker sees the parent's state as a loan. Neither

@@ -36,6 +36,8 @@ static partial class TemporaryCheck
 
     public static int Run(string file, string? output = null, string? controlFile = null, string[]? references = null)
     {
+        bool full = references is [.., "--reflection-full"];
+        if (full) references = references![..^1];
         using var resolver = new DefaultAssemblyResolver();
         if (controlFile != null)
         {
@@ -61,6 +63,12 @@ static partial class TemporaryCheck
         try { module.ReadSymbols(); } // from a .pdb, or in the file itself
         catch (SymbolsNotMatchingException) { } // offsets still identify each use
         catch (SymbolsNotFoundException) { }
+        // The intermediate assembly still has Reflect queries. Give
+        // the check the same factories as the later native input.
+        if (output == null && calls.Any(m => m.DeclaringType.Scope.Name == ReflectionApi &&
+            m.DeclaringType.FullName == "Zero.Reflection.Reflect" && m.Name is "GetProperties" or "GetConstructors") &&
+            contracts.Value.Contains(ReflectionApi))
+            PrepareReflection(module, resolver, references!, full);
         int errors = 0;
         List<(Op, MethodReference)> loops = [];
         foreach (var method in module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody))
@@ -121,7 +129,7 @@ static partial class TemporaryCheck
         {
             if (Path.GetDirectoryName(output) is { Length: > 0 } directory)
                 Directory.CreateDirectory(directory);
-            CompilerCaches.WriteWithSymbols(module, output);
+            CompilerCaches.WriteWithSymbols(module, output!);
         }
         return 0;
     }
@@ -1012,6 +1020,13 @@ static partial class TemporaryCheck
                 // F# isNull emits box on a reference type. Keep its lifetime.
                 case Code.Box when op.Operand is TypeReference
                     { MetadataType: MetadataType.String } or TypeReference { FullName: JNode, Scope.Name: "BflatLib" }: break;
+                case Code.Unbox_Any when !library && op.Operand is TypeReference { MetadataType: MetadataType.Int32 } &&
+                    stack.Count > 0 && stack[^1].Receiver == TemporaryReceiver.ReflectedValue:
+                    Pop(); stack.Add(default); break;
+                // F# emits unbox.any for this reference cast too.
+                case Code.Unbox_Any when !library && op.Operand is TypeDefinition { IsValueType: false, IsSealed: true } &&
+                    op.Previous.Operand is MethodReference { FullName: InvokeConstructor, DeclaringType.Scope.Name: ReflectionApi } &&
+                    !targets.Contains(op) && region.Contains(op.Previous): break;
                 // Copy a numeric scalar out of its temporary box.
                 case Code.Unbox_Any when !library && !targets.Contains(op) && region.Contains(op.Previous) &&
                     op.Previous.Operand is MethodReference { FullName: DbScalar, DeclaringType.Scope.Name: DataPackage } &&
@@ -1031,7 +1046,9 @@ static partial class TemporaryCheck
                     break;
                 case Code.Ldelem_Ref: case Code.Ldelem_Any:
                     Pop(); // index
-                    stack.Add(Pop().Read(op.Operand is TypeReference elementType && CollectionScalar(elementType)));
+                    var array = Pop();
+                    stack.Add(array.Read(op.Operand is TypeReference elementType && CollectionScalar(elementType))
+                        with { Receiver = TemporaryFlow.Descriptor(array.Origin, array.Receiver) });
                     break;
                 case Code.Ceq: case Code.Clt: case Code.Clt_Un: case Code.Cgt: case Code.Cgt_Un:
                 case >= Code.Ldelem_I1 and <= Code.Ldelem_R8:
@@ -1123,6 +1140,9 @@ static partial class TemporaryCheck
                         result = Fresh().Read();
                     else if (!library && IsString(call) && call.FullName == "System.String System.String::Concat(System.String[])")
                         result = Fresh().Read();
+                    else if (contracts != null && ReflectionCall(method, op, call, inputs, region, targets,
+                        contracts, Fresh()) is { } reflected)
+                        result = reflected;
                     else if (contracts != null && opening != null && depth == 0 && nested is { Count: 0 } &&
                         JoinedFibers(method, op, inputs, region, targets, contracts))
                         result = default;

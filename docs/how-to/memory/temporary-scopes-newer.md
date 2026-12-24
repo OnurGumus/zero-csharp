@@ -382,6 +382,9 @@ refuses `Exception.Message` because a subclass can override it.
 - **Channels and pipes** can [pass integers between fibers](../concurrency/use-channels.html#free-the-pipeline)
   and [copy bytes through a pipe](../concurrency/use-channels.html#stream-bytes-through-a-pipe).
   Follow the `Fiber.Spawn` calls with `Fiber.Run()` so every worker finishes before disposal.
+- **Reflection** can [read a property by name](../libraries/use-reflection.html#read-properties-many-times)
+  or call a constructor on a simple record with `int` and `string` fields. Get the descriptions
+  inside the scope and return only the number you need.
 - **Compression** can [pack and unpack files](../libraries/compress-data.html#compress-many-files)
   and read ZIP entries. Open both ends of a copy inside the scope. To keep unpacked bytes,
   pass in a buffer and return the count.

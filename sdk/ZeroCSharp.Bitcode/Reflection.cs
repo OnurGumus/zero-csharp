@@ -119,7 +119,7 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
         known.TryAdd(Key(type), type);
     }
 
-    void Rewrite(bool full)
+    internal void Rewrite(bool full)
     {
         var types = module.GetTypes().ToArray();
         foreach (var attr in module.Assembly.CustomAttributes)

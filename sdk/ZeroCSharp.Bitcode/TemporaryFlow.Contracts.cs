@@ -16,7 +16,8 @@ internal enum TemporaryReceiver
     StringReader, XmlSettings, XmlReader, XmlWriter, XmlOutput, XmlRawWriter, XmlNameTable,
     XDocument, XElement, XAttribute, XElements, XIterator,
     DomDocument, DomNode, DomList, DomIterator, StringWriter, JsonNode, JsonSettings, XmlSerializer, XmlNamespaces,
-    WorkArena, StrBuilder, FormatHandler, AppendHandler, BoxedScalar, InvariantCulture, StreamWriter, Process, StringArray, Database, Zip, PeriodicTimer
+    WorkArena, StrBuilder, FormatHandler, AppendHandler, BoxedScalar, InvariantCulture, StreamWriter, Process, StringArray, Database, Zip, PeriodicTimer,
+    Properties, Constructors, Property, Constructor, ReflectedValue
 }
 
 internal static class TemporaryFlow
@@ -43,6 +44,16 @@ internal static class TemporaryFlow
             TemporaryReceiver.XmlSerializer or TemporaryReceiver.XmlNamespaces or
             TemporaryReceiver.StrBuilder or TemporaryReceiver.FormatHandler or TemporaryReceiver.AppendHandler or
             TemporaryReceiver.BoxedScalar or TemporaryReceiver.JsonNode or TemporaryReceiver.JsonSettings;
+
+    // Only an array from a checked factory, used exclusively for
+    // indexing, yields a descriptor with a known callback.
+    internal static TemporaryReceiver Descriptor(TemporaryOrigin origin, TemporaryReceiver array) =>
+        origin != TemporaryOrigin.Allocation ? TemporaryReceiver.Unknown : array switch
+        {
+            TemporaryReceiver.Properties => TemporaryReceiver.Property,
+            TemporaryReceiver.Constructors => TemporaryReceiver.Constructor,
+            _ => TemporaryReceiver.Unknown
+        };
 
     // Constant in a JsonNode slot is null. The only other constant we
     // track, Encoding.UTF8, cannot be assigned to this reference type.
