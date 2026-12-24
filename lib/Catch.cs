@@ -745,9 +745,60 @@ public static partial class Catch
                 return;
             s_leaveLock = leave;
             s_locksAfter = &LocksAfter;
+#if ZERO_SDK
+            ReleaseLocksIn = &LeaveRange;
+#endif
             Push((HeldLocks*)frame->Locks, entry);
         }
     }
+
+#if ZERO_SDK
+    // Only linked by programs that track locks. The arena calls this while
+    // all the lock owners in the half-open range are still live.
+    internal static unsafe delegate*<byte*, byte*, void> ReleaseLocksIn;
+
+    static unsafe void LeaveRange(byte* low, byte* high)
+    {
+        // SAFETY: each live catch owns one list. Walk from newest to oldest
+        // so LeaveLock removes exactly this acquisition, including recursion.
+        unsafe
+        {
+            for (CatchFrame* frame = LockListing(CatchFrames.Innermost); frame != null; frame = LockListing(frame->Outer))
+            {
+                var held = (HeldLocks*)frame->Locks;
+                for (int i = held->Count - 1; i >= 0; i--)
+                {
+                    nint entry = *Slot(held, i);
+                    byte* address = (byte*)(entry & ~(nint)1);
+                    if (address < low || address >= high) continue;
+                    LeaveLock(entry);
+                    s_leaveLock(entry);
+                }
+            }
+        }
+    }
+
+    // The matching Monitor.Exit is in an enclosing finally. Keep this
+    // acquisition with the catch outside it, leaving other locks alone.
+    internal static void RetainMonitor(int catches)
+    {
+        // SAFETY: emitted immediately after a successful Monitor.Enter.
+        // Only the catch regions between that call and its finally count.
+        unsafe
+        {
+            CatchFrame* frame = LockListing(CatchFrames.Innermost);
+            if (frame == null || frame->Kind != CatchKind.Region) return;
+            var held = (HeldLocks*)frame->Locks;
+            if (held->Count == 0) return;
+            nint entry = *Slot(held, held->Count - 1);
+            if ((entry & 1) == 0) return;
+            held->Count--;
+            while (catches-- > 0 && frame != null && frame->Kind == CatchKind.Region)
+                frame = LockListing(frame->Outer);
+            if (frame != null) Push((HeldLocks*)frame->Locks, entry);
+        }
+    }
+#endif
 
     static unsafe void Push(HeldLocks* held, nint entry)
     {

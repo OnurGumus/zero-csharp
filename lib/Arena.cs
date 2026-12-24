@@ -1888,6 +1888,20 @@ public partial struct Arena
                 if (current == state)
                     Fail(state, name + ": the arena is in use by an object scope that is still open on this thread");
             }
+#if ZERO_SDK
+            // A finally can rewind this arena before the enclosing catch
+            // runs. A tracked LockOwner can be inside the discarded tail.
+            if (Catch.ReleaseLocksIn != null)
+            {
+                Block* first = mark == null ? state->First : (Block*)mark->Block;
+                for (Block* b = first; b != null; b = b->Next)
+                {
+                    byte* low = mark != null && b == first ? mark->Ptr : b->Start;
+                    byte* high = b == state->Current ? state->Ptr : b->End;
+                    if (low < high) Catch.ReleaseLocksIn(low, high);
+                }
+            }
+#endif
             if (!state->Poison)
                 return;
 #if !ZERO_DOTNET

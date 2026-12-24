@@ -95,6 +95,81 @@ static class Program
         return saved[0] == 42 ? 0 : 3;
     }
 
+    static bool MonitorFinally(bool attempt)
+    {
+        object gate = new object();
+        bool taken = false;
+        try
+        {
+            if (attempt) Monitor.TryEnter(gate, ref taken);
+            else Monitor.Enter(gate, ref taken);
+            throw new FormatException();
+        }
+        catch (FormatException)
+        {
+            if (!taken || !Monitor.IsEntered(gate)) return false;
+        }
+        finally
+        {
+            if (taken) Monitor.Exit(gate);
+        }
+        return !Monitor.IsEntered(gate);
+    }
+
+    static bool DirectMonitorFinally(object gate)
+    {
+        try
+        {
+            Monitor.Enter(gate);
+            throw new FormatException();
+        }
+        catch (FormatException)
+        {
+            if (!Monitor.IsEntered(gate)) return false;
+        }
+        finally { Monitor.Exit(gate); }
+        return !Monitor.IsEntered(gate);
+    }
+
+    static bool ScopedLock(bool rewind)
+    {
+        Arena arena = Arena.Create(1024);
+        Arena.ObjectScope before;
+        unsafe { before = arena.AllocateObjectsHere(); } // SAFETY: closed before Destroy.
+        var outer = new Lock();
+        outer.Enter();
+        try
+        {
+            try
+            {
+                // SAFETY: the dictionary stays inside the object scope.
+                unsafe
+                {
+                    if (rewind)
+                    {
+                        using var scope = arena.OpenObjectScope();
+                        _ = new ConcurrentDictionary<int, int>()[1];
+                    }
+                    else
+                    {
+                        using var scope = arena.OpenScope();
+                        _ = new ConcurrentDictionary<int, int>()[1];
+                    }
+                }
+                return false;
+            }
+            finally { outer.Exit(); }
+        }
+        catch (KeyNotFoundException)
+        {
+            bool released = !outer.IsHeldByCurrentThread;
+            before.Dispose();
+            unsafe { arena.Destroy(); } // SAFETY: both scopes have closed.
+            return released;
+        }
+    }
+
+
     static bool LockRecovery()
     {
         var gate = new Lock();
@@ -148,6 +223,9 @@ static class Program
                 return 2;
         }
         if (!LockRecovery()) return 14;
+        if (!MonitorFinally(false) || !MonitorFinally(true) ||
+            !DirectMonitorFinally(new object())) return 15;
+        if (!ScopedLock(true) || !ScopedLock(false)) return 16;
         var number = new Box<int>(42);
         if (number.Read(x => x + 1, 0) != 43 || number.Cleanups != 1) return 3;
         var text = new Box<string>("bad");

@@ -103,6 +103,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
     readonly MethodReference scopeOrder = Helper(module, lib, "ScopeOrder");
     readonly MethodReference restoreScope = Helper(module, lib, "RestoreScope");
     readonly MethodReference retainScope = Helper(module, lib, "RetainScope");
+    readonly MethodReference retainMonitor = Helper(module, lib, "RetainMonitor");
     readonly MethodReference preserveObjects = Helper(module, lib, "PreserveObjectError");
     readonly MethodReference preserveScope = Helper(module, lib, "PreserveScopeError");
     readonly MethodReference resume = Helper(module, lib, "Resume");
@@ -381,6 +382,41 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             return levels;
         }
 
+        // C# nests a catch inside the try of a trailing finally. A guarded
+        // Monitor.Enter in that catch's try must survive until the matching
+        // finally reads the taken flag and calls Exit. Ordinary lock blocks
+        // have no intervening catch and need no extra instructions.
+        int MonitorDepth(Op enter, bool guarded)
+        {
+            int at = Index(enter), catches = 0;
+            var input = enter.Previous;
+            // Use the guard local when present, otherwise the gate itself.
+            if (guarded ? input.OpCode.Code is not (Code.Ldloca or Code.Ldarga)
+                        : input.OpCode.Code is not (Code.Ldloc or Code.Ldarg)) return 0;
+            for (int i = regions.Count - 1; i >= 0; i--)
+            {
+                var region = regions[i];
+                if (at < region.Begin || at >= region.End) continue;
+                var handler = region.Handlers[0];
+                if (handler.HandlerType != ExceptionHandlerType.Finally)
+                {
+                    catches++;
+                    continue;
+                }
+                bool readsGuard = false;
+                for (var op = handler.HandlerStart; op != handler.HandlerEnd; op = op.Next)
+                {
+                    if (op.OpCode.Code is Code.Ldloc or Code.Ldarg && op.Operand == input.Operand)
+                        readsGuard = true;
+                    if (readsGuard && (guarded || op.Previous.Operand == input.Operand) &&
+                        op.OpCode.Code == Code.Call && op.Operand is MethodReference
+                        { DeclaringType.FullName: "System.Threading.Monitor", Name: "Exit" })
+                        return catches;
+                }
+            }
+            return 0;
+        }
+
         // A handler can continue at a loop header before the assignment.
         // Follow both normal and exceptional successors until this value
         // is overwritten. A path may even re-enter the same try.
@@ -519,6 +555,27 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                         case Code.Localloc when state == null:
                             // The pointer could outlive the outlined try body.
                             throw owner.Unsupported("stackalloc inside a protected block");
+                        case Code.Call when op.Operand is MethodReference
+                            { DeclaringType.FullName: "System.Threading.Monitor", DeclaringType.Scope.Name: "BflatLib",
+                              Name: "Enter" or "TryEnter", ReturnType.MetadataType: MetadataType.Void } enter:
+                            Emit(Op.Create(Call, enter));
+                            bool guarded = enter.Parameters.Count > 1 &&
+                                enter.Parameters[^1].ParameterType.FullName == "System.Boolean&";
+                            int catches = owner.MonitorDepth(op, guarded);
+                            if (catches != 0)
+                            {
+                                // A failed TryEnter has no new acquisition to move.
+                                var doneTaking = Op.Create(Nop);
+                                if (enter.Name == "TryEnter")
+                                {
+                                    Read(owner.slots[op.Previous.Operand]);
+                                    Emit(Op.Create(Brfalse, doneTaking));
+                                }
+                                Emit(Op.Create(Ldc_I4, catches));
+                                Emit(Op.Create(Call, owner.Runtime.retainMonitor));
+                                Emit(doneTaking);
+                            }
+                            break;
                         case Code.Leave:
                             Leave((Op)op.Operand);
                             break;
