@@ -2400,6 +2400,9 @@
          while setting up their first protected entry. Portable
          libraries can be linked into an executable with handlers enabled. -->
     <_ZeroRecoverySetup Condition="('$(_ZeroExceptions)' == 'true' and '$(ZeroTarget)' != 'pico2' and '$(ZeroTarget)' != 'r4') or ('$(OutputType)' == 'Library' and '$(ZeroNativeLibrary)' != 'true' and '$(ZeroExceptionHandling)' != 'false')">true</_ZeroRecoverySetup>
+    <_ZeroHandlerHost>$(DOTNET_HOST_PATH)</_ZeroHandlerHost>
+    <_ZeroHandlerHost Condition="'$(_ZeroHandlerHost)' == ''">dotnet</_ZeroHandlerHost>
+    <_ZeroHandlerMethods>&quot;$(_ZeroHandlerHost)&quot; &quot;$(_ZeroBitcodeTool)&quot; exception-methods</_ZeroHandlerMethods>
     <_ZeroHandlerStamp>$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp</_ZeroHandlerStamp>
     <_ZeroHandlerStamp Condition="'$(_ZeroRecoverySetup)' == 'true'">$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).exceptions.stamp</_ZeroHandlerStamp>
   </PropertyGroup>
@@ -2417,8 +2420,12 @@
        Keep source locations for warnings already emitted by CoreCompile. -->
   <Target Name="ZeroNativeHandlersCheck" AfterTargets="ZeroCompileRewriteInput"
           Condition="'$(_ZeroExceptions)' == 'true' and '$(ZeroLanguage)' == 'CSharp' and '$(ZeroHandlersCheck)' != 'false' and '$(_ZeroHandlerSummaries)' != ''"
-          Inputs="$(_ZeroReflectInput);$(_ZeroHandlerSummaries);$(MSBuildThisFileDirectory)ZeroFSharpNative.cs.txt" Outputs="$(_ZeroHandlerStamp).native">
-    <ZeroFSharpNative Assembly="$(_ZeroReflectInput)" HandlerSummary="$(_ZeroHandlerSummaries)" RecoverySetup="$(_ZeroRecoverySetup)" PreviousWarnings="@(_ZeroHandlerWarnings)">
+          Inputs="$(_ZeroReflectInput);$(_ZeroHandlerSummaries);$(_ZeroBitcodeTool);$(MSBuildThisFileDirectory)ZeroFSharpNative.cs.txt" Outputs="$(_ZeroHandlerStamp).native">
+    <Exec Condition="'$(_ZeroRecoverySetup)' == 'true'" Command="$(_ZeroHandlerMethods) &quot;$(_ZeroReflectInput)&quot;"
+          ConsoleToMSBuild="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" ItemName="_ZeroNativeRecoveryMethods" />
+    </Exec>
+    <ZeroFSharpNative Assembly="$(_ZeroReflectInput)" HandlerSummary="$(_ZeroHandlerSummaries)" RecoveryMethods="@(_ZeroNativeRecoveryMethods)" PreviousWarnings="@(_ZeroHandlerWarnings)">
       <Output TaskParameter="Clean" PropertyName="_ZeroNativeHandlersClean" />
     </ZeroFSharpNative>
     <Touch Files="$(_ZeroHandlerStamp).native" AlwaysCreate="true" Condition="'$(_ZeroNativeHandlersClean)' == 'true'" />
@@ -2429,8 +2436,12 @@
   </Target>
   <Target Name="ZeroHandlersCheck" AfterTargets="CoreCompile"
           Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroDotnet)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true' and '$(ZeroHandlersCheck)' != 'false' and '$(_ZeroHandlerSummaries)' != ''"
-          Inputs="@(IntermediateAssembly);$(_ZeroHandlerSummaries);$(MSBuildThisFileDirectory)ZeroFSharpNative.cs.txt" Outputs="$(_ZeroHandlerStamp)">
-    <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" HandlerSummary="$(_ZeroHandlerSummaries)" RecoverySetup="$(_ZeroRecoverySetup)">
+          Inputs="@(IntermediateAssembly);$(_ZeroHandlerSummaries);$(_ZeroBitcodeTool);$(MSBuildThisFileDirectory)ZeroFSharpNative.cs.txt" Outputs="$(_ZeroHandlerStamp)">
+    <Exec Condition="'$(_ZeroRecoverySetup)' == 'true'" Command="$(_ZeroHandlerMethods) &quot;@(IntermediateAssembly->'%(FullPath)')&quot;"
+          ConsoleToMSBuild="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" ItemName="_ZeroRecoveryMethods" />
+    </Exec>
+    <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" HandlerSummary="$(_ZeroHandlerSummaries)" RecoveryMethods="@(_ZeroRecoveryMethods)">
       <Output TaskParameter="Clean" PropertyName="_ZeroHandlersCheckClean" />
       <Output TaskParameter="HandlerWarnings" ItemName="_ZeroHandlerWarnings" />
     </ZeroFSharpNative>

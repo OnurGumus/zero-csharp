@@ -654,7 +654,7 @@ CS
 }
 
 test_exception_noalloc() {
-    local name="native exception setup under NoAlloc" dir
+    local name="native exception setup under NoAlloc" dir tool methods
     can_build "$name" || return
     dir=$(fixture exception-noalloc)
     # A clean stamp from a build with handlers off must not mask the warning.
@@ -665,6 +665,14 @@ test_exception_noalloc() {
     fi
     if ! grep -q 'ZERO027.*WaitChecked.*may wait for a lock.*AcceptedSetup.*ExceptionRegion.Protect' "$LOG"; then
         fail "$name" "accepted first-use allocation masked a wait"; return
+    fi
+    # Only Work and AcceptedSetup get a recovery point. ScopeOnly has
+    # its own cleanup ticket and the step already has Catch.RunStep.
+    tool=${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode/zero-bitcode.dll
+    if grep -q 'ZERO027.*Step.MoveNext' "$LOG" ||
+       ! methods=$(dotnet "$tool" exception-methods "$dir/obj/Debug/$TFM/Program.dll") ||
+       [ "$(echo "$methods" | grep -c '^protect ')" != 2 ]; then
+        fail "$name" "unexpected recovery setup for a scope or builder catch"; return
     fi
     # Only the target assembly sees the handler under #if BFLAT.
     if run_in "$dir" noalloc-native build -p:DefineConstants=NATIVE_ONLY -p:WarningsAsErrors=ZERO027 ||

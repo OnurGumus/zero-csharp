@@ -75,6 +75,7 @@ static class Program
                zero-bitcode cx16-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
                zero-bitcode wasm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...] [--page] [--debug]
                zero-bitcode fsharp-proof-ref INPUT OUTPUT
+               zero-bitcode exception-methods ASSEMBLY.dll
                zero-bitcode exception-libraries CORE OUTDIR @REFERENCES
                zero-bitcode reflect INPUT OUTPUT API [--entry] [--full] [--fsharp] [--exceptions] [--no-reflection] [@REFERENCES]
                zero-bitcode native-loops RID ASSEMBLY OUTDIR CLANG [--fsharp | --wrapped | BFLAT ARGS [--no-handlers]]
@@ -196,6 +197,9 @@ static class Program
                     return 0;
                 case "wasm-bitcode":
                     WasmBuild.Bitcode(args[1..]);
+                    return 0;
+                case "exception-methods" when args.Length == 2:
+                    ExceptionRegions.ListProtectedMethods(args[1]);
                     return 0;
                 case "exception-libraries" when args.Length >= 3:
                     ExceptionRegions.RewriteLibraries(args[1], args[2], args[3..]);

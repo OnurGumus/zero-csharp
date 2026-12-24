@@ -49,8 +49,19 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         }
     }
 
-    internal static bool NeedsRewrite(ModuleDefinition program) =>
-        program.GetTypes().SelectMany(t => t.Methods).Any(NeedsRewrite);
+    static IEnumerable<MethodDefinition> ProtectedMethods(ModuleDefinition program) =>
+        program.GetTypes().SelectMany(t => t.Methods).Where(NeedsRewrite);
+
+    internal static bool NeedsRewrite(ModuleDefinition program) => ProtectedMethods(program).Any();
+
+    // ZERO027 sees the original IL. Report each generated recovery call's
+    // owning MethodDef row and first try offset in that same assembly.
+    internal static void ListProtectedMethods(string path)
+    {
+        using var program = ModuleDefinition.ReadModule(path);
+        foreach (var method in ProtectedMethods(program))
+            Console.WriteLine($"protect {method.MetadataToken.RID} {method.Body.ExceptionHandlers[0].TryStart.Offset}");
+    }
 
     static bool IsAsync(MethodDefinition method) => method.DeclaringType.Interfaces.Any(i =>
         i.InterfaceType.FullName == "System.Runtime.CompilerServices.IAsyncStateMachine");
@@ -81,8 +92,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         // Recovery shares the allocator and scratch snapshots in BflatLib.
         using var lib = ModuleDefinition.ReadModule(Path.Combine(Path.GetDirectoryName(system.FileName)!, "BflatLib.dll"));
         var pass = new ExceptionRegions(program, system, lib, fsharp, services);
-        foreach (var method in program.GetTypes().SelectMany(t => t.Methods)
-                     .Where(NeedsRewrite).ToArray())
+        foreach (var method in ProtectedMethods(program).ToArray())
             new RewriteMethod(pass, method).Run();
     }
 
