@@ -595,9 +595,19 @@ static partial class TemporaryCheck
                     if ((BigIntegerRead(op, region, targets) ?? JsonRead(op, region, targets, contracts)) is { } read)
                     {
                         CheckRead(op);
-                        if (read != op.Next) CheckRead(op.Next); // property name or array index
-                        // Even a lasting input can produce temporary text or bytes.
-                        stack.Add(Fresh().Read(CollectionScalar(((MethodReference)read.Operand).ReturnType)));
+                        if (read != op.Next) CheckRead(op.Next);
+                        var operation = (MethodReference)read.Operand;
+                        if (operation.FullName == WriteElement)
+                        {
+                            int output = Local(op.Next);
+                            if (output < 0 || !frame.Locals[output].Value.Is(TemporaryReceiver.JsonWriter))
+                                throw Unknown(method, read, "JsonElement.WriteTo with a nonlocal writer");
+                        }
+                        // Properties, enumerators and elements all carry a
+                        // document reference. Even a lasting input can produce
+                        // temporary text or bytes. Only scalar results may leave.
+                        if (operation.ReturnType.MetadataType != MetadataType.Void)
+                            stack.Add(Fresh().Read(CollectionScalar(operation.ReturnType) || operation.FullName == ValueKind));
                         Follow(read.Next, frame);
                         continue;
                     }

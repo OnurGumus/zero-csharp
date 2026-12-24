@@ -15,12 +15,15 @@ static partial class TemporaryCheck
     const string ElementCtor = $"System.Void {Element}::.ctor({Document},System.Int32)";
     const string WrongKind = $"System.InvalidOperationException {Element}::WrongKind(System.String,System.Text.Json.JsonTokenType)";
 
-    static void VerifyDisposable(TypeDefinition type, string signature)
+    static void VerifyDisposable(TypeDefinition type, string signature, bool valueType = false)
     {
         var dispose = type.Methods.Single(m => m.FullName == signature);
-        if (!type.IsSealed || type.BaseType.FullName != "System.Object" ||
+        if (!type.IsSealed || type.BaseType.FullName != (valueType ? "System.ValueType" : "System.Object") ||
             !type.Interfaces.Any(i => i.InterfaceType.FullName == "System.IDisposable" && FromCore(i.InterfaceType)) ||
-            type.Methods.Any(m => m.HasOverrides) ||
+            // Enumerators implement the boxed Current and GetEnumerator
+            // explicitly. Neither may redirect the IDisposable entry.
+            type.Methods.Any(m => m.HasOverrides && (!valueType ||
+                m.Overrides.Any(o => o.DeclaringType.FullName == "System.IDisposable"))) ||
             !dispose.IsPublic || !dispose.IsVirtual || !dispose.IsFinal || !dispose.IsNewSlot)
             throw new ToolFailure("temporary-contracts", $"Cannot verify disposal of {type.FullName}.");
     }
@@ -105,6 +108,8 @@ static partial class TemporaryCheck
     static Value? JsonCall(MethodReference call, Value[] inputs, Lazy<HashSet<string>> contracts)
     {
         var type = call.DeclaringType;
+        if (type.Scope.Name == "BflatLib" && !call.HasThis && call.FullName == CompareElements &&
+            contracts.Value.Contains(CompareElements)) return default(Value);
         if (type.Scope.Name == "BflatLib" && type.FullName == Document)
         {
             if (!call.HasThis && call.FullName == ParseText && contracts.Value.Contains(ParseText))
@@ -119,9 +124,9 @@ static partial class TemporaryCheck
         return null;
     }
 
-    // Never push a managed pointer to an element. The only instruction
-    // between the address and the read can be a simple load of the key
-    // or index. An expression that might change the receiver is refused.
+    // Never push a managed pointer to a JSON value. Consume the address
+    // with the operation. Only a simple key, index or writer load can
+    // intervene, so nothing can replace the receiver before the call.
     static Op? JsonRead(Op address, HashSet<Op> region, HashSet<Op> targets, Lazy<HashSet<string>>? contracts)
     {
         if (contracts == null || !region.Contains(address)) return null;
@@ -131,15 +136,19 @@ static partial class TemporaryCheck
             ParameterDefinition arg => arg.ParameterType,
             _ => null
         };
-        if (type is not { FullName: Element, Scope.Name: "BflatLib" }) return null;
+        if (type is not { FullName: Element or Property or ObjectCursor or ArrayCursor, Scope.Name: "BflatLib" })
+            return null;
         var next = address.Next;
         if (!region.Contains(next) || targets.Contains(next)) return null;
+        if (next.OpCode.Code == Code.Constrained)
+            return JsonCursorDispose(type, next, region, targets, contracts);
         bool argument = next.OpCode.Code is Code.Ldstr or >= Code.Ldc_I4_M1 and <= Code.Ldc_I4 or
             Code.Ldarg or Code.Ldarg_S or >= Code.Ldarg_0 and <= Code.Ldarg_3 or
             Code.Ldloc or Code.Ldloc_S or >= Code.Ldloc_0 and <= Code.Ldloc_3;
         if (argument) next = next.Next;
         return region.Contains(next) && !targets.Contains(next) && next.OpCode.Code == Code.Call &&
             next.Operand is MethodReference { HasThis: true, DeclaringType.Scope.Name: "BflatLib" } call &&
-            ElementRead(call) && call.HasParameters == argument && contracts.Value.Contains(call.FullName) ? next : null;
+            call.DeclaringType.FullName == type.FullName && (ElementRead(call) || JsonViewOperation(call)) &&
+            call.HasParameters == argument && contracts.Value.Contains(call.FullName) ? next : null;
     }
 }

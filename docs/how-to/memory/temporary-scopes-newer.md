@@ -319,8 +319,10 @@ freed.
 ## Use other objects
 
 - **JSON documents** can be [read in a temporary scope](../text/use-json-documents.html#free-the-document).
-  Parse a string, look up properties and array elements, and return a number or a Boolean.
-  Keep the document, its elements and any strings you read inside the scope.
+  You can [enumerate properties and arrays](../text/use-json-documents.html#go-through-all-properties-or-elements),
+  [write one value](../text/use-json-documents.html#write-a-value-out-again) or
+  [compare documents](../text/use-json-documents.html#compare-two-values).
+  Keep the document, enumerators, elements and strings in the scope. A number or Boolean can leave it.
   To [change or build a document](../text/use-json-documents.html#change-a-document-jsonnode),
   create the `JsonNode` tree and its children in the same scope.
 - **JSON writers** can [write one message per scope](../text/read-and-write-json.html#free-what-the-writer-made).

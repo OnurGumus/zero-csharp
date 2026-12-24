@@ -120,6 +120,7 @@ static partial class TemporaryCheck
         VerifyTree(module, signatures, Verify);
         VerifyDom(module, signatures, Check);
         VerifyNodes(module, signatures);
+        VerifyJsonViews(module, signatures, Check);
         File.WriteAllLines(output, signatures);
     }
 

@@ -129,8 +129,9 @@ build with `ZERO035`. A number or a Boolean can leave the scope safely.
 
 The SDK checks `Parse` on a string, `RootElement`, `GetProperty` with a string name, array indexing,
 `GetArrayLength`, `GetPropertyCount`, `GetString`, `GetRawText`, `GetInt32` and `GetBoolean`. For a
-name or index, use a literal or a variable. For other operations such as `EnumerateObject`,
-`Clone` or `WriteTo`, use an object scope.
+name or index, use a literal or a variable. You can also [walk a document](#go-through-all-properties-or-elements),
+[write one value](#write-a-value-out-again) and [compare two values](#compare-two-values)
+inside a temporary scope. For `Clone`, use an object scope.
 
 ### Keep a string with an object scope
 
@@ -240,26 +241,74 @@ A `byte` holds numbers up to 255, so 1815 doesn't fit.
 
 ### Go through all properties or elements
 
-`EnumerateObject` gives every property of an object, and `EnumerateArray` every element of an array.
-`ValueKind` tells you what a value is:
+Pass the JSON text from the first example to `PrintSummary`. The loop visits each
+property in order. `ValueKind` tells you what the value is. For strings and numbers,
+`GetRawText` preserves the original spelling, including the quotes around a string.
 
-<!-- sample: samples/JsonDocuments.cs kind -->
+<!-- sample: sdk/test/fixtures/temporaryjsonviews/Program.cs walk -->
 ```csharp
-static string Kind(JsonElement value) => value.ValueKind switch
+static void PrintSummary(string json)
 {
-    JsonValueKind.Object => "object",
-    JsonValueKind.Array => $"array of {value.GetArrayLength()}",
-    JsonValueKind.String => $"string \"{value.GetString()}\"",
-    JsonValueKind.Number => $"number {value.GetRawText()}",
-    JsonValueKind.True or JsonValueKind.False => "bool",
-    _ => "null",
-};
+    using var scope = Temporary.Open();
+    using var doc = JsonDocument.Parse(json);
+    foreach (JsonProperty property in doc.RootElement.EnumerateObject())
+    {
+        Console.Write(property.Name);
+        Console.Write(": ");
+        JsonElement value = property.Value;
+        switch (value.ValueKind)
+        {
+            case JsonValueKind.Object:
+                Console.WriteLine("object");
+                break;
+            case JsonValueKind.Array:
+                Console.Write("array of ");
+                Console.WriteLine(value.GetArrayLength());
+                break;
+            case JsonValueKind.String:
+                Console.Write("string ");
+                Console.WriteLine(value.GetRawText());
+                break;
+            case JsonValueKind.Number:
+                Console.Write("number ");
+                Console.WriteLine(value.GetRawText());
+                break;
+            case JsonValueKind.True:
+            case JsonValueKind.False:
+                Console.WriteLine("bool");
+                break;
+            default:
+                Console.WriteLine("null");
+                break;
+        }
+    }
+}
 ```
 
-<!-- sample: samples/JsonDocuments.cs walk -->
-```csharp
-foreach (JsonProperty property in root.EnumerateObject())
-    Console.WriteLine($"{property.Name}: {Kind(property.Value)}");
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryjsonviews/Program.fs walk -->
+```fsharp no-check reason="the temporary_json_views SDK test builds and runs it"
+let printSummary (json: string) =
+    use scope = Temporary.Open()
+    use doc = JsonDocument.Parse(json)
+    for property in doc.RootElement.EnumerateObject() do
+        Console.Write(property.Name)
+        Console.Write(": ")
+        let value = property.Value
+        match value.ValueKind with
+        | JsonValueKind.Object -> Console.WriteLine("object")
+        | JsonValueKind.Array ->
+            Console.Write("array of ")
+            Console.WriteLine(value.GetArrayLength())
+        | JsonValueKind.String ->
+            Console.Write("string ")
+            Console.WriteLine(value.GetRawText())
+        | JsonValueKind.Number ->
+            Console.Write("number ")
+            Console.WriteLine(value.GetRawText())
+        | JsonValueKind.True | JsonValueKind.False -> Console.WriteLine("bool")
+        | _ -> Console.WriteLine("null")
 ```
 
 ```text
@@ -271,11 +320,41 @@ tags: array of 2
 parents: object
 ```
 
-<div class="leak-note">
+To visit the items in the `tags` array, call `EnumerateArray`. Here `GetString`
+gives the decoded text without the quotes.
 
-⚠️ **This leaks if it runs again and again.** `GetString`, `GetRawText` and the `$"..."` in `Kind` make a new string each time. Put the loop into a function with an [object scope](#keep-a-string-with-an-object-scope).
+<!-- sample: sdk/test/fixtures/temporaryjsonviews/Program.cs array -->
+```csharp
+static void PrintTags(string json)
+{
+    using var scope = Temporary.Open();
+    using var doc = JsonDocument.Parse(json);
+    var tags = doc.RootElement.GetProperty("tags");
+    foreach (JsonElement tag in tags.EnumerateArray())
+        Console.WriteLine(tag.GetString());
+}
+```
 
-</div>
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryjsonviews/Program.fs array -->
+```fsharp no-check reason="the temporary_json_views SDK test builds and runs it"
+let printTags (json: string) =
+    use scope = Temporary.Open()
+    use doc = JsonDocument.Parse(json)
+    let tags = doc.RootElement.GetProperty("tags")
+    for tag in tags.EnumerateArray() do
+        Console.WriteLine(tag.GetString())
+```
+
+```text
+math
+poetry
+```
+
+Keep both loops inside the scope that owns the document. An enumerator, a
+`JsonProperty` and its `Value` all refer back to that document. You can return a
+count or a Boolean from the function.
 
 ### Keep one value and drop the document
 
@@ -317,47 +396,89 @@ let secondNumber (json: string) =
 
 ### Write a value out again
 
-`GetRawText` gives the text of a value exactly as it is in the document, with its spaces. `WriteTo`
-writes the value with a [`Utf8JsonWriter`](read-and-write-json.html), which removes the spaces. Here
-`parents` is the element from the first example:
+To print just the `parents` object from the first example, use `WriteTo` with
+a [`Utf8JsonWriter`](read-and-write-json.html). The default writer leaves out the
+spaces between tokens. For the exact original text, use `GetRawText`.
 
-<!-- sample: samples/JsonDocuments.cs write -->
+Create the buffer and writer inside the same scope as the document. These
+examples use `ArrayBufferWriter` from `System.Buffers` and `Encoding` from
+`System.Text`.
+
+<!-- sample: sdk/test/fixtures/temporaryjsonviews/Program.cs write -->
 ```csharp
-var output = new ArrayBufferWriter<byte>();
-using (var writer = new Utf8JsonWriter(output))
+static void PrintParents(string json)
+{
+    using var scope = Temporary.Open();
+    using var doc = JsonDocument.Parse(json);
+    var parents = doc.RootElement.GetProperty("parents");
+    var output = new ArrayBufferWriter<byte>();
+    using var writer = new Utf8JsonWriter(output);
     parents.WriteTo(writer);
-Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan));
+    writer.Flush();
+    Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan));
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryjsonviews/Program.fs write -->
+```fsharp no-check reason="the temporary_json_views SDK test builds and runs it"
+let printParents (json: string) =
+    use scope = Temporary.Open()
+    use doc = JsonDocument.Parse(json)
+    let parents = doc.RootElement.GetProperty("parents")
+    let output = ArrayBufferWriter<byte>()
+    use writer = new Utf8JsonWriter(output)
+    parents.WriteTo(writer)
+    writer.Flush()
+    Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan))
 ```
 
 ```text
 {"father":"Byron","mother":null}
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again**, because of the buffer, the writer and the text. Put it into a function with an [object scope](#keep-a-string-with-an-object-scope), and return the text with `CopyOut`.
-
-</div>
+`Flush` makes the bytes available before you read the buffer. The scope frees
+the document, buffer, writer and decoded text together. To keep the string,
+[copy it out of an explicit arena](#keep-a-string-with-an-object-scope).
 
 ### Compare two values
 
-`JsonElement.DeepEquals` compares what the values mean, not how they are written. `10` equals `1e1`,
-and the order of the properties in an object doesn't matter:
+`JsonElement.DeepEquals` compares numbers by value and ignores the order of
+object properties. It respects the order of array elements. Open one scope
+for both documents and return the Boolean result.
 
-<!-- sample: samples/JsonDocuments.cs deep -->
+<!-- sample: sdk/test/fixtures/temporaryjsonviews/Program.cs compare -->
 ```csharp
-using JsonDocument one = JsonDocument.Parse("{\"x\": 1, \"y\": [10, 0.5]}");
-using JsonDocument two = JsonDocument.Parse("{\"y\": [1e1, 5E-1], \"x\": 1.0}");
-Console.WriteLine(JsonElement.DeepEquals(one.RootElement, two.RootElement));
+static bool SameJson(string left, string right)
+{
+    using var scope = Temporary.Open();
+    using var one = JsonDocument.Parse(left);
+    using var two = JsonDocument.Parse(right);
+    return JsonElement.DeepEquals(one.RootElement, two.RootElement);
+}
 ```
 
-It prints `True`.
+<div class="fs-alt"></div>
 
-<div class="leak-note">
+<!-- sample: sdk/test/fixtures/temporaryjsonviews/Program.fs compare -->
+```fsharp no-check reason="the temporary_json_views SDK test builds and runs it"
+let sameJson (left: string) (right: string) =
+    use scope = Temporary.Open()
+    use one = JsonDocument.Parse(left)
+    use two = JsonDocument.Parse(right)
+    JsonElement.DeepEquals(one.RootElement, two.RootElement)
+```
 
-⚠️ **This leaks if it runs again and again.** Compare in a function with an [object scope](#keep-a-string-with-an-object-scope), and return the `bool`.
+These inputs give `True`. The properties are in a different order, and
+`10` and `1e1` represent the same number.
 
-</div>
+```text
+{"x": 1, "y": [10, 0.5]}
+{"y": [1e1, 5E-1], "x": 1.0}
+```
+
+Swapping the two items in the second array gives `False`.
 
 ### Comments, and other small options
 
@@ -631,7 +752,7 @@ JSON into your own types.
 This section is for people working on zero-csharp itself, not for SDK projects.
 
 - `samples/JsonDocuments.cs` and `samples/JsonNodes.cs` run the C# examples outside temporary scopes.
-- `sdk/test/fixtures/temporaryjson/` and `sdk/test/fixtures/temporaryjsonnode/` run the
-  temporary scope examples in C# and F#.
+- `sdk/test/fixtures/temporaryjson/`, `sdk/test/fixtures/temporaryjsonviews/` and
+  `sdk/test/fixtures/temporaryjsonnode/` run the temporary scope examples in C# and F#.
 - `scripts/json-check` compares `JsonDocument` with .NET 11's over millions of random documents: every
   element's answers, and the message of every exception.
