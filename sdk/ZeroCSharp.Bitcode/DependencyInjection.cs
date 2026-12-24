@@ -72,6 +72,31 @@ sealed partial class Reflection
             CheckDelegates(method);
     }
 
+    // zero-bitcode boxed-scopes: CreateScope returns a struct. As an
+    // IServiceScope, an IDisposable or an object it is copied to a new
+    // object, which nothing frees. (So is the scope of a delegate,
+    // scope.Dispose, but no other type avoids that.)
+    public static void WarnOfBoxes(string file)
+    {
+        using var program = ModuleDefinition.ReadModule(file);
+        try { program.ReadSymbols(); }
+        catch (SymbolsNotMatchingException) { }
+        catch (SymbolsNotFoundException) { }
+        foreach (var method in program.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody))
+        foreach (var instruction in method.Body.Instructions)
+        {
+            if (instruction.OpCode != OpCodes.Box ||
+                instruction.Operand is not TypeReference { FullName: InjectionSpace + "ServiceScope" } boxed ||
+                boxed.Scope.Name != InjectionAssembly) continue;
+            var next = instruction.Next?.OpCode == OpCodes.Dup ? instruction.Next.Next : instruction.Next;
+            if (next?.OpCode.Code is Code.Ldftn or Code.Ldvirtftn) continue;
+            var point = method.DebugInformation.SequencePoints.LastOrDefault(p => !p.IsHidden && p.Offset <= instruction.Offset);
+            string where = point == null ? file : $"{point.Document.Url}({point.StartLine},{point.StartColumn})";
+            Console.WriteLine($"{where}: warning ZERO040: this keeps a scope as an IServiceScope, an IDisposable or an object, " +
+                "which leaves a small object in memory each time. Declare it with var, or as ServiceScope.");
+        }
+    }
+
     // The factories, and the lambdas and local functions inside them, at any
     // depth: the compiler's names for those have a '<', which C#'s can't.
     HashSet<MethodDefinition> FactoryCode()

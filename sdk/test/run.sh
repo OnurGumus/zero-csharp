@@ -846,6 +846,40 @@ test_injection() {
     if ! grep -q "error ZERO039: Cannot instantiate implementation type 'ShopClock' for service type 'IClock'" "$LOG"; then
         fail "$name" "no ZERO039 for an abstract class"; return
     fi
+    dir=$(fixture injectionguide injection-boxed)
+    cat >> "$dir/Program.cs" <<'EOF'
+static class Scopes
+{
+    public static void Typed(ServiceProvider provider)
+    {
+        using IServiceScope scope = provider.CreateScope();
+    }
+    public static void Plain(ServiceProvider provider)
+    {
+        using var scope = provider.CreateScope();
+        ServiceScope other = provider.CreateScope();
+        Action close = other.Dispose;
+        close();
+    }
+}
+EOF
+    if ! run_in "$dir" injection-boxed build; then fail "$name" "an IServiceScope variable stopped the build"; return; fi
+    line=$(grep -n "using IServiceScope scope" "$dir/Program.cs" | cut -d: -f1)
+    if ! grep -q "Program.cs($line,.*warning ZERO040: " "$LOG"; then
+        fail "$name" "no ZERO040 for a scope kept as an IServiceScope"; return
+    fi
+    if grep "warning ZERO040" "$LOG" | grep -vq "Program.cs($line,"; then
+        fail "$name" "ZERO040 for a scope that isn't boxed"; return
+    fi
+    # Nothing changed: it warns again, and as an error it fails every build.
+    if ! run_in "$dir" injection-boxed-again build || ! grep -q "warning ZERO040: " "$LOG"; then
+        fail "$name" "the second build didn't give ZERO040"; return
+    fi
+    for again in error error-again; do
+        if run_in "$dir" injection-boxed-$again build -warnaserror:ZERO040 || ! grep -q "error ZERO040: " "$LOG"; then
+            fail "$name" "ZERO040 as an error didn't stop the build ($again)"; return
+        fi
+    done
     dir=$(fixture injectionguide injection-spans)
     cat >> "$dir/Program.cs" <<'EOF'
 static class Lists

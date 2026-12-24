@@ -2369,6 +2369,34 @@
       <FileWrites Include="$(IntermediateOutputPath)zero-thread-capture-check.stamp;$(_ZeroThreadCaptureRsp)" />
     </ItemGroup>
   </Target>
+  <!--
+    C# and F#, programs and libraries that use ZeroCSharp.DependencyInjection:
+    the warning ZERO040 for a scope kept as an IServiceScope, which copies
+    the struct to an object nothing frees (DependencyInjection.cs in
+    zero-bitcode). Not on .NET, which has a garbage collector.
+    <NoWarn>ZERO040</NoWarn> turns it off.
+  -->
+  <Target Name="ZeroScopeCheck" AfterTargets="CoreCompile"
+          Condition="'$(ZeroDependencyInjection)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroDotnet)' != 'true' and '$(ZeroTarget)' != 'dotnet'"
+          Inputs="@(IntermediateAssembly)" Outputs="$(IntermediateOutputPath)zero-scope-check.stamp">
+    <PropertyGroup>
+      <_ZeroScopeDotnet>$(DOTNET_HOST_PATH)</_ZeroScopeDotnet>
+      <_ZeroScopeDotnet Condition="'$(_ZeroScopeDotnet)' == ''">dotnet</_ZeroScopeDotnet>
+    </PropertyGroup>
+    <!-- As ZERO028: if the tool fails, the build goes on. -->
+    <Exec Command="&quot;$(_ZeroScopeDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; boxed-scopes &quot;@(IntermediateAssembly->'%(FullPath)')&quot;"
+          ConsoleToMSBuild="true" StandardOutputImportance="low" StandardErrorImportance="low" IgnoreExitCode="true">
+      <Output TaskParameter="ConsoleOutput" ItemName="_ZeroScopeLines" />
+      <Output TaskParameter="ExitCode" PropertyName="_ZeroScopeExit" />
+    </Exec>
+    <Message Importance="low" Condition="'$(_ZeroScopeExit)' != '0'" Text="ZeroCSharp.Sdk: the check for dependency injection scopes copied to the heap (ZERO040) was skipped: zero-bitcode boxed-scopes exited with $(_ZeroScopeExit)." />
+    <!-- Noted as checked only if nothing was reported: the next build warns again. -->
+    <Touch Files="$(IntermediateOutputPath)zero-scope-check.stamp" AlwaysCreate="true" Condition="'$(_ZeroScopeExit)' == '0' and '@(_ZeroScopeLines)' == ''" />
+    <Delete Files="$(IntermediateOutputPath)zero-scope-check.stamp" Condition="'$(_ZeroScopeExit)' != '0' or '@(_ZeroScopeLines)' != ''" />
+    <ItemGroup>
+      <FileWrites Include="$(IntermediateOutputPath)zero-scope-check.stamp" />
+    </ItemGroup>
+  </Target>
   <!-- Fail closed. Recheck the intermediate assembly on incremental builds,
        including after a previous refusal. The GC owns .NET allocations. -->
   <Target Name="ZeroTemporaryCheck" AfterTargets="CoreCompile"
