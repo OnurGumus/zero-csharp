@@ -80,12 +80,48 @@ Console.WriteLine(CryptographicOperations.FixedTimeEquals(sent, expected));
 False
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each `HashData` here makes an array. [Check messages without leaving anything](#check-messages-without-leaving-anything) shows the version that makes none.
+
+</div>
+
 The sender computes the HMAC and sends it with the message. The receiver, who has the same key,
 computes it again from the message that arrived and compares the two.
 
 **Compare them with `FixedTimeEquals`**, not with a loop or `SequenceEqual`. An ordinary comparison
 stops at the first difference. An attacker who measures the time can learn from that how much of a
 guess was right.
+
+### Check messages without leaving anything
+
+A native Zero program has no garbage collector, so in a program that checks messages all day, the arrays add up. This function
+needs no scope and no arena, because it makes no objects. `stackalloc` takes the 32 bytes from the stack, and they are free
+again when the function returns:
+
+```csharp no-sample
+static bool IsGenuine(ReadOnlySpan<byte> key, ReadOnlySpan<byte> message,
+                      ReadOnlySpan<byte> sent)
+{
+    Span<byte> expected = stackalloc byte[32];
+    HMACSHA256.HashData(key, message, expected);
+    return CryptographicOperations.FixedTimeEquals(sent, expected);
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let isGenuine (key: byte[]) (message: byte[]) (sent: byte[]) =
+    let room = NativePtr.stackalloc<byte> 32   // from FSharp.NativeInterop
+    let expected = Span<byte>(NativePtr.toVoidPtr room, 32)
+    HMACSHA256.HashData(ReadOnlySpan<byte>(key),
+                        ReadOnlySpan<byte>(message), expected) |> ignore
+    CryptographicOperations.FixedTimeEquals(
+        ReadOnlySpan<byte>(sent), Span.op_Implicit expected)
+```
+
+### Make several keys from one secret
 
 If you need several keys, make them from one secret with `HKDF`. The last argument is a label. Each
 label gives a different, independent key:
@@ -112,6 +148,12 @@ byte[] key = RandomNumberGenerator.GetBytes(32);
 string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
 int code = RandomNumberGenerator.GetInt32(100_000, 1_000_000);
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `GetBytes` makes an array, and `ToHexString` a string. For bytes, use `Fill` as below. `GetInt32` creates nothing.
+
+</div>
 
 `GetInt32(from, to)` gives a number from `from` up to, but not including, `to`. Each one is equally
 likely.
@@ -186,6 +228,12 @@ Console.WriteLine(Encoding.UTF8.GetString(back));
 meet at noon
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Each message makes five arrays and a string. [Encrypt many messages](#encrypt-many-messages) uses one buffer again and again.
+
+</div>
+
 Send or store three things: the nonce, the ciphertext and the tag. None of them is secret. Only the
 key is.
 
@@ -215,6 +263,55 @@ still want to protect against changes, for example a message number. Pass the sa
 You can use the same buffer for input and output, and the two may also overlap in part. Dispose the cipher when you have finished, as
 `using` does. That erases the key from memory. Later calls throw an `ObjectDisposedException`.
 
+### Encrypt many messages
+
+Make the cipher and one buffer for the result, and use them for every message. This function puts the three parts next to each
+other in `packet`, ready to send: 12 bytes for the nonce, 16 for the tag, then the ciphertext. It creates no objects:
+
+```csharp no-sample
+static int Encrypt(ChaCha20Poly1305 cipher, ReadOnlySpan<byte> text,
+                   Span<byte> packet)
+{
+    Span<byte> nonce = packet[..12];
+    Span<byte> tag = packet.Slice(12, 16);
+    RandomNumberGenerator.Fill(nonce);       // new for each message
+    cipher.Encrypt(nonce, text, packet.Slice(28, text.Length), tag);
+    return 28 + text.Length;                 // how many bytes to send
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let encrypt (cipher: ChaCha20Poly1305) (text: byte[]) (packet: byte[]) =
+    let nonce = Span<byte>(packet, 0, 12)
+    let tag = Span<byte>(packet, 12, 16)
+    RandomNumberGenerator.Fill(nonce)        // new for each message
+    cipher.Encrypt(Span.op_Implicit nonce, ReadOnlySpan<byte>(text),
+                   Span<byte>(packet, 28, text.Length), tag)
+    28 + text.Length                         // how many bytes to send
+```
+
+```csharp no-sample
+using var cipher = new ChaCha20Poly1305(key);
+byte[] packet = new byte[1024];              // made once
+int size = Encrypt(cipher, "meet at noon"u8, packet);
+Console.WriteLine(size);
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+use cipher = new ChaCha20Poly1305(key)
+let packet: byte[] = Array.zeroCreate 1024   // made once
+let size = encrypt cipher "meet at noon"B packet
+printfn "%d" size
+```
+
+```text
+40
+```
+
 ### AES
 
 `AesGcm` works in the same way, with a key of 16, 24 or 32 bytes. Its constructor also takes the
@@ -240,6 +337,12 @@ rsa.ImportSubjectPublicKeyInfo(publicKey, out _);
 bool good = rsa.VerifyData(data, signature,
     HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The whole file and the key stay in memory. To check many files, do each check in a function with an [object scope](../memory/run-dotnet-code-in-an-arena.html) that returns only `good`.
+
+</div>
 
 `good` is `true` for the original file, and `false` if a single byte of it was changed. To try it,
 create the files with OpenSSL:

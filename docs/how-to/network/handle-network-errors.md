@@ -124,6 +124,12 @@ bool connected = socket.TryConnect(
 // connected is false, and error is SocketError.ConnectionRefused
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The socket and the address stay in memory. To try again and again, make them inside an object scope, as in [Connect again and again](use-the-network.html#connect-again-and-again).
+
+</div>
+
 These methods work in the same way:
 
 | Method | Common reason for `false` |
@@ -158,6 +164,12 @@ Exception? thrown = Catch.Run(() =>
 });
 // thrown is a SocketException, and attempt.Handle is -1
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The exception, the function and the socket stay in memory. `TryConnect` makes no exception. Where you need `Catch.Run`, put it inside an object scope: [Free the memory of each try](../errors/recover-from-errors.html#free-the-memory-of-each-try) shows how.
+
+</div>
 
 <a id="one-catch.run-per-connection"></a>
 <a id="one-catchrun-per-connection"></a>

@@ -45,6 +45,12 @@ byte[] garbage = { 0x30, 0x82, 0x01, 0x00, 0x02, 0x01 };
 Exception? error = Catch.Run(() => new X509Certificate2(garbage));
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The certificate, or the exception, stays in memory. A program that checks many certificates should do each check inside an object scope and return only `true` or `false`. [Check many certificates](#check-many-certificates) shows how.
+
+</div>
+
 ## Why there is more than one certificate
 
 Anyone can create a certificate with any name in it. It is worth something only because an authority
@@ -95,6 +101,73 @@ To trust the roots of your system, leave out the two lines with `TrustMode` and 
 **Set `RevocationMode` to `NoCheck`.** *Revocation* means that an authority has declared a
 certificate invalid before its date. This library can't ask about that. If you leave .NET's default,
 `Online`, `Build` always returns `false`, because the question stays open.
+
+### Check many certificates
+
+A native Zero program has no garbage collector. If yours checks a certificate for every connection, free what each check
+creates with an [object scope](../../concepts/glossary.html#object-scope). `pem` is the text of the certificate, and
+`issuerPem` that of the one that signed it, which the server sends too. Without it, most certificates of public servers would
+be refused, because only the root is in your system's list:
+
+```csharp no-sample
+static bool IsTrusted(Arena work, string pem, string issuerPem,
+                      string host)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only true or false leaves the block.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+        return Check(pem, issuerPem, host);
+}   // the certificates, or the exception, are freed here
+
+static bool Check(string pem, string issuerPem, string host)
+{
+    bool trusted = false;
+    Exception error = Catch.Run(() =>
+    {
+        using var leaf = X509Certificate2.CreateFromPem(pem);
+        using var issuer = X509Certificate2.CreateFromPem(issuerPem);
+        using var chain = new X509Chain();
+        chain.ChainPolicy.ExtraStore.Add(issuer);
+        // Only for TLS servers:
+        chain.ChainPolicy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1"));
+        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        trusted = chain.Build(leaf) && leaf.MatchesHostname(host);
+    });
+    return error == null && trusted;
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "only true or false leaves the scope">]
+let isTrusted (work: Arena) (pem: string) (issuerPem: string)
+              (host: string) =
+    arena work {
+        let check () =
+            use leaf = X509Certificate2.CreateFromPem(pem)
+            use issuer = X509Certificate2.CreateFromPem(issuerPem)
+            use chain = new X509Chain()
+            chain.ChainPolicy.ExtraStore.Add(issuer) |> ignore
+            // Only for TLS servers:
+            chain.ChainPolicy.ApplicationPolicy.Add(
+                Oid("1.3.6.1.5.5.7.3.1")) |> ignore
+            chain.ChainPolicy.RevocationMode <- X509RevocationMode.NoCheck
+            chain.Build(leaf) && leaf.MatchesHostname(host)
+        match Catch.result check with
+        | Ok trusted -> return trusted
+        | Error _ -> return false
+    }   // the certificates, or the exception, are freed here
+```
+
+If a server sends more than one certificate besides its own, add each of them to `ExtraStore`.
+
+Make the arena once, for example `Arena work = Arena.Create(64 * 1024);`, and pass it to every call. The `Catch.Run` is inside
+the scope, so what a bad certificate creates is freed too. <span class="lang-text" data-lang="csharp">`Check` is a method of
+its own because C# makes the object for a lambda's variables at the start of the method. In `IsTrusted`, that would be before
+the scope opens.</span> Calls that use the same arena must run one after another: give each
+thread or task [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 
 ## Find out what was wrong
 

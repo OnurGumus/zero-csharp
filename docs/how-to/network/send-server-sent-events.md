@@ -148,6 +148,11 @@ events.addEventListener("tick", event => {
 Close the `EventSource` after the last event. When a connection ends, the browser connects again by
 itself and your countdown would start from the beginning.
 
+**What a stream creates is freed when the browser leaves**, and not before. That is the usual rule for a handler: the server
+frees its objects at the end of the request. A countdown is short, so it doesn't matter here. In a stream that runs for days,
+the text of every event stays in memory until the end. End such a stream after some time, for example every hour, by returning
+`false` from `MoveNextAsync`. The browser connects again by itself.
+
 A Zero program can receive events too. See
 [Read server-sent events](read-server-sent-events.html).
 
