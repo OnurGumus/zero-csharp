@@ -18,7 +18,7 @@ internal enum TemporaryReceiver
     DomDocument, DomNode, DomList, DomIterator, StringWriter, JsonNode, JsonSettings, XmlSerializer, XmlNamespaces,
     WorkArena, StrBuilder, FormatHandler, AppendHandler, BoxedScalar, InvariantCulture, StreamWriter, Process, StringArray, Database, Zip, PeriodicTimer,
     Properties, Constructors, Property, Constructor, ReflectedValue, AsyncHandler, FileInfo,
-    HttpValues, HttpIterator, HttpLookup,
+    HttpValues, HttpIterator, HttpLookup, StreamingReply, StreamingContent, ResponseStream,
     TcpClient, Socket, Endpoint, NetworkStream, ConnectResult, Addresses, IPAddress
 }
 

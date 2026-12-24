@@ -429,6 +429,7 @@ each request its own lifetime.
 | A name from a JSON reply | [The same scope as the document and parser callback](#read-json) |
 | A POST body or a header | [A fresh request inside the scope](#send-data-with-a-post-request) |
 | A redirect address | [Read the reply headers inside the scope](configure-httpclient.html#read-the-location-header) |
+| A large file | [Read and close the stream in one synchronous scope](download-large-files.html#download-many-files) |
 | A buffered GET across an `await` | [One call to a temporary async handler](#with-await) |
 
 Build changing addresses and bodies inside the scope. A string made in the
@@ -445,9 +446,9 @@ close the scope before an `await`. Nothing in the arena may be used after
 the scope closes. Handle exceptions inside an object scope with
 [`Catch.Run`](../errors/recover-from-errors.html).
 
-A [streaming download](download-large-files.html) keeps the connection
-until you finish with the body. The buffered examples here don't cover that
-lifetime.
+For a [download with a timeout on each read](download-large-files.html#keep-the-last-good-copy-and-recover-from-errors),
+keep the stream alive for the whole file and free the objects made by each
+read in a second arena.
 
 ## Common error messages
 

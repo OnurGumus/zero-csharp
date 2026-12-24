@@ -1,5 +1,6 @@
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using R = ZeroBitcode.TemporaryReceiver;
 using Op = Mono.Cecil.Cil.Instruction;
 
 namespace ZeroBitcode;
@@ -47,6 +48,76 @@ static partial class TemporaryCheck
         };
     }
 
+    const string GetStream = $"{StreamType} {Client}::GetStream(System.String)";
+    const string GetHeaders = $"{Response} {Client}::Get(System.String,System.Net.Http.HttpCompletionOption)";
+    const string OpenContent = $"{StreamType} {Content}::ReadAsStream()";
+    const string ReadResponse = $"System.Int32 {StreamType}::Read(System.Byte[],System.Int32,System.Int32)";
+    const string ReadOne = $"System.Int32 {StreamType}::ReadByte()";
+
+    // A lease has to be disposed even on a normal early return. Match the
+    // compiler's using/use finally inside this scope, including its null
+    // test. Reassigning the owner could dispose a different object.
+    static bool HttpUsing(Op store, List<ExceptionHandler>? nested)
+    {
+        int owner = Local(store);
+        if (owner < 0 || !store.OpCode.Name.StartsWith("stloc") || nested == null) return false;
+        static bool Load(Op op, int slot) => Local(op) == slot && op.OpCode.Name.StartsWith("ldloc") &&
+            op.OpCode.Code is not (Code.Ldloca or Code.Ldloca_S);
+        foreach (var h in nested)
+        {
+            if (h.TryStart != store.Next || h.HandlerStart != h.TryEnd ||
+                Range(h.TryStart, h.TryEnd).Any(i => Local(i) == owner && !Load(i, owner))) continue;
+            var code = Range(h.HandlerStart, h.HandlerEnd).Where(i => i.OpCode.Code != Code.Nop).ToArray();
+            // F# tests the result of isinst IDisposable in another local.
+            int slot = owner;
+            if (code.Length == 9 && Load(code[0], owner) &&
+                code[1] is { OpCode.Code: Code.Isinst, Operand: TypeReference { FullName: "System.IDisposable" } cast } &&
+                FromCore(cast) && code[2].OpCode.Name.StartsWith("stloc") &&
+                code[7].OpCode.Code == Code.Endfinally)
+            {
+                slot = Local(code[2]);
+                code = [code[3], code[4], code[5], code[6], code[8]];
+            }
+            if (code.Length == 5 && Load(code[0], slot) && Load(code[2], slot) &&
+                code[1].OpCode.Code is Code.Brfalse or Code.Brfalse_S && code[1].Operand == code[4] &&
+                code[3] is { OpCode.Code: Code.Callvirt, Operand: MethodReference
+                    { HasThis: true, FullName: "System.Void System.IDisposable::Dispose()" } dispose } &&
+                FromCore(dispose.DeclaringType) && code[4].OpCode.Code == Code.Endfinally) return true;
+        }
+        return false;
+    }
+
+    static Value? StreamingCall(MethodDefinition method, Op op, MethodReference call, Value[] inputs,
+        List<ExceptionHandler>? nested, Lazy<HashSet<string>> contracts, Value fresh)
+    {
+        if (!call.HasThis || op.OpCode.Code != Code.Callvirt) return null;
+        var type = call.DeclaringType;
+        var receiver = inputs[0].Receiver;
+        if (receiver is R.StreamingReply or R.ResponseStream && FromCore(type) &&
+            call.FullName == "System.Void System.IDisposable::Dispose()") return default(Value);
+        if (receiver == R.ResponseStream && type.Scope is AssemblyNameReference { Name: "BflatLib" } &&
+            call.FullName is ReadResponse or ReadOne) return default(Value);
+        if (type.Scope is not AssemblyNameReference { Name: HttpAssembly }) return null;
+        switch (call.FullName)
+        {
+            case GetStream:
+            case GetHeaders when op.Previous.OpCode.Code == Code.Ldc_I4_1 && !IsTarget(method, op):
+                if (!contracts.Value.Contains(HttpAssembly))
+                    throw Unknown(method, op, "unverified HTTP streaming implementation");
+                if (!HttpUsing(op.Next, nested))
+                    throw Unknown(method, op, $"HttpClient.{call.Name} without using or use");
+                return fresh with { Receiver = call.FullName == GetStream ? R.ResponseStream : R.StreamingReply };
+            case $"{Content} {Response}::get_Content()" when receiver == R.StreamingReply:
+                return fresh with { Receiver = R.StreamingContent };
+            case $"{Headers} {Response}::get_Headers()" when receiver == R.StreamingReply:
+                return fresh with { Receiver = R.Http };
+            case OpenContent when receiver == R.StreamingContent:
+                // The reply also closes its stream, including on early exit.
+                return fresh with { Receiver = R.ResponseStream };
+            default: return null;
+        }
+    }
+
     const string Request = "System.Net.Http.HttpRequestMessage";
     const string Content = "System.Net.Http.HttpContent";
     const string Headers = "System.Net.Http.Headers.HttpHeaders";
@@ -62,7 +133,7 @@ static partial class TemporaryCheck
 
     // The snapshot is safe to enumerate only while this implementation
     // returns List<string>.ToArray() on success and null on failure.
-    static void HeaderContracts(string file, List<string> signatures)
+    static void HttpContracts(ModuleDefinition library, string file, List<string> signatures)
     {
         using var module = ModuleDefinition.ReadModule(file);
         var type = module.GetType(Headers);
@@ -86,6 +157,7 @@ static partial class TemporaryCheck
             Local(slot) != 1 || found.Operand != load || missing.Operand != store ||
             !FromCore(find.DeclaringType) || !FromCore(copy.DeclaringType))
             throw new ToolFailure("temporary-contracts", $"Cannot verify HttpHeaders.TryGetValues in '{file}'.");
+        VerifyHttpStreams(library, module);
         signatures.Add(HttpAssembly + " " + Fingerprint(file));
     }
 

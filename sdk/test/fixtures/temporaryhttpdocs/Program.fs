@@ -2,6 +2,7 @@ module Program
 
 open System
 open System.Collections.Generic
+open System.IO
 open System.Net.Http
 open System.Text
 open System.Text.Json
@@ -10,6 +11,10 @@ open Microsoft.AspNetCore.Http
 
 let app = WebApplication.Create()
 let server =
+    let body: byte[] = Array.zeroCreate 32771
+    body.[0] <- 42uy
+    body.[32770] <- 99uy
+    app.MapGet("/big", fun (_: HttpContext) -> Results.Bytes(body)) |> ignore
     app.MapGet("/", fun () -> "hello") |> ignore
     app.MapGet("/visit", fun (ctx: HttpContext) ->
         if ctx.Request.Cookies.["seen"] = "yes" then "welcome back"
@@ -31,6 +36,31 @@ let server =
     app.RunAsync(0)
 let page = "http://127.0.0.1:" + string app.Port + "/"
 let client = new HttpClient()
+
+// docs:download
+let download (client: HttpClient) (url: string) (path: string) =
+    use scope = Temporary.Open()
+    use stream = client.GetStream(url)
+    use file = File.Create(path)
+    let buffer: byte[] = Array.zeroCreate 16384
+    let mutable total = 0L
+    let mutable count = stream.Read(buffer, 0, buffer.Length)
+    while count > 0 do
+        file.Write(buffer, 0, count)
+        total <- total + int64 count
+        count <- stream.Read(buffer, 0, buffer.Length)
+    total
+// docs:end
+
+// docs:peek
+let peek (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    use reply = client.Get(url, HttpCompletionOption.ResponseHeadersRead)
+    if not reply.IsSuccessStatusCode then -1
+    else
+        use stream = reply.Content.ReadAsStream()
+        stream.ReadByte()
+// docs:end
 
 // docs:page
 let showPage (client: HttpClient) (url: string) =
@@ -115,6 +145,30 @@ let status (id: int) = task {
 // docs:end
 
 #if REJECT
+let badStream (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    use stream = client.GetStream(url)
+    stream
+
+let badContent (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    use reply = client.Get(url, HttpCompletionOption.ResponseHeadersRead)
+    reply.Content.ReadAsStream()
+
+let badDetached (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    client.GetStream(url).ReadByte()
+
+let badLease (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    int (client.Get(url, HttpCompletionOption.ResponseHeadersRead).StatusCode)
+
+let badAsync (client: HttpClient) (url: string) (buffer: Memory<byte>) =
+    use scope = Temporary.Open()
+    use stream = client.GetStream(url)
+    stream.ReadAsync(buffer) |> ignore
+
+
 let badValues (client: HttpClient) (url: string) =
     use scope = Temporary.Open()
     use reply = client.Get(url)
@@ -203,6 +257,7 @@ let main _ =
         new SocketsHttpHandler(UseCookies = true, AllowAutoRedirect = false))
     showPage browser visit
     showPage browser visit
+    let big = page + "big"
     let mutable before = 0L
     for i in 0 .. 100 do
         if pageLength browser visit <> 12 then failwith "lost cookie"
@@ -216,9 +271,15 @@ let main _ =
         printName client invalid
         if addItem client items milk <> 200 || withTag client tag "shop" <> 200 ||
            withTag client tag "other" <> 400 then failwith "request failed"
+        if peek client big <> 42 || peek client missing <> -1 ||
+           download client big "big.bin" <> 32771L then failwith "streaming download"
         if i = 0 then before <- GC.GetTotalAllocatedBytes()
     let kept = GC.GetTotalAllocatedBytes() - before
     if kept <> 0L then failwith ("kept " + string kept + " bytes")
+    let bytes = File.ReadAllBytes("big.bin")
+    if bytes.Length <> 32771 || bytes.[0] <> 42uy || bytes.[32770] <> 99uy then
+        failwith "incomplete file"
+    File.Delete("big.bin")
     client.Dispose()
     app.Stop()
     server.Wait()

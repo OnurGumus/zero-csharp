@@ -1227,6 +1227,9 @@ static partial class TemporaryCheck
                         result = jsonResult;
                     else if (contracts != null && NodeCall(call, inputs, contracts) is { } nodeResult)
                         result = nodeResult;
+                    else if (contracts != null &&
+                        StreamingCall(method, op, call, inputs, nested, contracts, Fresh()) is { } streaming)
+                        result = streaming;
                     else if (BufferedGet(call, false))
                         result = call.Name == "Get" ? Fresh() with { Receiver = TemporaryReceiver.Http } : Fresh();
                     else if (HttpStatus(call)) result = default;

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -16,6 +17,10 @@ static class Program
 
     static Task Start()
     {
+        var body = new byte[32771];
+        body[0] = 42;
+        body[32770] = 99;
+        App.MapGet("/big", ctx => Results.Bytes(body));
         App.MapGet("/", () => "hello");
         App.MapGet("/visit", ctx =>
         {
@@ -37,6 +42,35 @@ static class Program
                 "{\"id\":8}" : "wrong body"));
         return App.RunAsync(0);
     }
+
+    // docs:download
+    static long Download(HttpClient client, string url, string path)
+    {
+        using var scope = Temporary.Open();
+        using var stream = client.GetStream(url);
+        using var file = File.Create(path);
+        var buffer = new byte[16384];
+        long total = 0;
+        int count;
+        while ((count = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            file.Write(buffer, 0, count);
+            total += count;
+        }
+        return total;
+    }
+    // docs:end
+
+    // docs:peek
+    static int Peek(HttpClient client, string url)
+    {
+        using var scope = Temporary.Open();
+        using var reply = client.Get(url, HttpCompletionOption.ResponseHeadersRead);
+        if (!reply.IsSuccessStatusCode) return -1;
+        using var stream = reply.Content.ReadAsStream();
+        return stream.ReadByte();
+    }
+    // docs:end
 
     // docs:page
     static void ShowPage(HttpClient client, string url)
@@ -137,6 +171,53 @@ static class Program
     // docs:end
 
 #if REJECT
+    static Stream BadStream(HttpClient client, string url)
+    {
+        using var scope = Temporary.Open();
+        using var stream = client.GetStream(url);
+        return stream;
+    }
+
+    static Stream BadContent(HttpClient client, string url)
+    {
+        using var scope = Temporary.Open();
+        using var reply = client.Get(url, HttpCompletionOption.ResponseHeadersRead);
+        return reply.Content.ReadAsStream();
+    }
+
+    static int BadReplace(HttpClient client, string url, Stream other)
+    {
+        using var scope = Temporary.Open();
+        var stream = client.GetStream(url);
+        try
+        {
+            stream = other;
+            return stream.ReadByte();
+        }
+        finally { stream?.Dispose(); }
+    }
+
+    static int BadDetached(HttpClient client, string url)
+    {
+        using var scope = Temporary.Open();
+        return client.GetStream(url).ReadByte();
+    }
+
+    static int BadLease(HttpClient client, string url)
+    {
+        using var scope = Temporary.Open();
+        return (int)client.Get(url, HttpCompletionOption.ResponseHeadersRead).StatusCode;
+    }
+
+    static void BadAsync(HttpClient client, string url, Memory<byte> buffer,
+                         System.Threading.CancellationToken token)
+    {
+        using var scope = Temporary.Open();
+        using var stream = client.GetStream(url);
+        _ = stream.ReadAsync(buffer, token);
+    }
+
+
     static IEnumerable<string> BadValues(HttpClient client, string url)
     {
         using var scope = Temporary.Open();
@@ -231,6 +312,7 @@ static class Program
         });
         ShowPage(browser, visit);
         ShowPage(browser, visit);
+        string big = Page + "big";
         long before = 0;
         for (int i = 0; i <= 100; i++)
         {
@@ -247,10 +329,17 @@ static class Program
                 WithTag(Client, tag, "shop") != 200 ||
                 WithTag(Client, tag, "other") != 400)
                 throw new Exception("request failed");
+            if (Peek(Client, big) != 42 || Peek(Client, missing) != -1 ||
+                Download(Client, big, "big.bin") != 32771)
+                throw new Exception("streaming download");
             if (i == 0) before = GC.GetTotalAllocatedBytes();
         }
         long kept = GC.GetTotalAllocatedBytes() - before;
         if (kept != 0) throw new Exception("kept " + kept + " bytes");
+        byte[] bytes = File.ReadAllBytes("big.bin");
+        if (bytes.Length != 32771 || bytes[0] != 42 || bytes[32770] != 99)
+            throw new Exception("incomplete file");
+        File.Delete("big.bin");
         Client.Dispose();
         App.Stop();
         await Server;

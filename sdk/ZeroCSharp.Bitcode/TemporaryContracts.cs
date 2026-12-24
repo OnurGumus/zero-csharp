@@ -205,7 +205,7 @@ static partial class TemporaryCheck
             packages = packages[3..];
         }
         if (packages.Length >= 1) CompressionContracts(packages[0], signatures);
-        if (packages.Length == 2) HeaderContracts(packages[1], signatures);
+        if (packages.Length == 2) HttpContracts(module, packages[1], signatures);
         File.WriteAllLines(output, signatures);
     }
 

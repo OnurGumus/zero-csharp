@@ -6621,7 +6621,8 @@ test_temporary_http_docs() {
             if [ "$opt" = true ]; then
                 LOG=$dir/headers.log
                 if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec \
-                    sdk/test/fixtures/temporaryhttpdocs/RetainHeaders.fsx "$http" "$dir/other.dll" > "$LOG" 2>&1; then
+                    sdk/test/fixtures/temporaryhttpdocs/RetainHeaders.fsx "$http" "$dir/other.dll" \
+                    "$dir/stream.dll" "$dir/reply.dll" > "$LOG" 2>&1; then
                     fail "$name" "could not prepare altered HTTP library"; return
                 fi
                 if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
@@ -6629,8 +6630,16 @@ test_temporary_http_docs() {
                    ! grep -q 'Cannot verify HttpHeaders.TryGetValues' "$LOG"; then
                     fail "$name" "accepted a retaining header lookup"; return
                 fi
+                for guard in stream reply; do
+                    if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
+                        "$dir/new.txt" "$compression" "$dir/$guard.dll" > "$LOG" 2>&1 ||
+                       ! grep -q 'Cannot verify HTTP streaming through .*::Dispose' "$LOG"; then
+                        fail "$name" "accepted a retaining $guard Dispose"; return
+                    fi
+                done
                 if dotnet "$tools/zero-bitcode.dll" check-temporary "$dir/bin/Debug/$TFM/$project.dll" \
                     --references "$payload/ref/BflatLib.dll" "$http" "$dir/other.dll" > "$LOG" 2>&1 ||
+                   ! grep -q 'ZERO036: .*[Dd]ownload .*unverified HTTP streaming' "$LOG" ||
                    ! grep -q 'ZERO036: .*[Ss]howLocation .*unverified HTTP headers' "$LOG"; then
                     fail "$name" "$lang accepted conflicting HTTP libraries"; return
                 fi
@@ -6639,11 +6648,15 @@ test_temporary_http_docs() {
                 -p:Optimize="$opt" -p:DefineConstants=REJECT; then
                 fail "$name" "$lang accepted unsafe calls with Optimize=$opt"; return
             fi
-            for guard in Save Return Unknown Body Values Cursor Value Mixed Output; do
+            for guard in Save Return Unknown Body Values Cursor Value Mixed Output Stream Content Detached Lease Replace Async; do
                 case "$guard" in
                     Save) expect="035: .*through field 'saved'" ;;
                     Unknown) expect='036: .*[Bb]adUnknown.*unresolved callback' ;;
                     Mixed) expect='036: .*[Bb]adMixed.*GetEnumerator' ;;
+                    Detached|Lease|Replace)
+                        if [ "$guard" = Replace ] && [ "$lang" = fs ]; then continue; fi
+                        expect="036: .*[Bb]ad$guard .*without using or use" ;;
+                    Async) expect='036: .*[Bb]adAsync .*Stream.ReadAsync' ;;
                     Output)
                         expect='036: .*BadOutput.*ldsflda'
                         if [ "$lang" = fs ]; then

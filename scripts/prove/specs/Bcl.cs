@@ -141,6 +141,22 @@ static class BclSpecs
     }
 
     [Prove, NoAlloc]
+    static bool TemporaryHttpStreamLifetime(int left, int right, int other)
+    {
+        var a = (TemporaryReceiver)left;
+        var b = (TemporaryReceiver)right;
+        var joined = TemporaryFlow.JoinReceiver(a, b);
+        var result = TemporaryFlow.Join(TemporaryOrigin.Allocation, (TemporaryOrigin)other);
+        return (joined == TemporaryReceiver.StreamingReply) ==
+                (a == TemporaryReceiver.StreamingReply && b == TemporaryReceiver.StreamingReply) &&
+            (joined == TemporaryReceiver.StreamingContent) ==
+                (a == TemporaryReceiver.StreamingContent && b == TemporaryReceiver.StreamingContent) &&
+            (joined == TemporaryReceiver.ResponseStream) ==
+                (a == TemporaryReceiver.ResponseStream && b == TemporaryReceiver.ResponseStream) &&
+            !TemporaryFlow.CanStore(TemporaryOrigin.Outside, result);
+    }
+
+    [Prove, NoAlloc]
     static bool TemporaryHeaderLifetime(int left, int right, int other)
     {
         var a = (TemporaryReceiver)left;
