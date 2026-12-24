@@ -92,6 +92,23 @@ static class Program
         return saved[0] == 42 ? 0 : 3;
     }
 
+    static bool WorkerHandlers()
+    {
+        // First entry on a new worker must not create a managed object.
+        int[] values = new int[4096];
+        Action<int[], int> work = static (items, i) =>
+        {
+            try { items[i] = i; }
+            finally { items[i]++; }
+        };
+        long before = GC.GetTotalAllocatedBytes();
+        Parallel.For(0, values.Length, values, work);
+        if (GC.GetTotalAllocatedBytes() != before) return false;
+        for (int i = 0; i < values.Length; i++)
+            if (values[i] != i + 1) return false;
+        return true;
+    }
+
     static int Main()
     {
         // No Catch.Run or earlier throw may prime the temporary tracker.
@@ -126,6 +143,7 @@ static class Program
         var enumerator = new ManualEnumerator();
         try { enumerator.Dispose(); return 14; }
         catch (FormatException) { if (!enumerator.Disposed) return 15; }
+        if (!WorkerHandlers()) return 16;
         Console.WriteLine("PASS");
         return 0;
     }

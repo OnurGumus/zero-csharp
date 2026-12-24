@@ -86,6 +86,12 @@ namespace System.Runtime
         // spares a small machine the thread-local storage code (1.2 KB on a
         // C64).
         private static CatchFrame* t_innermost;
+#elif ZERO_SDK
+        private static CatchFrame* t_innermost
+        {
+            get => ObjectAllocator.Innermost;
+            set => ObjectAllocator.Innermost = value;
+        }
 #else
         [ThreadStatic]
         private static CatchFrame* t_innermost;
