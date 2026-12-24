@@ -338,6 +338,11 @@ refuses `Exception.Message` because a subclass can override it.
   To [build and edit text](../text/build-strings.html#free-each-line-after-printing),
   pass the same arena parameter to `Temporary.Open`, `StrBuilder.Create` and `Str.Format`.
   Use the builder, its spans and its strings before the scope closes.
+- **Dates and times** can be [formatted inside a scope](../system/work-with-dates-and-times.html#print-dates-in-a-loop).
+  This includes `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly` and `TimeSpan`.
+  Look up the culture or create the `DateTimeFormatInfo` before the loop. Keep the
+  formatted strings in the scope. A custom `IFormatProvider` can run arbitrary code,
+  so the checker refuses it.
 - **Regular expressions** can [replace text one line at a time](../text/match-patterns.html#free-the-new-text).
   Compile the pattern before the loop. Pass the same arena parameter to `Temporary.Open` and
   `Regex.Replace`, then use the string before the scope closes.

@@ -73,7 +73,7 @@ static partial class TemporaryCheck
             _ => null
         };
         if (type == null || !FromCore(type)) return null;
-        bool date = type.FullName == "System.DateTime";
+        bool date = DateValue(type);
         if (!date && type.FullName is not ("System.Decimal" or "System.Double" or "System.Single" or
             "System.Int32" or "System.UInt32" or "System.Int64" or "System.UInt64")) return null;
 

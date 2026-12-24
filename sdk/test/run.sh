@@ -5163,6 +5163,10 @@ test_temporary_json_reader() {
     check_temporary_text jsonreader "temporary UTF-8 JSON reader" Save Return Bytes Reader MixedReader Late Options Encoding
 }
 
+test_temporary_dates() {
+    check_temporary_text dates "temporary date and time formatting" Save Return Provider Date Interval
+}
+
 test_temporary_builders() {
     check_temporary_text builders "temporary builders and formatting" \
         Save Return Draft Wrong Copy Older Array Object Custom Handler Reuse Late View
@@ -5171,13 +5175,22 @@ test_temporary_builders() {
 check_temporary_text() {
     local kind=$1 name=$2 lang project dir opt guard code expect
     local unsafe=false
-    if [ "$kind" = builders ]; then unsafe=true; fi
+    if [ "$kind" = builders ] || [ "$kind" = dates ]; then unsafe=true; fi
     shift 2
     can_build "$name" || return
     for lang in cs fs; do
         project=${lang}temporary
         dir=$(fixture "$project" "$kind-$lang")
-        if [ "$kind-$lang" = builders-cs ]; then
+        if [ "$kind-$lang" = dates-cs ]; then
+            # Run the five original date excerpts verbatim inside CheckDates.
+            awk '
+                /docs:(formats|build|offsets|dateonly|timespan)$/ { keep=1; count++ }
+                /docs:end/ { keep=0 }
+                keep { print }
+                END { if (count != 5) exit 1 }
+            ' samples/Dates.cs > "$dir/dates.txt" || { fail "$name" "missing Dates.cs excerpts"; return; }
+            sed "/insert: Dates.cs/r $dir/dates.txt" sdk/test/fixtures/temporarydates/Program.cs > "$dir/Program.cs"
+        elif [ "$kind-$lang" = builders-cs ]; then
             # Run all four formatting excerpts verbatim inside CheckFormats.
             awk '
                 /docs:(integers|doubles|decimal|format)$/ { keep=1; count++ }
@@ -5219,7 +5232,7 @@ check_temporary_text() {
                         code=036; expect='unverified builder or arena' ;;
                     View) [ "$lang" = cs ] || continue; code=035; expect='after disposal' ;;
                     Save) code=035; expect=saved ;;
-                    Provider|Date|Mixed) code=036; expect='unverified format provider' ;;
+                    Provider|Date|Mixed|Interval) code=036; expect='unverified format provider' ;;
                     Unknown|Choice) code=036; expect='unresolved callback' ;;
                     Reader|MixedReader) code=036; expect='JSON reader from outside the scope' ;;
                     Options) code=036; expect='Utf8JsonReader.ctor' ;;
@@ -6881,7 +6894,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

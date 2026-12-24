@@ -606,6 +606,20 @@ static partial class TemporaryCheck
                         stack.Add(default);
                         break;
                     }
+                    if (!library && DateRead(op, region, targets) is { } date)
+                    {
+                        CheckRead(op);
+                        for (var load = op.Next; load != date; load = load.Next)
+                        {
+                            if (load.OpCode.Code is Code.Ldloca or Code.Ldloca_S)
+                                Assign(Local(load), default); // TimeOnly.Add writes wrappedDays
+                            else CheckRead(load);
+                        }
+                        if (mayBorrow) frame.EndDictionaryLoans();
+                        stack.Add(default);
+                        Follow(date.Next, frame);
+                        continue;
+                    }
                     if (!library && FormatText(method, op, region, targets) is { } formatted)
                     {
                         // Include the format and provider locals in loop lifetime checks.
@@ -840,6 +854,11 @@ static partial class TemporaryCheck
                         stack.Add(writer);
                         break;
                     }
+                    if (!library && DateOperation(ctor))
+                    {
+                        stack.Add(default);
+                        break;
+                    }
                     if (StreamConstructor(ctor, init, contracts) is { } stream)
                     {
                         stack.Add(stream);
@@ -979,6 +998,8 @@ static partial class TemporaryCheck
                         result = serialized;
                     else if (contracts != null && BuilderCall(call, inputs, contracts, Fresh()) is { } built)
                         result = built;
+                    else if (!library && !call.HasThis && DateOperation(call))
+                        result = default;
                     else if (!library && FromCore(call.DeclaringType) && call.FullName == InvariantGetter)
                         result = new Value(TemporaryOrigin.Outside, null, TemporaryReceiver.InvariantCulture);
                     else if (!library && FromCore(call.DeclaringType) &&
