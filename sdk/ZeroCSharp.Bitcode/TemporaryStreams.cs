@@ -52,9 +52,7 @@ static partial class TemporaryCheck
         bool library = contracts == null;
         if (library && FromCore(ctor.DeclaringType))
         {
-            if (ctor.FullName is "System.Void System.String::.ctor(System.Char[],System.Int32,System.Int32)" or
-                "System.Void System.ArgumentNullException::.ctor(System.String)" or
-                "System.Void System.ObjectDisposedException::.ctor(System.String)") return inputs[0];
+            if (ctor.FullName == "System.Void System.String::.ctor(System.Char[],System.Int32,System.Int32)") return inputs[0];
             if (ctor.DeclaringType.FullName is CharSpanName or ReadBytes && Takes(ctor, "!0[]", "System.Int32", "System.Int32"))
                 return inputs[1].Read();
         }

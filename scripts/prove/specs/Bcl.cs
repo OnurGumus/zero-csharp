@@ -37,6 +37,20 @@ static class BclSpecs
     }
 
     [Prove, NoAlloc]
+    static bool TemporaryBorrowedRead(int other, bool scalar)
+    {
+        // A copied element still refers to its document, even if a
+        // branch can choose a value from outside the scope instead.
+        var root = TemporaryFlow.Read(TemporaryOrigin.Allocation, false);
+        var child = TemporaryFlow.Read(root, false);
+        var selected = TemporaryFlow.Join((TemporaryOrigin)other, child);
+        var result = TemporaryFlow.Read(selected, scalar);
+        return !TemporaryFlow.CanStore(TemporaryOrigin.Outside, selected) &&
+            !TemporaryFlow.CanStore(selected, TemporaryOrigin.Allocation) &&
+            TemporaryFlow.CanStore(TemporaryOrigin.Outside, result) == scalar;
+    }
+
+    [Prove, NoAlloc]
     static bool TemporaryCollectionReceiver(int first, int second, int left, int right, int expected)
     {
         var a = (TemporaryOrigin)first;

@@ -89,9 +89,54 @@ The program above reads one document and ends, so it needs nothing more. Most pr
 each request, message or file. Zero has no garbage collector, so each document and each string from it
 would stay in memory until the program ends. Even a document with one name in it leaves about 340 bytes.
 
-So read a document in a function that opens an **object scope**. While the scope is open, new objects go into
-an [arena](../../concepts/glossary.html#arena), a block of memory that the caller made before. When it closes,
-they are all freed, and the next call uses the same memory:
+Open a [temporary scope](../memory/temporary-scopes.html) before parsing each order. This function
+prints the city while the document is alive and returns the order number. For
+`{"id":7,"address":{"city":"Oslo"}}` it prints `Oslo` and returns `7`.
+
+**The JSON examples with `Temporary.Open()` need a newer build than SDK 0.27.0.**
+With 0.27.0, use the [object scope below](#keep-a-string-with-an-object-scope).
+
+<!-- sample: sdk/test/fixtures/temporaryjson/Program.cs read -->
+```csharp
+static int PrintCity(string json)
+{
+    using var scope = Temporary.Open();
+    using var order = JsonDocument.Parse(json);
+    JsonElement root = order.RootElement;
+    JsonElement address = root.GetProperty("address");
+    Console.WriteLine(address.GetProperty("city").GetString());
+    return root.GetProperty("id").GetInt32();
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryjson/Program.fs read -->
+```fsharp no-check reason="the temporary_json SDK test builds and runs it"
+let printCity (json: string) =
+    use scope = Temporary.Open()
+    use order = JsonDocument.Parse(json)
+    let root = order.RootElement
+    let address = root.GetProperty("address")
+    Console.WriteLine(address.GetProperty("city").GetString())
+    root.GetProperty("id").GetInt32()
+```
+
+The document closes first. Then the scope frees the document, its rows and the city string.
+A `JsonElement` holds a reference to the document, even when you copy it into another variable.
+Returning `address` here would leave that reference pointing at freed memory. The SDK stops the
+build with `ZERO035`. A number or a Boolean can leave the scope safely.
+
+The SDK checks `Parse` on a string, `RootElement`, `GetProperty` with a string name, array indexing,
+`GetArrayLength`, `GetPropertyCount`, `GetString`, `GetRawText`, `GetInt32` and `GetBoolean`. For a
+name or index, use a literal or a variable. For other operations such as `EnumerateObject`,
+`Clone` or `WriteTo`, use an object scope.
+
+### Keep a string with an object scope
+
+If the caller needs the city string, copy just that string out of an
+[object scope](../memory/run-dotnet-code-in-an-arena.html). Give the function an arena to use
+again on each call.
 
 <!-- sample: samples/JsonDocuments.cs free -->
 ```csharp
@@ -166,9 +211,6 @@ anything, such as the network, while the scope is open.
 then stays in the arena. If your program should go on after bad JSON, put the
 [`Catch.Run`](../errors/recover-from-errors.html) inside the scope and not around it.
 
-A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check `JsonDocument` in it yet
-and stops with `ZERO036`.
-
 The other examples on this page are only parts of such a function. A ⚠️ below an example says so.
 
 ### When a value may be missing
@@ -231,7 +273,7 @@ parents: object
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** `GetString`, `GetRawText` and the `$"..."` in `Kind` make a new string each time. Put the loop into a function with an [object scope](#free-the-document).
+⚠️ **This leaks if it runs again and again.** `GetString`, `GetRawText` and the `$"..."` in `Kind` make a new string each time. Put the loop into a function with an [object scope](#keep-a-string-with-an-object-scope).
 
 </div>
 
@@ -249,11 +291,29 @@ Console.WriteLine(kept.GetProperty("a")[1].GetInt32());
 
 It prints `3`.
 
-<div class="leak-note">
+`Clone` makes a second document. Both documents stay in memory after `Dispose`. If all you need
+is the number, read it before the scope closes. For the same input, `[1, {"a": [2, 3]}]`,
+this function returns `3` and frees the document on every call.
 
-⚠️ **This leaks if it runs again and again.** `Dispose` doesn't free the document, and `Clone` makes a second one. To keep one value, copy it out of an [object scope](#free-the-document) instead.
+<!-- sample: sdk/test/fixtures/temporaryjson/Program.cs keep -->
+```csharp
+static int SecondNumber(string json)
+{
+    using var scope = Temporary.Open();
+    using var doc = JsonDocument.Parse(json);
+    return doc.RootElement[1].GetProperty("a")[1].GetInt32();
+}
+```
 
-</div>
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryjson/Program.fs keep -->
+```fsharp no-check reason="the temporary_json SDK test builds and runs it"
+let secondNumber (json: string) =
+    use scope = Temporary.Open()
+    use doc = JsonDocument.Parse(json)
+    doc.RootElement.[1].GetProperty("a").[1].GetInt32()
+```
 
 ### Write a value out again
 
@@ -275,7 +335,7 @@ Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan));
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again**, because of the buffer, the writer and the text. Put it into a function with an [object scope](#free-the-document), and return the text with `CopyOut`.
+⚠️ **This leaks if it runs again and again**, because of the buffer, the writer and the text. Put it into a function with an [object scope](#keep-a-string-with-an-object-scope), and return the text with `CopyOut`.
 
 </div>
 
@@ -295,7 +355,7 @@ It prints `True`.
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** Compare in a function with an [object scope](#free-the-document), and return the `bool`.
+⚠️ **This leaks if it runs again and again.** Compare in a function with an [object scope](#keep-a-string-with-an-object-scope), and return the `bool`.
 
 </div>
 
@@ -338,7 +398,7 @@ web page.
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** A `JsonNode` makes an object for every value, so it leaves more behind than a `JsonDocument`. Change the document in a function with an [object scope](#free-the-document), and return the text with `CopyOut`.
+⚠️ **This leaks if it runs again and again.** A `JsonNode` makes an object for every value, so it leaves more behind than a `JsonDocument`. Change the document in a function with an [object scope](#keep-a-string-with-an-object-scope), and return the text with `CopyOut`.
 
 </div>
 
@@ -370,7 +430,7 @@ In a path, `$` is the whole document.
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** The conversion to `string` and `GetPath` make new strings. Read the values in the function that parses the document, inside its [object scope](#free-the-document).
+⚠️ **This leaks if it runs again and again.** The conversion to `string` and `GetPath` make new strings. Read the values in the function that parses the document, inside its [object scope](#keep-a-string-with-an-object-scope).
 
 </div>
 
@@ -410,7 +470,7 @@ Console.WriteLine(book.ToJsonString(indented));
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** Build the document in a function with an [object scope](#free-the-document), and return the text with `CopyOut`. Make `indented` once, outside the function.
+⚠️ **This leaks if it runs again and again.** Build the document in a function with an [object scope](#keep-a-string-with-an-object-scope), and return the text with `CopyOut`. Make `indented` once, outside the function.
 
 </div>
 
@@ -474,6 +534,7 @@ JSON into your own types.
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-- `samples/JsonDocuments.cs` and `samples/JsonNodes.cs` run the C# examples. The F# one has no sample.
+- `samples/JsonDocuments.cs` and `samples/JsonNodes.cs` run the C# examples outside temporary scopes.
+- `sdk/test/fixtures/temporaryjson/` runs the temporary scope examples in C# and F#.
 - `scripts/json-check` compares `JsonDocument` with .NET 11's over millions of random documents: every
   element's answers, and the message of every exception.

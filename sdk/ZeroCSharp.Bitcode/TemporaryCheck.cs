@@ -37,7 +37,7 @@ static partial class TemporaryCheck
     public static int Run(string file, string? output = null, string? controlFile = null, string[]? references = null)
     {
         // One binding per compilation. Do no reference I/O unless a
-        // synchronous scope actually uses a stream.
+        // synchronous scope needs a generated contract.
         var contracts = new Lazy<HashSet<string>>(() => ReadContracts(
             references is { Length: > 0 } ? references : controlFile == null ? [] :
                 [Path.Combine(Path.GetDirectoryName(Path.GetFullPath(controlFile))!, "BflatLib.dll")]));
@@ -442,6 +442,14 @@ static partial class TemporaryCheck
                 op.Operand is MethodReference invoked && !NullRefTest(invoked))
                 frame.EndDictionaryLoans();
             int local = Local(op);
+            void CheckRead(Op load)
+            {
+                int index = Local(load);
+                if (index == scope && scope >= 0) throw Unknown(method, load, "a scope copy");
+                if (index >= 0 && canReopen && !frame.Locals[index].Written)
+                    readBeforeWrite.TryAdd(index, load);
+            }
+
             void Assign(int local, Value source)
             {
                 if (local == scope) throw Unknown(method, op, "scope replacement");
@@ -459,7 +467,7 @@ static partial class TemporaryCheck
                                 $"'{source.Source}' may be used after disposal. Use it before closing the scope.");
                         if (method.Body.Instructions.Any(i => Local(i) == local &&
                             (i.OpCode.Code is Code.Ldloca or Code.Ldloca_S) && !DictionaryOutput(i) && !IsTrySendOut(i) &&
-                            BigIntegerRead(i, region, targets) == null))
+                            BigIntegerRead(i, region, targets) == null && JsonRead(i, region, targets, contracts) == null))
                             throw Unknown(method, op, "an address-taken temporary local");
                     }
                 }
@@ -471,10 +479,10 @@ static partial class TemporaryCheck
                 case Code.Starg_S or Code.Starg when library && op.Operand is ParameterDefinition argument &&
                     CollectionScalar(argument.ParameterType) && Pop().Origin == TemporaryOrigin.Outside:
                     break;
-                case Code.Throw when library && op.Previous.OpCode.Code == Code.Newobj &&
-                    op.Previous.Operand is MethodReference { FullName:
-                        "System.Void System.ArgumentNullException::.ctor(System.String)" or
-                        "System.Void System.ObjectDisposedException::.ctor(System.String)" }:
+                case Code.Throw when library && !targets.Contains(op) &&
+                    (op.Previous.OpCode.Code == Code.Call && op.Previous.Operand is MethodDefinition { FullName: WrongKind } ||
+                     op.Previous.OpCode.Code == Code.Newobj && op.Previous.Operand is MethodReference error &&
+                     LibraryException(error)):
                     continue;
                 case Code.Ldsflda or Code.Localloc when ByteSpanLiteral(op, region, targets, out var after):
                     if (op.OpCode.Code == Code.Localloc) Pop();
@@ -536,9 +544,7 @@ static partial class TemporaryCheck
                     break;
                 case Code.Ldloc: case Code.Ldloc_S: case Code.Ldloc_0: case Code.Ldloc_1:
                 case Code.Ldloc_2: case Code.Ldloc_3:
-                    if (local == scope) throw Unknown(method, op, "a scope copy");
-                    if (canReopen && !frame.Locals[local].Written)
-                        readBeforeWrite.TryAdd(local, op);
+                    CheckRead(op);
                     stack.Add(frame.Locals[local].Value);
                     break;
                 case Code.Stloc: case Code.Stloc_S: case Code.Stloc_0: case Code.Stloc_1:
@@ -559,10 +565,23 @@ static partial class TemporaryCheck
                         stack.Add(frame.Locals[local].Value.Read());
                         break;
                     }
-                    if (BigIntegerRead(op, region, targets) is { } read)
+                    if (DefaultJsonOptions(op, region, targets))
                     {
-                        if (local >= 0 && canReopen && !frame.Locals[local].Written)
-                            readBeforeWrite.TryAdd(local, op);
+                        Assign(local, default);
+                        Follow(op.Next.Next, frame);
+                        continue;
+                    }
+                    if (library && JsonLibraryRead(op, region, targets) is { } accessor)
+                    {
+                        if (accessor.HasParameters) Pop(); // TryGetInt32 receiver
+                        stack.Add(Fresh().Read(CollectionScalar(accessor.ReturnType)));
+                        Follow(op.Next.Next, frame);
+                        continue;
+                    }
+                    if ((BigIntegerRead(op, region, targets) ?? JsonRead(op, region, targets, contracts)) is { } read)
+                    {
+                        CheckRead(op);
+                        if (read != op.Next) CheckRead(op.Next); // property name or array index
                         // Even a lasting input can produce temporary text or bytes.
                         stack.Add(Fresh().Read(CollectionScalar(((MethodReference)read.Operand).ReturnType)));
                         Follow(read.Next, frame);
@@ -656,6 +675,17 @@ static partial class TemporaryCheck
                     // newobj consumes only explicit arguments. The implicit
                     // receiver is fresh even when all arguments came from outside.
                     var init = Inputs(ctor, construct: true);
+                    if (library && ctor is MethodDefinition { FullName: ElementCtor })
+                    {
+                        // Verified separately. A struct copy still borrows the document.
+                        stack.Add(init[1].Read());
+                        break;
+                    }
+                    if (library && LibraryException(ctor))
+                    {
+                        stack.Add(init[0]);
+                        break;
+                    }
                     if (StreamConstructor(ctor, init, contracts) is { } stream)
                     {
                         stack.Add(stream);
@@ -746,6 +776,8 @@ static partial class TemporaryCheck
                         result = leaf;
                     else if (contracts != null && StreamCall(call, inputs, method, op, contracts) is { } streamResult)
                         result = streamResult;
+                    else if (contracts != null && JsonCall(call, inputs, contracts) is { } jsonResult)
+                        result = jsonResult;
                     else if (BufferedGet(call, false))
                         result = call.Name == "Get" ? Fresh() with { Receiver = TemporaryReceiver.Http } : Fresh();
                     else if (HttpStatus(call)) result = default;

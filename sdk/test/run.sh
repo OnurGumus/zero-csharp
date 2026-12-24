@@ -5128,6 +5128,55 @@ test_temporary_docs() {
     pass "$name"
 }
 
+test_temporary_json() {
+    local name="temporary JSON documents" lang project dir opt guard expect
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "json-$lang")
+        cp "sdk/test/fixtures/temporaryjson/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "json-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               [ "$(grep -c '^Oslo$' "$LOG")" != 1 ] || [ "$(grep -c '^Rome$' "$LOG")" != 10 ]; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            for guard in DOC SAVE MERGE TEXT LATE STREAM; do
+                case "$guard" in
+                    DOC|SAVE|MERGE|TEXT) expect='ZERO035: .*saved' ;;
+                    LATE) expect='ZERO035: .*after disposal' ;;
+                    STREAM) expect='ZERO036: .*JsonDocument.Parse' ;;
+                esac
+                if run_in "$dir" "json-$lang-$opt-$guard" build -p:ZeroBuildsNative=false \
+                    -p:Optimize="$opt" -p:DefineConstants="$guard" ||
+                   ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
+    local tools=$payload/tools/zero-bitcode copy=$WORK/json-contracts method
+    mkdir -p "$copy"
+    LOG=$WORK/json-contracts.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" \
+        --exec sdk/test/fixtures/temporaryjson/RetainDocument.fsx \
+        "$payload/ref/BflatLib.dll" "$copy" > "$LOG" 2>&1; then
+        fail "$name" "could not build retaining JSON methods"; return
+    fi
+    for method in Parse get_RootElement Dispose GetString; do
+        if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$copy/$method.dll" "$copy/new.txt" > "$LOG" 2>&1 ||
+           ! grep -q 'ZERO035: .*saved' "$LOG"; then
+            fail "$name" "generated a contract for retaining $method"; return
+        fi
+    done
+    pass "$name"
+}
+
 test_temporary_streams() {
     local name="synchronous temporary streams" lang project dir opt guard cases expect
     can_build "$name" || return
@@ -6171,7 +6220,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

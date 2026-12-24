@@ -17,7 +17,7 @@ static partial class TemporaryCheck
 
     // Resolve by assembly identity, including renamed DLLs. Check every
     // candidate so argument order cannot hide a conflicting implementation.
-    // A caller without a reference list cannot use stream contracts.
+    // A caller without a reference list cannot use generated contracts.
     static HashSet<string> ReadContracts(string[] references)
     {
         string path = Path.Combine(AppContext.BaseDirectory, "temporary-contracts.txt");
@@ -40,7 +40,7 @@ static partial class TemporaryCheck
             }
         }
         if (!found)
-            throw new ToolFailure("temporary-contracts", "Cannot verify stream contracts without a BflatLib reference.");
+            throw new ToolFailure("temporary-contracts", "Cannot verify temporary contracts without a BflatLib reference.");
         return new HashSet<string>(lines.Skip(1), StringComparer.Ordinal);
     }
 
@@ -109,6 +109,7 @@ static partial class TemporaryCheck
             throw new ToolFailure("temporary-contracts", "Cannot verify StreamReader disposal dispatch.");
         Verify(implementation, [reader, default]);
         Verify(entry, [reader]);
+        VerifyJson(module, (method, args) => Verify(method, args));
         File.WriteAllLines(output, signatures);
     }
 
@@ -133,6 +134,13 @@ static partial class TemporaryCheck
     static bool SpanCopy(MethodReference m) => m.HasThis && m.Name == "CopyTo" &&
         FromCore(m.DeclaringType) && m.DeclaringType.FullName == ReadBytes && Takes(m, "System.Span`1<!0>");
 
+    static bool LibraryException(MethodReference ctor) => FromCore(ctor.DeclaringType) && ctor.FullName is
+        "System.Void System.ArgumentNullException::.ctor(System.String)" or
+        "System.Void System.ObjectDisposedException::.ctor(System.String)" or
+        "System.Void System.InvalidOperationException::.ctor(System.String)" or
+        "System.Void System.IndexOutOfRangeException::.ctor()" or
+        "System.Void System.FormatException::.ctor()";
+
     // Trusted leaves for the library pass. CheckPath may return its input
     // or a new string. CompleteLength and the UTF8 decoder borrow spans.
     // Append copies chars into a local builder.
@@ -151,6 +159,7 @@ static partial class TemporaryCheck
             if (call.FullName is "System.Int32 System.IO.StreamReader::CompleteLength(System.ReadOnlySpan`1<System.Byte>)" or
                 "System.Int32 Utf8::Decode(System.ReadOnlySpan`1<System.Byte>,System.Span`1<System.Char>)") return nothing;
         }
+        if (JsonLeaf(call, fresh) is { } json) return json;
         if (ArrayToSpan(call)) return args[0].Read();
         if (SpanCopy(call)) return nothing;
         if (call.DeclaringType.Scope.Name == "System.Private.CoreLib" &&

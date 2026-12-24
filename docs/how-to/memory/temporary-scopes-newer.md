@@ -318,6 +318,9 @@ freed.
 
 ## Use other objects
 
+- **JSON documents** can be [read in a temporary scope](../text/use-json-documents.html#free-the-document).
+  Parse a string, look up properties and array elements, and return a number or a Boolean.
+  Keep the document, its elements and any strings you read inside the scope.
 - **Streams** can live in a temporary scope. Create a `FileStream` or `MemoryStream` inside it,
   then use a `StreamReader` to [count lines](../system/use-streams.html#free-each-stream).
   Keep the reader, the stream and the text inside the scope. To keep the bytes,
