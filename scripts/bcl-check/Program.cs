@@ -38,6 +38,26 @@ foreach (string path in new[] { "", "../x", " ./a ", "/x", "//example.net:8080/y
     Check(expected.AbsoluteUri == actual.AbsoluteUri && expected.ToString() == actual.ToString(),
         $"relative URI {path} expected {expected.AbsoluteUri} ({expected}), got {actual.AbsoluteUri} ({actual})");
 }
+// The text of a $"{uri}": it fits exactly, and not in one character less.
+void CompareText(Uri expected, ZeroTest.Uri actual)
+{
+    string text = expected.ToString();
+    var exact = new char[text.Length];
+    bool fits = actual.TryFormat(exact, out int written);
+    Check(fits && written == text.Length && text.AsSpan().SequenceEqual(exact) && $"{actual:X}" == $"{expected:X}",
+        $"URI text {expected.OriginalString}: [{text}] vs [{actual}]");
+    if (text.Length == 0) return;
+    var small = new char[text.Length - 1];
+    var same = new char[text.Length - 1];
+    Array.Fill(small, '#');
+    Array.Fill(same, '#');
+    Check(expected.TryFormat(small, out int a) == actual.TryFormat(same, out int b) && a == b &&
+        small.AsSpan().SequenceEqual(same),
+        $"URI text without room {expected.OriginalString}: {a} vs {b}");
+}
+foreach (string text in new[] { "http://h", "https://u:p@h:8443/a%20b/%CE%BB?q=%2B%41#%F0%9F%98%80",
+    "a%20b", "ws://[fe80::1%25eth0]:9/", "http://h:7/%2541", "mailto:J%20D@h.org?s=%C3%A9", "http://h/%FF%ce" + new string('b', 200) + "%41" })
+    CompareText(new Uri(text, UriKind.RelativeOrAbsolute), new ZeroTest.Uri(text, ZeroTest.UriKind.RelativeOrAbsolute));
 void CompareComponents(string text)
 {
     var a = new Uri(text, UriKind.RelativeOrAbsolute);
@@ -101,6 +121,7 @@ foreach (string text in new[] {
             a.UserInfo == b.UserInfo && a.Authority == b.Authority && a.Port == b.Port &&
             (int)a.HostNameType == (int)b.HostNameType && a.ToString() == b.ToString(),
             $"URI {text}: {a.AbsoluteUri} [{a.LocalPath}] vs {b.AbsoluteUri} [{b.LocalPath}]");
+        CompareText(a, b);
         if (kind != UriKind.RelativeOrAbsolute) continue;
         var expected = new UriBuilder(text);
         var actual = new ZeroTest.UriBuilder(text);
