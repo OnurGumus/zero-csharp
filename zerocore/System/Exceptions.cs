@@ -1,9 +1,7 @@
-// Exceptions in zero mode are panics, like Rust's panic = "abort": `throw`
-// prints the exception's message to stderr and ends the program, unless a
-// Catch.Run (lib/Catch.cs) is running on the thread, in which case it returns
-// there with the exception. Nothing unwinds, so on either path no `catch`
-// block runs and neither do `finally` blocks or `using` disposals.
-// RhpThrowEx (Runtime/RuntimeExports.cs) does it, with Runtime/Catch.cs.
+// RhpThrowEx (Runtime/RuntimeExports.cs) transfers control to the
+// innermost recovery point on this thread. The SDK generates one for
+// each supported protected region. Catch.Run also installs one. With
+// no recovery point the program prints the error and stops.
 //
 // The C# compiler also needs these types for code it generates:
 // - each C# 14 `extension(...)` block gets a hidden type whose method bodies

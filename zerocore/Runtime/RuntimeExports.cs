@@ -188,17 +188,15 @@ namespace System.Runtime
         [RuntimeExport("RhpGcPoll")]
         internal static void RhpGcPoll() { }
 
-        // `throw`: back to the innermost Catch.Run (Runtime/Catch.cs), or with
-        // none, a panic: print the message and end the program. Nothing
-        // unwinds either way (see System/Exceptions.cs). The pointer is null
-        // in a program that never calls Catch.Run. `throw null` throws a
-        // NullReferenceException in .NET, so it reports that.
+        // The first recovery point installs the throw hook. It only
+        // returns when this thread has no mark to receive the exception.
+        // As on .NET, throwing null reports a NullReferenceException.
         [RuntimeExport("RhpThrowEx")]
         internal static void RhpThrowEx(object exception)
         {
             delegate*<object, void> toCatch = CatchFrames.s_throw;
             if (toCatch != null)
-                toCatch(exception); // returns only if no Catch.Run is waiting
+                toCatch(exception);
             Exception? e = exception as Exception;
             if (e == null)
                 Environment.FailFast("Unhandled exception: NullReferenceException");
@@ -208,10 +206,17 @@ namespace System.Runtime
         internal static string UnhandledMessage(Exception e)
         {
 #if WASM && INTERRUPTS
-            // An unmatched SDK catch or a finally can resume into an
-            // interrupt with no outer mark. Never concatenate a message here.
+            // A finally can resume into an interrupt with no outer
+            // mark. Avoid both string concatenation and a virtual getter
+            // that could allocate. FailFast writes the rest of the line.
             if (CatchFrames.InInterrupt)
-                Environment.FailFast("Unhandled exception in interrupt");
+            {
+                Environment.WritePendingOutput();
+                ReadOnlySpan<byte> prefix = "Unhandled exception: "u8;
+                fixed (byte* text = prefix)
+                    Platform.write(2, text, (nuint)prefix.Length);
+                Environment.FailFast(Exception.MessageOf(e) ?? "Exception");
+            }
 #endif
             string message = e.Message;
             return message == null ? "Unhandled exception" : "Unhandled exception: " + message;
