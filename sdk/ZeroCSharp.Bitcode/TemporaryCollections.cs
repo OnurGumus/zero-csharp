@@ -70,8 +70,15 @@ static partial class TemporaryCheck
         IsDictionary(m) && m.Name == "TryGetValue" && m.Parameters.Count == 2 &&
         m.Parameters[1].ParameterType.IsByReference;
 
-    // Only the sealed SDK cache's concrete string reads. An arbitrary
-    // IMemoryCache implementation can retain its key or publish its result.
+    // The sealed cache validates its immutable clock and storage policy.
+    // A plain MemoryCache could dispatch to user code on either path.
+    static bool CheckedCache(MethodReference call) =>
+        call is { HasThis: true, Name: "get_CheckedStrings", Parameters.Count: 0,
+            DeclaringType.Scope.Name: "ZeroCSharp.MemoryCache",
+            DeclaringType.FullName: "Microsoft.Extensions.Caching.Memory.MemoryCache" } &&
+        call.ReturnType.FullName == call.DeclaringType.FullName &&
+        call.ReturnType.Scope.Name == call.DeclaringType.Scope.Name;
+
     static bool StringCacheRead(MethodReference call, bool lookup) =>
         call is GenericInstanceMethod { HasThis: true,
             DeclaringType.Scope.Name: "ZeroCSharp.MemoryCache",

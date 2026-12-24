@@ -7,7 +7,12 @@ using Microsoft.Extensions.Caching.Memory;
 sealed class TestClock : TimeProvider
 {
     public int Seconds;
-    public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddSeconds(Seconds);
+    public int Calls;
+    public override DateTimeOffset GetUtcNow()
+    {
+        Calls++;
+        return DateTimeOffset.UnixEpoch.AddSeconds(Seconds);
+    }
 }
 
 static class Program
@@ -83,7 +88,7 @@ static class Program
     static int CachedLength(MemoryCache cache, string key)
     {
         using var scope = Temporary.Open();
-        string text = cache.Get<string>(key);
+        string text = cache.CheckedStrings.Get<string>(key);
         return text == null ? 0 : text.Length;
     }
     // docs:end
@@ -91,7 +96,7 @@ static class Program
     static int LookupLength(MemoryCache cache)
     {
         using var scope = Temporary.Open();
-        return cache.TryGetValue("tea", out string text) ? text.Length : 0;
+        return cache.CheckedStrings.TryGetValue("tea", out string text) ? text.Length : 0;
     }
 
 #if CACHE_ESCAPE
@@ -99,12 +104,22 @@ static class Program
     static void Escape(MemoryCache cache)
     {
         using var scope = Temporary.Open();
-        escaped = cache.Get<string>("tea");
+        escaped = cache.CheckedStrings.Get<string>("tea");
     }
     static void EscapeLookup(MemoryCache cache)
     {
         using var scope = Temporary.Open();
-        if (cache.TryGetValue("tea", out string text)) escaped = text;
+        if (cache.CheckedStrings.TryGetValue("tea", out string text)) escaped = text;
+    }
+    static int UncheckedGet(MemoryCache cache)
+    {
+        using var scope = Temporary.Open();
+        return cache.Get<string>("tea").Length;
+    }
+    static bool UncheckedLookup(MemoryCache cache)
+    {
+        using var scope = Temporary.Open();
+        return cache.TryGetValue("tea", out string text);
     }
     static int UnverifiedCache(IMemoryCache cache)
     {
@@ -132,8 +147,21 @@ static class Program
         unsafe { first = request.OpenObjectScope(); }
         using (first)
             cache.Set(new string("tea".AsSpan()), new string("tea costs 300".AsSpan()), options);
-        Check(CachedLength(cache, "tea") == 13 && LookupLength(cache) == 13, "checked cache hit");
-        Check(CachedLength(cache, "other") == 0, "checked cache miss");
+        int calls = clock.Calls;
+        Check(Catch.Run(() => CachedLength(cache, "tea")) is InvalidOperationException &&
+            clock.Calls == calls, "reject callbacks before reading custom clock");
+        using (var plain = new MemoryCache(new MemoryCacheOptions()))
+        {
+            plain.Set(42, "other");
+            Check(Catch.Run(() => LookupLength(plain)) is InvalidOperationException,
+                "reject user key comparisons");
+        }
+        using (var strings = new MemoryCache(new MemoryCacheOptions { CopyStrings = true }))
+        {
+            strings.Set("tea", "tea costs 300");
+            Check(CachedLength(strings, "tea") == 13 && LookupLength(strings) == 13, "checked cache hit");
+            Check(CachedLength(strings, "other") == 0, "checked cache miss");
+        }
         unsafe { second = request.OpenObjectScope(); }
         using (second)
         {

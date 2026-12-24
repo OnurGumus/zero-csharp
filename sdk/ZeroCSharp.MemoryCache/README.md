@@ -32,3 +32,8 @@ copies. A hit copies the value into the caller's current scope, so eviction
 can free the entry while a response is in progress. Use a request or other
 temporary scope for reads to reclaim these copies. Avoid `Lasting()`.
 Dispose the cache to free all remaining entries.
+
+Inside `Temporary.Open()`, use `cache.CheckedStrings.Get<string>(key)` or
+`cache.CheckedStrings.TryGetValue(key, out string value)`. The property checks
+that string copying is enabled and the clock is `TimeProvider.System`. A
+custom clock or a user-defined key comparison could retain temporary data.

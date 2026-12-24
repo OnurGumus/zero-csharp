@@ -153,8 +153,21 @@ public sealed class MemoryCache : IMemoryCache
         return new Entry(this, key);
     }
 
-    // Concrete string reads let the SDK distinguish the sealed implementation
-    // from arbitrary IMemoryCache callbacks in a checked temporary scope.
+    /// <summary>
+    /// Verify that a read cannot invoke a custom clock or key comparison.
+    /// Use this inside a checked temporary scope before reading a string.
+    /// </summary>
+    public MemoryCache CheckedStrings
+    {
+        get
+        {
+            // Both fields are immutable. CopyStrings checks every key on
+            // insertion, including keys visited by an expiration scan.
+            if (_storage == null || !ReferenceEquals(_time, TimeProvider.System))
+                throw new InvalidOperationException("CheckedStrings requires CopyStrings and the system clock.");
+            return this;
+        }
+    }
     public T Get<T>(string key) => CacheExtensions.Get<T>(this, key);
 
     public bool TryGetValue<T>(string key, out T value) =>
@@ -221,7 +234,13 @@ public sealed class MemoryCache : IMemoryCache
         _size += item.Size;
     }
 
-    internal void ReserveSlot() => _items.EnsureCapacity(_items.Count + 1);
+    internal void ReserveSlot()
+    {
+        int count = _items.Count;
+        if (count < _items.Capacity) return;
+        if (count >= CacheCapacity.MaxPrime) throw new OutOfMemoryException();
+        _items.EnsureCapacity(CacheCapacity.GrowthTarget(count));
+    }
 
     void Delete(object key)
     {

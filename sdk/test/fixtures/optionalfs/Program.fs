@@ -10,7 +10,7 @@ open Microsoft.Extensions.Caching.Memory
 // docs:temporary-cache
 let cachedLength (cache: MemoryCache) (key: string) =
     use scope = Temporary.Open()
-    let text = cache.Get<string>(key)
+    let text = cache.CheckedStrings.Get<string>(key)
     if isNull text then 0 else text.Length
 // docs:end
 

@@ -289,14 +289,17 @@ Outside the server, read from a copying cache inside a
 ## Read a string in a temporary scope
 
 Here the caller needs only the length. The SDK checks that the string stays inside the scope.
-Use the concrete `MemoryCache` type so the checker knows which implementation reads the key.
+Use `cache.CheckedStrings` inside the scope. It checks that the cache uses
+`CopyStrings = true` and `TimeProvider.System` before looking up a key. Otherwise
+it throws `InvalidOperationException`. This keeps custom clocks and key comparisons
+from retaining temporary objects. Ordinary reads outside the scope still support both.
 
 <!-- sample: sdk/test/fixtures/optional/Program.cs temporary-cache -->
 ```csharp
 static int CachedLength(MemoryCache cache, string key)
 {
     using var scope = Temporary.Open();
-    string text = cache.Get<string>(key);
+    string text = cache.CheckedStrings.Get<string>(key);
     return text == null ? 0 : text.Length;
 }
 ```
@@ -307,11 +310,11 @@ static int CachedLength(MemoryCache cache, string key)
 ```fsharp no-check reason="Built and run by sdk/test/run.sh optional_libraries"
 let cachedLength (cache: MemoryCache) (key: string) =
     use scope = Temporary.Open()
-    let text = cache.Get<string>(key)
+    let text = cache.CheckedStrings.Get<string>(key)
     if isNull text then 0 else text.Length
 ```
 
-In C# you can also use `TryGetValue(key, out string text)` with a local variable.
+In C# you can also use `cache.CheckedStrings.TryGetValue(key, out string text)` with a local variable.
 Saving either result in a static field or reading it after disposal fails with `ZERO035`.
 
 <a id="cache-values"></a>

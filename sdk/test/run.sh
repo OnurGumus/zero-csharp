@@ -816,6 +816,8 @@ test_optional_libraries() {
         if run_in "$dir" cache-escape build -c Release -p:DefineConstants=CACHE_ESCAPE ||
             ! grep -q 'ZERO035.*Program.Escape IL_' "$LOG" ||
             ! grep -q 'ZERO035.*Program.EscapeLookup IL_' "$LOG" ||
+            ! grep -q 'ZERO036.*Program.UncheckedGet IL_.*CheckedStrings' "$LOG" ||
+            ! grep -q 'ZERO036.*Program.UncheckedLookup IL_.*CheckedStrings' "$LOG" ||
             ! grep -q 'ZERO036.*Program.UnverifiedCache IL_' "$LOG"; then
             fail "temporary cache reads" "both escaping reads must be rejected"; return
         fi

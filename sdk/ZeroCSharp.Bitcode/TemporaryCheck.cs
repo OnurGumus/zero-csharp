@@ -558,7 +558,11 @@ static partial class TemporaryCheck
                         var lookupOwner = Pop();
                         var lookup = (MethodReference)op.Next.Operand;
                         if (StringCacheRead(lookup, lookup: true))
+                        {
+                            if (lookupOwner.Receiver != TemporaryReceiver.CheckedStringCache)
+                                throw Unknown(method, op, "a cache read without CheckedStrings");
                             Assign(local, Fresh().Read());
+                        }
                         else if (!lookupOwner.Is(TemporaryReceiver.Dictionary))
                             throw Unknown(method, op, "lookup on an unverified dictionary");
                         else Assign(local, DictionaryValue(lookup, lookupOwner));
@@ -718,8 +722,15 @@ static partial class TemporaryCheck
                         result = leaf;
                     else if (contracts != null && StreamCall(call, inputs, method, op, contracts) is { } streamResult)
                         result = streamResult;
-                    // A hit may be a copy in this scope or an older reference.
-                    else if (StringCacheRead(call, lookup: false)) result = Fresh().Read();
+                    // Validation does not change ownership of the cache.
+                    else if (CheckedCache(call))
+                        result = inputs[0] with { Receiver = TemporaryReceiver.CheckedStringCache };
+                    else if (StringCacheRead(call, lookup: false))
+                    {
+                        if (inputs[0].Receiver != TemporaryReceiver.CheckedStringCache)
+                            throw Unknown(method, op, "a cache read without CheckedStrings");
+                        result = Fresh().Read();
+                    }
                     else if (BufferedGet(call, false))
                         result = call.Name == "Get" ? Fresh() with { Receiver = TemporaryReceiver.Http } : Fresh();
                     else if (HttpStatus(call)) result = default;
