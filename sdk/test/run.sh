@@ -5462,6 +5462,69 @@ test_temporary_xdocument() {
     pass "$name"
 }
 
+test_temporary_xml_serializer() {
+    local name="temporary XML serialization" dir opt guard code expect
+    can_build "$name" || return
+    dir=$(fixture cstemporary xml-serialization)
+    cp sdk/test/fixtures/temporaryxmlserializer/Program.cs "$dir/"
+    # Compile the annotated classes from the guide itself.
+    echo '#nullable enable' > "$dir/Models.cs"
+    sed -n '/^using System;/,/^namespace XmlSerializationSample;/p
+        /^\/\/ docs:types$/,/^\/\/ docs:end$/p
+        /^\/\/ docs:shapes$/,/^\/\/ docs:end$/p' samples/XmlSerialization.cs >> "$dir/Models.cs"
+    awk '{print; line[NR]=$0} END {for(i=0;i<100;i++) for(j=1;j<=NR;j++) print line[j]}' \
+        sdk/test/fixtures/temporaryxmlserializer/expected.txt > "$dir/expected"
+    for opt in true false; do
+        if ! run_in "$dir" "xml-serialization-$opt" build --no-incremental -p:Optimize="$opt" \
+            -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+            fail "$name" "build with Optimize=$opt"; return
+        fi
+        LOG=$dir/result
+        if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/cstemporary")") ||
+           ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+            fail "$name" "execution with Optimize=$opt"; return
+        fi
+        if run_in "$dir" "xml-serialization-$opt-reject" build -p:ZeroBuildsNative=false \
+            -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+            fail "$name" "accepted unsafe XML operations"; return
+        fi
+        for guard in Save Text Line Error Reader Writer Outer Namespace; do
+            case "$guard" in
+                Save) code=035; expect=saved ;;
+                Text|Line|Error) code=035; expect='after disposal' ;;
+                Reader|Outer) code=036; expect='XmlSerializer.Deserialize' ;;
+                Writer) code=036; expect='XmlSerializer.Serialize' ;;
+                Namespace) code=036; expect='XmlSerializerNamespaces.Add' ;;
+            esac
+            if ! grep -q "ZERO$code: .*Bad$guard.*$expect" "$LOG"; then
+                fail "$name" "$guard expected $expect"; return
+            fi
+        done
+        for guard in REGISTRY EQUALITY SETTER; do
+            expect='XML serializer registration or model'
+            if [ "$guard" = SETTER ]; then expect='WithHook.set_Text'; fi
+            if run_in "$dir" "xml-serialization-$opt-$guard" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants="$guard" ||
+               ! grep -q "ZERO036: .*$expect" "$LOG"; then
+                fail "$name" "$guard expected $expect"; return
+            fi
+        done
+    done
+    # A referenced assembly could register another serializer. Use the
+    # successful native build's DLL, not the last rejected one from obj.
+    local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
+    LOG=$WORK/xml-serialization-reference.log
+    if dotnet "$payload/tools/zero-bitcode/zero-bitcode.dll" check-temporary \
+        "$dir/bin/Debug/$TFM/cstemporary.dll" --references "$payload/ref/BflatLib.dll" \
+        "$payload/ref/FSharp.Control.dll" > "$LOG" 2>&1 ||
+       ! grep -q "ZERO036: .*XML serializer registration or model" "$LOG"; then
+        fail "$name" "accepted an open XML serializer registry"; return
+    fi
+    check_temporary_contracts "$name" xml-serialization temporaryxmlserializer/RetainSerializer.fsx \
+        Deserialize Serialize Callback ReadString WriteStartElement Add || return
+    pass "$name"
+}
+
 test_temporary_xml() {
     local name="temporary XML" lang project dir opt guard expect cases
     can_build "$name" || return
@@ -6766,7 +6829,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_json_reader temporary_regex temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_json_reader temporary_regex temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

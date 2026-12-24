@@ -551,6 +551,12 @@ static partial class TemporaryCheck
                     stack.Add(new Value(TemporaryOrigin.Outside, null,
                         Function: new Callback(invoke, TemporaryOrigin.Outside)));
                     break;
+                case Code.Ldtoken when contracts != null &&
+                    LocalXmlSerializer(method, op, region, targets, contracts) is { } serializer:
+                    stack.Add(Fresh() with { Receiver = TemporaryReceiver.XmlSerializer });
+                    if (mayBorrow) frame.EndDictionaryLoans();
+                    Follow(serializer.Next, frame);
+                    continue;
                 case Code.Ldtoken when IsCharData(op):
                 case Code.Ldstr: case Code.Ldsfld:
                 case Code.Ldc_I4_M1: case >= Code.Ldc_I4_0 and <= Code.Ldc_R8:
@@ -902,6 +908,8 @@ static partial class TemporaryCheck
                         result = treeResult;
                     else if (contracts != null && DomCall(call, inputs, contracts) is { } domResult)
                         result = domResult;
+                    else if (contracts != null && XmlSerializationCall(call, inputs, contracts) is { } xmlSerialization)
+                        result = xmlSerialization;
                     else if (contracts != null && XmlCall(call, inputs, contracts, Fresh()) is { } xmlResult)
                         result = xmlResult;
                     else if (library && LibraryLeaf(op, call, inputs, Fresh()) is { } leaf)
@@ -959,7 +967,7 @@ static partial class TemporaryCheck
                         Apply(method, op, inputs[1], [word, word], depth, contracts);
                         result = default;
                     }
-                    else if (!library && IsStringList(call) && call.Name == "get_Item" &&
+                    else if (!library && IsList(call) && call.HasThis && call.Name == "get_Item" &&
                         Takes(call, "System.Int32") && call.ReturnType.FullName == "!0")
                         result = inputs[0].Read();
                     else if (IsList(call) && call.Name == "get_Count") result = default;

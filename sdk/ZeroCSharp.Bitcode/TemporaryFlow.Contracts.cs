@@ -15,7 +15,7 @@ internal enum TemporaryReceiver
     Stream, StreamReader, JsonDocument, ByteBuffer, JsonWriter, JsonState, JsonReader, JsonComparer, Null,
     StringReader, XmlSettings, XmlReader, XmlWriter, XmlOutput, XmlRawWriter, XmlNameTable,
     XDocument, XElement, XAttribute, XElements, XIterator,
-    DomDocument, DomNode, DomList, DomIterator, StringWriter, JsonNode, JsonSettings
+    DomDocument, DomNode, DomList, DomIterator, StringWriter, JsonNode, JsonSettings, XmlSerializer, XmlNamespaces
 }
 
 internal static class TemporaryFlow
@@ -38,6 +38,7 @@ internal static class TemporaryFlow
             TemporaryReceiver.XmlReader or TemporaryReceiver.XmlWriter or
             TemporaryReceiver.XDocument or TemporaryReceiver.XElement or TemporaryReceiver.XAttribute or
             TemporaryReceiver.DomDocument or TemporaryReceiver.DomNode or TemporaryReceiver.StringWriter or
+            TemporaryReceiver.XmlSerializer or TemporaryReceiver.XmlNamespaces or
             TemporaryReceiver.JsonNode or TemporaryReceiver.JsonSettings;
 
     // Constant in a JsonNode slot is null. The only other constant we

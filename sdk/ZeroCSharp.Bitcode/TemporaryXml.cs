@@ -55,6 +55,7 @@ static partial class TemporaryCheck
         var kind = ctor.FullName switch
         {
             NewInput => R.StringReader,
+            NewNames when contracts != null => R.XmlNamespaces,
             NewDom when contracts != null => R.DomDocument,
             NewOutput when contracts != null => R.StringWriter,
             $"System.Void {XRSettings}::.ctor()" or $"System.Void {XWSettings}::.ctor()" => R.XmlSettings,

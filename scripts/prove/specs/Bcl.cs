@@ -125,6 +125,7 @@ static class BclSpecs
             required == TemporaryReceiver.XDocument || required == TemporaryReceiver.XElement ||
             required == TemporaryReceiver.XAttribute || required == TemporaryReceiver.DomDocument ||
             required == TemporaryReceiver.DomNode || required == TemporaryReceiver.StringWriter ||
+            required == TemporaryReceiver.XmlSerializer || required == TemporaryReceiver.XmlNamespaces ||
             required == TemporaryReceiver.JsonNode || required == TemporaryReceiver.JsonSettings;
         // Both paths must allocate exactly the supported type. An element
         // read from it may refer to an older object even if its type matches.

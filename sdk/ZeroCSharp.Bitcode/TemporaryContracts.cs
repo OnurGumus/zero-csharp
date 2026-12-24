@@ -23,13 +23,18 @@ static partial class TemporaryCheck
         string path = Path.Combine(AppContext.BaseDirectory, "temporary-contracts.txt");
         if (!File.Exists(path)) return [];
         string[] lines = File.ReadAllLines(path);
-        bool found = false;
+        bool found = false, local = true;
         foreach (string file in references.Distinct())
         {
             try
             {
-                if (!string.Equals(System.Reflection.AssemblyName.GetAssemblyName(file).Name,
-                        "BflatLib", StringComparison.OrdinalIgnoreCase)) continue;
+                string? name = System.Reflection.AssemblyName.GetAssemblyName(file).Name;
+                if (name == "System.Private.CoreLib") continue;
+                if (!string.Equals(name, "BflatLib", StringComparison.OrdinalIgnoreCase))
+                {
+                    local = false;
+                    continue;
+                }
                 if (lines.Length == 0 || lines[0] != Fingerprint(file))
                     throw new ToolFailure("temporary-contracts", $"Temporary contracts do not match '{file}'.");
                 found = true;
@@ -41,7 +46,9 @@ static partial class TemporaryCheck
         }
         if (!found)
             throw new ToolFailure("temporary-contracts", "Cannot verify temporary contracts without a BflatLib reference.");
-        return new HashSet<string>(lines.Skip(1), StringComparer.Ordinal);
+        var contracts = new HashSet<string>(lines.Skip(1), StringComparer.Ordinal);
+        if (local) contracts.Add(ClosedXmlProgram);
+        return contracts;
     }
 
     // Check the implementation IL when building the payload. Arguments that
@@ -119,6 +126,7 @@ static partial class TemporaryCheck
         VerifyWriter(module, (method, args) => Verify(method, args));
         VerifySerializer(module, signatures);
         VerifyXml(module, signatures, Verify);
+        VerifyXmlSerializer(module, signatures);
         VerifyTree(module, signatures, Verify);
         VerifyDom(module, signatures, Check);
         VerifyNodes(module, signatures);

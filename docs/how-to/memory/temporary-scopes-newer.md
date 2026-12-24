@@ -361,7 +361,10 @@ refuses `Exception.Message` because a subclass can override it.
 - **XML readers and writers** can [process one message per scope](../text/read-and-write-xml.html#free-what-the-writer-made).
   Create the `StringReader` or `StringBuilder` and settings inside the scope. You can
   [count the items in an XML order](../text/serialize-xml.html#free-the-objects) and return the number.
-  `XmlSerializer` still needs an explicit arena for repeated calls.
+- **XML serialization** can [read a whole order](../text/serialize-xml.html#deserialize-the-whole-order)
+  in a native C# executable with only the core library and BflatLib. Construct the
+  serializer inside the scope with `new XmlSerializer(typeof(Order))`. Keep the
+  order and its lines there. The SDK checks the generated serializer and its registration.
 - **Streams** can live in a temporary scope. Create a `FileStream` or `MemoryStream` inside it,
   then use a `StreamReader` to [count lines](../system/use-streams.html#free-each-stream).
   Keep the reader, the stream and the text inside the scope. To keep the bytes,
