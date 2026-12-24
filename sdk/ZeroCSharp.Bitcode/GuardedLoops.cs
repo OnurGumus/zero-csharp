@@ -73,7 +73,9 @@ static class GuardedLoops
             string[] target = rid.StartsWith("win-") ? ["-target", triple] : ["-target", triple, "-fPIC"];
             if (!NativeLoops.Vectorize(clang, target, basename, code, packed)) continue;
 
-            using var module = C.ModuleDefinition.ReadModule(input);
+            using var resolver = new C.DefaultAssemblyResolver();
+            resolver.AddSearchDirectory(Path.GetDirectoryName(Path.GetFullPath(input))!);
+            using var module = CompilerCaches.ReadWithSymbols(input, resolver);
             if (module.Assembly.Name.HasPublicKey || module.EntryPoint == null) return;
             // bflat roots exports only in the compiled entry assembly.
             // Do not move a program with named exports behind a wrapper.
@@ -85,7 +87,9 @@ static class GuardedLoops
             if (!wrapped && !WriteEntry(module, dir)) return;
             var method = (C.MethodDefinition)module.LookupToken(MetadataTokens.GetToken(loop.Method));
             Guard(module, method, "zero_simd_" + loop.Symbol, count);
-            module.Write(copy);
+            // The guard prefixes the loop. Cecil moves source locations
+            // with the original instructions, including in outlined methods.
+            CompilerCaches.WriteWithSymbols(module, copy);
             Tools.Run(clang, ["-target", triple, "-c", basename + ".s", "-o", output], "assembling the native loop");
             Console.WriteLine($"[{rid}] vectorized {loop.Symbol} for {count} elements");
             return;

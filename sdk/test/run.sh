@@ -562,6 +562,13 @@ CS
        { [ "$action" = run ] && ! grep -q 'cleanup ran' "$LOG"; }; then
         fail "$name" "expected a vectorized loop and a working handler"; return
     fi
+    # In Debug with explicit optimization, the guarded copy must still
+    # contain bflat's embedded portable PDB (MPDB).
+    il="$dir/obj/Debug/$TFM/$target/loops/native.dll"
+    if ! run_in "$dir" exception-vector-debug build -p:ZeroTarget="$target" -p:ZeroOptimizeFor=Speed ||
+       ! grep -aq zero_simd_ "$il" || ! grep -aq MPDB "$il"; then
+        fail "$name" "missing guarded loop or embedded Debug symbols"; return
+    fi
     pass "$name"
 }
 
