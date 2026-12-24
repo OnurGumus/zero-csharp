@@ -48,6 +48,22 @@ static partial class TemporaryCheck
         };
     }
 
+    const string EventReader = "System.Net.ServerSentEvents.SseReader";
+    const string EventItem = "System.Net.ServerSentEvents.SseItem`1<System.String>";
+    const string NewEvents = $"System.Void {EventReader}::.ctor({Response})";
+    const string ReadEvent = $"{EventItem} {EventReader}::Read()";
+
+    // Both compilers take the address of this readonly struct. Consume
+    // only the immediate getter, never let the address reach user code.
+    static Op? EventProperty(Op op, HashSet<Op> region, HashSet<Op> targets, Lazy<HashSet<string>>? contracts) =>
+        op.Operand is VariableDefinition { VariableType: { FullName: EventItem, Scope.Name: HttpAssembly } } &&
+        op.Next is { OpCode.Code: Code.Call, Operand: MethodReference { HasThis: true,
+            DeclaringType.Scope: AssemblyNameReference { Name: HttpAssembly } } getter } next &&
+        getter.FullName is $"!0 {EventItem}::get_Data()" or $"System.String {EventItem}::get_EventType()" or
+            $"System.String {EventItem}::get_EventId()" &&
+        region.Contains(op) && region.Contains(next) && !targets.Contains(next) &&
+        contracts != null && contracts.Value.Contains(HttpAssembly) ? next : null;
+
     const string GetStream = $"{StreamType} {Client}::GetStream(System.String)";
     const string GetHeaders = $"{Response} {Client}::Get(System.String,System.Net.Http.HttpCompletionOption)";
     const string OpenContent = $"{StreamType} {Content}::ReadAsStream()";
@@ -100,6 +116,8 @@ static partial class TemporaryCheck
         if (type.Scope is not AssemblyNameReference { Name: HttpAssembly }) return null;
         switch (call.FullName)
         {
+            case ReadEvent when contracts.Value.Contains(HttpAssembly):
+                return fresh;
             case GetStream:
             case GetHeaders when op.Previous.OpCode.Code == Code.Ldc_I4_1 && !IsTarget(method, op):
                 if (!contracts.Value.Contains(HttpAssembly))

@@ -6587,6 +6587,59 @@ test_temporary_files() {
     pass "$name"
 }
 
+test_temporary_sse() {
+    local name="temporary server-sent events" lang project dir opt guard
+    local packages=${NUGET_PACKAGES:-$HOME/.nuget/packages}
+    local payload=$packages/zerocsharp.sdk/$VERSION_FOLDER/payload
+    local tools=$payload/tools/zero-bitcode
+    local http=$packages/zerocsharp.http/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.Http.dll
+    local compression=$packages/zerocsharp.compression/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.Compression.dll
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=httpserver
+        if [ "$lang" = fs ]; then project=httpserverfs; fi
+        dir=$(fixture temporarysse "temporary-sse-$lang")
+        sed "s/@ZERO_SDK_VERSION@/$VERSION/g" "sdk/test/fixtures/$project/$project.${lang}proj" \
+            > "$dir/$project.${lang}proj"
+        # One warm-up and ten more connections, including empty and multiline data.
+        awk 'BEGIN {for(i=0;i<11;i++) print "tick 3\ntick 2\ntick 1\nmessage \nmessage one\ntwo"}' \
+            > "$dir/expected"
+        for opt in true false; do
+            if ! run_in "$dir" "temporary-sse-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "temporary-sse-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe event code"; return
+            fi
+            for guard in '035: .*[Bb]adItem .*after disposal' '035: .*[Bb]adText .*after disposal' \
+                '035: .*[Bb]adReader .*after disposal' '036: .*[Bb]adCursor .*MoveNext' \
+                "035: .*[Ss]ave .*through field 'saved'"; do
+                if ! grep -q "ZERO$guard" "$LOG"; then
+                    fail "$name" "$lang expected ZERO$guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    LOG=$dir/contract.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec \
+        sdk/test/fixtures/temporarysse/KeepCurrent.fsx "$http" "$dir/other.dll" > "$LOG" 2>&1; then
+        fail "$name" "could not prepare altered parser"; return
+    fi
+    if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
+        "$dir/new.txt" "$compression" "$dir/other.dll" > "$LOG" 2>&1 ||
+       ! grep -q 'Cannot verify SseReader clearing Current' "$LOG"; then
+        fail "$name" "accepted a cursor retaining Current"; return
+    fi
+    pass "$name"
+}
+
 test_temporary_http_docs() {
     local name="temporary HTTP examples" lang project dir opt guard expect
     local packages=${NUGET_PACKAGES:-$HOME/.nuget/packages}
@@ -7575,7 +7628,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_compression temporary_database temporary_tensors temporary_processes temporary_network temporary_file_operations temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_compression temporary_database temporary_tensors temporary_processes temporary_network temporary_file_operations temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

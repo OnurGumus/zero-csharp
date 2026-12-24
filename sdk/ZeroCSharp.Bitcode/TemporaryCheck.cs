@@ -179,7 +179,7 @@ static partial class TemporaryCheck
     // C# using and the optimized F# builder. Match the exact finally and
     // local, so another Dispose or a call without a using cannot pass.
     static void CheckUsing(MethodDefinition method, Op open, Lazy<HashSet<string>> contracts,
-        Value[]? worker = null)
+        Value[]? borrowed = null, int depth = 1)
     {
         var store = open.Next;
         int slot = Local(store);
@@ -209,11 +209,21 @@ static partial class TemporaryCheck
                 Within(target, block.TryStart, block.HandlerEnd) &&
                 (Within(target, block.HandlerStart, block.HandlerEnd) || Finals(nested, op).Length == 0))
                 throw Unknown(method, op, "a leave inside the protected region");
-        if (worker != null && (block.HandlerEnd.OpCode.Code != Code.Ret ||
-            body.Any(i => i.OpCode.Code is Code.Leave or Code.Leave_S &&
-                i.Operand is Op end && !Within(end, block.TryStart, block.TryEnd) && end != block.HandlerEnd)))
-            throw Unknown(method, open, "code after a fiber's temporary scope");
-        Analyze(method, body, worker ?? [], worker == null ? 0 : 1, slot, contracts, nested, opening: open);
+        if (borrowed != null)
+        {
+            // A worker or a nested helper must do all its work in the
+            // checked region. Only loading a scalar result may follow it.
+            var end = block.HandlerEnd;
+            bool returns = method.ReturnType.MetadataType == MetadataType.Void
+                ? end.OpCode.Code == Code.Ret
+                : end.OpCode.Code is Code.Ldloc or Code.Ldloc_S or >= Code.Ldloc_0 and <= Code.Ldloc_3 &&
+                  method.Body.Variables[Local(end)].VariableType.MetadataType == MetadataType.Boolean &&
+                  end.Next?.OpCode.Code == Code.Ret;
+            if (!returns || body.Any(i => i.OpCode.Code is Code.Leave or Code.Leave_S &&
+                i.Operand is Op target && !Within(target, block.TryStart, block.TryEnd) && target != end))
+                throw Unknown(method, open, "code after a nested temporary scope");
+        }
+        Analyze(method, body, borrowed ?? [], borrowed == null ? 0 : depth, slot, contracts, nested, opening: open);
     }
 
     static bool Within(Op op, Op start, Op end) => op.Offset >= start.Offset && op.Offset < end.Offset;
@@ -492,6 +502,7 @@ static partial class TemporaryCheck
                             (i.OpCode.Code is Code.Ldloca or Code.Ldloca_S) && !LookupOutput(i) && !IsTrySendOut(i) &&
                             !ProcessAddress(i, region, targets) && !TensorAddress(i, region, targets) &&
                             BigIntegerRead(i, region, targets) == null && JsonRead(i, region, targets, contracts) == null &&
+                            EventProperty(i, region, targets, contracts) == null &&
                             ReaderInitialization(i, region, targets, contracts) == null && !TextLocal(method, i, region)))
                             throw Unknown(method, op, "an address-taken temporary local");
                     }
@@ -764,7 +775,8 @@ static partial class TemporaryCheck
                         Follow(op.Next.Next, frame);
                         continue;
                     }
-                    if ((BigIntegerRead(op, region, targets) ?? JsonRead(op, region, targets, contracts)) is { } read)
+                    if ((BigIntegerRead(op, region, targets) ?? JsonRead(op, region, targets, contracts) ??
+                        EventProperty(op, region, targets, contracts)) is { } read)
                     {
                         CheckRead(op);
                         if (read != op.Next) CheckRead(op.Next);
@@ -901,6 +913,13 @@ static partial class TemporaryCheck
                 case Code.Newobj when op.Operand is MethodReference text && IsTextValueConstructor(text):
                     for (int i = 0; i < text.Parameters.Count; i++) Pop();
                     stack.Add(default);
+                    break;
+                case Code.Newobj when op.Operand is MethodReference ctorSse &&
+                    ctorSse.DeclaringType.Scope is AssemblyNameReference { Name: HttpAssembly } &&
+                    ctorSse.FullName == NewEvents && contracts != null && contracts.Value.Contains(HttpAssembly):
+                    if (Pop().Receiver != TemporaryReceiver.StreamingReply)
+                        throw Unknown(method, op, "an event reader without a local streaming reply");
+                    stack.Add(Fresh());
                     break;
                 case Code.Newobj when op.Operand is MethodReference made && IsHttpValue(made):
                     stack.Add(NewHttpValue(method, op, made, Inputs(made, construct: true)));
@@ -1303,6 +1322,19 @@ static partial class TemporaryCheck
                             throw Unknown(method, op, "unverified result type " + g.GenericArguments[0].FullName);
                         // Return wraps the string. Only Finish copies it.
                         result = call.Name == "Return" ? inputs[^1] : default;
+                    }
+                    else if (op.OpCode.Code == Code.Call && contracts != null && depth < 12 &&
+                        call is MethodDefinition { IsStatic: true, HasBody: true, Body.HasExceptionHandlers: true,
+                            Parameters: [{ ParameterType.MetadataType: MetadataType.Class }],
+                            ReturnType.MetadataType: MetadataType.Boolean } inner &&
+                        inner.Body.Instructions.FirstOrDefault(i => i.OpCode.Code != Code.Nop) is
+                            { OpCode.Code: Code.Call, Operand: MethodReference { FullName: "Temporary/Scope Temporary::Open()",
+                                DeclaringType.Scope.Name: "BflatLib" } } innerOpen)
+                    {
+                        // Recheck in the caller's lifetime. The inner scope
+                        // cannot publish a borrowed argument or own its fields.
+                        CheckUsing(inner, innerOpen, contracts, [inputs[0].Read()], depth + 1);
+                        result = default;
                     }
                     else if (call is MethodDefinition helper &&
                              (op.OpCode.Code == Code.Call || contracts != null && AccessorField(helper) != null) &&

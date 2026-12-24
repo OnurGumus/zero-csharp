@@ -54,11 +54,24 @@ static partial class TemporaryCheck
                     i.OpCode.Code == Code.Ldsfld && i.Operand is not FieldDefinition
                         { DeclaringType.FullName: stream, Name: "s_read", IsInitOnly: true } ||
                     i.OpCode.Code == Code.Stfld && i.Operand is FieldReference f &&
-                        (f.DeclaringType != owner || owner.FullName is not (body or stream))) ||
+                        (f.DeclaringType != owner || owner.FullName is not (body or stream) &&
+                            !(signature == NewEvents && f.Name == "_events"))) ||
                 targets.Length != calls.Length || !targets.Zip(calls, Matches).All(match => match))
                 throw new ToolFailure("temporary-contracts", $"Cannot verify HTTP streaming through {signature}.");
             return method;
         }
+
+        Check(EventReader, NewEvents, "Object..ctor", "ArgumentNullException.ThrowIfNull",
+            "HttpResponseMessage.EnsureSuccessStatusCode", "HttpResponseMessage.get_Content",
+            OpenContent, "SseParser.Create", "Cursor..ctor");
+        const string events = "System.Net.ServerSentEvents.SseParser`1/Cursor<System.String>";
+        Check(EventReader, ReadEvent, $"System.Boolean {events}::MoveNext()",
+            $"System.Net.ServerSentEvents.SseItem`1<T> {events}::TakeCurrent()");
+        const string item = "System.Net.ServerSentEvents.SseItem`1";
+        Check(item, $"T {item}::get_Data()");
+        Check(item, $"System.String {item}::get_EventType()");
+        Check(item, $"System.String {item}::get_EventId()");
+        VerifyEventCursor(http);
 
         Check(Client, GetStream, GetHeaders, openStream);
         Check(Client, GetHeaders, "HttpMethod.get_Get", "HttpRequestMessage..ctor", send);
@@ -103,5 +116,55 @@ static partial class TemporaryCheck
                 !m.Body.Instructions.Any(i => i.OpCode.Code == Code.Callvirt)) ||
             new[] { open, bodyDispose, release, read, span }.Any(m => !m.IsVirtual || m.IsNewSlot))
             throw new ToolFailure("temporary-contracts", "Cannot verify HTTP stream overrides.");
+    }
+
+    // An ordinary enumerator keeps Current. Only the sealed HTTP text
+    // reader takes the item and clears the slot before returning it.
+    static void VerifyEventCursor(ModuleDefinition http)
+    {
+        const string parser = "System.Net.ServerSentEvents.SseParser`1";
+        const string item = "System.Net.ServerSentEvents.SseItem`1<T>";
+        var cursor = http.GetType(parser + "/Cursor");
+        var field = http.GetType(parser + "/Field");
+        var take = cursor?.Methods.SingleOrDefault(m => m.Name == "TakeCurrent");
+        if (http.GetType(EventReader)?.IsSealed != true || cursor?.IsSealed != true ||
+            take is not { HasBody: true } || take.Body.HasExceptionHandlers ||
+            take.Body.Instructions is not [
+                { OpCode.Code: Code.Ldarg_0 },
+                { OpCode.Code: Code.Call, Operand: MethodReference { FullName: $"{item} {parser}/Cursor<T>::get_Current()" } },
+                { OpCode.Code: Code.Ldarg_0 }, { OpCode.Code: Code.Ldloca_S } clear,
+                { OpCode.Code: Code.Initobj, Operand: TypeReference { FullName: item } },
+                { OpCode.Code: Code.Ldloc_0 },
+                { OpCode.Code: Code.Call, Operand: MethodReference { FullName: $"System.Void {parser}/Cursor<T>::set_Current({item})" } },
+                { OpCode.Code: Code.Ret }] || Local(clear) != 0 ||
+            cursor.Methods.SingleOrDefault(m => m.Name == "get_Current")?.Body.Instructions is not [
+                { OpCode.Code: Code.Ldarg_0 }, { OpCode.Code: Code.Ldfld, Operand: FieldReference current },
+                { OpCode.Code: Code.Ret }] ||
+            cursor.Methods.SingleOrDefault(m => m.Name == "set_Current")?.Body.Instructions is not [
+                { OpCode.Code: Code.Ldarg_0 }, { OpCode.Code: Code.Ldarg_1 },
+                { OpCode.Code: Code.Stfld, Operand: FieldReference stored },
+                { OpCode.Code: Code.Ret }] || stored.FullName != current.FullName)
+            throw new ToolFailure("temporary-contracts", "Cannot verify SseReader clearing Current.");
+
+        // The parser may retain growing byte arrays only in the cursor's
+        // home allocator. Strings must never become parser fields.
+        var append = field?.Methods.SingleOrDefault(m => m.Name == "Append");
+        if (field == null || append is not { HasBody: true } ||
+            append.Body.Instructions.Where(i => i.OpCode.Code is Code.Newarr or Code.Stfld ||
+                i.Operand is MethodReference { Name: "Enter" or "Dispose" }).ToArray() is not [
+                { Operand: MethodReference { FullName: "System.Collections.Generic.CollectionHome/Scope System.Collections.Generic.CollectionHome::Enter()" } },
+                { OpCode.Code: Code.Newarr, Operand: TypeReference { MetadataType: MetadataType.Byte } },
+                { OpCode.Code: Code.Stfld, Operand: FieldReference { Name: "_bytes" } },
+                { Operand: MethodReference { Name: "Dispose" } },
+                { OpCode.Code: Code.Stfld, Operand: FieldReference { Name: "_used" } }])
+            throw new ToolFailure("temporary-contracts", "Cannot verify SSE buffer ownership.");
+
+        foreach (var method in cursor.Methods.Where(m => m.Name is "MoveNext" or "Scan" or "Process")
+            .Concat(field.Methods.Where(m => m.Name is "Append" or "Clear" or "Text" or "get_Bytes")))
+            if (!method.HasBody || method.Body.Instructions.Any(i =>
+                i.OpCode.Code is Code.Stsfld or Code.Calli or Code.Ldftn or Code.Ldvirtftn or Code.Stind_Ref or Code.Stelem_Ref ||
+                i.OpCode.Code == Code.Stfld && i.Operand is FieldReference f &&
+                    !f.FieldType.IsValueType && !(method == append && f.Name == "_bytes")))
+                throw new ToolFailure("temporary-contracts", $"Cannot verify SSE storage in {method.FullName}.");
     }
 }
