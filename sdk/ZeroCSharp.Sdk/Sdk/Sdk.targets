@@ -1980,6 +1980,8 @@
            Uno R4's for QEMU. -->
       <ZeroNativeFile Include="$(OutDir)pico2/$(AssemblyName).uf2;$(OutDir)pico2/$(AssemblyName).elf;$(OutDir)pico2/qemu/$(AssemblyName).elf;$(OutDir)r4/$(AssemblyName).elf" />
       <ZeroNativeFile Include="$(IntermediateOutputPath)zero-native*.args" />
+      <!-- Switching targets must keep the other target's rewrite inputs and outputs. -->
+      <ZeroNativeFile Include="$(IntermediateOutputPath)*/reflection/**/*;$(IntermediateOutputPath)zero-handlers-check.*.stamp*" />
       <!-- Keep each target's ZERO024 explanation through IncrementalClean. -->
       <ZeroNativeFile Include="$(IntermediateOutputPath)zero-native.*.map.xml.log" />
       <!-- The project's own C and assembly (ZeroNativeSource): what each

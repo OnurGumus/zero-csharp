@@ -2319,8 +2319,10 @@ test_allocation_report() {
             fail "$name" "mode $mode: wrong never-freed totals: '$out'"; return
         fi
         if ! run_in "$dir" allocationreport-saved build -t:ZeroNameTrace -c Release -p:ZeroTrace="$WORK/allocationreport-saved.txt"; then fail "$name" "saved report naming failed"; return; fi
-        for frame in FirstSite SecondSite LastingSite ConcatFirst ConcatSecond; do
-            if ! grep -q "_Program__$frame +0x" "$LOG"; then fail "$name" "missing $frame in named report"; return; fi
+        # LastingSite allocates inside a using block. Its generated try
+        # method must name the site even when the caller is off the trace.
+        for frame in FirstSite SecondSite 'LastingSite_ZeroTry[0-9]+_[0-9]+_' ConcatFirst ConcatSecond; do
+            if ! grep -Eq "_Program__${frame} \+0x" "$LOG"; then fail "$name" "missing $frame in named report"; return; fi
         done
         # Both reach the heap through String.Concat: still two sites.
         if ! awk '/[0-9]+ bytes in [0-9]+ allocations/ { if (a && b) both = 1; a = b = 0 }
@@ -3041,7 +3043,12 @@ test_json_context() {
     can_build "$name" || return
     dir=$(fixture jsoncontext)
     if ! run_in "$dir" jsoncontext build -v:n; then fail "$name" "dotnet build failed"; return; fi
-    if ! grep -q "bflat arguments:.*JsonContexts.g.cs" "$LOG"; then fail "$name" "bflat didn't get the generated file"; return; fi
+    # The generated code has handlers. bflat compiles it into the IL
+    # input and builds the native entry from the rewritten assembly.
+    if ! grep -q 'build-il @.*reflection/il.args' "$LOG" ||
+       ! grep -q 'JsonContexts.g.cs' "$dir/obj/Debug/$TFM/$HOST_RID/reflection/il.args"; then
+        fail "$name" "bflat didn't get the generated file"; return
+    fi
     expected=$(printf '%s\n%s' '{"name":"line","points":[{"x":0,"y":0},{"x":3,"y":4}],"tags":{"width":2},"layer":null}' \
         'line: 2 points, last (3, 4), layer none')
     exe=$(exe "$dir/bin/Debug/$TFM/jsoncontext")
@@ -3459,9 +3466,10 @@ test_long_command_line() {
     done
     echo "$main Out.Write(n); Out.Line(); return 0; } }" > "$dir/Program.cs"
     if ! run_in "$dir" manyfiles build -v:n; then fail "$name" "dotnet build failed"; return; fi
-    if ! grep -qE 'tools/bflat/bflat(\.exe)?" build @' "$LOG"; then fail "$name" "bflat didn't get a response file"; return; fi
+    if ! grep -qE 'tools/bflat/bflat(\.exe)?" build @.*reflection/direct.args' "$LOG"; then fail "$name" "bflat didn't get a response file"; return; fi
+    # With no handlers bflat builds directly from the original sources.
     # Past cmd.exe's 8191-character limit, or the test proves nothing there.
-    local len; len=$(wc -c < "$dir/obj/Debug/$TFM/zero-native.args" | tr -d ' ')
+    local len; len=$(wc -c < "$dir/obj/Debug/$TFM/$HOST_RID/reflection/direct.args" | tr -d ' ')
     if [ "$len" -le 8191 ]; then fail "$name" "the arguments are only $len characters"; return; fi
     local out; out=$("$(exe "$dir/bin/Debug/$TFM/native")" | tr -d '\r')
     if [ "$out" != 80 ]; then fail "$name" "printed '$out'"; return; fi

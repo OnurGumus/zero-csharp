@@ -535,7 +535,10 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             int Protected(Region region, FieldDefinition? caught, Op? done)
             {
                 var types = owner.module.TypeSystem;
-                var helper = new MethodDefinition($"<Try{owner.Original.MetadataToken.RID}_{owner.nextHelper++}>",
+                // A bounded allocation or crash trace may stop before the
+                // caller of Protect. Keep the source method on the frame.
+                var name = $"{owner.Original.Name}<ZeroTry{owner.Original.MetadataToken.RID}_{owner.nextHelper++}>";
+                var helper = new MethodDefinition(name,
                     MethodAttributes.Static | MethodAttributes.Private, types.Void);
                 helper.Parameters.Add(new ParameterDefinition(new PointerType(types.Void)));
                 foreach (var p in owner.Original.GenericParameters)
