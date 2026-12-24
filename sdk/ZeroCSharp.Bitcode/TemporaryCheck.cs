@@ -852,6 +852,13 @@ static partial class TemporaryCheck
                     else if (call.HasThis && call.Name == ".ctor" && inputs.Length == 1 &&
                              inputs[0].IsAllocation && IsFSharpFunction(call.DeclaringType))
                         result = default;
+                    else if (contracts != null && !call.HasThis && call.DeclaringType.Scope.Name == "BflatLib" &&
+                        call.FullName == CatchAction && contracts.Value.Contains(CatchAction))
+                    {
+                        Apply(method, op, inputs[0], [], depth, contracts);
+                        // The exception and its message can belong to this scope.
+                        result = Fresh().Read();
+                    }
                     else if (call is GenericInstanceMethod arrayCall && IsArrayCallback(arrayCall))
                     {
                         bool initialize = call.Name == "Initialize";

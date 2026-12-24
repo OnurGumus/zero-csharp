@@ -5132,6 +5132,8 @@ test_temporary_docs() {
 # original signatures, the packaging pass must refuse the changed IL.
 check_temporary_contracts() {
     local name=$1 kind=$2 script=$3 method
+    local diagnostic='ZERO035: .*saved'
+    if [ "$kind" = catch ]; then diagnostic='Cannot verify Catch.Run(Action) dispatch'; fi
     shift 3
     local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
     local tools=$payload/tools/zero-bitcode copy=$WORK/$kind-contracts
@@ -5143,7 +5145,7 @@ check_temporary_contracts() {
     fi
     for method in "$@"; do
         if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$copy/$method.dll" "$copy/new.txt" > "$LOG" 2>&1 ||
-           ! grep -q 'ZERO035: .*saved' "$LOG"; then
+           ! grep -q "$diagnostic" "$LOG"; then
             fail "$name" "generated a contract for retaining $method"; return 1
         fi
     done
@@ -5775,6 +5777,52 @@ test_temporary_files() {
             done
         done
     done
+    pass "$name"
+}
+
+test_temporary_http_docs() {
+    local name="temporary HTTP examples" lang project dir opt guard expect
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=httpserver
+        if [ "$lang" = fs ]; then project=httpserverfs; fi
+        dir=$(fixture temporaryhttpdocs "http-docs-$lang")
+        sed "s/@ZERO_SDK_VERSION@/$VERSION/g" "sdk/test/fixtures/$project/$project.${lang}proj" \
+            > "$dir/$project.${lang}proj"
+        # One async batch, then one warm-up and a hundred measured rounds.
+        echo 100 > "$dir/expected"
+        awk '{line[NR]=$0} END {for(i=0;i<101;i++) for(j=1;j<=NR;j++) print line[j]}' \
+            "$dir/expected.txt" >> "$dir/expected"
+        for opt in true false; do
+            if ! run_in "$dir" "http-docs-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            if grep -q 'ZERO037' "$LOG"; then
+                fail "$name" "$lang request loop retains continuations with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "http-docs-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe calls with Optimize=$opt"; return
+            fi
+            for guard in Save Return Unknown Body; do
+                case "$guard" in
+                    Save) expect="035: .*through field 'saved'" ;;
+                    Unknown) expect='036: .*[Bb]adUnknown.*unresolved callback' ;;
+                    *) expect="035: .*[Bb]ad$guard.*after disposal" ;;
+                esac
+                if ! grep -q "ZERO$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" catch temporaryhttpdocs/RetainAction.fsx Run Invoke || return
     pass "$name"
 }
 
@@ -6678,7 +6726,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_regex temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xdocument temporary_dom temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_regex temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

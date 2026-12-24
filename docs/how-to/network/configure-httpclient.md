@@ -131,9 +131,8 @@ let ask (client: HttpClient) = task {
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** The answer and its headers stay in memory. Make the request in a function with an arena, like
-`AddItem` in [Send data again and again](use-httpclient.html#send-data-again-and-again), but with `HttpMethod.Get` and without
-`Content`. Look at `reply.Headers` there, before the scope closes. In a temporary scope, the build refuses to read the headers of
+⚠️ **This leaks if it runs again and again.** The answer and its headers stay in memory. Make the request in
+[an object scope](use-httpclient.html#use-an-arena) and read `reply.Headers` before the scope closes. In a temporary scope, the build refuses to read the headers of
 an answer (`ZERO036`).
 
 </div>

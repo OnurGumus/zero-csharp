@@ -5,13 +5,18 @@ index: 8
 
 # Send HTTP requests
 
-Your program needs something from a web server: a page, some JSON, or the answer to a form. This page shows how to do that
-with `HttpClient`, as in .NET. You will send a GET and a POST request, read JSON from the answer, and handle the case
-that the server can't be reached.
+A shop app might look up hundreds of items during the day. With `HttpClient` it
+can reuse one connection and free each answer as soon as it has read the price
+or name. The examples below also handle missing items, malformed JSON and a
+server that can't be reached.
 
 ## Add the package
 
-You need SDK 0.23.0 or later. Add this to your project file, inside `<Project>`:
+The HTTP package is available from SDK 0.23.0. The checked temporary scopes
+shown here need a **native SDK build newer than 0.27.0**. With 0.27.0, see
+[Use an arena](#use-an-arena).
+
+Add the package inside `<Project>` in your project file.
 
 ```xml
 <ItemGroup Condition="'$(ZeroTarget)' != 'dotnet'">
@@ -24,303 +29,328 @@ a .NET program too, nothing else is needed there, because .NET has its own `Http
 
 ## Fetch a page
 
-```csharp no-sample
-using System;
-using System.Net.Http;
+**Reuse one client.** It keeps connections open for later requests to the same
+server. Import `System` and `System.Net.Http`. In the function that owns the
+loop, write `using var client = new HttpClient();` in C# or
+`use client = new HttpClient()` in F#. Put that line before the loop so the
+client is disposed after the last request.
 
-using var client = new HttpClient();
-string page = await client.GetStringAsync("https://example.com/");
-Console.WriteLine(page.Substring(0, 15));
+In a native Zero program, open a [temporary scope](../memory/temporary-scopes.html)
+for each request. Read and print the page before the function returns. That frees
+the response and its text while the client stays ready for the next request.
+
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.cs page -->
+```csharp
+static void ShowPage(HttpClient client, string url)
+{
+    using var scope = Temporary.Open();
+    string page = client.GetString(url);
+    Console.WriteLine(page);
+}
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-open System
-open System.Net.Http
-
-let client = new HttpClient()
-let page = client.GetStringAsync("https://example.com/").Result
-printfn "%s" (page.Substring(0, 15))
-client.Dispose()
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.fs page -->
+```fsharp no-check reason="the temporary_http_docs SDK test builds and runs it"
+let showPage (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    let page = client.GetString(url)
+    Console.WriteLine(page)
 ```
 
-```text
-<!doctype html>
-```
+Pass the full address, such as `https://example.com/`. Escape spaces as `%20`.
+The function prints the whole page. If the server is down or returns a status
+such as 404, `GetString` throws. Use [`TrySend`](#handle-a-server-that-cant-be-reached)
+when you want to keep going.
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The answer and its text stay in memory. For more than a few requests, see [Requests that you repeat](#requests-that-you-repeat).
-
-</div>
-
-`GetStringAsync` returns the text of the answer. The `await` in C# lets other tasks run until the answer is there. In F#,
-`.Result` waits for it at the top level of a program. Inside a `task { }` you would write `let!`.
-
-Write the whole address, with `http://` or `https://`. Characters that aren't allowed in an address, such as a space, must be
-written in their escaped form, `%20`.
-
-**Create one client and use it for all requests.** It keeps the connection to the server open for a while, so the next request
-to the same server starts faster.
+For example, call `ShowPage(client, "https://example.com/");` in C# or
+`showPage client "https://example.com/"` in F#. On .NET, use
+`GetStringAsync` with `await` in C# or `let!` in an F# task.
 
 <a id="http-and-https"></a>
 
 ## Handle a server that can't be reached
 
-A request can fail in two different ways, and you have to handle both:
+A 404 is a reply from the server. A refused connection gives you no reply at all.
+The native Zero method `TrySend` waits for a reply and returns `false` if there
+is none. When it returns `true`, check the status before using the body.
 
-- **There is no answer.** The computer is offline, the name is wrong, or the server is down. `GetStringAsync` throws an
-  exception then.
-- **The answer is an error.** The server replies with a status such as 404 (not found). There is an answer, but not
-  the one you wanted.
-
-In a native Zero program a `catch` block never runs. So the package has a method that .NET doesn't have, `TrySend`. It returns
-`false` if there is no answer, and puts the reason into `error`. In this example, `url` is the address as a string:
-
-<!-- sample: sdk/test/fixtures/http/Program.cs http -->
-```csharp no-check reason="Built by the optional_libraries SDK test with the NuGet packages"
-using var client = new HttpClient();
-using var request = new HttpRequestMessage(HttpMethod.Get, url);
-if (client.TrySend(request, out var reply, out string error))
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.cs try -->
+```csharp
+static void ShowReply(HttpClient client, string url)
 {
-    if (reply.IsSuccessStatusCode)
+    using var scope = Temporary.Open();
+    using var request = new HttpRequestMessage(HttpMethod.Get, url);
+    if (!client.TrySend(request, out var reply, out string error))
+        Console.WriteLine(error);
+    else if (reply.IsSuccessStatusCode)
         Console.WriteLine(reply.Content.ReadAsString());
     else
         Console.WriteLine((int)reply.StatusCode);
 }
-else
-    Console.WriteLine(error);
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: sdk/test/fixtures/optionalfs/Program.fs http -->
-```fsharp no-check reason="Built by the optional_libraries SDK test with the NuGet packages"
-use client = new HttpClient()
-use request = new HttpRequestMessage(HttpMethod.Get, url)
-match client.TrySend(request) with
-| true, reply, _ when reply.IsSuccessStatusCode ->
-    Console.WriteLine(reply.Content.ReadAsString())
-| true, reply, _ -> Console.WriteLine(int reply.StatusCode)
-| false, _, error -> Console.WriteLine(error)
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.fs try -->
+```fsharp no-check reason="the temporary_http_docs SDK test builds and runs it"
+let showReply (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    use request = new HttpRequestMessage(HttpMethod.Get, url)
+    match client.TrySend(request) with
+    | true, reply, _ when reply.IsSuccessStatusCode ->
+        Console.WriteLine(reply.Content.ReadAsString())
+    | true, reply, _ -> Console.WriteLine(int reply.StatusCode)
+    | false, _, error -> Console.WriteLine(error)
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Put the request in a function with a temporary scope or an arena. [Requests that you repeat](#requests-that-you-repeat) has both versions. Make the client once, outside the function.
-
-</div>
-
-It prints one of these three:
-
-| What happened | What you see |
+| What happened | What the function prints |
 |---|---|
-| the server answered with success (a status from 200 to 299) | the text of the answer |
-| the server answered with an error | the number of the status, such as `404` |
-| there was no answer | the reason, such as `SocketException: connection refused` |
+| The server answered with a status from 200 to 299 | The text of the answer |
+| The server returned an error | The status number, such as `404` |
+| There was no answer | The reason, such as `SocketException: connection refused` |
 
-`TrySend` waits until the answer is there, so it isn't used with `await`.
+The scope closes on all three paths. In a native program a C# `catch` block
+never runs. `TrySend` handles a failed connection without a `catch` or an `await`.
+It is specific to Zero.
 
 ### With await
 
-The async methods throw an exception of the type `HttpRequestException` if there is no answer.
+To let other work run while you wait, use a
+[temporary async handler](../memory/temporary-async.html). A `Temporary.Open()`
+scope can't stay open across an `await`. The handler gives each call storage
+that lasts across the wait and frees it when the call finishes.
 
-<div class="lang-text" data-lang="csharp">
+Here the client and the page address are set once. In C# put `Client` and `Page`
+in `static readonly` fields and import `System.Threading.Tasks`. In F# use
+module values `client` and `page`. Use `new HttpClient()` and a fixed URL
+such as `"https://example.com/"`. Dispose the client after the last call.
+The handler takes an integer for the request number. This example asks for
+the same page every time.
 
-`Catch.RunAsync` runs your async code and returns the exception, or `null` if there was none:
-
-```csharp no-sample
-Exception error = await Catch.RunAsync(async () =>
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.cs async -->
+```csharp
+static async Task<int> Status(int id)
 {
-    string page = await client.GetStringAsync(url);
-    Console.WriteLine(page);
-});
-if (error is HttpRequestException problem)
-    Console.WriteLine($"failed: {problem.Message}");
-else if (error != null)
-    throw error;    // not a network problem: don't hide it
-```
-
-</div>
-
-<div class="lang-text" data-lang="fsharp">
-
-Inside a `task { }` you can use `try ... with`, as in .NET:
-
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-let show (url: string) = task {
-    try
-        let! (page: string) = client.GetStringAsync(url)
-        printfn "%s" page
-    with
-    | :? HttpRequestException as e -> printfn "failed: %s" e.Message
+    var reply = await Client.GetAsync(Page);
+    return (int)reply.StatusCode;
 }
-```
-
-</div>
-
-`GetStringAsync` and `GetByteArrayAsync` also throw if the status is an error, because they can return only the content. For a
-page that doesn't exist, this prints:
-
-```text
-failed: Response status code does not indicate success: 404 (Not Found).
-```
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The tasks, the answer and the exception stay in memory, and no scope can stay open across an `await`. For requests all day, use `TrySend` as in [Requests that you repeat](#requests-that-you-repeat).
-
-</div>
-
-`GetAsync`, `PostAsync`, `PutAsync`, `DeleteAsync` and `SendAsync` return the whole response, so they don't throw for a 404.
-Look at `IsSuccessStatusCode` or `StatusCode` there.
-
-## Read JSON
-
-Get the text and give it to `JsonDocument`. This asks a server for one item of a shop, and the server answers
-`{"id":7,"name":"Tea"}`. Replace the address with one of your own service:
-
-```csharp no-sample
-using System;
-using System.Net.Http;
-using System.Text.Json;
-
-using var client = new HttpClient();
-string json =
-    await client.GetStringAsync("http://127.0.0.1:5080/items/7");
-using JsonDocument item = JsonDocument.Parse(json);
-Console.WriteLine(item.RootElement.GetProperty("name").GetString());
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-open System
-open System.Net.Http
-open System.Text.Json
-
-let client = new HttpClient()
-let json = client.GetStringAsync("http://127.0.0.1:5080/items/7").Result
-let item = JsonDocument.Parse(json)
-printfn "%s" (item.RootElement.GetProperty("name").GetString())
-item.Dispose()
-client.Dispose()
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.fs async -->
+```fsharp no-check reason="the temporary_http_docs SDK test builds and runs it"
+let status (id: int) = task {
+    let! (reply: HttpResponseMessage) = client.GetAsync(page)
+    return int reply.StatusCode
+}
 ```
+
+Make the handler once. Await each result exactly once before starting the
+next request. This counts how many of 100 replies had status 200.
+
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.cs handler -->
+```csharp
+var check = new Temporary.AsyncHandler(Status);
+int ok = 0;
+for (int i = 0; i < 100; i++)
+    if (await check.RunAsync(i) == 200) ok++;
+Console.WriteLine(ok);
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.fs handler -->
+```fsharp no-check reason="the temporary_http_docs SDK test builds and runs it"
+let poll (check: Temporary.AsyncHandler) = task {
+    let mutable ok = 0
+    for i in 0 .. 99 do
+        let! code = check.RunAsync(i)
+        if code = 200 then ok <- ok + 1
+    return ok
+}
+
+let check = Temporary.AsyncHandler(fun id -> status id)
+```
+
+<div class="lang-text" data-lang="fsharp">
+
+At the entry point you can wait for the whole batch and print the count.
+
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.fs poll -->
+```fsharp no-check reason="the temporary_http_docs SDK test builds and runs it"
+Console.WriteLine((poll check).Result)
+```
+
+Keep the loop to the handler and the counters. Printing inside it can make the
+compiler allocate a continuation on every pass. The SDK warns about that with
+[`ZERO037`](../memory/temporary-async.html#check-the-loop-that-calls-the-handler).
+
+</div>
+
+`GetAsync` returns a response for a 404. `GetStringAsync` and `GetByteArrayAsync`
+throw an `HttpRequestException` for a 404. All three can throw if the connection
+fails. An exception from the handler reaches the caller when it awaits the
+result. Handle it [outside the handler](../errors/recover-from-errors.html)
+with `Catch.RunAsync` in C# or `try ... with` in an F# task. For frequent
+connection failures, the synchronous `TrySend` example above also frees the
+error text with each request.
+
+## Read JSON
+
+<a id="read-json-again-and-again"></a>
+
+Suppose the shop at `http://127.0.0.1:5080/items/7` returns
+`{"id":7,"name":"Tea"}`. Import `System.Text.Json`. Read the name in the same
+scope as the reply, so the document and all its strings go away together.
+
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.cs json -->
+```csharp
+static void PrintName(HttpClient client, string url)
+{
+    using var scope = Temporary.Open();
+    using var request = new HttpRequestMessage(HttpMethod.Get, url);
+    if (!client.TrySend(request, out var reply, out _) ||
+        !reply.IsSuccessStatusCode ||
+        !TryPrintName(reply.Content.ReadAsString()))
+        Console.WriteLine("not found");
+}
+
+static bool TryPrintName(string json)
+{
+    return Catch.Run(() =>
+    {
+        var item = JsonDocument.Parse(json);
+        string name = item.RootElement.GetProperty("name").GetString();
+        item.Dispose();
+        Console.WriteLine(name ?? "not found");
+    }) == null;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.fs json -->
+```fsharp no-check reason="the temporary_http_docs SDK test builds and runs it"
+let tryPrintName (json: string) =
+    let error = Catch.Run(Action(fun () ->
+        let item = JsonDocument.Parse(json)
+        let name = item.RootElement.GetProperty("name").GetString()
+        item.Dispose()
+        Console.WriteLine(if isNull name then "not found" else name)))
+    match error with null -> true | _ -> false
+
+let printName (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    use request = new HttpRequestMessage(HttpMethod.Get, url)
+    match client.TrySend(request) with
+    | true, reply, _ when reply.IsSuccessStatusCode &&
+                          tryPrintName (reply.Content.ReadAsString()) -> ()
+    | _ -> Console.WriteLine("not found")
+```
+
+The function prints the name of item 7.
 
 ```text
 Tea
 ```
 
-<div class="leak-note">
+If the connection fails or the server returns a 404, the function prints
+`not found`. A proxy might also return a login page with status 200.
+`Catch.Run` handles errors from parsing that page or reading a missing property.
+The helper creates its callback after the scope opens. The SDK checks that
+the callback keeps no temporary references after the scope closes. Use the
+exception inside the scope, even if you only need to check whether it is null.
 
-⚠️ **This leaks if it runs again and again.** One such request leaves about 4 KB. [Read JSON again and again](#read-json-again-and-again) shows a function that frees it.
-
-</div>
-
-To turn the text into an object of your own class, see [Serialize JSON](../text/serialize-json.html). The methods
-`GetFromJsonAsync` and `PostAsJsonAsync` from .NET aren't in this package.
+To read a class of your own, see [Serialize JSON](../text/serialize-json.html).
+The .NET methods `GetFromJsonAsync` and `PostAsJsonAsync` aren't in this package.
 
 ## Send data with a POST request
 
-`StringContent` holds the text to send. Its last argument tells the server what kind of text it is:
+<a id="send-data-again-and-again"></a>
 
-```csharp no-sample
-using System;
-using System.Net.Http;
-using System.Text;
+Import `System.Text` for `Encoding.UTF8`. Set the request body with
+`StringContent`. Its last argument tells the server what kind of text to expect.
+Print the reply inside the scope and return just the status number. Zero means
+there was no reply.
 
-using var client = new HttpClient();
-using var content = new StringContent(
-    "{\"name\":\"Milk\"}", Encoding.UTF8, "application/json");
-using HttpResponseMessage reply =
-    await client.PostAsync("http://127.0.0.1:5080/items", content);
-Console.WriteLine((int)reply.StatusCode);
-string answer = await reply.Content.ReadAsStringAsync();
-Console.WriteLine(answer);
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.cs post -->
+```csharp
+static int AddItem(HttpClient client, string url, string json)
+{
+    using var scope = Temporary.Open();
+    using var request = new HttpRequestMessage(HttpMethod.Post, url);
+    request.Content = new StringContent(
+        json, Encoding.UTF8, "application/json");
+    if (!client.TrySend(request, out var reply, out _)) return 0;
+    Console.WriteLine(reply.Content.ReadAsString());
+    return (int)reply.StatusCode;
+}
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-open System
-open System.Net.Http
-open System.Text
-
-let send = task {
-    use client = new HttpClient()
-    use content =
-        new StringContent("""{"name":"Milk"}""", Encoding.UTF8,
-                          "application/json")
-    use! (reply: HttpResponseMessage) =
-        client.PostAsync("http://127.0.0.1:5080/items", content)
-    printfn "%d" (int reply.StatusCode)
-    let! (answer: string) = reply.Content.ReadAsStringAsync()
-    printfn "%s" answer
-}
-send.Wait()
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.fs post -->
+```fsharp no-check reason="the temporary_http_docs SDK test builds and runs it"
+let addItem (client: HttpClient) (url: string) (json: string) =
+    use scope = Temporary.Open()
+    use request = new HttpRequestMessage(HttpMethod.Post, url)
+    request.Content <-
+        new StringContent(json, Encoding.UTF8, "application/json")
+    match client.TrySend(request) with
+    | true, reply, _ ->
+        Console.WriteLine(reply.Content.ReadAsString())
+        int reply.StatusCode
+    | _ -> 0
 ```
 
-The server in this test answered with the number of the new item:
+Given the address `http://127.0.0.1:5080/items` and the text `{"name":"Milk"}`,
+the test server returns status 200 and the function prints the new item's ID.
 
 ```text
-200
 {"id":8}
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** [Send data again and again](#send-data-again-and-again) shows a function that frees each request.
-
-</div>
-
-For bytes, use `ByteArrayContent`. In the F# version, the types after `use!` and `let!` are needed. Without them, the compiler
-reports the error FS0072, because it doesn't know the type when it reaches `reply.StatusCode`.
+Use `ByteArrayContent` to send bytes. If you build the body from values that
+change each time, build it inside the scope as well.
 
 ## Send a header
 
-Some services want a key or a token in a header. If it is the same for each request, set it on the client:
+For a header that belongs to one request, add it to the request's `Headers`
+inside the scope. The next request can use a different value on the same client.
 
-```csharp no-sample
-client.DefaultRequestHeaders.Add("X-Api-Key", "secret");
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-client.DefaultRequestHeaders.Add("X-Api-Key", "secret")
-```
-
-For one request only, make an `HttpRequestMessage` and add the header to it. This also works for a POST: set `Content` too.
-
-```csharp no-sample
-using var request = new HttpRequestMessage(
-    HttpMethod.Get, "http://127.0.0.1:5080/items/7");
-request.Headers.Add("Authorization", "Bearer my-token");
-using HttpResponseMessage reply = await client.SendAsync(request);
-Console.WriteLine((int)reply.StatusCode);
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-let ask (client: HttpClient) = task {
-    use request =
-        new HttpRequestMessage(
-            HttpMethod.Get, "http://127.0.0.1:5080/items/7")
-    request.Headers.Add("Authorization", "Bearer my-token")
-    use! (reply: HttpResponseMessage) = client.SendAsync(request)
-    printfn "%d" (int reply.StatusCode)
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.cs header -->
+```csharp
+static int WithTag(HttpClient client, string url, string tag)
+{
+    using var scope = Temporary.Open();
+    using var request = new HttpRequestMessage(HttpMethod.Get, url);
+    request.Headers.Add("X-Tag", tag);
+    if (!client.TrySend(request, out var reply, out _)) return 0;
+    return (int)reply.StatusCode;
 }
 ```
 
-<div class="leak-note">
+<div class="fs-alt"></div>
 
-⚠️ **This leaks if it runs again and again.** For many requests, add the header to the `request` in one of the functions of [Requests that you repeat](#requests-that-you-repeat). A header of the client is set only once and leaves nothing.
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.fs header -->
+```fsharp no-check reason="the temporary_http_docs SDK test builds and runs it"
+let withTag (client: HttpClient) (url: string) (tag: string) =
+    use scope = Temporary.Open()
+    use request = new HttpRequestMessage(HttpMethod.Get, url)
+    request.Headers.Add("X-Tag", tag)
+    match client.TrySend(request) with
+    | true, reply, _ -> int reply.StatusCode
+    | _ -> 0
+```
 
-</div>
-
-There is no `Headers.Authorization` property. Write the header as text, as above.
+The test server at `/tag` replies with status 200 for `shop` and 400 for other
+tags. For a header that belongs on every request to a service, add it to
+`client.DefaultRequestHeaders` once before sending the first request, for
+example `client.DefaultRequestHeaders.Add("X-Tag", "shop")`. There is no
+`Headers.Authorization` property. Use the header name `"Authorization"`.
 
 ## Don't wait too long
 
@@ -381,258 +411,42 @@ let fetch (client: HttpClient) (url: string) = task {
 
 </div>
 
-`CancellationTokenSource` is in `System.Threading`. Stopping a request closes its connection.
+`CancellationTokenSource` is in `System.Threading`. Stopping a request closes its
+connection. This example sets up a timer and a task for one request. For repeated
+requests, set `Timeout` on the client once and use the [checked loop](#with-await).
 
 ## Requests that you repeat
 
-A native Zero program has no garbage collector, so the objects of each request stay in memory until the program ends. For
-a few requests this doesn't matter. A program that asks a server every second for weeks needs more and more memory. A
-request with a very short answer uses about 3 KB (measured with SDK 0.27.0 on a Mac).
-
-There are two ways to free this memory. Use the first one if your SDK accepts it.
-
 ### Use a temporary scope
 
-A [temporary scope](../memory/temporary-scopes.html) frees everything that was created in it when the function ends. The
-SDK checks during the build that nothing is used after that. **It accepts `TrySend` only in builds newer than SDK 0.27.0**:
+In native Zero there is no garbage collector. Disposing the client closes
+connections, but doesn't free all the objects made for each reply. Give
+each request its own lifetime.
 
-<!-- sample: sdk/test/fixtures/cstemporaryhttp/Program.cs try-send -->
-```csharp no-check reason="Built by the temporary_http SDK test with the NuGet packages"
-static void ShowMessage(HttpClient client, string url)
-{
-    using var scope = Temporary.Open();
-    using var request = new HttpRequestMessage(HttpMethod.Get, url);
-    if (client.TrySend(request, out var reply, out string error))
-        Console.WriteLine(reply.Content.ReadAsString());
-    else
-        Console.WriteLine(error);
-}
-```
+| What you need | Where the request lives |
+|---|---|
+| A page or a status code | [One synchronous scope per call](#handle-a-server-that-cant-be-reached) |
+| A name from a JSON reply | [The same scope as the document and parser callback](#read-json) |
+| A POST body or a header | [A fresh request inside the scope](#send-data-with-a-post-request) |
+| A buffered GET across an `await` | [One call to a temporary async handler](#with-await) |
 
-<div class="fs-alt"></div>
-
-<!-- sample: sdk/test/fixtures/fstemporaryhttp/Program.fs try-send -->
-```fsharp no-check reason="Built by the temporary_http SDK test with the NuGet packages"
-let showMessage (client: HttpClient) (url: string) =
-    use scope = Temporary.Open()
-    use request = new HttpRequestMessage(HttpMethod.Get, url)
-    match client.TrySend(request) with
-    | true, reply, _ -> Console.WriteLine(reply.Content.ReadAsString())
-    | false, _, error -> Console.WriteLine(error)
-```
-
-You can call this function as often as you like, also from several tasks at the same time, because each call gets memory of
-its own. In our test, hundreds of calls left nothing in memory, with an answer and without one.
-
-SDK 0.27.0 stops with the error `ZERO036` here. Use an arena then.
+Build changing addresses and bodies inside the scope. A string made in the
+calling loop lives as long as that loop's allocator. Keep the client and
+fixed addresses outside. You can return a number, such as the status code or
+the length of a page. Use a reply, its text and any error inside the scope.
 
 ### Use an arena
 
-This works with every version, and for code that the SDK can't check, such as reading JSON. Make the request inside an
-**object scope**. While it is open, new objects go into an
-[arena](../../concepts/glossary.html#arena), a block of memory that is freed as a whole. This function returns the length of a
-page and keeps nothing else:
+With SDK 0.27.0, or for operations the checker still refuses, use an
+[object scope in an arena](../memory/run-dotnet-code-in-an-arena.html).
+Keep the client outside, give each concurrent worker its own arena and
+close the scope before an `await`. Nothing in the arena may be used after
+the scope closes. Handle exceptions inside an object scope with
+[`Catch.Run`](../errors/recover-from-errors.html).
 
-```csharp no-sample
-using System;
-using System.Net.Http;
-
-using var client = new HttpClient();
-Arena replies = Arena.Create(64 * 1024);
-for (int round = 1; round <= 3; round++)
-    Console.WriteLine(LengthOf(replies, client,
-        "https://example.com/"));
-Console.WriteLine($"Arena bytes in use: {replies.Used}");
-
-static int LengthOf(Arena arena, HttpClient client, string url)
-{
-    Arena.ObjectScope scope;
-    // SAFETY: only the length leaves the block.
-    unsafe { scope = arena.OpenObjectScope(); }
-    using (scope)
-    {
-        string page = client.GetString(url);
-        return page.Length;
-    }   // the response and its text are freed here
-}
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-open System
-open System.Net.Http
-
-[<Safety "only the length leaves the scope">]
-let lengthOf (workspace: Arena) (client: HttpClient) (url: string) =
-    arena workspace {
-        let page = client.GetString(url)
-        return page.Length
-    }   // the response and its text are freed here
-
-let client = new HttpClient()
-let replies = Arena.Create(64un * 1024un)
-for round in 1 .. 3 do
-    Console.WriteLine(lengthOf replies client "https://example.com/")
-printfn "Arena bytes in use: %d" replies.Used
-client.Dispose()
-```
-
-```text
-577
-577
-577
-Arena bytes in use: 0
-```
-
-Create the client outside the scope, as here, because its open connections must live longer. `GetString` is the version of
-`GetStringAsync` without `await`. [Run ordinary .NET code in an arena](../memory/run-dotnet-code-in-an-arena.html) explains
-object scopes, and how to take a string out of one.
-
-Three rules keep this safe:
-
-- **Calls that use the same arena must run one after another.** While one call waits for its server, other tasks and fibers
-  run. If one of them used the same arena, the first call to end would free memory that the other still needs, and the
-  program would crash. Give each thread, and each task or fiber that sends requests, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
-- **Nothing made in the scope may be used after it.** A number can leave, and a string only as a copy.
-- **An exception must not leave the scope.** `GetString` throws if there is no answer, and what the scope created then stays
-  in the arena. `TrySend` doesn't throw. For a call that can throw,
-  write a method with a [`Catch.Run`](../errors/recover-from-errors.html) and
-  call it inside the scope. It must be a method of its own: C# makes the object for a lambda's variables at the start of the
-  method, and here that would be before the scope opens. `ReadName` below shows it.
-
-### Read JSON again and again
-
-This function prints the name of an item. It prints `not found` if there is no such item, no answer, or an answer that isn't
-the JSON we expect, such as the login page of a proxy:
-
-```csharp no-sample
-static void PrintName(Arena work, HttpClient client, int id)
-{
-    Arena.ObjectScope scope;
-    // SAFETY: the name is printed here, and nobody keeps it.
-    unsafe { scope = work.OpenObjectScope(); }
-    using (scope)
-        Console.WriteLine(ReadName(client, id) ?? "not found");
-}   // the request, the answer and the document are freed here
-
-static string ReadName(HttpClient client, int id)
-{
-    string name = null;
-    Catch.Run(() =>   // the answer may not be the JSON we expect
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get,
-            $"http://127.0.0.1:5080/items/{id}");
-        if (!client.TrySend(request, out var reply, out _)
-            || !reply.IsSuccessStatusCode)
-            return;
-        using var item = JsonDocument.Parse(reply.Content.ReadAsString());
-        name = item.RootElement.GetProperty("name").GetString();
-    });
-    return name;
-}
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-let readName (client: HttpClient) (id: int) =
-    let work () =
-        let url = "http://127.0.0.1:5080/items/" + id.ToString()
-        use request = new HttpRequestMessage(HttpMethod.Get, url)
-        match client.TrySend(request) with
-        | true, reply, _ when reply.IsSuccessStatusCode ->
-            use item = JsonDocument.Parse(reply.Content.ReadAsString())
-            item.RootElement.GetProperty("name").GetString()
-        | _ -> null
-    match Catch.result work with
-    | Ok name -> name
-    | Error _ -> null   // the answer wasn't the JSON we expect
-
-[<Safety "the name is printed here, and nobody keeps it">]
-let printName (work: Arena) (client: HttpClient) (id: int) =
-    arena work {
-        match readName client id with
-        | null -> Console.WriteLine("not found")
-        | name -> Console.WriteLine(name)
-    }   // the request, the answer and the document are freed here
-```
-
-`JsonDocument.Parse` and `GetProperty` throw if the answer is wrong. The `Catch.Run` in `ReadName` handles that, inside the
-scope. Create the client and the arena once, before your loop:
-
-```csharp no-sample
-var client = new HttpClient();
-Arena work = Arena.Create(64 * 1024);
-for (int id = 7; id <= 8; id++)
-    PrintName(work, client, id);
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-let client = new HttpClient()
-let work = Arena.Create(64un * 1024un)
-for id in 7 .. 8 do
-    printName work client id
-```
-
-If the server has only item 7, this prints:
-
-```text
-Tea
-not found
-```
-
-A call leaves nothing in memory. The function gets the number and builds the address itself, inside the scope. An address built
-in the loop would stay in memory after every call.
-
-If the caller needs the name, copy it out of the scope. <span class="lang-text" data-lang="csharp">Let the function return
-`scope.CopyOut(ReadName(client, id))`.</span><span class="lang-text" data-lang="fsharp">Write `return readName client id` in
-`arena`, which copies it.</span> The copy stays in memory, 28 bytes for `Tea`.
-
-### Send data again and again
-
-This function sends a new item and returns the status, or 0 if there was no answer:
-
-```csharp no-sample
-static int AddItem(Arena work, HttpClient client, string url, string json)
-{
-    Arena.ObjectScope scope;
-    // SAFETY: only a number leaves the block.
-    unsafe { scope = work.OpenObjectScope(); }
-    using (scope)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Post, url);
-        request.Content = new StringContent(
-            json, Encoding.UTF8, "application/json");
-        if (client.TrySend(request, out var reply, out string error))
-            return (int)reply.StatusCode;
-        Console.WriteLine(error);
-        return 0;
-    }   // the request and the answer are freed here
-}
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-[<Safety "only a number leaves the scope">]
-let addItem (work: Arena) (client: HttpClient) (url: string) (json: string) =
-    arena work {
-        use request = new HttpRequestMessage(HttpMethod.Post, url)
-        request.Content <-
-            new StringContent(json, Encoding.UTF8, "application/json")
-        match client.TrySend(request) with
-        | true, reply, _ -> return int reply.StatusCode
-        | false, _, error ->
-            Console.WriteLine(error)
-            return 0
-    }   // the request and the answer are freed here
-```
-
-In a build newer than SDK 0.27.0, a temporary scope accepts this request too. Then you need no arena.
-
+A [streaming download](download-large-files.html) keeps the connection
+until you finish with the body. The buffered examples here don't cover that
+lifetime.
 
 ## Common error messages
 
@@ -670,5 +484,7 @@ This page works on Linux, macOS, Windows and Android. In a browser, `HttpClient`
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself. The code is in `sdk/ZeroCSharp.Http/`, and
-`sdk/test/run.sh optional_libraries` tests it. The size checks for HTTP chunks are
+`sdk/test/run.sh optional_libraries` tests it. Run `sdk/test/run.sh temporary_http_docs`
+for the C# and F# examples on a local server. It checks the output, status codes and
+memory use over 100 synchronous rounds after warm-up. The size checks for HTTP chunks are
 [proved](../errors/library-proofs.html#prove-the-optional-libraries-size-checks) with DotNetProve.

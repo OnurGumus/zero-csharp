@@ -321,6 +321,13 @@ freed.
 
 ## Use other objects
 
+A [buffered HTTP request](../network/use-httpclient.html#handle-a-server-that-cant-be-reached)
+can use a client created before the scope opens. Make the request inside the scope.
+To [handle malformed JSON](../network/use-httpclient.html#read-json), you can call
+`Catch.Run` with a synchronous `Action` whose body the SDK can check. Keep the
+returned exception in the scope. An unknown callback or a callback with its own
+exception handlers is still refused.
+
 - **Regular expressions** can [replace text one line at a time](../text/match-patterns.html#free-the-new-text).
   Compile the pattern before the loop. Pass the same arena parameter to `Temporary.Open` and
   `Regex.Replace`, then use the string before the scope closes.
@@ -374,7 +381,7 @@ freed.
 | `$"{n} dishes"` with a number, `n.ToString()`; `sprintf` in F# | a `StringBuilder` with `Append(n)` |
 | `printfn` in F# | [`Console.Write`](temporary-scopes.html#process-text-inside-a-scope) with one value at a time |
 | Five or more strings joined with `+` in one expression | join up to four, and add the rest in the next line |
-| `try` with `catch`, or `try ... with` in F#, inside the scope. A `try` with only `finally` is accepted | `Catch.Run` around the function that has the scope |
+| `try` with `catch`, or `try ... with` in F#, inside the scope. A `try` with only `finally` is accepted | `Catch.Run` with a checked `Action`, or around the function that has the scope |
 | `await` | a [temporary async handler](temporary-async.html) |
 | `Task.Run`, `Fiber.Spawn` | close the scope first, and give the other task a number |
 

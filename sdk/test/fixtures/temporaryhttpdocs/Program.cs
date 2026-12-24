@@ -1,0 +1,175 @@
+using System;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+
+static class Program
+{
+    static readonly WebApplication App = WebApplication.Create();
+    static readonly Task Server = Start();
+    static readonly string Page = "http://127.0.0.1:" + App.Port + "/";
+    static readonly HttpClient Client = new HttpClient();
+
+    static Task Start()
+    {
+        App.MapGet("/", () => "hello");
+        App.MapGet("/items/7", () => "{\"id\":7,\"name\":\"Tea\"}");
+        App.MapGet("/invalid", () => "<html>");
+        App.MapGet("/tag", ctx => Results.StatusCode(
+            ctx.Request.Headers["X-Tag"] == "shop" ? 200 : 400));
+        App.MapPost("/items", ctx => Results.Text(
+            ctx.Request.ReadAsString() == "{\"name\":\"Milk\"}" ?
+                "{\"id\":8}" : "wrong body"));
+        return App.RunAsync(0);
+    }
+
+    // docs:page
+    static void ShowPage(HttpClient client, string url)
+    {
+        using var scope = Temporary.Open();
+        string page = client.GetString(url);
+        Console.WriteLine(page);
+    }
+    // docs:end
+
+    // docs:try
+    static void ShowReply(HttpClient client, string url)
+    {
+        using var scope = Temporary.Open();
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (!client.TrySend(request, out var reply, out string error))
+            Console.WriteLine(error);
+        else if (reply.IsSuccessStatusCode)
+            Console.WriteLine(reply.Content.ReadAsString());
+        else
+            Console.WriteLine((int)reply.StatusCode);
+    }
+    // docs:end
+
+    // docs:json
+    static void PrintName(HttpClient client, string url)
+    {
+        using var scope = Temporary.Open();
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (!client.TrySend(request, out var reply, out _) ||
+            !reply.IsSuccessStatusCode ||
+            !TryPrintName(reply.Content.ReadAsString()))
+            Console.WriteLine("not found");
+    }
+
+    static bool TryPrintName(string json)
+    {
+        return Catch.Run(() =>
+        {
+            var item = JsonDocument.Parse(json);
+            string name = item.RootElement.GetProperty("name").GetString();
+            item.Dispose();
+            Console.WriteLine(name ?? "not found");
+        }) == null;
+    }
+    // docs:end
+
+    // docs:post
+    static int AddItem(HttpClient client, string url, string json)
+    {
+        using var scope = Temporary.Open();
+        using var request = new HttpRequestMessage(HttpMethod.Post, url);
+        request.Content = new StringContent(
+            json, Encoding.UTF8, "application/json");
+        if (!client.TrySend(request, out var reply, out _)) return 0;
+        Console.WriteLine(reply.Content.ReadAsString());
+        return (int)reply.StatusCode;
+    }
+    // docs:end
+
+    // docs:header
+    static int WithTag(HttpClient client, string url, string tag)
+    {
+        using var scope = Temporary.Open();
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Add("X-Tag", tag);
+        if (!client.TrySend(request, out var reply, out _)) return 0;
+        return (int)reply.StatusCode;
+    }
+    // docs:end
+
+    // docs:async
+    static async Task<int> Status(int id)
+    {
+        var reply = await Client.GetAsync(Page);
+        return (int)reply.StatusCode;
+    }
+    // docs:end
+
+#if REJECT
+    static string saved;
+    static void BadSave(string text)
+    {
+        using var scope = Temporary.Open();
+        Catch.Run(() => saved = text.Trim());
+    }
+
+    static Exception BadReturn(string text)
+    {
+        using var scope = Temporary.Open();
+        return Catch.Run(() => Console.WriteLine(text));
+    }
+
+    static void BadUnknown(Action body)
+    {
+        using var scope = Temporary.Open();
+        Catch.Run(body);
+    }
+
+    static string BadBody(HttpClient client, string url)
+    {
+        using var scope = Temporary.Open();
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (!client.TrySend(request, out var reply, out _)) return null;
+        return reply.Content.ReadAsString();
+    }
+#endif
+
+    static async Task Main()
+    {
+        string tea = Page + "items/7", missing = Page + "items/8";
+        string invalid = Page + "invalid", items = Page + "items";
+        string tag = Page + "tag";
+        const string refused = "http://127.0.0.1:1/";
+        const string milk = "{\"name\":\"Milk\"}";
+        // docs:handler
+        var check = new Temporary.AsyncHandler(Status);
+        int ok = 0;
+        for (int i = 0; i < 100; i++)
+            if (await check.RunAsync(i) == 200) ok++;
+        Console.WriteLine(ok);
+        // docs:end
+        if (check.Outstanding != 0) throw new Exception("pending request");
+        if (WithTag(Client, refused, "shop") != 0 ||
+            AddItem(Client, refused, milk) != 0)
+            throw new Exception("expected refusal");
+        long before = 0;
+        for (int i = 0; i <= 100; i++)
+        {
+            ShowPage(Client, Page);
+            ShowReply(Client, Page);
+            ShowReply(Client, missing);
+            PrintName(Client, tea);
+            PrintName(Client, missing);
+            PrintName(Client, invalid);
+            if (AddItem(Client, items, milk) != 200 ||
+                WithTag(Client, tag, "shop") != 200 ||
+                WithTag(Client, tag, "other") != 400)
+                throw new Exception("request failed");
+            if (i == 0) before = GC.GetTotalAllocatedBytes();
+        }
+        long kept = GC.GetTotalAllocatedBytes() - before;
+        if (kept != 0) throw new Exception("kept " + kept + " bytes");
+        Client.Dispose();
+        App.Stop();
+        await Server;
+    }
+}
