@@ -428,6 +428,7 @@ each request its own lifetime.
 | A page or a status code | [One synchronous scope per call](#handle-a-server-that-cant-be-reached) |
 | A name from a JSON reply | [The same scope as the document and parser callback](#read-json) |
 | A POST body or a header | [A fresh request inside the scope](#send-data-with-a-post-request) |
+| A redirect address | [Read the reply headers inside the scope](configure-httpclient.html#read-the-location-header) |
 | A buffered GET across an `await` | [One call to a temporary async handler](#with-await) |
 
 Build changing addresses and bodies inside the scope. A string made in the

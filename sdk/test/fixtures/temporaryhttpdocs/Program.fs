@@ -1,6 +1,7 @@
 module Program
 
 open System
+open System.Collections.Generic
 open System.Net.Http
 open System.Text
 open System.Text.Json
@@ -10,6 +11,14 @@ open Microsoft.AspNetCore.Http
 let app = WebApplication.Create()
 let server =
     app.MapGet("/", fun () -> "hello") |> ignore
+    app.MapGet("/visit", fun (ctx: HttpContext) ->
+        if ctx.Request.Cookies.["seen"] = "yes" then "welcome back"
+        else
+            ctx.Response.Cookies.Append("seen", "yes")
+            "first visit") |> ignore
+    app.MapGet("/moved", fun (ctx: HttpContext) ->
+        ctx.Response.Headers.["Location"] <- "/hello/Ada"
+        Results.StatusCode(302)) |> ignore
     app.MapGet("/items/7", fun () -> """{"id":7,"name":"Tea"}""") |> ignore
     app.MapGet("/invalid", fun () -> "<html>") |> ignore
     app.MapGet("/tag", fun (ctx: HttpContext) ->
@@ -28,6 +37,22 @@ let showPage (client: HttpClient) (url: string) =
     use scope = Temporary.Open()
     let page = client.GetString(url)
     Console.WriteLine(page)
+// docs:end
+
+// docs:length
+let pageLength (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    client.GetString(url).Length
+// docs:end
+
+// docs:location
+let showLocation (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    use reply = client.Get(url)
+    Console.WriteLine(int reply.StatusCode)
+    match reply.Headers.TryGetValues("Location") with
+    | true, values -> for value in values do Console.WriteLine(value)
+    | false, _ -> ()
 // docs:end
 
 // docs:try
@@ -90,6 +115,44 @@ let status (id: int) = task {
 // docs:end
 
 #if REJECT
+let badValues (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    use reply = client.Get(url)
+    match reply.Headers.TryGetValues("Location") with
+    | true, values -> values
+    | _ -> null
+
+let badCursor (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    use reply = client.Get(url)
+    match reply.Headers.TryGetValues("Location") with
+    | true, values -> values.GetEnumerator()
+    | _ -> null
+
+let badValue (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    use reply = client.Get(url)
+    let mutable result = null
+    match reply.Headers.TryGetValues("Location") with
+    | true, values -> for value in values do result <- value
+    | _ -> ()
+    result
+
+let badMixed (client: HttpClient) (url: string) (other: IEnumerable<string>) =
+    use scope = Temporary.Open()
+    use reply = client.Get(url)
+    let items =
+        match reply.Headers.TryGetValues("Location") with
+        | true, values -> values
+        | _ -> other
+    for value in items do Console.WriteLine(value)
+
+let badTuple (other: IEnumerable<string>) =
+    use scope = Temporary.Open()
+    let pair = true, other
+    let _, values = pair
+    for value in values do Console.WriteLine(value)
+
 let mutable saved: string = null
 let badSave (text: string) =
     use scope = Temporary.Open()
@@ -135,8 +198,16 @@ let main _ =
     if check.Outstanding <> 0 then failwith "pending request"
     if withTag client refused "shop" <> 0 || addItem client refused milk <> 0 then
         failwith "expected refusal"
+    let visit, moved = page + "visit", page + "moved"
+    use browser = new HttpClient(
+        new SocketsHttpHandler(UseCookies = true, AllowAutoRedirect = false))
+    showPage browser visit
+    showPage browser visit
     let mutable before = 0L
     for i in 0 .. 100 do
+        if pageLength browser visit <> 12 then failwith "lost cookie"
+        showLocation browser moved
+        showLocation browser page
         showPage client page
         showReply client page
         showReply client missing

@@ -6549,6 +6549,11 @@ test_temporary_files() {
 
 test_temporary_http_docs() {
     local name="temporary HTTP examples" lang project dir opt guard expect
+    local packages=${NUGET_PACKAGES:-$HOME/.nuget/packages}
+    local payload=$packages/zerocsharp.sdk/$VERSION_FOLDER/payload
+    local tools=$payload/tools/zero-bitcode
+    local http=$packages/zerocsharp.http/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.Http.dll
+    local compression=$packages/zerocsharp.compression/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.Compression.dll
     can_build "$name" || return
     for lang in cs fs; do
         project=httpserver
@@ -6557,7 +6562,7 @@ test_temporary_http_docs() {
         sed "s/@ZERO_SDK_VERSION@/$VERSION/g" "sdk/test/fixtures/$project/$project.${lang}proj" \
             > "$dir/$project.${lang}proj"
         # One async batch, then one warm-up and a hundred measured rounds.
-        echo 100 > "$dir/expected"
+        printf '100\nfirst visit\nwelcome back\n' > "$dir/expected"
         awk '{line[NR]=$0} END {for(i=0;i<101;i++) for(j=1;j<=NR;j++) print line[j]}' \
             "$dir/expected.txt" >> "$dir/expected"
         for opt in true false; do
@@ -6573,15 +6578,39 @@ test_temporary_http_docs() {
                ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
                 fail "$name" "$lang execution with Optimize=$opt"; return
             fi
+            if [ "$opt" = true ]; then
+                LOG=$dir/headers.log
+                if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec \
+                    sdk/test/fixtures/temporaryhttpdocs/RetainHeaders.fsx "$http" "$dir/other.dll" > "$LOG" 2>&1; then
+                    fail "$name" "could not prepare altered HTTP library"; return
+                fi
+                if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
+                    "$dir/new.txt" "$compression" "$dir/other.dll" > "$LOG" 2>&1 ||
+                   ! grep -q 'Cannot verify HttpHeaders.TryGetValues' "$LOG"; then
+                    fail "$name" "accepted a retaining header lookup"; return
+                fi
+                if dotnet "$tools/zero-bitcode.dll" check-temporary "$dir/bin/Debug/$TFM/$project.dll" \
+                    --references "$payload/ref/BflatLib.dll" "$http" "$dir/other.dll" > "$LOG" 2>&1 ||
+                   ! grep -q 'ZERO036: .*[Ss]howLocation .*unverified HTTP headers' "$LOG"; then
+                    fail "$name" "$lang accepted conflicting HTTP libraries"; return
+                fi
+            fi
             if run_in "$dir" "http-docs-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
                 -p:Optimize="$opt" -p:DefineConstants=REJECT; then
                 fail "$name" "$lang accepted unsafe calls with Optimize=$opt"; return
             fi
-            for guard in Save Return Unknown Body; do
+            for guard in Save Return Unknown Body Values Cursor Value Mixed Output; do
                 case "$guard" in
                     Save) expect="035: .*through field 'saved'" ;;
                     Unknown) expect='036: .*[Bb]adUnknown.*unresolved callback' ;;
-                    *) expect="035: .*[Bb]ad$guard.*after disposal" ;;
+                    Mixed) expect='036: .*[Bb]adMixed.*GetEnumerator' ;;
+                    Output)
+                        expect='036: .*BadOutput.*ldsflda'
+                        if [ "$lang" = fs ]; then
+                            expect='036: .*badTuple.*unverified values'
+                            if [ "$opt" = true ]; then expect='036: .*badTuple.*GetEnumerator'; fi
+                        fi ;;
+                    *) expect="035: .*[Bb]ad$guard .*after disposal" ;;
                 esac
                 if ! grep -q "ZERO$expect" "$LOG"; then
                     fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return

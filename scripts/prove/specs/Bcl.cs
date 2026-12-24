@@ -139,6 +139,26 @@ static class BclSpecs
     }
 
     [Prove, NoAlloc]
+    static bool TemporaryHeaderLifetime(int left, int right, int other)
+    {
+        var a = (TemporaryReceiver)left;
+        var b = (TemporaryReceiver)right;
+        var joined = TemporaryFlow.JoinReceiver(a, b);
+        var values = TemporaryFlow.Read(TemporaryOrigin.Allocation, false);
+        var cursor = TemporaryFlow.Read(values, false);
+        var text = TemporaryFlow.Read(cursor, false);
+        return (joined == TemporaryReceiver.HttpLookup) ==
+                (a == TemporaryReceiver.HttpLookup && b == TemporaryReceiver.HttpLookup) &&
+            (joined == TemporaryReceiver.HttpValues) ==
+                (a == TemporaryReceiver.HttpValues && b == TemporaryReceiver.HttpValues) &&
+            (joined == TemporaryReceiver.HttpIterator) ==
+                (a == TemporaryReceiver.HttpIterator && b == TemporaryReceiver.HttpIterator) &&
+            !TemporaryFlow.CanStore(TemporaryOrigin.Outside, values) &&
+            !TemporaryFlow.CanStore(TemporaryOrigin.Outside, cursor) &&
+            !TemporaryFlow.CanStore(TemporaryOrigin.Outside, TemporaryFlow.Join(text, (TemporaryOrigin)other));
+    }
+
+    [Prove, NoAlloc]
     static bool TemporaryCollectionReceiver(int first, int second, int left, int right, int expected)
     {
         var a = (TemporaryOrigin)first;

@@ -26,6 +26,7 @@ static partial class TemporaryCheck
         bool found = false, local = true;
         bool core = false, matches = true;
         bool reflection = false, reflectionMatches = true, fsharp = false, fsharpMatches = true;
+        bool http = false, httpMatches = true;
         bool dataMatches = true, compression = false, compressionMatches = true;
         HashSet<string> providers = new(StringComparer.Ordinal);
         foreach (string file in references.Distinct())
@@ -51,6 +52,11 @@ static partial class TemporaryCheck
                     {
                         reflection = true;
                         reflectionMatches &= lines.Contains(ReflectionApi + " " + Fingerprint(file));
+                    }
+                    if (string.Equals(name, HttpAssembly, StringComparison.OrdinalIgnoreCase))
+                    {
+                        http = true;
+                        httpMatches &= lines.Contains(HttpAssembly + " " + Fingerprint(file));
                     }
                     if (string.Equals(name, CompressionPackage, StringComparison.OrdinalIgnoreCase))
                     {
@@ -84,6 +90,7 @@ static partial class TemporaryCheck
             contracts.Add(ReflectionApi);
             if (fsharp && fsharpMatches) contracts.Add(ReflectionUnbox);
         }
+        if (http && httpMatches) contracts.Add(HttpAssembly);
         if (compression && compressionMatches) contracts.Add(CompressionPackage);
         if (dataMatches) contracts.UnionWith(providers);
         if (local) contracts.Add(ClosedXmlProgram);
@@ -191,8 +198,13 @@ static partial class TemporaryCheck
         if (File.Exists(reflection)) VerifyReflectionApi(reflection, signatures);
         var fsharp = Path.Combine(refs, "fsharp", "FSharp.Core.dll");
         if (File.Exists(fsharp)) VerifyReflectionUnbox(fsharp, signatures);
-        if (packages.Length >= 3) DatabaseContracts(packages, signatures);
-        if (packages.Length is 1 or 4) CompressionContracts(packages[^1], signatures);
+        if (packages.Length >= 3)
+        {
+            DatabaseContracts(packages, signatures);
+            packages = packages[3..];
+        }
+        if (packages.Length >= 1) CompressionContracts(packages[0], signatures);
+        if (packages.Length == 2) HeaderContracts(packages[1], signatures);
         File.WriteAllLines(output, signatures);
     }
 

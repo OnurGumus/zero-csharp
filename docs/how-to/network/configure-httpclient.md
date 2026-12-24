@@ -48,17 +48,44 @@ first visit
 welcome back
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Make the handler and the client once. The answers stay in memory: for more than a few, see [Requests that you repeat](use-httpclient.html#requests-that-you-repeat).
-
-</div>
-
 **Change settings before the first request.** After that, the handler throws an `InvalidOperationException`:
 `The handler has already been used.`
 
 The settings for connections need SDK 0.25.0 or later, and cookies need 0.26.0. Redirects and compressed answers need a build
 newer than 0.27.0.
+
+### Keep the cookie and free each reply
+
+In native Zero, each reply and its text stay in memory after you print
+them. For repeated visits, keep the client and its handler outside the
+loop. Call this function for each visit with the same client and URL.
+It uses a synchronous request and needs a native SDK build newer than
+0.27.0.
+
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.cs page -->
+```csharp
+static void ShowPage(HttpClient client, string url)
+{
+    using var scope = Temporary.Open();
+    string page = client.GetString(url);
+    Console.WriteLine(page);
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.fs page -->
+```fsharp no-check reason="the temporary_http_docs SDK test builds and runs it"
+let showPage (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    let page = client.GetString(url)
+    Console.WriteLine(page)
+```
+
+The [temporary scope](../memory/temporary-scopes.html) frees the reply
+when the function returns. The handler keeps its own copy of the cookie,
+so the next call still prints `welcome back`. To keep working while you
+wait, use a [temporary async handler](use-httpclient.html#with-await).
 
 <a id="keep-cookies-across-requests"></a>
 
@@ -129,16 +156,8 @@ let ask (client: HttpClient) = task {
 /hello/Ada
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The answer and its headers stay in memory. Make the request in
-[an object scope](use-httpclient.html#use-an-arena) and read `reply.Headers` before the scope closes. In a temporary scope, the build refuses to read the headers of
-an answer (`ZERO036`).
-
-</div>
-
-The new address can be a part only, as here. Then it belongs to the same server, so put `http://127.0.0.1:5080` in front of
-it.
+The new address can be relative. In this example `/hello/Ada` belongs to
+the same server as `/moved`.
 
 **Builds newer than SDK 0.27.0 follow redirects by themselves**, as .NET does. There you can choose:
 
@@ -157,6 +176,47 @@ When the client follows a redirect, these rules apply:
   another server.
 - **All your other headers are sent to the new address too**, and so is the content after a 307 or 308. If a header holds
   a secret, such as an API key, set `AllowAutoRedirect = false` and look at the new address first.
+
+<a id="read-the-location-header"></a>
+
+### Read the Location header on each request
+
+To inspect many redirects in native Zero, make one client with
+`AllowAutoRedirect = false`. Otherwise the client normally follows
+the redirect before you can read the 302 reply. A build newer than
+SDK 0.27.0 can free the reply and its headers after each call.
+
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.cs location -->
+```csharp
+static void ShowLocation(HttpClient client, string url)
+{
+    using var scope = Temporary.Open();
+    using var reply = client.Get(url);
+    Console.WriteLine((int)reply.StatusCode);
+    if (reply.Headers.TryGetValues("Location", out var values))
+        foreach (string value in values)
+            Console.WriteLine(value);
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.fs location -->
+```fsharp no-check reason="the temporary_http_docs SDK test builds and runs it"
+let showLocation (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    use reply = client.Get(url)
+    Console.WriteLine(int reply.StatusCode)
+    match reply.Headers.TryGetValues("Location") with
+    | true, values -> for value in values do Console.WriteLine(value)
+    | false, _ -> ()
+```
+
+Pass the client and the address of `/moved` to this function. It prints
+`302` and `/hello/Ada`. For a reply without a `Location` header it prints
+only the status code. The synchronous `Get` reads the whole body. Keep
+the loop inside the scope so the list of values and each string are
+still available when you print them.
 
 ## Ask for compressed answers
 
@@ -279,5 +339,6 @@ open.
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself. The code is in `sdk/ZeroCSharp.Http/SocketsHttpHandler.cs`,
-`Redirects.cs`, `Decompression.cs` and `CookieContainer.cs`. `sdk/test/run.sh optional_libraries` tests it. The client accepts
+`Redirects.cs`, `Decompression.cs` and `CookieContainer.cs`. `sdk/test/run.sh optional_libraries` tests it.
+`sdk/test/run.sh temporary_http_docs` checks repeated visits and redirects in C# and F#. The client accepts
 raw deflate data whose first byte looks like the header of zlib, which .NET 11's client can reject.

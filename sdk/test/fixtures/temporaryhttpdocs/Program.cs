@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -16,6 +17,17 @@ static class Program
     static Task Start()
     {
         App.MapGet("/", () => "hello");
+        App.MapGet("/visit", ctx =>
+        {
+            if (ctx.Request.Cookies["seen"] == "yes") return "welcome back";
+            ctx.Response.Cookies.Append("seen", "yes");
+            return "first visit";
+        });
+        App.MapGet("/moved", ctx =>
+        {
+            ctx.Response.Headers["Location"] = "/hello/Ada";
+            return Results.StatusCode(302);
+        });
         App.MapGet("/items/7", () => "{\"id\":7,\"name\":\"Tea\"}");
         App.MapGet("/invalid", () => "<html>");
         App.MapGet("/tag", ctx => Results.StatusCode(
@@ -32,6 +44,26 @@ static class Program
         using var scope = Temporary.Open();
         string page = client.GetString(url);
         Console.WriteLine(page);
+    }
+    // docs:end
+
+    // docs:length
+    static int PageLength(HttpClient client, string url)
+    {
+        using var scope = Temporary.Open();
+        return client.GetString(url).Length;
+    }
+    // docs:end
+
+    // docs:location
+    static void ShowLocation(HttpClient client, string url)
+    {
+        using var scope = Temporary.Open();
+        using var reply = client.Get(url);
+        Console.WriteLine((int)reply.StatusCode);
+        if (reply.Headers.TryGetValues("Location", out var values))
+            foreach (string value in values)
+                Console.WriteLine(value);
     }
     // docs:end
 
@@ -105,6 +137,47 @@ static class Program
     // docs:end
 
 #if REJECT
+    static IEnumerable<string> BadValues(HttpClient client, string url)
+    {
+        using var scope = Temporary.Open();
+        using var reply = client.Get(url);
+        reply.Headers.TryGetValues("Location", out var values);
+        return values;
+    }
+
+    static IEnumerator<string> BadCursor(HttpClient client, string url)
+    {
+        using var scope = Temporary.Open();
+        using var reply = client.Get(url);
+        reply.Headers.TryGetValues("Location", out var values);
+        return values.GetEnumerator();
+    }
+
+    static string BadValue(HttpClient client, string url)
+    {
+        using var scope = Temporary.Open();
+        using var reply = client.Get(url);
+        if (reply.Headers.TryGetValues("Location", out var values))
+            foreach (var value in values) return value;
+        return null;
+    }
+
+    static void BadMixed(HttpClient client, string url, IEnumerable<string> other)
+    {
+        using var scope = Temporary.Open();
+        using var reply = client.Get(url);
+        if (!reply.Headers.TryGetValues("Location", out var values)) values = other;
+        foreach (var value in values) Console.WriteLine(value);
+    }
+
+    static IEnumerable<string> stored;
+    static void BadOutput(HttpClient client, string url)
+    {
+        using var scope = Temporary.Open();
+        using var reply = client.Get(url);
+        reply.Headers.TryGetValues("Location", out stored);
+    }
+
     static string saved;
     static void BadSave(string text)
     {
@@ -151,9 +224,19 @@ static class Program
         if (WithTag(Client, refused, "shop") != 0 ||
             AddItem(Client, refused, milk) != 0)
             throw new Exception("expected refusal");
+        string visit = Page + "visit", moved = Page + "moved";
+        using var browser = new HttpClient(new SocketsHttpHandler
+        {
+            UseCookies = true, AllowAutoRedirect = false
+        });
+        ShowPage(browser, visit);
+        ShowPage(browser, visit);
         long before = 0;
         for (int i = 0; i <= 100; i++)
         {
+            if (PageLength(browser, visit) != 12) throw new Exception("lost cookie");
+            ShowLocation(browser, moved);
+            ShowLocation(browser, Page);
             ShowPage(Client, Page);
             ShowReply(Client, Page);
             ShowReply(Client, missing);

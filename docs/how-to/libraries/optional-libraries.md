@@ -53,13 +53,32 @@ Start it with `dotnet run`. The number depends on the page. On the day this was 
 577 characters
 ```
 
-<div class="leak-note">
+If you count characters in many pages, keep the client outside the
+loop. In native Zero the answer and its text otherwise stay in memory
+after each request. With a native SDK build newer than 0.27.0, make
+each synchronous request in a [temporary scope](../memory/temporary-scopes.html)
+and return only the count.
 
-⚠️ **This leaks if it runs again and again.** A native Zero program has no garbage collector, so the answer and its text stay in
-memory, about 13 KB for this page. Make the client once, and make each request in a function that frees what it creates:
-[Requests that you repeat](../network/use-httpclient.html#requests-that-you-repeat).
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.cs length -->
+```csharp
+static int PageLength(HttpClient client, string url)
+{
+    using var scope = Temporary.Open();
+    return client.GetString(url).Length;
+}
+```
 
-</div>
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.fs length -->
+```fsharp no-check reason="the temporary_http_docs SDK test builds and runs it"
+let pageLength (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    client.GetString(url).Length
+```
+
+The caller can print the count after the scope has freed the page.
+For requests with `await`, see [Requests that you repeat](../network/use-httpclient.html#requests-that-you-repeat).
 
 Two parts of the project file need an explanation:
 

@@ -51,6 +51,44 @@ static partial class TemporaryCheck
     const string Content = "System.Net.Http.HttpContent";
     const string Headers = "System.Net.Http.Headers.HttpHeaders";
 
+    const string HeaderValues = "System.Collections.Generic.IEnumerable`1<System.String>";
+    const string HeaderIterator = "System.Collections.Generic.IEnumerator`1<System.String>";
+
+    const string HeaderLookup = $"System.Boolean {Headers}::TryGetValues(System.String,{HeaderValues}&)";
+
+    static bool IsHeaderLookup(MethodReference call) =>
+        call is { HasThis: true, DeclaringType.Scope: AssemblyNameReference { Name: HttpAssembly } } &&
+        call.FullName == HeaderLookup;
+
+    // The snapshot is safe to enumerate only while this implementation
+    // returns List<string>.ToArray() on success and null on failure.
+    static void HeaderContracts(string file, List<string> signatures)
+    {
+        using var module = ModuleDefinition.ReadModule(file);
+        var type = module.GetType(Headers);
+        var lookup = type?.Methods.SingleOrDefault(m => m.HasThis && m.FullName == HeaderLookup);
+        const string list = "System.Collections.Generic.List`1<System.String>";
+        const string fields = $"System.Collections.Generic.Dictionary`2<System.String,{list}>";
+        if (module.Assembly.Name.Name != HttpAssembly || type?.IsSealed != true ||
+            lookup is not { HasBody: true } || lookup.Body.HasExceptionHandlers ||
+            lookup.Body.Instructions is not [
+                { OpCode.Code: Code.Ldarg_0 },
+                { OpCode.Code: Code.Ldfld, Operand: FieldDefinition { FieldType.FullName: fields } },
+                { OpCode.Code: Code.Ldarg_1 }, { OpCode.Code: Code.Ldloca_S } slot,
+                { OpCode.Code: Code.Callvirt, Operand: MethodReference
+                    { FullName: $"System.Boolean {fields}::TryGetValue(!0,!1&)" } find },
+                { OpCode.Code: Code.Stloc_0 }, { OpCode.Code: Code.Ldarg_2 }, { OpCode.Code: Code.Ldloc_0 },
+                { OpCode.Code: Code.Brtrue_S } found, { OpCode.Code: Code.Ldnull }, { OpCode.Code: Code.Br_S } missing,
+                { OpCode.Code: Code.Ldloc_1 } load,
+                { OpCode.Code: Code.Callvirt, Operand: MethodReference
+                    { FullName: $"!0[] {list}::ToArray()" } copy },
+                { OpCode.Code: Code.Stind_Ref } store, { OpCode.Code: Code.Ldloc_0 }, { OpCode.Code: Code.Ret }] ||
+            Local(slot) != 1 || found.Operand != load || missing.Operand != store ||
+            !FromCore(find.DeclaringType) || !FromCore(copy.DeclaringType))
+            throw new ToolFailure("temporary-contracts", $"Cannot verify HttpHeaders.TryGetValues in '{file}'.");
+        signatures.Add(HttpAssembly + " " + Fingerprint(file));
+    }
+
     static bool Takes(MethodReference call, params string[] types) =>
         call.Parameters.Select(p => p.ParameterType.FullName).SequenceEqual(types);
 
@@ -68,7 +106,10 @@ static partial class TemporaryCheck
             Address(op.Next) && op.Next?.Next?.Operand is MethodReference first && IsTrySend(first));
     }
 
-    // Unoptimized F# collects the results of TrySend in this tuple.
+    // Unoptimized F# collects the results of TryGetValues and TrySend in tuples.
+    static bool IsHeaderTuple(TypeReference type) =>
+        type.FullName == $"System.Tuple`2<System.Boolean,{HeaderValues}>" && FromCore(type);
+
     static bool IsReplyTuple(TypeReference type) =>
         type.FullName == $"System.Tuple`3<System.Boolean,{Response},System.String>" &&
         FromCore(type);
@@ -78,6 +119,7 @@ static partial class TemporaryCheck
         type.Scope.Name is "System.Private.CoreLib" or "System.Runtime" or "System.Runtime.Extensions";
 
     static bool IsHttpValue(MethodReference ctor) => IsReplyTuple(ctor.DeclaringType) ||
+        IsHeaderTuple(ctor.DeclaringType) && Takes(ctor, "!0", "!1") ||
         ctor.DeclaringType.Scope.Name == HttpAssembly && (ctor.DeclaringType.FullName switch
         {
             Request => Takes(ctor, "System.Net.Http.HttpMethod", "System.String"),
@@ -89,6 +131,12 @@ static partial class TemporaryCheck
     // made: the constructor's arguments, after the new object itself.
     static Value NewHttpValue(MethodDefinition method, Op op, MethodReference ctor, Value[] made)
     {
+        if (IsHeaderTuple(ctor.DeclaringType))
+        {
+            if (made[2].Receiver != TemporaryReceiver.HttpValues)
+                throw Unknown(method, op, "a header tuple with unverified values");
+            return made[0] with { Receiver = TemporaryReceiver.HttpLookup };
+        }
         // A program can derive from Encoding, and this constructor calls it.
         if (ctor.DeclaringType.FullName == "System.Net.Http.StringContent" && made[2].Receiver != TemporaryReceiver.Constant)
             throw Unknown(method, op, "an encoding other than Encoding.UTF8");
@@ -108,6 +156,29 @@ static partial class TemporaryCheck
             return nothing with { Receiver = TemporaryReceiver.Constant };
         Value Mine(int index = 0) => inputs[index].Is(TemporaryReceiver.Http) ? inputs[index]
             : throw Unknown(method, op, $"{call.DeclaringType.Name}.{call.Name} on an object from outside the scope");
+        // TryGetValues returns a string array snapshot or null. Only that
+        // snapshot and its cursor can dispatch through these interfaces.
+        if (call.HasThis && FromCore(call.DeclaringType))
+        {
+            var source = inputs[0];
+            if (source.Receiver == TemporaryReceiver.HttpValues &&
+                call.FullName == $"System.Collections.Generic.IEnumerator`1<!0> {HeaderValues}::GetEnumerator()")
+                return source.Read() with { Receiver = TemporaryReceiver.HttpIterator };
+            if (source.Receiver == TemporaryReceiver.HttpIterator)
+            {
+                if (call.FullName == $"!0 {HeaderIterator}::get_Current()") return source.Read();
+                if (call.FullName is "System.Boolean System.Collections.IEnumerator::MoveNext()" or
+                    "System.Void System.IDisposable::Dispose()") return nothing;
+            }
+        }
+        if (call.HasThis && IsHeaderTuple(call.DeclaringType) &&
+            inputs[0].Receiver == TemporaryReceiver.HttpLookup && Takes(call))
+            return call.Name switch
+            {
+                "get_Item1" => nothing,
+                "get_Item2" => inputs[0].Read() with { Receiver = TemporaryReceiver.HttpValues },
+                _ => null
+            };
         if (IsReplyTuple(call.DeclaringType))
             return call.Name switch
             {

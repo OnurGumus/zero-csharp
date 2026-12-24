@@ -87,7 +87,7 @@ static class Program
                zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR pico2|r4 QEMU.elf [BOARD.elf BOARD.uf2] [--arm DIR]
                zero-bitcode arm-ir FILE.ll...
                zero-bitcode compiler-caches CORE.dll OUTDIR ASSEMBLY.dll...
-               zero-bitcode temporary-contracts BflatLib.dll OUTPUT [DATA.dll SQLITE.dll POSTGRES.dll] [COMPRESSION.dll]
+               zero-bitcode temporary-contracts BflatLib.dll OUTPUT [DATA.dll SQLITE.dll POSTGRES.dll] [COMPRESSION.dll [HTTP.dll]]
                zero-bitcode check-temporary ASSEMBLY.dll... [--references REFERENCE.dll...]
                zero-bitcode temporary-loops ASSEMBLY.dll OUTPUT.dll|--diagnose-only CONTROL.dll [REFERENCE.dll...]
                zero-bitcode check-volatile ASSEMBLY.dll...
@@ -243,7 +243,7 @@ static class Program
                     return 0;
                 case "temporary-loops" when args.Length >= 4:
                     return TemporaryCheck.Run(args[1], args[2] == "--diagnose-only" ? null : args[2], args[3], args[4..]);
-                case "temporary-contracts" when args.Length is 3 or 4 or 6 or 7:
+                case "temporary-contracts" when args.Length is >= 3 and <= 8:
                     TemporaryCheck.WriteContracts(args[1], args[2], args[3..]);
                     return 0;
                 case "check-temporary" when args.Length >= 2:
