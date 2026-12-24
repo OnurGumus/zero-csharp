@@ -19,13 +19,15 @@ public static class Program
         return 0;
     }
 
-    // Printing a long address leaves nothing behind that a loop would add up.
+    // Printing a long address or number leaves nothing behind that a loop would add up.
     // Outside the scopes: what goes to an arena isn't counted.
     static bool LongText()
     {
         var far = new Uri("http://h/" + new string('p', 150));
+        var big = System.Numerics.BigInteger.Pow(10, 150);
         long before = GC.GetTotalAllocatedBytes(true);
         Console.WriteLine($"{far,160}");
+        Console.WriteLine($"{big}");
 #if ZERO_DOTNET
         return before >= 0;
 #else

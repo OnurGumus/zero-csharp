@@ -722,12 +722,16 @@ static class Fmt
         => value is null ? 0 : value.TryFormat(dest, out int written, format.AsSpan(), null) ? written : -1;
 
     /// <summary>
-    /// Whether longer texts than MaxChars are normal for the type, as for a
-    /// Uri or a BigInteger. A number gets there only with a format such as
-    /// F100, and Long would cost every program that formats one 1 KB on the
-    /// Uno R4. The compiler knows the answer, so only one of the two is there.
+    /// Whether Long is for this type: its texts are often longer than MaxChars,
+    /// and its TryFormat writes straight into the buffer. JsonNode, XElement
+    /// and others make the whole text first, so each try would leave a copy.
+    /// Numbers get that long only with a format such as F100, and Long would
+    /// cost every program that formats one 1 KB on the Uno R4.
     /// </summary>
-    internal static bool CanBeLong<T>() => RuntimeHelpers.IsReferenceOrContainsReferences<T>();
+    // Ask RuntimeHelpers.IsReferenceOrContainsReferences<T>() first, in the
+    // caller's own condition. Then the compiler leaves Long out of programs
+    // that only format numbers. typeof(T) == typeof(Uri) would make an object.
+    internal static bool WritesLong<T>(T value) => value is Uri or System.Numerics.BigInteger;
 
     /// <summary>
     /// The text of a value that Format found too long for MaxChars. The caller

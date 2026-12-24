@@ -578,7 +578,7 @@ public struct StrBuilder
             int length = Fmt.Format(value, format, buffer);
             if (length >= 0)
                 Put(buffer.Slice(0, length), alignment);
-            else if (Fmt.CanBeLong<T>())
+            else if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && Fmt.WritesLong(value))
             {
                 HeldRoom memory = default;
                 try { Put(Fmt.Long(value, format, ref memory), alignment); }
