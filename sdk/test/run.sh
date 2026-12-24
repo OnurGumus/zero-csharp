@@ -645,6 +645,12 @@ test_exception_state() {
        ! grep -q 'ZERO039.*FieldScope.*Arena.ObjectScope.*field' "$LOG"; then
         fail "$name" "missing object scope field diagnostic"; return
     fi
+    for alias in GENERIC_FIELD NESTED_FIELD GENERIC_REF; do
+        if run_in "$dir" "exception-$alias" build -p:DefineConstants="$alias" ||
+           ! grep -q 'ZERO039.*GenericScope.*Arena.ObjectScope' "$LOG"; then
+            fail "$name" "missing generic scope diagnostic ($alias)"; return
+        fi
+    done
     for alias in WRAPPED_SCOPE WRAPPED_CALL; do
         if run_in "$dir" "exception-$alias" build -p:DefineConstants="$alias" ||
            ! grep -q 'ZERO039.*WrappedScope.*ref struct containing Arena.ObjectScope' "$LOG"; then

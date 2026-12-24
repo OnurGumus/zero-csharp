@@ -64,6 +64,7 @@ a scope in a protected block, use the local directly. A `ref` alias can
 hide its use in a handler and also gets ZERO039. If a ref struct
 contains a scope, calling its instance methods inside a protected block
 or carrying a value assigned there into a handler also gets ZERO039.
+This includes generic fields and `ref` arguments that can hold a scope.
 If a handler needs an `ObjectAllocator.Lasting()` scope or a heap guard,
 open it before the `try`. The SDK reports ZERO039 when a scope of either
 kind is assigned inside the protected block and used after it.

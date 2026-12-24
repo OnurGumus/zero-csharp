@@ -184,6 +184,64 @@ static class Program
 #endif
 #endif
 
+    ref struct Slot<T> where T : allows ref struct
+    {
+        public T Value;
+        public int Count;
+    }
+
+    static int PlainSlot()
+    {
+        Slot<int> slot = default;
+        try
+        {
+            slot.Value = index;
+            slot.Count = 2;
+            throw new FormatException();
+        }
+        catch (FormatException) { return slot.Value + slot.Count; }
+    }
+
+#if GENERIC_FIELD || NESTED_FIELD || GENERIC_REF
+    ref struct Box<T> where T : allows ref struct
+    {
+        public Slot<T> Inner;
+    }
+
+    static void Set<T>(ref Slot<T> slot, T value) where T : allows ref struct
+        => slot.Value = value;
+
+    static Slot<T> MakeSlot<T>(T value) where T : allows ref struct
+        => new Slot<T> { Value = value };
+
+    static string GenericScope(Arena arena)
+    {
+#if NESTED_FIELD
+        Box<Arena.ObjectScope> box = default;
+#else
+        Slot<Arena.ObjectScope> slot = default;
+#endif
+        try
+        {
+#if GENERIC_FIELD
+            slot.Value = Open(arena);
+#elif GENERIC_REF
+            Set(ref slot, Open(arena));
+#else
+            box.Inner = MakeSlot(Open(arena));
+#endif
+            throw new FormatException("generic" + index);
+        }
+#if NESTED_FIELD
+        catch (FormatException e) { return box.Inner.Value.CopyOut(e.Message); }
+        finally { box.Inner.Value.Dispose(); }
+#else
+        catch (FormatException e) { return slot.Value.CopyOut(e.Message); }
+        finally { slot.Value.Dispose(); }
+#endif
+    }
+#endif
+
     static bool CloseBeforeThrow(Arena parent, Arena child, bool useCopy)
     {
         nuint initial = child.Used;
@@ -358,6 +416,7 @@ static class Program
         if (!CloseLasting(second, false)) return 13;
         if (!CloseLasting(second, true)) return 14;
         if (!CloseGuard()) return 15;
+        if (PlainSlot() != 3) return 16;
         Finish(second);
         Finish(arena);
         Console.WriteLine("PASS");

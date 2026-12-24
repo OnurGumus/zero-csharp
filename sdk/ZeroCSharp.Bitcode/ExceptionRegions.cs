@@ -290,44 +290,50 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         // in the protected method. Only a direct scope slot can be retained
         // and reactivated. Check nested fields as well as closed type arguments.
         // BflatLib's Temporary.Scope has its own cleanup protocol.
-        static bool ContainsScope(TypeReference type, HashSet<TypeReference>? seen = null)
+        static bool ContainsScope(TypeReference type, TypeReference? owner = null, IMethodSignature? call = null)
         {
-            if (type is ByReferenceType byref) type = byref.ElementType;
-            if (ObjectScope(type) || AllocatorOverride(type)) return true;
-            if (!type.IsValueType || type.IsPrimitive || type is GenericParameter ||
-                type.Scope.Name is "BflatLib" or "System.Private.CoreLib") return false;
-            var definition = type.Resolve();
-            if (definition == null || !definition.CustomAttributes.Any(a =>
-                a.AttributeType.FullName == "System.Runtime.CompilerServices.IsByRefLikeAttribute"))
-                return false;
-            // A field can name its enclosing type as a generic argument.
-            seen ??= [];
-            if (!seen.Add(type)) return false;
-            return type is GenericInstanceType instance &&
-                    instance.GenericArguments.Any(t => ContainsScope(t, seen)) ||
-                definition.Fields.Any(f => !f.IsStatic && ContainsScope(f.FieldType, seen));
+            HashSet<TypeReference>? seen = null;
+            return Check(type, signature: true);
+
+            bool Check(TypeReference field, bool signature)
+            {
+                if (field is ByReferenceType byref) field = byref.ElementType;
+                if (ObjectScope(field) || AllocatorOverride(field)) return true;
+                if (field is GenericParameter p)
+                {
+                    // A field or parameter signature still names !0 or !!0
+                    // inside a closed type such as Holder<Slot<T>>. Resolve
+                    // the argument at this use site, not at the definition.
+                    // When walking definitions we already checked their args.
+                    if (!signature) return false;
+                    if (p.Type == GenericParameterType.Type && owner is GenericInstanceType host)
+                        return ContainsScope(host.GenericArguments[p.Position]);
+                    if (p.Type == GenericParameterType.Method && call is GenericInstanceMethod method)
+                        return ContainsScope(method.GenericArguments[p.Position]);
+                    // Open parameters can carry scopes only with allows ref struct.
+                    return ((System.Reflection.GenericParameterAttributes)p.Attributes &
+                        System.Reflection.GenericParameterAttributes.AllowByRefLike) != 0;
+                }
+                if (!field.IsValueType || field.IsPrimitive ||
+                    field.Scope.Name is "BflatLib" or "System.Private.CoreLib") return false;
+                var definition = field.Resolve();
+                if (definition == null || !definition.CustomAttributes.Any(a =>
+                    a.AttributeType.FullName == "System.Runtime.CompilerServices.IsByRefLikeAttribute"))
+                    return false;
+                // A field can name its enclosing type as a generic argument.
+                seen ??= [];
+                if (!seen.Add(field)) return false;
+                return field is GenericInstanceType instance &&
+                        instance.GenericArguments.Any(t => Check(t, signature)) ||
+                    definition.Fields.Any(f => !f.IsStatic && Check(f.FieldType, signature: false));
+            }
         }
 
         // A helper can set an out/ref argument and then throw before
         // control returns to the caller. A check after the call is too late.
-        static bool ScopeByReference(IMethodSignature call)
-        {
-            foreach (var parameter in call.Parameters)
-            {
-                if (parameter.ParameterType is not ByReferenceType byref) continue;
-                var type = byref.ElementType;
-                if (type is GenericParameter p)
-                {
-                    if (p.Type == GenericParameterType.Method && call is GenericInstanceMethod method)
-                        type = method.GenericArguments[p.Position];
-                    else if (p.Type == GenericParameterType.Type &&
-                             call is MethodReference { DeclaringType: GenericInstanceType host })
-                        type = host.GenericArguments[p.Position];
-                }
-                if (ContainsScope(type)) return true;
-            }
-            return false;
-        }
+        static bool ScopeByReference(IMethodSignature call) =>
+            call.Parameters.Any(p => p.ParameterType is ByReferenceType byref &&
+                ContainsScope(byref.ElementType, (call as MethodReference)?.DeclaringType, call));
 
         // The local lives in the original method. A try may assign it
         // for an enclosing handler to read or dispose. Count only marks
@@ -476,7 +482,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     k++;
                     switch (op.OpCode.Code)
                     {
-                        case Code.Stfld when state == null && ContainsScope(((FieldReference)op.Operand).FieldType):
+                        case Code.Stfld when state == null && op.Operand is FieldReference target &&
+                            ContainsScope(target.FieldType, target.DeclaringType):
                             throw owner.Unsupported("storing Arena.ObjectScope or an allocator override in a field " +
                                 "inside a protected block. Keep the scope in a local variable");
                         // A struct instance call can write through its implicit ref this.
