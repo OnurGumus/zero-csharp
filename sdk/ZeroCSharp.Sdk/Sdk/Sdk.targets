@@ -1967,6 +1967,10 @@
     </PropertyGroup>
     <ItemGroup>
       <_ZeroTemporaryReference Include="@(_ZeroFrameworkPath);@(ZeroLibraryReference)" />
+      <!-- F# compiles against a renamed copy. The final link can also
+           select a different core for the target's pointer layout. -->
+      <_ZeroTemporaryReference Include="$(_ZeroNativeCoreLib)" Condition="'$(_ZeroBitcodeTarget)' != 'true'" />
+      <_ZeroTemporaryReference Include="$(ZeroNativeDir)System.Private.CoreLib.dll" Condition="'$(_ZeroBitcodeTarget)' == 'true'" />
       <_ZeroTemporaryReference Include="$(ZeroRefDir)BflatLib.dll" Condition="'$(_ZeroBitcodeTarget)' == 'true'" />
       <FileWrites Include="$(_ZeroTemporaryRefs)" />
     </ItemGroup>

@@ -5784,6 +5784,58 @@ test_temporary_json_writer() {
     pass "$name"
 }
 
+test_temporary_tensors() {
+    local name="temporary tensor views and results" lang project dir opt guard code cases i
+    local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "tensors-$lang")
+        cp "sdk/test/fixtures/temporarytensors/Program.$lang" "$dir/Program.$lang"
+        for i in 1 2 3; do
+            cat sdk/test/fixtures/temporarytensors/expected.txt
+        done > "$dir/expected"
+        for opt in true false; do
+            if ! run_in "$dir" "tensors-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe "bin/Debug/$TFM/$project")"); then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+                fail "$name" "$lang output with Optimize=$opt: $(cat "$dir/diff")"; return
+            fi
+            if run_in "$dir" "tensors-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe tensor code with Optimize=$opt"; return
+            fi
+            cases="Save Return Mask Outer Late Text Wrap Choice Type"
+            if [ "$lang" = cs ]; then cases="$cases Cached"; fi
+            for guard in $cases; do
+                code=ZERO035
+                if [ "$guard" = Type ]; then code=ZERO036; fi
+                if ! grep -q "$code: .*[Bb]ad$guard " "$LOG"; then
+                    fail "$name" "$lang expected $code for $guard with Optimize=$opt"; return
+                fi
+            done
+        done
+        # Same assembly identity and APIs, different bytes under another name.
+        # The real core first must not hide the conflict.
+        cp "$payload/ref/System.Private.CoreLib.dll" "$dir/other.dll"
+        printf '\0' >> "$dir/other.dll"
+        LOG=$dir/conflict.log
+        if dotnet "$payload/tools/zero-bitcode/zero-bitcode.dll" check-temporary \
+            "$dir/bin/Debug/$TFM/$project.dll" --references "$payload/ref/BflatLib.dll" \
+            "$payload/ref/System.Private.CoreLib.dll" "$dir/other.dll" > "$LOG" 2>&1 ||
+           ! grep -q 'ZERO036: .*[Hh]alfSum ' "$LOG"; then
+            fail "$name" "$lang ignored a conflicting core library"; return
+        fi
+    done
+    pass "$name"
+}
+
 test_temporary_processes() {
     local name="synchronous temporary processes" lang project dir opt guard code i
     can_build "$name" || return
@@ -6936,7 +6988,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_processes temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_tensors temporary_processes temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

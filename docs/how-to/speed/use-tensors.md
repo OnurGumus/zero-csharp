@@ -10,7 +10,8 @@ column out of it. You could write the loops yourself. .NET has a type for this, 
 `System.Numerics.Tensors`, and it is part of the library here, with the same names.
 
 This page starts with a small table, and then goes through rows and columns, matrix products, sums, and how to avoid
-that memory grows. The math works with `float`. The examples run on every target except the C64 and the Uno R4.
+that memory grows. The math works with `float`. The `TensorTypes` sample runs on every target except
+the C64 and the Uno R4. The examples with `Temporary.Open()` use a native SDK build newer than 0.27.0.
 
 ## A table of numbers
 
@@ -43,11 +44,41 @@ System.Numerics.Tensors.Tensor<Single>[2, 3] {
 a[1, 2] = 6
 ```
 
-<div class="leak-note">
+**Printing a new table in a loop?** In a native Zero program the tensor and the
+text stay in memory. To reclaim both, put one
+[temporary scope](../memory/temporary-scopes.html) inside the function you call
+each time. You can keep the six numbers in the same array and change them
+between calls. Each call frees the tensor, the shape and the printed text.
 
-⚠️ **This leaks if it runs again and again.** `Tensor.Create` makes a tensor and `ToString` makes strings. Make tables that you always need once. For the others, use [a function that frees them](#free-the-temporaries).
+<!-- sample: sdk/test/fixtures/temporarytensors/Program.cs show -->
+```csharp
+static void ShowTable(float[] values)
+{
+    using var scope = Temporary.Open();
+    nint[] shape = { 2, 3 };
+    var table = Tensor.Create(values, shape);
+    Console.WriteLine(table.ToString(shape));
+}
+```
 
-</div>
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarytensors/Program.fs show -->
+```fsharp no-check reason="the temporary_tensors SDK test builds and runs it"
+let showTable (values: single[]) =
+    use scope = Temporary.Open()
+    let shape = [| 2n; 3n |]
+    let table = Tensor.Create(values, shape)
+    Console.WriteLine(table.ToString(shape))
+```
+
+Import `System.Numerics.Tensors` and `System` in both languages. F# calls a
+32-bit floating-point number a `single`. The view examples also use `System.Buffers`.
+
+Keep the shape in a named array as above. Inside a checked scope the SDK
+doesn't handle every short form such as `[2, 3]`. Putting a constant array
+directly in a call can also make the C# compiler save it in a static field.
+The SDK refuses that store because the field would outlive the array.
 
 You read one number with one index per dimension, and indexes start at 0. So `a[1, 2]` is the second row and the third column: shop B's plums.
 
@@ -88,11 +119,9 @@ System.Numerics.Tensors.Tensor<Single>[2, 3] {
 }
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Each `+` and each `Multiply` makes a new tensor, 192 bytes for this size. Calculate in [a function that frees them](#free-the-temporaries), or [write into a tensor you already have](#work-in-place).
-
-</div>
+Each addition and multiplication makes a tensor. Keep `a` and `row` across
+rounds and [open one temporary scope per calculation](#free-the-temporaries).
+You can also [write into storage you already have](#work-in-place).
 
 The shapes are different, and it still works. The library repeats the smaller one until it fits. This is called **broadcasting**:
 
@@ -161,11 +190,48 @@ System.Numerics.Tensors.Tensor<Single>[6] {
 
 From here on, `a` has these zeros, and the later examples on this page use it like that.
 
-<div class="leak-note">
+For repeated calls, keep the stock table and make the views inside the scope.
+Call this function in place of the example above. Starting with the original
+table, it returns the old pear count (7) and leaves the pears at zero. The column shares the caller's array. Closing the
+scope frees the temporary views and the text and leaves the edits in place.
 
-⚠️ **This leaks if it runs again and again.** `Slice` and `Fill` create nothing. `Transpose` and `Reshape` of a `Tensor` make a small object of 144 bytes, although they copy no numbers. Use them in [a function that frees them](#free-the-temporaries).
+<!-- sample: sdk/test/fixtures/temporarytensors/Program.cs views -->
+```csharp
+static float ClearPears(Tensor<float> a)
+{
+    using var scope = Temporary.Open();
+    NRange[] ranges = { NRange.All, new NRange(1, 2) };
+    var column = a.AsTensorSpan(ranges);
+    float count = Tensor.Sum<float>(column);
+    column.Fill(0);
+    var t = Tensor.Transpose(a);
+    nint[] swapped = { 3, 2 }, line = { 6 };
+    Console.WriteLine(t.ToString(swapped));
+    var flat = Tensor.Reshape(a, line);
+    Console.WriteLine(flat.ToString(line));
+    return count;
+}
+```
 
-</div>
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarytensors/Program.fs views -->
+```fsharp no-check reason="the temporary_tensors SDK test builds and runs it"
+let clearPears (a: Tensor<single>) =
+    use scope = Temporary.Open()
+    let ranges = [| NRange.All; NRange(NIndex(1n), NIndex(2n)) |]
+    let column = a.AsTensorSpan(ReadOnlySpan<NRange>(ranges))
+    let read = a.AsReadOnlyTensorSpan(ReadOnlySpan<NRange>(ranges))
+    let count = Tensor.Sum<single>(&read)
+    column.Fill(0.0f)
+    let t = Tensor.Transpose(a)
+    let swapped = [| 3n; 2n |]
+    let line = [| 6n |]
+    Console.WriteLine(t.ToString(swapped))
+    let flat = Tensor.Reshape(a, line)
+    Console.WriteLine(flat.ToString(line))
+    count
+```
 
 Not every view can be reshaped. If you slice the first two columns out of the table, there is a gap after each pair of numbers, and `Reshape` stops with
 `Reshape only works with contigous and dense memory`. The property `IsDense` is `false` for such a view. The other operations work with gaps.
@@ -227,11 +293,66 @@ System.Numerics.Tensors.Tensor<Single>[2, 2] {
 }
 ```
 
-<div class="leak-note">
+If you need only a total, keep the product inside the scope. For the
+2 by 3 and 3 by 2 inputs above, this version prints the same product and
+returns 48. Pass `x` and `y` in from outside. Each dot product takes two
+vectors of length 3 and gives one number.
 
-⚠️ **This leaks if it runs again and again.** `MatMul` returns a new tensor. Call it in [a function that frees them](#free-the-temporaries).
+<!-- sample: sdk/test/fixtures/temporarytensors/Program.cs product -->
+```csharp
+static float ProductSum(Tensor<float> x, Tensor<float> y)
+{
+    using var scope = Temporary.Open();
+    float[] values = new float[4];
+    nint[] vector = { 3 };
+    for (int i = 0; i < 2; i++)
+    {
+        NRange[] rows = { new NRange(i, i + 1), NRange.All };
+        var r = x.AsReadOnlyTensorSpan(rows);
+        var row = Tensor.Reshape(r, vector);
+        for (int j = 0; j < 2; j++)
+        {
+            NRange[] cols = { NRange.All, new NRange(j, j + 1) };
+            var c = y.AsReadOnlyTensorSpan(cols);
+            var col = Tensor.Reshape(c, vector);
+            values[2 * i + j] = Tensor.Dot(row, col);
+        }
+    }
+    nint[] shape = { 2, 2 };
+    var product = Tensor.Create(values, shape);
+    Console.WriteLine(product.ToString(shape));
+    return Tensor.Sum<float>(product);
+}
+```
 
-</div>
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarytensors/Program.fs product -->
+```fsharp no-check reason="the temporary_tensors SDK test builds and runs it"
+let productSum (x: Tensor<single>) (y: Tensor<single>) =
+    use scope = Temporary.Open()
+    let values = Array.zeroCreate<single> 4
+    let vector = [| 3n |]
+    for i in 0 .. 1 do
+        let range = NRange(NIndex(nativeint i), NIndex(nativeint (i+1)))
+        let rows = ReadOnlySpan<NRange>([| range; NRange.All |])
+        let r = x.AsReadOnlyTensorSpan(rows)
+        let row = Tensor.Reshape<single>(&r, vector)
+        for j in 0 .. 1 do
+            let range = NRange(NIndex(nativeint j), NIndex(nativeint (j+1)))
+            let cols = ReadOnlySpan<NRange>([| NRange.All; range |])
+            let c = y.AsReadOnlyTensorSpan(cols)
+            let col = Tensor.Reshape<single>(&c, vector)
+            values[2 * i + j] <- Tensor.Dot(&row, &col)
+    let shape = [| 2n; 2n |]
+    let product = Tensor.Create(values, shape)
+    Console.WriteLine(product.ToString(shape))
+    let result = product.AsReadOnlyTensorSpan()
+    Tensor.Sum<single>(&result)
+```
+
+The range arrays here are temporary too. For a larger product, reuse the
+arrays in the inner loop to keep the peak memory use down.
 
 This is fine for small matrices. For large ones, on an Apple Silicon Mac, [use the GPU](gpu-threads-together.html#2d-grids-a-tiled-matrix-multiply). A tensor can look directly at the GPU's memory.
 
@@ -267,11 +388,35 @@ System.Numerics.Tensors.Tensor<Single>[4, 3] {
 max 30 at 8, mean 11.166667
 ```
 
-<div class="leak-note">
+For repeated calculations, return the number you need. Both joined tables
+and the arrays that hold the input tensors are freed when the function
+returns. With the pears at zero, the 12 numbers add up to 134 and the mean
+is about 11.17.
 
-⚠️ **This leaks if it runs again and again.** `Stack` and `Concatenate` make new tensors. `Max`, `IndexOfMax` and `Average` only return a number. Join tensors in [a function that frees them](#free-the-temporaries).
+<!-- sample: sdk/test/fixtures/temporarytensors/Program.cs join -->
+```csharp
+static float JoinedMean(Tensor<float> a, Tensor<float> row)
+{
+    using var scope = Temporary.Open();
+    var stacked = Tensor.Stack<float>(new[] { row, row });
+    var joined = Tensor.Concatenate<float>(new[] { a, stacked });
+    return Tensor.Average<float>(joined);
+}
+```
 
-</div>
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarytensors/Program.fs join -->
+```fsharp no-check reason="the temporary_tensors SDK test builds and runs it"
+let joinedMean (a: Tensor<single>) (row: Tensor<single>) =
+    use scope = Temporary.Open()
+    let rows = ReadOnlySpan<Tensor<single>>([| row; row |])
+    let stacked = Tensor.Stack<single>(rows)
+    let tables = ReadOnlySpan<Tensor<single>>([| a; stacked |])
+    let joined = Tensor.Concatenate<single>(tables)
+    let data = joined.AsReadOnlyTensorSpan()
+    Tensor.Average<single>(&data)
+```
 
 `IndexOfMax` counts through the whole table, row after row. Place 8 is the third number of the third row.
 
@@ -333,61 +478,105 @@ System.Numerics.Tensors.Tensor<Single>[2, 3] {
 }
 ```
 
-`Tensor.LessThan` makes the table of `true` and `false`, which is a new tensor.
+For repeated calls, keep `h` and open a temporary scope for the mask.
+`Tensor.LessThan` makes the mask, a tensor of booleans. Its read-only view
+selects the numbers to overwrite. When the function returns, the caller sees the new values in
+the original array and the mask is gone.
 
-<div class="leak-note">
+<!-- sample: sdk/test/fixtures/temporarytensors/Program.cs mask -->
+```csharp
+static void ClearNegatives(Tensor<float> a)
+{
+    using var scope = Temporary.Open();
+    ReadOnlyTensorSpan<bool> mask = Tensor.LessThan<float>(a, 0f);
+    Tensor.FilteredUpdate<float>(a, mask, 0f);
+}
+```
 
-⚠️ **This leaks if it runs again and again.** The table of `true` and `false` stays in memory, 174 bytes here. Do this in [a function that frees them](#free-the-temporaries).
+<div class="fs-alt"></div>
 
-</div>
+<!-- sample: sdk/test/fixtures/temporarytensors/Program.fs mask -->
+```fsharp no-check reason="the temporary_tensors SDK test builds and runs it"
+let clearNegatives (a: Tensor<single>) =
+    use scope = Temporary.Open()
+    let data = a.AsReadOnlyTensorSpan()
+    let mask = Tensor.LessThan<single>(&data, 0.0f).AsReadOnlyTensorSpan()
+    let dest = a.AsTensorSpan()
+    let _ = Tensor.FilteredUpdate<single>(&dest, &mask, 0.0f)
+    ()
+```
 
 <a id="free-the-temporaries"></a>
 
 ### Free the tensors of each round
 
-Often it is easier to write `(a + row) * 0.5f` and let the operators make tensors. Then put the calculation into a function that frees them. An [arena](../../concepts/glossary.html#arena) is a block of memory that can be emptied in one step. `OpenObjectScope` sends every new object there until the end of the `using` block, and then frees them all:
+Suppose you want half the total stock after a delivery. You need one number,
+so both the sum of the tables and the scaled table can go away as soon as
+you have it. Open the scope **inside** the function that does one calculation.
 
-<!-- sample: samples/TensorTypes.cs arena -->
+<!-- sample: sdk/test/fixtures/temporarytensors/Program.cs half -->
 ```csharp
-// Makes two tensors in the arena. Both are freed when the block ends.
-static float HalfSum(Arena work, Tensor<float> a, Tensor<float> row)
+static float HalfSum(Tensor<float> a, Tensor<float> row)
 {
-    Arena.ObjectScope scope;
-    // SAFETY: only a number leaves the block.
-    unsafe { scope = work.OpenObjectScope(); }
-    using (scope)
-    {
-        Tensor<float> next = Tensor.Multiply(a + row, 0.5f);
-        return Tensor.Sum<float>(next);
-    }
+    using var scope = Temporary.Open();
+    var next = Tensor.Multiply(a + row, 0.5f);
+    return Tensor.Sum<float>(next);
 }
 ```
 
-The caller makes the arena once and passes it in:
+<div class="fs-alt"></div>
 
-<!-- sample: samples/TensorTypes.cs arena-use -->
+<!-- sample: sdk/test/fixtures/temporarytensors/Program.fs half -->
+```fsharp no-check reason="the temporary_tensors SDK test builds and runs it"
+let halfSum (a: Tensor<single>) (row: Tensor<single>) =
+    use scope = Temporary.Open()
+    let x = a.AsReadOnlyTensorSpan()
+    let y = row.AsReadOnlyTensorSpan()
+    let sum = Tensor.Add(&x, &y).AsReadOnlyTensorSpan()
+    let next = Tensor.Multiply(&sum, 0.5f).AsReadOnlyTensorSpan()
+    Tensor.Sum<single>(&next)
+```
+
+F# uses `Tensor.Add` for the addition. The `&` passes a view by reference
+to a function that reads it. In both languages, only the final number leaves
+the scope. The build checks that you haven't saved a temporary tensor or
+returned a view of its storage.
+
+Create `a` and `row` once. Call the function in the loop.
+
+<!-- sample: sdk/test/fixtures/temporarytensors/Program.cs repeat -->
 ```csharp
-Arena work = Arena.Create(64 * 1024); // made once, outside the loop
-long before = GC.GetTotalAllocatedBytes();
-float total = 0;
-for (int step = 0; step < 1000; step++)
-    total += HalfSum(work, a, row);
-long left = GC.GetTotalAllocatedBytes() - before;
-Console.WriteLine($"1000 steps: total {total}, heap bytes {left}");
+static float Repeat(Tensor<float> a, Tensor<float> row)
+{
+    float total = 0;
+    for (int i = 0; i < 1000; i++)
+        total += HalfSum(a, row);
+    return total;
+}
 ```
 
-```text
-1000 steps: total 67000, heap bytes 0
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarytensors/Program.fs repeat -->
+```fsharp no-check reason="the temporary_tensors SDK test builds and runs it"
+let repeat (a: Tensor<single>) (row: Tensor<single>) =
+    let mutable total = 0.0f
+    for i in 1 .. 1000 do
+        total <- total + halfSum a row
+    total
 ```
 
-Each call makes two tensors. After a thousand calls, nothing has been added to the ordinary memory, which is what `GC.GetTotalAllocatedBytes()` counts. Without the scope, each call leaves 384 bytes behind.
+The original stock after clearing the pears is 14. A delivery adds 60 to
+each shop, so one round gives `(14 + 2 * 60) / 2 = 67`. The thousand rounds
+give **67,000**. In the native SDK tests on macOS and Linux,
+`GC.GetTotalAllocatedBytes()` stayed at its warmed-up value.
 
-Opening the scope is an `unsafe` call because the compiler can't check the rule that comes with it: nothing made inside may be used after the block. Here only a number leaves it. `a` and `row` were made before, so they stay.
-[Run ordinary .NET code in an arena](../memory/run-dotnet-code-in-an-arena.html) shows how to keep a result.
-
-Calls that use the same arena must run one after another. Give each thread, and each task or fiber that can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena). An exception must not leave the scope, or the tensors stay in the arena. So check the shapes before you open it.
-
-(The simpler `Temporary.Open()` doesn't work here, because its build check doesn't know the tensor operators.)
+The checked examples cover `float` tensors and the boolean mask above.
+Other element types and overloads can still give `ZERO036`. If you need
+the numbers after the scope closes, keep the array outside and edit it
+through a view, as in the pear example. Return a scalar if you need only
+a total. A temporary view cannot outlive the scope, even when the original
+array can.
 
 <a id="math-on-plain-spans-tensorprimitives"></a>
 
@@ -452,3 +641,7 @@ These behave a little differently:
 This section is for people working on zero-csharp itself, with a clone of the repository.
 
 The examples come from `samples/TensorTypes.cs`, and the `TensorPrimitives` one from `samples/Tensors.cs`. The types are in zerocore. `scripts/tensor-type-fuzz` runs zerocore's tensors and .NET's package side by side on random tensors, and compares every result and every error.
+
+The scoped examples come from `sdk/test/fixtures/temporarytensors/`.
+Run them with `sdk/test/run.sh temporary_tensors` on macOS or
+`sdk/test/linux.sh temporary_tensors` in Docker.

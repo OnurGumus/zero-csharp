@@ -376,6 +376,9 @@ refuses `Exception.Message` because a subclass can override it.
   in a native C# executable with only the core library and BflatLib. Construct the
   serializer inside the scope with `new XmlSerializer(typeof(Order))`. Keep the
   order and its lines there. The SDK checks the generated serializer and its registration.
+- **Tensors** can [add a row and return a total](../speed/use-tensors.html#free-the-temporaries).
+  Keep the input tables across calls. Make the intermediate `float` tensors and views inside the
+  scope and return a number. Writing through a view changes the caller's array.
 - **Child programs** can [run once per scope](../system/start-programs.html#run-a-program-again-and-again).
   Pass a string array to `Process.Run` or `Process.RunAndCaptureText`. Read the output and wait
   for the child inside the scope, then return the exit code. Keep `RunAsync` outside it.

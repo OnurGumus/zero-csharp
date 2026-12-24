@@ -36,11 +36,6 @@ static partial class TemporaryCheck
 
     public static int Run(string file, string? output = null, string? controlFile = null, string[]? references = null)
     {
-        // One binding per compilation. Do no reference I/O unless a
-        // synchronous scope needs a generated contract.
-        var contracts = new Lazy<HashSet<string>>(() => ReadContracts(
-            references is { Length: > 0 } ? references : controlFile == null ? [] :
-                [Path.Combine(Path.GetDirectoryName(Path.GetFullPath(controlFile))!, "BflatLib.dll")]));
         using var resolver = new DefaultAssemblyResolver();
         if (controlFile != null)
         {
@@ -51,6 +46,12 @@ static partial class TemporaryCheck
                 resolver.AddSearchDirectory(dir);
         }
         using var module = ModuleDefinition.ReadModule(file, new ReaderParameters { AssemblyResolver = resolver });
+        // One binding per compilation. Do no reference I/O unless a
+        // synchronous scope needs a generated contract.
+        var contracts = new Lazy<HashSet<string>>(() => ReadContracts(
+            references is { Length: > 0 } ? references : controlFile == null ? [] :
+                [Path.Combine(Path.GetDirectoryName(Path.GetFullPath(controlFile))!, "BflatLib.dll")],
+            module.GetTypeReferences().Any(type => type.Namespace == "System.Numerics.Tensors")));
         if (File.Exists(output)) File.Delete(output);
         var calls = module.GetMemberReferences().OfType<MethodReference>();
         bool inspectLoops = controlFile != null && calls.Any(IsRequest);
@@ -476,7 +477,7 @@ static partial class TemporaryCheck
                                 $"'{source.Source}' may be used after disposal. Use it before closing the scope.");
                         if (method.Body.Instructions.Any(i => Local(i) == local &&
                             (i.OpCode.Code is Code.Ldloca or Code.Ldloca_S) && !DictionaryOutput(i) && !IsTrySendOut(i) &&
-                            !ProcessAddress(i, region, targets) &&
+                            !ProcessAddress(i, region, targets) && !TensorAddress(i, region, targets) &&
                             BigIntegerRead(i, region, targets) == null && JsonRead(i, region, targets, contracts) == null &&
                             ReaderInitialization(i, region, targets, contracts) == null && !TextLocal(method, i, region)))
                             throw Unknown(method, op, "an address-taken temporary local");
@@ -638,6 +639,16 @@ static partial class TemporaryCheck
                         CheckRead(op);
                         stack.Add(default);
                         break;
+                    }
+                    if (contracts != null && TensorRead(op, region, targets, out bool scalarResult) is { } tensor &&
+                        contracts.Value.Contains(TensorCore))
+                    {
+                        for (var load = op; load != tensor; load = load.Next) CheckRead(load);
+                        if (mayBorrow) frame.EndDictionaryLoans();
+                        if (((MethodReference)tensor.Operand).ReturnType.MetadataType != MetadataType.Void)
+                            stack.Add(Fresh().Read(scalarResult));
+                        Follow(tensor.Next, frame);
+                        continue;
                     }
                     if (!library && DateRead(op, region, targets) is { } date)
                     {
@@ -819,6 +830,13 @@ static partial class TemporaryCheck
                     stack.Add(Fresh() with { Function = new Callback(targetMethod, bound.Origin) });
                     Follow(create.Next, frame);
                     continue;
+                // F# reads the view returned by FilteredUpdate even when
+                // the binding is discarded. Keep it local to the round.
+                case Code.Ldobj when contracts != null && FilteredView(op, region, targets) &&
+                    contracts.Value.Contains(TensorCore):
+                    Pop();
+                    stack.Add(Fresh().Read());
+                    break;
                 case Code.Newobj when op.Operand is MethodReference span && ByteArraySpan(span):
                     stack.Add(Pop().Read());
                     break;
@@ -891,6 +909,11 @@ static partial class TemporaryCheck
                         ProcessEntry(ctor) && contracts.Value.Contains(ctor.FullName) && ChildArguments(init[2]))
                     {
                         stack.Add(init[0] with { Receiver = TemporaryReceiver.Process });
+                        break;
+                    }
+                    if (contracts != null && TensorConstructor(ctor, init[0]) is { } shape && contracts.Value.Contains(TensorCore))
+                    {
+                        stack.Add(shape);
                         break;
                     }
                     if (!library && (DateOperation(ctor) || FromCore(ctor.DeclaringType) &&
@@ -1044,6 +1067,8 @@ static partial class TemporaryCheck
                         result = built;
                     else if (contracts != null && ProcessCall(call, inputs, contracts, Fresh()) is { } processResult)
                         result = processResult;
+                    else if (contracts != null && TensorCall(call, Fresh()) is { } tensorResult && contracts.Value.Contains(TensorCore))
+                        result = tensorResult;
                     else if (!library && !call.HasThis && DateOperation(call))
                         result = default;
                     else if (!library && FromCore(call.DeclaringType) && call.FullName == InvariantGetter)

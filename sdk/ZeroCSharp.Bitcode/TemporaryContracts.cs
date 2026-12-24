@@ -18,18 +18,24 @@ static partial class TemporaryCheck
     // Resolve by assembly identity, including renamed DLLs. Check every
     // candidate so argument order cannot hide a conflicting implementation.
     // A caller without a reference list cannot use generated contracts.
-    static HashSet<string> ReadContracts(string[] references)
+    static HashSet<string> ReadContracts(string[] references, bool tensors)
     {
         string path = Path.Combine(AppContext.BaseDirectory, "temporary-contracts.txt");
         if (!File.Exists(path)) return [];
         string[] lines = File.ReadAllLines(path);
         bool found = false, local = true;
+        bool core = false, matches = true;
         foreach (string file in references.Distinct())
         {
             try
             {
                 string? name = System.Reflection.AssemblyName.GetAssemblyName(file).Name;
-                if (name == "System.Private.CoreLib") continue;
+                if (string.Equals(name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase))
+                {
+                    core = true;
+                    if (tensors) matches &= lines.Contains(TensorCore + Fingerprint(file));
+                    continue;
+                }
                 if (!string.Equals(name, "BflatLib", StringComparison.OrdinalIgnoreCase))
                 {
                     local = false;
@@ -47,6 +53,7 @@ static partial class TemporaryCheck
         if (!found)
             throw new ToolFailure("temporary-contracts", "Cannot verify temporary contracts without a BflatLib reference.");
         var contracts = new HashSet<string>(lines.Skip(1), StringComparer.Ordinal);
+        if (tensors && core && matches) contracts.Add(TensorCore);
         if (local) contracts.Add(ClosedXmlProgram);
         return contracts;
     }
@@ -135,6 +142,15 @@ static partial class TemporaryCheck
         VerifyJsonViews(module, signatures, Check);
         VerifyRegex(module, signatures);
         VerifyTextBuilders(module, signatures);
+        // Tensor operations are implemented in zerocore. A replacement
+        // core with the same public signatures cannot use these summaries.
+        var refs = Path.GetDirectoryName(Path.GetFullPath(library))!;
+        foreach (var layout in new[] { ".", "../native/llp64", "../native/arm", "../native/wasm",
+            "../native/c64", "../native/cx16" })
+        {
+            var core = Path.Combine(refs, layout, "System.Private.CoreLib.dll");
+            if (File.Exists(core)) signatures.Add(TensorCore + Fingerprint(core));
+        }
         File.WriteAllLines(output, signatures);
     }
 
