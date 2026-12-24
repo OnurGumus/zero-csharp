@@ -947,6 +947,33 @@ static partial class Program
         }
     }
 
+    // The factory calls a lambda from outside, which makes another one: that
+    // one goes with the round's memory, so the next round makes its own.
+    static void LambdaFromHeap()
+    {
+        string prefix = "number " + Common().Count;
+        Func<Shop.Asks> build = () => new Shop.Asks(() => prefix);
+        int rounds = 0;
+#if ZERO && !ZERO_DOTNET
+        Arena work = Arena.Create();
+        for (; rounds < 3; rounds++)
+        {
+            Arena.ObjectScope round;
+            unsafe { round = work.OpenObjectScope(); } // SAFETY: nothing made in a round is used after it
+            using (round) FromHeap(build);
+        }
+        unsafe { work.Destroy(); } // SAFETY: as above
+#else
+        for (; rounds < 3; rounds++) FromHeap(build);
+#endif
+    }
+
+    static void FromHeap(Func<Shop.Asks> build)
+    {
+        using var provider = new ServiceCollection().AddSingleton<Shop.Asks>(_ => build()).BuildServiceProvider();
+        Console.WriteLine("from the heap: " + provider.GetRequiredService<Shop.Asks>().Now);
+    }
+
     // A factory waits for an async method that asks for a transient, too.
     static void FactoryWaits()
     {
@@ -983,20 +1010,22 @@ static partial class Program
     {
         string kept = "kept, 9";
 #if ZERO && !ZERO_DOTNET
-        string prefix = "number " + Common().Count;
         Arena work = Arena.Create();
         int length = 0;
         nuint used = 0;
         Arena.ObjectScope objects;
         unsafe { objects = work.AllocateObjectsHere(); } // SAFETY: only delegates are made, as below
         using (objects)
+        {
+            string prefix = "number 2"; // the object that holds it is in work, too
             for (int i = 0; i < 1000; i++)
             {
                 length += Apply(x => x + prefix.Length);
                 if (i == 0) used = work.Used;
             }
+        }
         kept = (work.Used == used && length == 8000 ? "kept, " : "made anew, ") + InRound("3");
-        unsafe { work.Destroy(); } // SAFETY: only the closure's field leads there, which isn't used anymore
+        unsafe { work.Destroy(); } // SAFETY: nothing in it is used anymore
 #endif
         Console.WriteLine("a loop's lambda: " + kept);
     }
@@ -1547,6 +1576,7 @@ static partial class Program
         LambdaInLoop();
         LambdaInHelper();
         LambdaInRounds();
+        LambdaFromHeap();
         FactoryWaits();
         LambdaWithoutVariables();
         LateDisposal();

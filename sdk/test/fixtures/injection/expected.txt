@@ -161,6 +161,9 @@ in a helper: made 1
 in a round: number 2, number 2
 in a round: number 2, number 2
 in a round: number 2, number 2
+from the heap: number 2
+from the heap: number 2
+from the heap: number 2
 a factory waits: found 42
 without variables: 2, always the same
 without variables: 4, always the same
