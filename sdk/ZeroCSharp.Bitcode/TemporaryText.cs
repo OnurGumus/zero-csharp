@@ -19,7 +19,7 @@ static partial class TemporaryCheck
               Parameters: [{ ParameterType.FullName: "System.RuntimeFieldHandle" }] } };
 
     static bool IsTextOutputOrCharData(MethodReference call, Op? previous) =>
-        IsConsoleWrite(call) || IsOutputAppend(call) ||
+        IsConsoleWrite(call) || IsOutputHandler(call.DeclaringType) && IsHandlerAppend(call) ||
         (previous?.OpCode.Code == Code.Ldtoken && IsCharData(previous));
 
     static bool IsStringView(MethodReference call) =>
@@ -85,6 +85,15 @@ static partial class TemporaryCheck
             op.Operand is MethodReference { HasThis: true, Name: "ToString", ReturnType.MetadataType: MetadataType.String } m &&
             FromCore(m.DeclaringType) && m.DeclaringType.FullName == type.FullName && Takes(m, parameters);
         var format = address.Next;
+        if (FormatCall(format)) return format;
+        // F# emits a constrained virtual call for price.ToString().
+        // Require the same concrete built-in value type as the address.
+        if (Direct(format) && format.OpCode.Code == Code.Constrained &&
+            format.Operand is TypeReference receiver && FromCore(receiver) && receiver.FullName == type.FullName &&
+            Direct(format.Next) && format.Next.OpCode.Code == Code.Callvirt &&
+            format.Next.Operand is MethodReference { HasThis: true,
+                FullName: "System.String System.Object::ToString()" } target && FromCore(target.DeclaringType))
+            return format.Next;
         if (!Direct(format) || format.OpCode.Code != Code.Ldstr &&
             LoadType(format)?.MetadataType != MetadataType.String) return null;
         var provider = format.Next;
@@ -153,13 +162,12 @@ static partial class TemporaryCheck
     static bool IsOutputHandler(TypeReference type) => type is
         { FullName: "Out/InterpolatedHandler", Scope.Name: "BflatLib" };
 
-    // Out's handler is empty and writes each part immediately. Generic
-    // formatting calls TryFormat and possibly ToString, so never admit an
-    // arbitrary ISpanFormattable implementation or an open type parameter.
-    static bool IsOutputAppend(MethodReference call)
+    // Out and StrBuilder use the same primitive holes. Generic formatting
+    // calls TryFormat and possibly ToString, so never admit an arbitrary
+    // ISpanFormattable implementation or an open type parameter.
+    static bool IsHandlerAppend(MethodReference call)
     {
-        if (!IsOutputHandler(call.DeclaringType) || !call.HasThis ||
-            call.ReturnType.MetadataType != MetadataType.Void) return false;
+        if (!call.HasThis || call.ReturnType.MetadataType != MetadataType.Void) return false;
         var args = call.Parameters;
         if (call.Name == "AppendLiteral")
             return args is [{ ParameterType.MetadataType: MetadataType.String }];

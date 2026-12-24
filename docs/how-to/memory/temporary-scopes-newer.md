@@ -333,6 +333,11 @@ or print the [property path](../text/serialize-json.html#when-the-json-doesnt-fi
 inside the scope. Check `HasValue` before reading either position. The checker
 refuses `Exception.Message` because a subclass can override it.
 
+- **Text** can be [formatted and printed](../text/format-text.html#get-the-text-as-a-string)
+  with numeric `ToString` and numbered holes for strings, integers and floating-point values.
+  To [build and edit text](../text/build-strings.html#free-each-line-after-printing),
+  pass the same arena parameter to `Temporary.Open`, `StrBuilder.Create` and `Str.Format`.
+  Use the builder, its spans and its strings before the scope closes.
 - **Regular expressions** can [replace text one line at a time](../text/match-patterns.html#free-the-new-text).
   Compile the pattern before the loop. Pass the same arena parameter to `Temporary.Open` and
   `Regex.Replace`, then use the string before the scope closes.
@@ -390,9 +395,8 @@ refuses `Exception.Message` because a subclass can override it.
 | A lookup in a dictionary from outside the scope | read the value before the scope opens |
 | An instance method or a virtual property of your own object | a field, or a static function that takes the object |
 | LINQ; F# lists and their functions; `list.Sort()`; `HashSet` | an [object scope](temporary-scopes.html#use-an-object-scope-instead). In C#, first read what that section says about lambdas |
-| `$"{n} dishes"` with a number, `n.ToString()`; `sprintf` in F# | a `StringBuilder` with `Append(n)` |
+| `sprintf` and `arena.Sprintf` in F# | [`String.Format` with numbered holes](../text/format-text.html#get-the-text-as-a-string) |
 | `printfn` in F# | [`Console.Write`](temporary-scopes.html#process-text-inside-a-scope) with one value at a time |
-| Five or more strings joined with `+` in one expression | join up to four, and add the rest in the next line |
 | `try` with `catch`, or `try ... with` in F#, inside the scope. A `try` with only `finally` is accepted | `Catch.Run` with a checked `Action`, or around the function that has the scope |
 | `await` | a [temporary async handler](temporary-async.html) |
 | `Task.Run`, `Fiber.Spawn` | close the scope first, and give the other task a number |

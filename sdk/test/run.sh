@@ -5163,19 +5163,37 @@ test_temporary_json_reader() {
     check_temporary_text jsonreader "temporary UTF-8 JSON reader" Save Return Bytes Reader MixedReader Late Options Encoding
 }
 
+test_temporary_builders() {
+    check_temporary_text builders "temporary builders and formatting" \
+        Save Return Draft Wrong Copy Older Array Object Custom Handler Reuse Late View
+}
+
 check_temporary_text() {
     local kind=$1 name=$2 lang project dir opt guard code expect
+    local unsafe=false
+    if [ "$kind" = builders ]; then unsafe=true; fi
     shift 2
     can_build "$name" || return
     for lang in cs fs; do
         project=${lang}temporary
         dir=$(fixture "$project" "$kind-$lang")
-        cp "sdk/test/fixtures/temporary$kind/Program.$lang" "$dir/Program.$lang"
+        if [ "$kind-$lang" = builders-cs ]; then
+            # Run all four formatting excerpts verbatim inside CheckFormats.
+            awk '
+                /docs:(integers|doubles|decimal|format)$/ { keep=1; count++ }
+                /docs:end/ { keep=0 }
+                keep { print }
+                END { if (count != 4) exit 1 }
+            ' samples/Formats.cs > "$dir/formats.txt" || { fail "$name" "missing Formats.cs excerpts"; return; }
+            sed "/insert: Formats.cs/r $dir/formats.txt" sdk/test/fixtures/temporarybuilders/Program.cs > "$dir/Program.cs"
+        else
+            cp "sdk/test/fixtures/temporary$kind/Program.$lang" "$dir/Program.$lang"
+        fi
         # One warm-up followed by a hundred measured rounds.
         awk '{print; line[NR]=$0} END {for(i=0;i<100;i++) for(j=1;j<=NR;j++) print line[j]}' \
             "sdk/test/fixtures/temporary$kind/expected.txt" > "$dir/expected"
         for opt in true false; do
-            if ! run_in "$dir" "$kind-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+            if ! run_in "$dir" "$kind-$lang-$opt" build -p:AllowUnsafeBlocks="$unsafe" --no-incremental -p:Optimize="$opt" \
                 -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
                 fail "$name" "$lang build with Optimize=$opt"; return
             fi
@@ -5185,12 +5203,21 @@ check_temporary_text() {
                 fail "$name" "$lang execution with Optimize=$opt"; return
             fi
             # Each invalid method should get its own diagnostic in one build.
-            if run_in "$dir" "$kind-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+            if run_in "$dir" "$kind-$lang-$opt-reject" build -p:AllowUnsafeBlocks="$unsafe" -p:ZeroBuildsNative=false \
                 -p:Optimize="$opt" -p:DefineConstants=REJECT; then
                 fail "$name" "$lang accepted unsafe $kind operations with Optimize=$opt"; return
             fi
             for guard in "$@"; do
                 case "$guard" in
+                    Wrong) code=036; expect='StrBuilder.Create' ;;
+                    Copy) code=036; expect='StrBuilder.ToArenaString' ;;
+                    Older) code=036; expect='builder from outside the scope' ;;
+                    Array|Object) code=036; expect='Console.WriteLine' ;;
+                    Custom) code=036; expect='String.Format with an unverified provider' ;;
+                    Handler|Reuse)
+                        [ "$lang" = cs ] || continue
+                        code=036; expect='unverified builder or arena' ;;
+                    View) [ "$lang" = cs ] || continue; code=035; expect='after disposal' ;;
                     Save) code=035; expect=saved ;;
                     Provider|Date|Mixed) code=036; expect='unverified format provider' ;;
                     Unknown|Choice) code=036; expect='unresolved callback' ;;
@@ -5207,6 +5234,10 @@ check_temporary_text() {
             done
         done
     done
+    if [ "$kind" = builders ]; then
+        check_temporary_contracts "$name" builders temporarybuilders/RetainText.fsx \
+            Create Format Literal Copy Concat Print || return
+    fi
     if [ "$kind" = jsonreader ]; then
         check_temporary_contracts "$name" jsonreader temporaryjsonreader/RetainReader.fsx \
             ValueTextEquals GetString Error JsonException || return
@@ -6829,7 +6860,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_json_reader temporary_regex temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

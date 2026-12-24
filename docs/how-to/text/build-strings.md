@@ -27,7 +27,7 @@ This table says which calls create a string, and what to write in such a loop:
 | `Console.WriteLine($"...")`, `Console.Write($"...")` in C# | no | |
 | `x.TryFormat(span, ...)` | no | |
 | F#'s `printf` and `printfn` | no, but every call leaves a small object, and more from the fourth value on | `Console.Write` for each piece ([the tutorial](../../tutorial/print-questions.html) measures it) |
-| `x.ToString("F2")`, `string.Format(...)`, `Console.WriteLine("{0}", x)` | yes | `TryFormat`, or `Str.Format` |
+| `x.ToString("F2")`, `string.Format(...)`, `Console.WriteLine("{0}", x)` | yes | [a temporary scope](format-text.html#get-the-text-as-a-string), `TryFormat` or `Str.Format` |
 | `string s = $"..."`, `"n=" + 5`, F#'s `sprintf` | yes | `Str.Format(arena, $"n={5}")`, F#'s `arena.Sprintf` |
 | `Console.Error.WriteLine($"...")` | yes | [write the parts one at a time](write-to-stderr.html) |
 | `sb.Append($"...")` and `sb.Append(5)` on a `StringBuilder` | yes, one for the piece, which is then copied | the same calls on a `StrBuilder` |
@@ -120,66 +120,63 @@ long as the arena keeps it. After you empty the arena with `Reset`, or give it b
 you must not use the string any more. `Str.Format` returns null if the arena wasn't created or can't
 get more memory.
 
-### Empty the arena after each string
+<a id="empty-the-arena-after-each-string"></a>
 
-An arena frees nothing by itself. If a function builds a string for each order, the arena grows with each order,
-until you call `Reset`. So call it when you have used the string:
+### Free each line after printing
 
-```csharp no-sample
-using System;
+Create the arena once. Pass it to a function that opens a
+[temporary scope](../memory/temporary-scopes-newer.html) for each line.
+When the function returns, the arena goes back to its previous position.
+Anything you put in it before the call is still there.
 
-Arena work = Arena.Create(4096); // once, not in the function
-PrintLine(work, 3, "apple");
-PrintLine(work, 12, "melon");
-Console.WriteLine($"in use: {work.Used}");
+**The scoped builder and formatting examples need a native SDK build newer than 0.27.0.**
 
+<!-- sample: sdk/test/fixtures/temporarybuilders/Program.cs line -->
+```csharp
 static void PrintLine(Arena work, int count, string item)
 {
-    string line = Str.Format(work, $"{count} x {item}")!;
-    Console.WriteLine(line);
-    unsafe { work.Reset(); } // SAFETY: line isn't used after this.
+    using var scope = Temporary.Open(work);
+    string? line = Str.Format(work, $"{count} x {item}");
+    if (line != null) Console.WriteLine(line);
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-open System
-
-[<Safety "line isn't used after Reset">]
+<!-- sample: sdk/test/fixtures/temporarybuilders/Program.fs line -->
+```fsharp no-check reason="the temporary_builders SDK test builds and runs it"
 let printLine (work: Arena) (count: int) (item: string) =
-    let line = work.Sprintf "%d x %s" count item
+    use scope = Temporary.Open(work)
+    let line = String.Format("{0} x {1}", count, item)
     Console.WriteLine(line)
-    work.Reset()
-
-let work = Arena.Create(4096un) // once, not in the function
-printLine work 3 "apple"
-printLine work 12 "melon"
-Console.Write("in use: ")
-Console.WriteLine(uint64 work.Used)
-```
-
-```text
-3 x apple
-12 x melon
-in use: 0
 ```
 
 <div class="lang-text" data-lang="csharp">
 
-With `string line = $"..."` instead, each call would leave about 190 bytes in memory. Here 100 calls leave
-nothing.
+Create `Arena work = Arena.Create(4096);` before the loop. Call
+`PrintLine(work, 3, "apple")` and `PrintLine(work, 12, "melon")`.
 
 </div>
 
 <div class="lang-text" data-lang="fsharp">
 
-With `sprintf` instead, each call would leave about 130 bytes in memory. Here 100 calls leave nothing in a
-Release build. (In a Debug build, each `Sprintf` leaves 40 bytes.)
+Create `let work = Arena.Create(4096un)` before the loop. Call
+`printLine work 3 "apple"` and `printLine work 12 "melon"`.
+`String.Format` allocates in the open scope. The checker still refuses
+`work.Sprintf` because it can't verify the F# formatting callback.
 
 </div>
 
-`Reset` empties the whole arena, so use this arena only for text that you need for a moment.
+```text
+3 x apple
+12 x melon
+```
+
+In C#, use the same arena parameter for `Temporary.Open` and `Str.Format`. The SDK checks
+that the string stays in the scope. You don't need to call `Reset`, which would
+also discard anything you stored in the arena before the call. When you have finished with all the
+strings and builders in the arena, call `work.Destroy()` once.
+
 Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
 can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 
@@ -221,57 +218,44 @@ shows how to copy it.
 
 ## Add text piece by piece: `StrBuilder`
 
-When you don't have all the parts at once, for example in a loop, use a `StrBuilder`. It does the job
-of .NET's `StringBuilder`, but its text is in an arena, and adding a number creates no string on the
-way:
+When the parts arrive one at a time, append them to a `StrBuilder`. To print a letter
+for each customer, pass in [the arena you created before the loop](#free-each-line-after-printing).
+Create the builder inside the scope so the text and any larger buffers it needs
+are freed together. Pass `12.5m` as the amount.
 
-```csharp no-sample
-using System;
-
-Arena arena = Arena.Create(4096);
-StrBuilder letter = StrBuilder.Create(arena);
-letter.Append("Dear Ada,\n");
-letter.Append($"You owe {12.5m:F2}.");
-Console.WriteLine(letter.AsSpan());
+<!-- sample: sdk/test/fixtures/temporarybuilders/Program.cs letter -->
+```csharp
+static void PrintLetter(Arena work, decimal amount)
+{
+    using var scope = Temporary.Open(work);
+    StrBuilder letter = StrBuilder.Create(work);
+    letter.Append("Dear Ada,\n");
+    letter.Append($"You owe {amount:F2}.");
+    Console.WriteLine(letter.AsSpan());
+}
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-open System
-
-let arena = Arena.Create(4096un)
-let letter = StrBuilder.Create(arena)
-letter.Append("Dear Ada,\n") |> ignore
-letter.Append("You owe ") |> ignore
-letter.Append(12) |> ignore
-letter.Append('.') |> ignore
-Console.WriteLine(letter.AsSpan())
+<!-- sample: sdk/test/fixtures/temporarybuilders/Program.fs letter -->
+```fsharp no-check reason="the temporary_builders SDK test builds and runs it"
+let printLetter (work: Arena) (amount: decimal) =
+    use scope = Temporary.Open(work)
+    let mutable letter = StrBuilder.Create(work)
+    letter.Append("Dear Ada,\n") |> ignore
+    letter.Append("You owe ") |> ignore
+    letter.Append(amount.ToString("F2")) |> ignore
+    letter.Append('.') |> ignore
+    Console.WriteLine(letter.AsSpan())
 ```
-
-<div class="lang-text" data-lang="csharp">
 
 ```text
 Dear Ada,
 You owe 12.50.
 ```
 
-</div>
-
-<div class="lang-text" data-lang="fsharp">
-
-```text
-Dear Ada,
-You owe 12.
-```
-
-</div>
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The text stays in the arena until you empty it, and an `Arena.Create` in a function takes new memory with each call. Create the arena once, and call `Reset` when you have used the text, as `PrintLine` does [above](#empty-the-arena-after-each-string).
-
-</div>
+In C#, `Append` formats the amount directly into the builder. The F# example
+creates a string for the amount and frees it when the function returns.
 
 The builder grows when it needs more room. You can read the text in two ways:
 
@@ -286,23 +270,42 @@ The builder grows when it needs more room. You can read the text in two ways:
 ### Change text that is already there
 
 `Replace`, `Insert`, `Remove` and the indexer have the names and the results of .NET's `StringBuilder`.
-The comments show the text after each line:
+Here the function changes every `at` to `og`, adds a prefix, removes `cog ` and
+capitalizes the first letter after the prefix. Print the span before the scope closes.
 
-<!-- sample: samples/Strings.cs builder-edit -->
+<!-- sample: sdk/test/fixtures/temporarybuilders/Program.cs edit -->
 ```csharp
-StrBuilder text = StrBuilder.Create(s_arena);
-text.Append("the cat sat on the mat");
-text.Replace("at", "og");           // "the cog sog on the mog"
-text.Insert(0, "Look: ");           // "Look: the cog sog on the mog"
-text.Remove(10, 4);                 // "Look: the sog on the mog"
-text[6] = 'T';                      // "Look: The sog on the mog"
+static void Edit(Arena work)
+{
+    using var scope = Temporary.Open(work);
+    StrBuilder text = StrBuilder.Create(work);
+    text.Append("the cat sat on the mat");
+    text.Replace("at", "og");
+    text.Insert(0, "Look: ");
+    text.Remove(10, 4);
+    text[6] = 'T';
+    Console.WriteLine(text.AsSpan());
+}
 ```
 
-<div class="leak-note">
+<div class="fs-alt"></div>
 
-⚠️ **The text stays in `s_arena`**, the arena of this sample, until you empty it. If you do this for one text after another, call `Reset` after [each of them](#empty-the-arena-after-each-string).
+<!-- sample: sdk/test/fixtures/temporarybuilders/Program.fs edit -->
+```fsharp no-check reason="the temporary_builders SDK test builds and runs it"
+let edit (work: Arena) =
+    use scope = Temporary.Open(work)
+    let mutable text = StrBuilder.Create(work)
+    text.Append("the cat sat on the mat") |> ignore
+    text.Replace("at", "og") |> ignore
+    text.Insert(0, "Look: ") |> ignore
+    text.Remove(10, 4) |> ignore
+    text[6] <- 'T'
+    Console.WriteLine(text.AsSpan())
+```
 
-</div>
+```text
+Look: The sog on the mog
+```
 
 `Replace` works from left to right. It takes text or a single character, and you can limit it to a
 range. `Insert`, and a `Replace` that makes the text longer, return false if the arena can't get
@@ -314,7 +317,9 @@ where .NET throws an exception. You may insert a builder's own text into it, as 
 
 Suppose you add 50 pieces to a builder and then need only the finished string. The builder's own
 memory would stay in the arena until you free the whole arena. `Arena.Scratch` avoids that. It gives
-you **scratch memory**, which exists only while a function you pass to it runs:
+you **scratch memory**, which exists only while the function you pass to it runs.
+Create the arena for the finished strings once, before the loop. The example calls
+it `s_arena` in C# and `arena` in F#.
 
 <!-- sample: samples/Strings.cs scratch -->
 ```csharp
@@ -346,16 +351,50 @@ let numbersInto =
 let kept = Arena.Scratch(arena, numbersInto)
 ```
 
-<div class="leak-note">
-
-⚠️ **The result stays in the arena**, only the draft is freed. That is right for a text that you want to keep. In a loop, call `Reset` on that arena when you no longer need [the results](#empty-the-arena-after-each-string).
-
-</div>
-
 `scratch.Text()` makes a `ScratchText`, which has the same methods as a `StrBuilder`. The last line
 copies the finished text into the arena called `keep` inside the function, which is the arena passed to
 `Arena.Scratch`. When the function returns, the draft is freed and the copy stays.
 [Use scratch memory](../memory/use-scratch-memory.html) has more about this.
+
+### Use the result for just one call
+
+When the finished string is also temporary, build and use it in one scope.
+This example copies the draft into a string and returns only its length.
+The scope frees both the draft and the string, including buffers the builder
+outgrew along the way.
+
+<!-- sample: sdk/test/fixtures/temporarybuilders/Program.cs draft -->
+```csharp
+static int DraftLength(Arena work)
+{
+    using var scope = Temporary.Open(work);
+    StrBuilder draft = StrBuilder.Create(work);
+    for (int i = 0; i < 50; i++)
+    {
+        draft.Append(i);
+        draft.Append(' ');
+    }
+    string? text = draft.ToArenaString(work);
+    return text == null ? 0 : text.Length;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarybuilders/Program.fs draft -->
+```fsharp no-check reason="the temporary_builders SDK test builds and runs it"
+let draftLength (work: Arena) =
+    use scope = Temporary.Open(work)
+    let mutable draft = StrBuilder.Create(work)
+    for i in 0 .. 49 do
+        draft.Append(i) |> ignore
+        draft.Append(' ') |> ignore
+    let text = draft.ToArenaString(work)
+    if isNull text then 0 else text.Length
+```
+
+The numbers from 0 through 49 and the space after each take 140 characters.
+Use the scratch example above when you want the finished string to outlive the draft.
 
 See also: [Strings without a GC](../../concepts/strings.html), and the reference pages for
 [`Str`](../../reference/str.html) and [`StrBuilder`](../../reference/strbuilder.html).
@@ -364,5 +403,7 @@ See also: [Strings without a GC](../../concepts/strings.html), and the reference
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-- The excerpts come from `samples/Strings.cs`, `samples/Strings.fs`, `samples/Quiz.cs` and
+- `sdk/test/run.sh temporary_builders` runs the C# and F# examples with a nonempty
+  arena and checks that 100 calls preserve its contents and usage.
+- The other excerpts come from `samples/Strings.cs`, `samples/Strings.fs`, `samples/Quiz.cs` and
   `samples/Quiz.fs`.

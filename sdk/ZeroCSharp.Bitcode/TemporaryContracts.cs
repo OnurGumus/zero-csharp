@@ -132,6 +132,7 @@ static partial class TemporaryCheck
         VerifyNodes(module, signatures);
         VerifyJsonViews(module, signatures, Check);
         VerifyRegex(module, signatures);
+        VerifyTextBuilders(module, signatures);
         File.WriteAllLines(output, signatures);
     }
 

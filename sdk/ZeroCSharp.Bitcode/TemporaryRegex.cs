@@ -69,9 +69,6 @@ static partial class TemporaryCheck
     static Op? RegexReplacement(MethodDefinition method, Op open, Op address,
         HashSet<Op> region, HashSet<Op> targets, Lazy<HashSet<string>> contracts)
     {
-        if (open.Operand is not MethodReference { FullName: "Temporary/Scope Temporary::Open(Arena)" })
-            return null;
-
         bool Direct(Op op) => region.Contains(op) && !targets.Contains(op);
         bool Text(Op load) => Direct(load) && (load.OpCode.Code == Code.Ldstr ||
             LoadedParameter(method, load)?.ParameterType.MetadataType == MetadataType.String) && Direct(load.Next) &&
@@ -80,9 +77,7 @@ static partial class TemporaryCheck
         var arena = address.Next;
         if (!Direct(arena) ||
             LoadedParameter(method, arena) is not { ParameterType: { FullName: "Arena", Scope.Name: "BflatLib" } } work ||
-            open.Previous == null || LoadedParameter(method, open.Previous) != work ||
-            method.Body.Instructions.Any(i => i.Operand == open || i.Operand is Op[] jumps && jumps.Contains(open) ||
-                i.Operand == work && i.OpCode.Code is Code.Starg or Code.Starg_S or Code.Ldarga or Code.Ldarga_S))
+            WorkArena(method, open) != work)
             return null;
         var input = arena.Next;
         if (!Text(input)) return null;

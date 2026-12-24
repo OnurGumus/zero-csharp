@@ -363,6 +363,7 @@ static partial class TemporaryCheck
         Lazy<HashSet<string>>? contracts, List<ExceptionHandler>? nested = null, bool codec = false, Op? opening = null)
     {
         bool library = contracts == null;
+        var work = WorkArena(method, opening);
         if (body.Length == 0) throw Unknown(method, method.Body.Instructions.First(), "an empty body");
         var region = body.ToHashSet();
         var targets = new HashSet<Op>();
@@ -476,7 +477,7 @@ static partial class TemporaryCheck
                         if (method.Body.Instructions.Any(i => Local(i) == local &&
                             (i.OpCode.Code is Code.Ldloca or Code.Ldloca_S) && !DictionaryOutput(i) && !IsTrySendOut(i) &&
                             BigIntegerRead(i, region, targets) == null && JsonRead(i, region, targets, contracts) == null &&
-                            ReaderInitialization(i, region, targets, contracts) == null))
+                            ReaderInitialization(i, region, targets, contracts) == null && !TextLocal(method, i, region)))
                             throw Unknown(method, op, "an address-taken temporary local");
                     }
                 }
@@ -544,7 +545,9 @@ static partial class TemporaryCheck
                 case Code.Ldarg_S: case Code.Ldarg:
                     int arg = op.Operand is ParameterDefinition p ? p.Index + (method.HasThis ? 1 : 0)
                         : op.OpCode.Code - Code.Ldarg_0;
-                    stack.Add(args.ElementAtOrDefault(arg));
+                    stack.Add(work != null && LoadedParameter(method, op) == work
+                        ? new Value(TemporaryOrigin.Outside, null, TemporaryReceiver.WorkArena)
+                        : args.ElementAtOrDefault(arg));
                     break;
                 case Code.Ldsfld when FunctionConstructor(op) is { } singleton &&
                     FSharpInvoke(singleton) is { } invoke:
@@ -582,6 +585,27 @@ static partial class TemporaryCheck
                     break;
                 case Code.Ldarga: case Code.Ldarga_S:
                 case Code.Ldloca: case Code.Ldloca_S:
+                    if (contracts != null && local >= 0 && TextLocal(method, op, region))
+                    {
+                        CheckRead(op);
+                        var text = frame.Locals[local].Value;
+                        if (!text.Is(TemporaryReceiver.StrBuilder) && !text.Is(TemporaryReceiver.FormatHandler) &&
+                            !text.Is(TemporaryReceiver.AppendHandler))
+                            throw Unknown(method, op, "a builder from outside the scope");
+                        stack.Add(text);
+                        break;
+                    }
+                    if (contracts != null && op.Operand is VariableDefinition
+                        { VariableType: { FullName: "Hex", Scope.Name: "BflatLib" } } &&
+                        region.Contains(op.Next) && !targets.Contains(op.Next) &&
+                        op.Next is { OpCode.Code: Code.Call, Operand: MethodReference
+                            { FullName: LowerHex, DeclaringType.Scope.Name: "BflatLib" } } &&
+                        contracts.Value.Contains(LowerHex))
+                    {
+                        CheckRead(op);
+                        stack.Add(default);
+                        break;
+                    }
                     if (!library && FormatText(method, op, region, targets) is { } formatted)
                     {
                         // Include the format and provider locals in loop lifetime checks.
@@ -695,6 +719,13 @@ static partial class TemporaryCheck
                         throw Unknown(method, op, "a local address");
                     stack.Add(default);
                     break;
+                case Code.Ldobj when !library && op.Operand is TypeReference
+                    { FullName: "StrBuilder", Scope.Name: "BflatLib" }:
+                    var loadedBuilder = Pop();
+                    if (!loadedBuilder.Is(TemporaryReceiver.StrBuilder))
+                        throw Unknown(method, op, "an unverified builder reference");
+                    stack.Add(loadedBuilder);
+                    break;
                 case Code.Ldind_I4:
                 case Code.Ldobj when op.Operand is TypeReference { MetadataType: MetadataType.Int32 }:
                     if (Pop().Receiver != TemporaryReceiver.DictionarySlot)
@@ -758,6 +789,17 @@ static partial class TemporaryCheck
                     // newobj consumes only explicit arguments. The implicit
                     // receiver is fresh even when all arguments came from outside.
                     var init = Inputs(ctor, construct: true);
+                    if (contracts != null && ctor.DeclaringType.Scope.Name == "BflatLib" &&
+                        ctor.DeclaringType.FullName == StrHandler && contracts.Value.Contains(ctor.FullName))
+                    {
+                        bool format = init[3].Receiver == TemporaryReceiver.WorkArena;
+                        if ((!format && !init[3].Is(TemporaryReceiver.StrBuilder)) ||
+                            !HandlerLifetime(method, op, region, targets, format ? BuildText : AppendHandler))
+                            throw Unknown(method, op, "an unverified builder or arena for interpolation");
+                        stack.Add(init[0] with { Receiver = format ?
+                            TemporaryReceiver.FormatHandler : TemporaryReceiver.AppendHandler });
+                        break;
+                    }
                     // F# uses newobj with a zero-initialized options local.
                     if (contracts != null && ctor.DeclaringType.Scope.Name == "BflatLib" &&
                         ctor.FullName == ReaderCtor && LocalJsonOptions(ReaderOptions, method, op, region, targets, contracts) &&
@@ -823,7 +865,24 @@ static partial class TemporaryCheck
                     }
                     stack.Add(init[0]);
                     break;
+                case Code.Newarr when contracts != null &&
+                    CompositeFormat(method, op, frame, region, targets, contracts) is { } composite:
+                    for (var load = op.Next; load != composite; load = load.Next) CheckRead(load);
+                    Pop(); // length
+                    Pop(); // format string
+                    var signature = ((MethodReference)composite.Operand).FullName;
+                    if (signature == FormatInvariant && Pop().Receiver != TemporaryReceiver.InvariantCulture)
+                        throw Unknown(method, composite, "String.Format with an unverified provider");
+                    if (signature != PrintComposite) stack.Add(Fresh().Read());
+                    if (mayBorrow) frame.EndDictionaryLoans();
+                    Follow(composite.Next, frame);
+                    continue;
                 case Code.Newarr: Pop(); stack.Add(Fresh()); break;
+                case Code.Box when !library && op.Operand is TypeReference boxed &&
+                    FromCore(boxed) && CollectionScalar(boxed):
+                    Pop();
+                    stack.Add(Fresh() with { Receiver = TemporaryReceiver.BoxedScalar });
+                    break;
                 case Code.Ldlen: Pop(); stack.Add(default); break;
                 case Code.Conv_I: case Code.Conv_I4: case Code.Conv_I8:
                 case Code.Conv_U1 when library: case Code.Conv_U: case Code.Conv_U4: case Code.Conv_U8:
@@ -918,6 +977,15 @@ static partial class TemporaryCheck
                         result = codecResult;
                     else if (contracts != null && SerializerCall(op, region, targets, depth, contracts) is { } serialized)
                         result = serialized;
+                    else if (contracts != null && BuilderCall(call, inputs, contracts, Fresh()) is { } built)
+                        result = built;
+                    else if (!library && FromCore(call.DeclaringType) && call.FullName == InvariantGetter)
+                        result = new Value(TemporaryOrigin.Outside, null, TemporaryReceiver.InvariantCulture);
+                    else if (!library && FromCore(call.DeclaringType) &&
+                        call.FullName == "System.String System.Object::ToString()" && inputs[0].Is(TemporaryReceiver.BoxedScalar))
+                        result = Fresh().Read();
+                    else if (!library && IsString(call) && call.FullName == "System.String System.String::Concat(System.String[])")
+                        result = Fresh().Read();
                     else if (contracts != null && StreamCall(call, inputs, method, op, contracts) is { } streamResult)
                         result = streamResult;
                     else if (contracts != null && WriterCall(call, inputs, contracts) is { } writeResult)

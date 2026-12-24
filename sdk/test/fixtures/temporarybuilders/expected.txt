@@ -1,0 +1,11 @@
+Hello, world!
+[   42] [3.14] [True]
+1.5 0.1 18446744073709551615
+1,234,567
+0.30
+[   42][42   ][    3.14]
+3 x apple
+12 x melon
+Dear Ada,
+You owe 12.50.
+Look: The sog on the mog

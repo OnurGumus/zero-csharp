@@ -596,14 +596,15 @@ as `{price:F2}`.
 <div class="lang-text" data-lang="fsharp">
 
 In F#, print each part with its own call: `Console.Write("Fruit: ")` and then `Console.WriteLine(name)`.
-F#'s `$"..."` would make a string first, in a way that the build can't check.
+F#'s `$"..."` makes a string first. Newer SDK builds can check
+[interpolation with simple values](../text/format-text.html#print-a-line-with-values-in-it).
 
 </div>
 
 The same build also accepts simple web requests in a scope ([Read a web page without
 `await`](temporary-async-waits.html#web-requests-without-await)). It still refuses to print an object of
-another type, and `Console.WriteLine("{0}", values)`. Both can call a `ToString()` that somebody wrote, and
-that code could store an object which is about to be freed.
+another type, and `Console.WriteLine("{0}", values)` with a caller-supplied `object[]`.
+Both can call a `ToString()` that somebody wrote, and that code could store an object which is about to be freed.
 
 <a id="wait-for-a-timer"></a>
 <a id="wait-for-every-child"></a>
