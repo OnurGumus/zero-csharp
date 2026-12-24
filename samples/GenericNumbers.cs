@@ -160,7 +160,7 @@ public static class Program
             float.ConvertToIntegerNative<sbyte>(300.7f) == 44 &&
             Half.ConvertToIntegerNative<sbyte>((Half)300.7f) == 127 &&
             decimal.ConvertToIntegerNative<sbyte>(-300.7m) == -128 &&
-            double.ConvertToIntegerNative<ulong>(-3.5) == 0 &&
+            double.ConvertToIntegerNative<ulong>(3.5) == 3 &&
             decimal.ConvertToInteger<int>(-3.5m) == -3;
     }
 
