@@ -77,6 +77,10 @@ static class C64
             input = ModuleInitializers.Drop(input, copies);
             references = references.Select(r => ModuleInitializers.Drop(r, copies)).ToArray();
         }
+        string[] assemblies = CompilerCaches.Copy(core, Path.Combine(outDir, "assemblies"), [input, core, .. references]);
+        input = assemblies[0];
+        core = assemblies[1];
+        references = assemblies[2..];
 
         // As ./build.sh compiles for the C64 and the microcontrollers
         // (compile_bitcode); [DllImport("libc")] and ("libm.so.6") bound at

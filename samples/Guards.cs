@@ -56,8 +56,6 @@ public static class Program
                   copy-out-root-outside  Arena.CopyOut of a heap object that holds an arena's objects
                   copy-out-heap-list  Arena.CopyOut of a heap List whose items are an arena's objects
                   copy-out-same-arena  Arena.CopyOut while objects go into the same arena
-                  lambda-in-scope      a lambda first run inside AllocateObjectsHere, cached in the arena, then Reset (DebugChecks)
-                  lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)
                   cache-in-scope       a static's cache first filled inside AllocateObjectsHere without Lasting(), then Reset (DebugChecks)
                   culture-in-scope     a CurrentCulture left pointing into a reset arena (DebugChecks)
                   ui-culture-in-scope  a CurrentUICulture left pointing into a closing object scope (DebugChecks)
@@ -207,8 +205,6 @@ public static class Program
             case "copy-out-root-outside": CopyOutRootOutside(); break;
             case "copy-out-heap-list": CopyOutHeapList(); break;
             case "copy-out-same-arena": CopyOutSameArena(); break;
-            case "lambda-in-scope": LambdaInScope(); break;
-            case "lambda-in-open-scope": LambdaInOpenScope(); break;
             case "cache-in-scope": CacheInScope(); break;
             case "culture-in-scope": CultureInScope(); break;
             case "async-local-in-scope": AsyncLocalInScope(); break;
@@ -687,25 +683,6 @@ public static class Program
         arena.Alloc(1000);
     }
 
-    static void LambdaInScope()
-    {
-        // docs:lambda-in-scope
-        Arena.DebugChecks = true;
-        Arena frame = Arena.Create(1024, "frame");
-        Arena.ObjectScope objects;
-        unsafe { objects = frame.AllocateObjectsHere(); }
-        using (objects)
-        {
-            // The first run of a lambda that captures nothing creates it and
-            // caches it in a static field: here, inside the arena.
-            System.Func<int, int> twice = static x => x * 2;
-            twice(21);
-        }
-        // The check runs here, before the lambda's memory is freed.
-        unsafe { frame.Reset(); }
-        // docs:end
-    }
-
     static string[]? s_cache;
 
     static void CacheInScope()
@@ -724,19 +701,6 @@ public static class Program
         }
         unsafe { frame.Reset(); }
         // docs:end
-    }
-
-    static void LambdaInOpenScope()
-    {
-        Arena.DebugChecks = true;
-        Arena frame = Arena.Create(1024, "frame");
-        Arena.ObjectScope objects;
-        unsafe { objects = frame.OpenObjectScope(); }
-        using (objects)
-        {
-            System.Func<int, int> thrice = static x => x * 3;
-            thrice(7);
-        }   // Restore: the cached lambda is about to be freed
     }
 
     static void ScopeNotCreated()

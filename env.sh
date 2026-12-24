@@ -18,7 +18,8 @@ BFLAT_DIR=${BFLAT_DIR:-${BFLAT_FORK:-../bflat}/layouts/linux-glibc-$HOST_ARCH}
 # bflat is a Linux program, so on macOS it runs in a Linux container of the
 # Mac's own architecture (native speed on Apple Silicon). It can't link macOS
 # programs; ./build.sh --mac has it compile only, and links on the Mac.
-IMAGE="bflat-zero-build:2-$HOST_ARCH"
+BUILD_IMAGE=bflat-zero-build:4 # and -<architecture>
+IMAGE="$BUILD_IMAGE-$HOST_ARCH"
 
 # ensure_image [x64|arm64]: builds the image for that architecture (default
 # this machine's, $IMAGE) if it isn't there yet. Each architecture has its own
@@ -36,8 +37,8 @@ ensure_image() {
         echo "Error: Docker is required on macOS (bflat runs in a Linux container)." >&2
         exit 1
     fi
-    if ! docker image inspect "bflat-zero-build:2-$arch" >/dev/null 2>&1; then
-        docker build --platform "$platform" -t "bflat-zero-build:2-$arch" docker
+    if ! docker image inspect "$BUILD_IMAGE-$arch" >/dev/null 2>&1; then
+        docker build --platform "$platform" -t "$BUILD_IMAGE-$arch" docker
     fi
 }
 

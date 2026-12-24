@@ -11,6 +11,11 @@ public partial struct SByte : IBinaryInteger<sbyte>, ISignedNumber<sbyte>
     static sbyte IIncrementOperators<sbyte>.operator checked ++(sbyte value) => checked((sbyte)(value + 1));
     static sbyte IDecrementOperators<sbyte>.operator --(sbyte value) => unchecked((sbyte)(value - 1));
     static sbyte IDecrementOperators<sbyte>.operator checked --(sbyte value) => checked((sbyte)(value - 1));
+    public static int Sign(sbyte value) => Math.Sign(value);
+    public static sbyte CopySign(sbyte value, sbyte sign) =>
+        sign >= 0 ? Math.Abs(value) : value < 0 ? value : (sbyte)-value;
+    public static sbyte Log10(sbyte value) =>
+        value < 0 ? throw new ArgumentOutOfRangeException(nameof(value)) : (sbyte)NumberBounds.Log10((uint)value);
     public static bool IsPositive(sbyte value) => value >= 0;
     public static bool IsInteger(sbyte value) => true;
     public static bool IsEvenInteger(sbyte value) => (value & 1) == 0;
@@ -56,6 +61,8 @@ public partial struct Byte : IBinaryInteger<byte>, IUnsignedNumber<byte>
     static byte IIncrementOperators<byte>.operator checked ++(byte value) => checked((byte)(value + 1));
     static byte IDecrementOperators<byte>.operator --(byte value) => unchecked((byte)(value - 1));
     static byte IDecrementOperators<byte>.operator checked --(byte value) => checked((byte)(value - 1));
+    public static int Sign(byte value) => value == 0 ? 0 : 1;
+    public static byte Log10(byte value) => (byte)NumberBounds.Log10((uint)value);
     public static bool IsPositive(byte value) => true;
     public static bool IsInteger(byte value) => true;
     public static bool IsEvenInteger(byte value) => (value & 1) == 0;
@@ -100,6 +107,11 @@ public partial struct Int16 : IBinaryInteger<short>, ISignedNumber<short>
     static short IIncrementOperators<short>.operator checked ++(short value) => checked((short)(value + 1));
     static short IDecrementOperators<short>.operator --(short value) => unchecked((short)(value - 1));
     static short IDecrementOperators<short>.operator checked --(short value) => checked((short)(value - 1));
+    public static int Sign(short value) => Math.Sign(value);
+    public static short CopySign(short value, short sign) =>
+        sign >= 0 ? Math.Abs(value) : value < 0 ? value : (short)-value;
+    public static short Log10(short value) =>
+        value < 0 ? throw new ArgumentOutOfRangeException(nameof(value)) : (short)NumberBounds.Log10((uint)value);
     public static bool IsPositive(short value) => value >= 0;
     public static bool IsInteger(short value) => true;
     public static bool IsEvenInteger(short value) => (value & 1) == 0;
@@ -145,6 +157,8 @@ public partial struct UInt16 : IBinaryInteger<ushort>, IUnsignedNumber<ushort>
     static ushort IIncrementOperators<ushort>.operator checked ++(ushort value) => checked((ushort)(value + 1));
     static ushort IDecrementOperators<ushort>.operator --(ushort value) => unchecked((ushort)(value - 1));
     static ushort IDecrementOperators<ushort>.operator checked --(ushort value) => checked((ushort)(value - 1));
+    public static int Sign(ushort value) => value == 0 ? 0 : 1;
+    public static ushort Log10(ushort value) => (ushort)NumberBounds.Log10((uint)value);
     public static bool IsPositive(ushort value) => true;
     public static bool IsInteger(ushort value) => true;
     public static bool IsEvenInteger(ushort value) => (value & 1) == 0;
@@ -247,6 +261,12 @@ public partial struct Int32 : IBinaryInteger<int>, ISignedNumber<int>
     static int IIncrementOperators<int>.operator checked ++(int value) => checked((int)(value + 1));
     static int IDecrementOperators<int>.operator --(int value) => unchecked((int)(value - 1));
     static int IDecrementOperators<int>.operator checked --(int value) => checked((int)(value - 1));
+    public static int Sign(int value) => Math.Sign(value);
+    public static int CopySign(int value, int sign) =>
+        sign >= 0 ? Math.Abs(value) : value < 0 ? value : -value;
+    public static int Log10(int value) =>
+        value < 0 ? throw new ArgumentOutOfRangeException(nameof(value)) : NumberBounds.Log10((uint)value);
+    public static long BigMul(int left, int right) => (long)left * right;
     public static bool IsPositive(int value) => value >= 0;
     public static bool IsInteger(int value) => true;
     public static bool IsEvenInteger(int value) => (value & 1) == 0;
@@ -292,6 +312,9 @@ public partial struct UInt32 : IBinaryInteger<uint>, IUnsignedNumber<uint>
     static uint IIncrementOperators<uint>.operator checked ++(uint value) => checked((uint)(value + 1));
     static uint IDecrementOperators<uint>.operator --(uint value) => unchecked((uint)(value - 1));
     static uint IDecrementOperators<uint>.operator checked --(uint value) => checked((uint)(value - 1));
+    public static int Sign(uint value) => value == 0 ? 0 : 1;
+    public static uint Log10(uint value) => (uint)NumberBounds.Log10(value);
+    public static ulong BigMul(uint left, uint right) => (ulong)left * right;
     public static bool IsPositive(uint value) => true;
     public static bool IsInteger(uint value) => true;
     public static bool IsEvenInteger(uint value) => (value & 1) == 0;
@@ -336,6 +359,11 @@ public partial struct Int64 : IBinaryInteger<long>, ISignedNumber<long>
     static long IIncrementOperators<long>.operator checked ++(long value) => checked((long)(value + 1));
     static long IDecrementOperators<long>.operator --(long value) => unchecked((long)(value - 1));
     static long IDecrementOperators<long>.operator checked --(long value) => checked((long)(value - 1));
+    public static int Sign(long value) => Math.Sign(value);
+    public static long CopySign(long value, long sign) =>
+        sign >= 0 ? Math.Abs(value) : value < 0 ? value : -value;
+    public static long Log10(long value) =>
+        value < 0 ? throw new ArgumentOutOfRangeException(nameof(value)) : NumberBounds.Log10((ulong)value);
     public static bool IsPositive(long value) => value >= 0;
     public static bool IsInteger(long value) => true;
     public static bool IsEvenInteger(long value) => (value & 1) == 0;
@@ -381,6 +409,8 @@ public partial struct UInt64 : IBinaryInteger<ulong>, IUnsignedNumber<ulong>
     static ulong IIncrementOperators<ulong>.operator checked ++(ulong value) => checked((ulong)(value + 1));
     static ulong IDecrementOperators<ulong>.operator --(ulong value) => unchecked((ulong)(value - 1));
     static ulong IDecrementOperators<ulong>.operator checked --(ulong value) => checked((ulong)(value - 1));
+    public static int Sign(ulong value) => value == 0 ? 0 : 1;
+    public static ulong Log10(ulong value) => (ulong)NumberBounds.Log10(value);
     public static bool IsPositive(ulong value) => true;
     public static bool IsInteger(ulong value) => true;
     public static bool IsEvenInteger(ulong value) => (value & 1) == 0;
@@ -425,6 +455,11 @@ public partial struct IntPtr : IBinaryInteger<nint>, ISignedNumber<nint>
     static nint IIncrementOperators<nint>.operator checked ++(nint value) => checked((nint)(value + 1));
     static nint IDecrementOperators<nint>.operator --(nint value) => unchecked((nint)(value - 1));
     static nint IDecrementOperators<nint>.operator checked --(nint value) => checked((nint)(value - 1));
+    public static int Sign(nint value) => value < 0 ? -1 : value > 0 ? 1 : 0;
+    public static nint CopySign(nint value, nint sign) =>
+        sign >= 0 ? Math.Abs(value) : value < 0 ? value : -value;
+    public static nint Log10(nint value) =>
+        value < 0 ? throw new ArgumentOutOfRangeException(nameof(value)) : (nint)NumberBounds.Log10((ulong)value);
     public static bool IsPositive(nint value) => value >= 0;
     public static bool IsInteger(nint value) => true;
     public static bool IsEvenInteger(nint value) => (value & 1) == 0;
@@ -468,6 +503,8 @@ public partial struct UIntPtr : IBinaryInteger<nuint>, IUnsignedNumber<nuint>
     static nuint IIncrementOperators<nuint>.operator checked ++(nuint value) => checked((nuint)(value + 1));
     static nuint IDecrementOperators<nuint>.operator --(nuint value) => unchecked((nuint)(value - 1));
     static nuint IDecrementOperators<nuint>.operator checked --(nuint value) => checked((nuint)(value - 1));
+    public static int Sign(nuint value) => value == 0 ? 0 : 1;
+    public static nuint Log10(nuint value) => (nuint)NumberBounds.Log10((ulong)value);
     public static bool IsPositive(nuint value) => true;
     public static bool IsInteger(nuint value) => true;
     public static bool IsEvenInteger(nuint value) => (value & 1) == 0;

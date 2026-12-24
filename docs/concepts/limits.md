@@ -72,7 +72,7 @@ instead](../from-dotnet/what-to-use-instead.html) goes through .NET's libraries 
 In these tables, "compile error" means that `dotnet build` stops and names the line. "Stops the
 program" means that it builds, and then ends with a message when it reaches that line.
 
-The rows about enums, events and `Uri` describe a newer build than SDK 0.27.0. In 0.27.0, an enum prints
+The rows about enums and events describe a newer build than SDK 0.27.0. In 0.27.0, an enum prints
 its number on every target, and an event compiles only with an `add` and a `remove` of its own.
 
 ### The language
@@ -84,7 +84,7 @@ its number on every target, and an event compiles only with an `add` and a `remo
 | `Color.Green.ToString()`, for an enum | You get `Green`, as in .NET. On the C64, the Commander X16 and microcontrollers, and in a [native library](../how-to/libraries/build-a-native-library.html), you get its number, `1`. So you do elsewhere if the enum is `private` (the build warns with `ZERO038`), or if only library code sees its type | A `switch` that returns the names |
 | `Enum.Parse<Color>`, `TryParse`, `GetNames`, `GetValues`, `GetName` or `IsDefined`, on a target or for an enum where you get the number | Throws `NotSupportedException`, because the names aren't in the program | A `switch` |
 | `button.Click += handler`, for a second handler of an event | Works, except on the C64, the Commander X16 and microcontrollers, and in a native library, where it throws | There, a list of handlers that you call yourself |
-| `Console.WriteLine($"{point}")`, for a struct or record of your own, or a `Uri` | Compile error `CS0315` or `CS0311`, which names `ISpanFormattable` | `$"{point.ToString()}"`, or the fields one by one |
+| `Console.WriteLine($"{point}")`, for a struct or record of your own | Compile error `CS0315` or `CS0311`, which names `ISpanFormattable` | `$"{point.ToString()}"`, or the fields one by one |
 | `object o = (int?)5`, a nullable number stored in an `object` | Stops the program: `Boxing a nullable struct isn't supported` | Keep it as `int?`, and test `HasValue` |
 | Passing a `List<string>` where an `IEnumerable<object>` is expected | Works, except on the C64, the Commander X16 and the Uno R4, where it is off to save space | On those three, [turn it on](what-works.html#casts-and-variance), or pass `list.Cast<object>()` |
 | `x is IEnumerable<object>`, or a cast to it, when `x` is a `List<string>` | Stops the program: `Casts that need generic variance aren't supported` | Test for the exact type, or use `list.Cast<object>()` |

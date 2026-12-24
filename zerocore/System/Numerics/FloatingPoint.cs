@@ -14,17 +14,8 @@ public interface IFloatingPoint<TSelf> : IFloatingPointConstants<TSelf>, INumber
     static virtual TInteger ConvertToInteger<TInteger>(TSelf value) where TInteger : IBinaryInteger<TInteger> =>
         TInteger.CreateSaturating(value);
 
-    static virtual TInteger ConvertToIntegerNative<TInteger>(TSelf value) where TInteger : IBinaryInteger<TInteger>
-    {
-        // The native float and double casts to small types go through int.
-        // Half and decimal saturate at the destination width instead.
-        if ((typeof(TSelf) == typeof(float) || typeof(TSelf) == typeof(double)) &&
-            (typeof(TInteger) == typeof(sbyte) || typeof(TInteger) == typeof(byte) ||
-             typeof(TInteger) == typeof(short) || typeof(TInteger) == typeof(ushort) ||
-             typeof(TInteger) == typeof(char)))
-            return TInteger.CreateTruncating(int.CreateSaturating(value));
-        return TInteger.CreateSaturating(value);
-    }
+    static virtual TInteger ConvertToIntegerNative<TInteger>(TSelf value) where TInteger : IBinaryInteger<TInteger> =>
+        TInteger.CreateSaturating(value);
 
     static virtual TSelf Ceiling(TSelf x) => TSelf.Round(x, 0, MidpointRounding.ToPositiveInfinity);
     static virtual TSelf Floor(TSelf x) => TSelf.Round(x, 0, MidpointRounding.ToNegativeInfinity);
