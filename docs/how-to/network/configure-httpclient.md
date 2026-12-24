@@ -48,6 +48,12 @@ first visit
 welcome back
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Make the handler and the client once. The answers stay in memory: for more than a few, see [Requests that you repeat](use-httpclient.html#requests-that-you-repeat).
+
+</div>
+
 **Change settings before the first request.** After that, the handler throws an `InvalidOperationException`:
 `The handler has already been used.`
 
@@ -122,6 +128,15 @@ let ask (client: HttpClient) = task {
 302
 /hello/Ada
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The answer and its headers stay in memory. Make the request in a function with an arena, like
+`AddItem` in [Send data again and again](use-httpclient.html#send-data-again-and-again), but with `HttpMethod.Get` and without
+`Content`. Look at `reply.Headers` there, before the scope closes. In a temporary scope, the build refuses to read the headers of
+an answer (`ZERO036`).
+
+</div>
 
 The new address can be a part only, as here. Then it belongs to the same server, so put `http://127.0.0.1:5080` in front of
 it.

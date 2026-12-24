@@ -257,13 +257,19 @@ Is("invariant upper case", "istanbul".ToUpperInvariant(), "ISTANBUL");
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** Each call makes a new string. To compare two texts without regard to case, use `string.Equals(a, b, StringComparison.OrdinalIgnoreCase)`, which makes none. If you need the new text for a moment, use an [object scope](../memory/run-dotnet-code-in-an-arena.html).
+⚠️ **Each changed text is a new string.** With a newer build than SDK 0.27.0,
+you can [change and print text inside `Temporary.Open()`](../memory/temporary-scopes.html#process-text-inside-a-scope)
+when the call takes no arguments, as in `ToUpperInvariant()`. The SDK still
+refuses `ToUpper(turkish)` and `ToLower(turkish)`. For those calls, use an
+[object scope](../memory/run-dotnet-code-in-an-arena.html).
 
 </div>
 
-This breaks programs that use `ToUpper()` to compare a command or a file name while the current
-culture is Turkish: `"file".ToUpper()` is `FİLE`, not `FILE`. For text that isn't meant for a reader,
-use `ToUpperInvariant()` and `ToLowerInvariant()`.
+When the current culture is Turkish, `"file".ToUpper()` produces `FİLE`. That can break
+a comparison with the command `FILE`. For an ordinal comparison ignoring case, use
+`string.Equals(a, b, StringComparison.OrdinalIgnoreCase)`. It creates no strings.
+If you need the converted text itself, `ToUpperInvariant()` and `ToLowerInvariant()`
+give the same result in every culture.
 
 <a id="formats-of-your-own"></a>
 

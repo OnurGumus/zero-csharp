@@ -120,10 +120,48 @@ every second. Each call makes a request, a reply and a text, and Zero has no gar
 memory until the page is closed. `using` in C# and `use` in F# don't change that: they close an object, but don't free its memory.
 Here, each call leaves about 10.7 KB behind (measured with SDK 0.27.0 in Chrome).
 
-The usual fix is a [temporary scope](../memory/temporary-scopes.html), because the build checks it for you. But that
-check doesn't know `HttpRequestMessage` and `TrySend`, so it refuses this function with error `ZERO036`. Use an **object scope** here:
-while it is open, new objects go into an [arena](../../concepts/glossary.html#arena), a block of memory that you made before. When
-the scope closes, they are all freed together.
+There are two ways to free this memory. Use the first one if your SDK accepts it.
+
+### Use a temporary scope
+
+A [temporary scope](../memory/temporary-scopes.html) frees everything that was created in it when the function ends, and the build
+checks that nothing is used after that. **It accepts `TrySend` only in builds newer than SDK 0.27.0.** You add one line to the
+function:
+
+```csharp no-sample
+static void ShowMessage()
+{
+    using var scope = Temporary.Open();
+    using var request =
+        new HttpRequestMessage(HttpMethod.Get, "/message.txt");
+    if (s_client.TrySend(request, out var reply, out string error))
+        Console.WriteLine(reply.Content.ReadAsString());
+    else
+        Console.WriteLine(error);
+}   // the request, the reply and its text are freed here
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with a build newer than SDK 0.27.0"
+let showMessage () =
+    use scope = Temporary.Open()
+    use request = new HttpRequestMessage(HttpMethod.Get, "/message.txt")
+    match client.TrySend(request) with
+    | true, reply, _ -> Console.WriteLine(reply.Content.ReadAsString())
+    | false, _, error -> Console.WriteLine(error)
+    // the request, the reply and its text are freed here
+```
+
+It prints the same text. In our test in Chrome, hundreds of calls left nothing in memory.
+
+SDK 0.27.0 stops with the error `ZERO036` here. Use an arena then.
+
+### Use an arena
+
+This works with every version, and also when you want to [return the text](#return-the-text). Open an **object scope**: while it is
+open, new objects go into an [arena](../../concepts/glossary.html#arena), a block of memory that you made before. When the scope
+closes, they are all freed together.
 
 ```csharp no-sample
 using System;
@@ -177,7 +215,7 @@ let showMessage () =
 showMessage ()
 ```
 
-It prints the same text, and a call now leaves nothing behind. The client and the arena are outside the function, because every call
+A call leaves nothing behind here either. The client and the arena are outside the function, because every call
 uses them again. Two calls must never use one arena at the same time. On a page they can't, because the module sends its requests
 one after another. In a native program, calls can overlap, so give each thread or task an arena of its own there.
 

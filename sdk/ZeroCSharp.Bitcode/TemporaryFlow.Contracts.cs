@@ -11,7 +11,8 @@ internal enum TemporaryOrigin { Outside, Allocation, Alias }
 // program's code.
 internal enum TemporaryReceiver
 {
-    Unknown, Dictionary, StringBuilder, UriBuilder, AlternateLookup, DictionarySlot, Http, Constant
+    Unknown, Dictionary, StringBuilder, UriBuilder, AlternateLookup, DictionarySlot, Http, Constant,
+    Stream, StreamReader, Null
 }
 
 internal static class TemporaryFlow
@@ -27,7 +28,8 @@ internal static class TemporaryFlow
     internal static bool CanUse(TemporaryOrigin origin, TemporaryReceiver actual, TemporaryReceiver required) =>
         origin == TemporaryOrigin.Allocation && actual == required &&
         required is TemporaryReceiver.Dictionary or TemporaryReceiver.StringBuilder or TemporaryReceiver.UriBuilder or
-            TemporaryReceiver.AlternateLookup or TemporaryReceiver.Http;
+            TemporaryReceiver.AlternateLookup or TemporaryReceiver.Http or
+            TemporaryReceiver.Stream or TemporaryReceiver.StreamReader;
 
     // An address belongs to the current entries array, not to a future
     // replacement. A call that could edit the dictionary ends this loan.

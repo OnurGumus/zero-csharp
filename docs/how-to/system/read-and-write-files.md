@@ -178,9 +178,16 @@ three
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** Each writer leaves about 9 KB in memory, and the reader about 20 KB. Closing them doesn't free that. Keep one writer open for the whole run, or [add lines without a writer](#write-again-and-again). Read in a function with an [object scope](#where-the-strings-and-arrays-live).
+⚠️ **Each writer leaves about 9 KB in memory, and the reader about 20 KB.**
+Keep one writer open or [add lines without a writer](#write-again-and-again).
 
 </div>
+
+With a newer build than SDK 0.27.0, put the read loop in
+[a function with `Temporary.Open()`](use-streams.html#read-and-write-text).
+It frees the reader, the file stream and the lines after printing them. The SDK
+still refuses the writer in a temporary scope. For SDK 0.27.0, use
+[an object scope](#where-the-strings-and-arrays-live).
 
 `using` in C# and `use` in F# are important here. The writer collects text in memory and writes it out in larger
 pieces. At the end of the `using` block it writes the rest and closes the file. Without that, the last lines can
@@ -334,8 +341,20 @@ A native Zero program has no garbage collector. The strings and arrays that `Rea
 matter. If you read it every second, the program grows with every read. Reading a file with three short lines uses
 about 620 bytes each time (measured with `ReadAllLines` and SDK 0.27.0 on a Mac).
 
-To free them, read inside an **object scope**. While the scope is open, new objects go into an arena. When it
-closes, they are all freed, and the next round uses the same memory:
+For a **UTF-8 file**, you can [count the lines with a `StreamReader`](use-streams.html#free-each-stream)
+inside `Temporary.Open()` with a newer build than SDK 0.27.0. The strings stay in
+memory until the function returns. Then the scope frees them along with the reader
+and the stream.
+
+For UTF-16 or UTF-32 files with a byte order mark, use `ReadAllLines` in the
+object scope below. This `StreamReader` reads only UTF-8 and can miscount lines
+in those files.
+
+### When you need the whole array
+
+For `ReadAllLines`, or on SDK 0.27.0, read inside an **object scope**. While the
+scope is open, new objects go into an arena. When it closes, they are all freed,
+and the next round uses the same memory.
 
 ```csharp no-sample
 using System;
@@ -398,11 +417,10 @@ An exception must not leave the scope, or the objects stay in the arena. If the 
 `TryReadAllText`, as `MessageLength` [above](#get-true-or-false-instead-of-an-exception) does. It never throws, and it frees
 everything too.
 
-**`Temporary.Open()` doesn't work for this.** A [temporary scope](../../concepts/glossary.html#temporary-scope) also
-frees objects at the end of a block, but the SDK has to check the code in it, and it can't check these calls. The
-build stops with [`ZERO036`](../memory/temporary-scopes.html#when-the-sdk-refuses-a-scope) for `ReadAllText`,
-`ReadAllLines` and `ReadAllBytes`, and also for `Directory.GetFiles` and `Directory.GetDirectories`. You can still
-work on the text in a temporary scope: read the file before you open the scope.
+The SDK still [refuses a temporary scope](../memory/temporary-scopes.html#when-the-sdk-refuses-a-scope)
+around `ReadAllText`, `ReadAllLines`, `ReadAllBytes`, `Directory.GetFiles` or
+`Directory.GetDirectories` with `ZERO036`. If you read the file once, you can
+open a temporary scope afterwards for each pass over the text.
 
 ### Write again and again
 
