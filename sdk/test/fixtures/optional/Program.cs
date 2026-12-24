@@ -47,6 +47,10 @@ static class Program
             Check(cache.Count == 1, "uncommitted");
         cache.Clear();
         Check(cache.Count == 0, "clear");
+        string original = new string("original".AsSpan());
+        cache.Set("reference", original);
+        Check(ReferenceEquals(cache.Get("reference"), original), "default keeps references");
+        cache.Remove("reference");
         for (int i = 0; i < 2; i++)
             Check(cache.GetOrCreateAsync("async", _ => Task.FromResult(++calls), options).Result == 2,
                 "async factory");
@@ -75,9 +79,120 @@ static class Program
         Check(small.Count == 1 && small.Get<int>("pinned") == 3, "never remove");
     }
 
+    // docs:temporary-cache
+    static int CachedLength(MemoryCache cache, string key)
+    {
+        using var scope = Temporary.Open();
+        string text = cache.Get<string>(key);
+        return text == null ? 0 : text.Length;
+    }
+    // docs:end
+
+    static int LookupLength(MemoryCache cache)
+    {
+        using var scope = Temporary.Open();
+        return cache.TryGetValue("tea", out string text) ? text.Length : 0;
+    }
+
+#if CACHE_ESCAPE
+    static string escaped;
+    static void Escape(MemoryCache cache)
+    {
+        using var scope = Temporary.Open();
+        escaped = cache.Get<string>("tea");
+    }
+    static void EscapeLookup(MemoryCache cache)
+    {
+        using var scope = Temporary.Open();
+        if (cache.TryGetValue("tea", out string text)) escaped = text;
+    }
+    static int UnverifiedCache(IMemoryCache cache)
+    {
+        using var scope = Temporary.Open();
+        return cache.Get<string>("tea").Length;
+    }
+#endif
+
+    static void CachedStrings()
+    {
+        var clock = new TestClock();
+        var cache = new MemoryCache(new MemoryCacheOptions
+        {
+            CopyStrings = true, SizeLimit = 1, TimeProvider = clock
+        });
+        var options = new MemoryCacheEntryOptions().SetSize(1)
+            .SetAbsoluteExpiration(TimeSpan.FromMinutes(10));
+        Check(Catch.Run(() => cache.Set(1, "bad", options)) is ArgumentException, "reject non-string key");
+        Check(Catch.Run(() => cache.Set("bad", 1, options)) is ArgumentException, "reject non-string value");
+        Func<ICacheEntry, string> factory = _ => "factory";
+        Arena request = Arena.Create();
+        Arena.LeakChecks = true;
+        // SAFETY: the cache must copy both inputs before the request ends.
+        Arena.ObjectScope first, second;
+        unsafe { first = request.OpenObjectScope(); }
+        using (first)
+            cache.Set(new string("tea".AsSpan()), new string("tea costs 300".AsSpan()), options);
+        Check(CachedLength(cache, "tea") == 13 && LookupLength(cache) == 13, "checked cache hit");
+        Check(CachedLength(cache, "other") == 0, "checked cache miss");
+        unsafe { second = request.OpenObjectScope(); }
+        using (second)
+        {
+            string reply = cache.Get<string>("tea");
+            clock.Seconds = 600;
+            Check(!cache.TryGetValue("tea", out _), "ten minute deadline");
+            Arena.AssertNoLeaks();
+            Check(reply == "tea costs 300", "reader survives expiration");
+            using (Arena.GuardHeapAllocations())
+            {
+                for (int i = 0; i < 32; i++)
+                {
+                    cache.Set("tea", "old", options);
+                    cache.Set("tea", "fresh", options);
+                    cache.Set("other", "rejected", options);
+                    Check(cache.Get<string>("tea") == "fresh" && cache.Count == 1, "replacement");
+                    if (i % 2 == 0) cache.Remove("tea");
+                    else
+                    {
+                        clock.Seconds += 600;
+                        Check(!cache.TryGetValue("tea", out _), "expire and refill");
+                    }
+                }
+            }
+            Arena.AssertNoLeaks();
+            cache.Set("tea", (string)null, options);
+            Check(cache.TryGetValue("tea", out string none) && none == null, "copied null");
+            clock.Seconds += 600;
+            cache.Set("other", "new", options);
+            Check(cache.Count == 1 && cache.Get<string>("other") == "new", "scan frees space");
+            cache.Compact(1);
+            Arena.AssertNoLeaks();
+            cache.GetOrCreate("tea", factory, options);
+            cache.Clear();
+            Arena.AssertNoLeaks();
+            cache.Set("tea", "last", options);
+            string last = cache.Get<string>("tea");
+            cache.Dispose();
+            cache.Dispose();
+            Arena.AssertNoLeaks();
+            Check(last == "last", "reader survives disposal");
+            using var many = new MemoryCache(new MemoryCacheOptions { CopyStrings = true });
+            string large = new string('é', 512);
+            for (int i = 0; i < 12; i++) many.Set(i.ToString(), large);
+            string saved = many.Get<string>("5");
+            many.Compact(0.5);
+            Check(many.Count == 6, "compact copied entries");
+            many.Clear();
+            Arena.AssertNoLeaks();
+            Check(saved == large, "reader survives clear");
+        }
+        Arena.LeakChecks = false;
+        unsafe { request.Destroy(); } // SAFETY: both requests have finished.
+    }
+
     static void Main()
     {
         Cache();
+        CachedStrings();
         // docs:cache
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var options = new MemoryCacheEntryOptions()

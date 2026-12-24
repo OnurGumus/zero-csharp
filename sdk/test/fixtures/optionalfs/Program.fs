@@ -7,6 +7,13 @@ open System.Net
 open System.Net.Http
 open Microsoft.Extensions.Caching.Memory
 
+// docs:temporary-cache
+let cachedLength (cache: MemoryCache) (key: string) =
+    use scope = Temporary.Open()
+    let text = cache.Get<string>(key)
+    if isNull text then 0 else text.Length
+// docs:end
+
 [<EntryPoint>]
 let main (args: string[]) =
     // docs:cache
@@ -19,6 +26,10 @@ let main (args: string[]) =
     let answer = cache.Get<int>("answer")
     // docs:end
     if answer <> 42 then failwith "cache"
+    use strings = new MemoryCache(MemoryCacheOptions(CopyStrings = true))
+    strings.Set("tea", "tea costs 300") |> ignore
+    if cachedLength strings "tea" <> 13 || cachedLength strings "coffee" <> 0 then
+        failwith "temporary cache read"
     do
         use file = new FileStream("item.txt", FileMode.CreateNew, FileAccess.Write)
         file.WriteByte(42uy)

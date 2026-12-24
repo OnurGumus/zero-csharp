@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Caching.Memory;
 
 public class Item
 {
@@ -533,6 +534,21 @@ static partial class Program
             Check(GC.GetTotalAllocatedBytes() == before, "reply escaped the request scope");
             return result;
         });
+        using var prices = new MemoryCache(new MemoryCacheOptions { CopyStrings = true });
+        var tenMinutes = new MemoryCacheEntryOptions().SetAbsoluteExpiration(TimeSpan.FromMinutes(10));
+        int misses = 0;
+        app.MapGet("/price/{product}", ctx =>
+        {
+            string product = ctx.Request.RouteValues["product"];
+            if (!prices.TryGetValue(product, out string text))
+            {
+                misses++;
+                text = $"{product} costs {product.Length * 100}";
+                prices.Set(product, text, tenMinutes);
+            }
+            else prices.Remove(product); // Evict before the server writes this hit.
+            return Results.Text(text);
+        });
         app.MapGet("/boom", () => Results.Text(Fail()));
         app.MapGet("/badheader", ctx =>
         {
@@ -555,6 +571,9 @@ static partial class Program
             partial.GetStream().Write("Host: localhost\r\n\r\n"u8);
         }
         Check(await client.GetStringAsync(url + "/HELLO/me/") == "literal", "literal priority");
+        for (int i = 0; i < 3; i++)
+            Check(await client.GetStringAsync(url + "/price/tea") == "tea costs 300", "cached response");
+        Check(misses == 2, "cache survives a request and evicts on hit");
         Check(await client.GetStringAsync(url + "/hello/h%C3%A9") == "Hello hé", "route");
         Check(await client.GetStringAsync(url + "/hello/a%2Fb") == "Hello a%2Fb", "slash");
         Check(await client.GetStringAsync(url + "/CAF%C3%89/A/and/B/") == "AB", "Unicode literal and parameters");

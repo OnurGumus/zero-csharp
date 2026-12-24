@@ -70,6 +70,19 @@ static partial class TemporaryCheck
         IsDictionary(m) && m.Name == "TryGetValue" && m.Parameters.Count == 2 &&
         m.Parameters[1].ParameterType.IsByReference;
 
+    // Only the sealed SDK cache's concrete string reads. An arbitrary
+    // IMemoryCache implementation can retain its key or publish its result.
+    static bool StringCacheRead(MethodReference call, bool lookup) =>
+        call is GenericInstanceMethod { HasThis: true,
+            DeclaringType.Scope.Name: "ZeroCSharp.MemoryCache",
+            DeclaringType.FullName: "Microsoft.Extensions.Caching.Memory.MemoryCache" } g &&
+        g.GenericArguments.Count == 1 && g.GenericArguments[0].MetadataType == MetadataType.String &&
+        g.Parameters.Count == (lookup ? 2 : 1) &&
+        g.Parameters[0].ParameterType.MetadataType == MetadataType.String &&
+        (lookup ? g.Name == "TryGetValue" && g.ReturnType.MetadataType == MetadataType.Boolean &&
+                  g.Parameters[1].ParameterType is ByReferenceType { ElementType: GenericParameter { Position: 0 } }
+                : g.Name == "Get" && g.ReturnType is GenericParameter { Position: 0 });
+
     // A dictionary constructed here can still contain an older object.
     // Reading an element never grants permission to mutate that object.
     static Value DictionaryValue(MethodReference m, Value owner) =>

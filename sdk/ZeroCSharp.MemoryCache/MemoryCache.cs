@@ -9,6 +9,18 @@ public enum CacheItemPriority { Low, Normal, High, NeverRemove }
 
 public sealed class MemoryCacheOptions
 {
+    /// <summary>
+    /// Own a copy of each string key and string (or null) value until eviction.
+    /// Reads copy strings into the caller's current allocation scope.
+    /// Dispose the cache to release any remaining entries.
+    /// </summary>
+    public bool CopyStrings
+    {
+        get => Storage != null;
+        set => Storage = value ? StringStorage.Instance : null;
+    }
+    internal CacheStorage Storage { get; private set; }
+
     long? _limit;
     public long? SizeLimit
     {
@@ -109,6 +121,7 @@ public sealed class MemoryCache : IMemoryCache
     readonly TimeProvider _time;
     readonly long _frequency;
     readonly long? _limit;
+    readonly CacheStorage _storage;
     long _lastScan, _size, _order;
     volatile bool _disposed;
 
@@ -119,6 +132,7 @@ public sealed class MemoryCache : IMemoryCache
         _frequency = options.ExpirationScanFrequency.Ticks;
         _lastScan = _time.GetUtcNow().UtcTicks;
         _limit = options.SizeLimit;
+        _storage = options.Storage;
     }
 
     // WebAssembly has one stack and cannot link a fiber scheduler.
@@ -130,6 +144,7 @@ public sealed class MemoryCache : IMemoryCache
     {
         if (_disposed) throw new ObjectDisposedException(nameof(MemoryCache));
         ArgumentNullException.ThrowIfNull(key);
+        _storage?.CheckKey(key);
     }
 
     public ICacheEntry CreateEntry(object key)
@@ -137,6 +152,13 @@ public sealed class MemoryCache : IMemoryCache
         Check(key);
         return new Entry(this, key);
     }
+
+    // Concrete string reads let the SDK distinguish the sealed implementation
+    // from arbitrary IMemoryCache callbacks in a checked temporary scope.
+    public T Get<T>(string key) => CacheExtensions.Get<T>(this, key);
+
+    public bool TryGetValue<T>(string key, out T value) =>
+        CacheExtensions.TryGetValue(this, key, out value);
 
     public bool TryGetValue(object key, out object value)
     {
@@ -151,7 +173,9 @@ public sealed class MemoryCache : IMemoryCache
                 item.Accessed = now;
                 item.Order = ++_order;
                 _items[key] = item;
-                value = item.Value;
+                // Copy before releasing the lock. Another request can evict
+                // the entry immediately, even before this response is sent.
+                value = _storage == null ? item.Value : _storage.Read(item.Value);
                 return true;
             }
             Delete(key);
@@ -163,6 +187,7 @@ public sealed class MemoryCache : IMemoryCache
     internal void Store(object key, object value, MemoryCacheEntryOptions options)
     {
         Check(key);
+        _storage?.CheckValue(value);
         if (_limit.HasValue && options?.Size == null)
             throw new InvalidOperationException("An entry must specify a size when a size limit is set.");
         DateTimeOffset now = _time.GetUtcNow();
@@ -179,6 +204,8 @@ public sealed class MemoryCache : IMemoryCache
             Priority = options?.Priority ?? CacheItemPriority.Normal
         };
         using var held = Enter();
+        // Dispose may have run while we were getting the time or waiting.
+        if (_disposed) throw new ObjectDisposedException(nameof(MemoryCache));
         Scan(now.UtcTicks);
         Delete(key);
         if (item.Expired(now.UtcTicks)) return;
@@ -187,14 +214,20 @@ public sealed class MemoryCache : IMemoryCache
             Scan(now.UtcTicks, true);
             if (!CacheCapacity.FitsCacheLimit(_size, item.Size, _limit.Value)) return;
         }
+        // Delete above removes the old key, which an overwrite would retain.
+        if (_storage != null) item.Value = _storage.Copy(this, ref key, value);
         item.Order = ++_order;
         _items[key] = item;
         _size += item.Size;
     }
 
+    internal void ReserveSlot() => _items.EnsureCapacity(_items.Count + 1);
+
     void Delete(object key)
     {
-        if (_items.Remove(key, out Item old)) _size -= old.Size;
+        if (!_items.Remove(key, out Item old)) return;
+        _size -= old.Size;
+        _storage?.Release(old.Value);
     }
 
     void Scan(long now, bool force = false)
@@ -217,6 +250,13 @@ public sealed class MemoryCache : IMemoryCache
     {
         if (_disposed) throw new ObjectDisposedException(nameof(MemoryCache));
         using var held = Enter();
+        ClearEntries();
+    }
+
+    void ClearEntries()
+    {
+        if (_storage != null)
+            foreach (var pair in _items) Delete(pair.Key);
         _items.Clear();
         _size = 0;
     }
@@ -252,6 +292,7 @@ public sealed class MemoryCache : IMemoryCache
     {
         using var held = Enter();
         _disposed = true;
+        if (_storage != null) ClearEntries();
     }
 }
 

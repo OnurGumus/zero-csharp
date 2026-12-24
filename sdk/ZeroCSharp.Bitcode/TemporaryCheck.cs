@@ -335,11 +335,11 @@ static partial class TemporaryCheck
 
         // Only accept a direct out local. Consume both instructions as
         // one operation so the address cannot be copied or passed on.
-        bool DictionaryOutput(Op address) =>
+        bool LookupOutput(Op address) =>
             address.OpCode.Code is Code.Ldloca or Code.Ldloca_S &&
             region.Contains(address) && address.Next is { } call && region.Contains(call) &&
             !targets.Contains(call) && call.OpCode.Code is Code.Call or Code.Callvirt &&
-            call.Operand is MethodReference m && IsDictionaryLookup(m);
+            call.Operand is MethodReference m && (IsDictionaryLookup(m) || StringCacheRead(m, lookup: true));
 
         // Keep snapshots only at jump targets. Straight-line instructions
         // can reuse the current frame without copying the locals and stack.
@@ -427,7 +427,7 @@ static partial class TemporaryCheck
                             throw new Refusal(method, read, "ZERO035",
                                 $"'{source.Source}' may be used after disposal. Use it before closing the scope.");
                         if (method.Body.Instructions.Any(i => Local(i) == local &&
-                            (i.OpCode.Code is Code.Ldloca or Code.Ldloca_S) && !DictionaryOutput(i) && !IsTrySendOut(i) &&
+                            (i.OpCode.Code is Code.Ldloca or Code.Ldloca_S) && !LookupOutput(i) && !IsTrySendOut(i) &&
                             BigIntegerRead(i, region, targets) == null))
                             throw Unknown(method, op, "an address-taken temporary local");
                     }
@@ -552,13 +552,16 @@ static partial class TemporaryCheck
                         Follow(nextCall.Next, frame);
                         continue;
                     }
-                    if (DictionaryOutput(op))
+                    if (LookupOutput(op))
                     {
                         Pop(); // key
-                        var dictionary = Pop();
-                        if (!dictionary.Is(TemporaryReceiver.Dictionary))
+                        var lookupOwner = Pop();
+                        var lookup = (MethodReference)op.Next.Operand;
+                        if (StringCacheRead(lookup, lookup: true))
+                            Assign(local, Fresh().Read());
+                        else if (!lookupOwner.Is(TemporaryReceiver.Dictionary))
                             throw Unknown(method, op, "lookup on an unverified dictionary");
-                        Assign(local, DictionaryValue((MethodReference)op.Next.Operand, dictionary));
+                        else Assign(local, DictionaryValue(lookup, lookupOwner));
                         stack.Add(default); // found
                         Follow(op.Next.Next, frame);
                         continue;
@@ -715,6 +718,8 @@ static partial class TemporaryCheck
                         result = leaf;
                     else if (contracts != null && StreamCall(call, inputs, method, op, contracts) is { } streamResult)
                         result = streamResult;
+                    // A hit may be a copy in this scope or an older reference.
+                    else if (StringCacheRead(call, lookup: false)) result = Fresh().Read();
                     else if (BufferedGet(call, false))
                         result = call.Name == "Get" ? Fresh() with { Receiver = TemporaryReceiver.Http } : Fresh();
                     else if (HttpStatus(call)) result = default;

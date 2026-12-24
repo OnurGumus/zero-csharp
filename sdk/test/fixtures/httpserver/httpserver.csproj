@@ -5,5 +5,6 @@
   <ItemGroup>
     <PackageReference Include="ZeroCSharp.HttpServer" Version="$(ZeroSdkVersion)" />
     <PackageReference Include="ZeroCSharp.Http" Version="$(ZeroSdkVersion)" />
+    <PackageReference Include="ZeroCSharp.MemoryCache" Version="$(ZeroSdkVersion)" />
   </ItemGroup>
 </Project>
