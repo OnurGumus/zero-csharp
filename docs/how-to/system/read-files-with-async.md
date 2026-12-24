@@ -79,15 +79,6 @@ tick 3
 read 200000000 bytes
 ```
 
-<div class="leak-note">
-
-⚠️ **Each call leaves two 200 MB arrays in memory.** For large files,
-[read in pieces](#read-a-large-file-in-pieces) and [free the buffer after each file](#free-what-each-call-creates).
-For smaller files, a [`Temporary.AsyncHandler`](../memory/temporary-async-waits.html#save-an-order-and-print-the-ticket)
-can free the arrays after the last wait. This needs a newer build than SDK 0.27.0.
-
-</div>
-
 The ticks appear while the file is being written, although `SaveAsync` started first. On a very fast disk the last
 line can come earlier.
 
@@ -100,6 +91,72 @@ tick 1
 tick 2
 tick 3
 ```
+
+<a id="reuse-the-writer"></a>
+
+### Reuse the writer
+
+In a native Zero program the two arrays above stay in memory after the
+tasks finish. Running the example a second time costs another 400 MB.
+If you need the whole file, create both arrays inside a
+[`Temporary.AsyncHandler`](../memory/temporary-async-waits.html#read-and-write-files)
+and return just the byte count. This needs a build newer than SDK 0.27.0.
+
+<!-- sample: sdk/test/fixtures/temporaryfiles/Program.cs save -->
+```csharp
+static async Task<int> Save(int size)
+{
+    byte[] data = new byte[size];
+    await File.WriteAllBytesAsync("big.tmp", data);
+    byte[] back = await File.ReadAllBytesAsync("big.tmp");
+    return back.Length;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryfiles/Program.fs save -->
+```fsharp no-check reason="the temporary_files SDK test builds and runs it"
+let save (size: int) = task {
+    let data: byte[] = Array.zeroCreate size
+    do! File.WriteAllBytesAsync("big.tmp", data)
+    let! (back: byte[]) = File.ReadAllBytesAsync("big.tmp")
+    return back.Length
+}
+```
+
+Create the handler once. Start the write, then start the timer as before.
+Wait for the count before you use the same handler again.
+
+```csharp no-sample
+var writer = new Temporary.AsyncHandler(Save);
+var saving = writer.RunAsync(200_000_000);
+Task ticking = TickAsync();
+int count = await saving;
+await ticking;
+File.Delete("big.tmp");
+Console.WriteLine(count);
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="uses save and tick above"
+let writer = Temporary.AsyncHandler(fun size -> save size)
+let saving = writer.RunAsync(200_000_000)
+let ticking = tick ()
+let count = saving.Result
+ticking.Wait()
+File.Delete("big.tmp")
+Console.WriteLine(count)
+```
+
+Await the write directly. The disk worker uses the first array until the
+write finishes. By the time you get the count, the handler has reclaimed
+both arrays. Only the file work runs in the handler. If you also
+repeat the timer, [use a separate handler for the delay](../memory/temporary-async-waits.html#wait-for-a-timer).
+
+This still needs room for both arrays at once. To use less memory while
+the file is open, [read it in pieces](#read-a-large-file-in-pieces).
 
 ## The async methods
 
@@ -173,7 +230,11 @@ is running ends the program, and so does `Dispose`. Two different streams can wo
 A call of <span class="lang-text" data-lang="csharp">`CountBytesAsync`</span><span class="lang-text" data-lang="fsharp">`countBytes`</span>
 also leaves its buffer, the stream and its task. For a file of 20 MB that was
 <span class="lang-text" data-lang="csharp">158 KB</span><span class="lang-text" data-lang="fsharp">223 KB</span> per call. To free
-all of it, start the task and wait for it inside an **object scope**. While the scope is open, new objects go into an
+all of it, start the task and wait for it inside an **object scope**.
+The SDK cannot yet verify this `FileStream.ReadAsync` loop in a temporary
+scope. Replacing the object scope with `Temporary.Open()` gives `ZERO036`.
+
+While the scope is open, new objects go into an
 [arena](../../concepts/glossary.html#arena), a block of memory that you made before. They are freed when it closes:
 
 ```csharp no-sample
@@ -265,11 +326,76 @@ let show (path: string) = task {
 Could not find file '/home/ann/shop/none.txt'.
 ```
 
-<div class="leak-note">
+### Retry a missing file
 
-⚠️ **This leaks if it runs again and again.** The task, the text and the exception stay in memory. Put this code in an async function that takes the file name, and wait for it [inside an object scope](#free-what-each-call-creates).<span class="lang-text" data-lang="csharp"> Use that parameter in the lambda. A lambda that uses no variable from around it is [kept by the compiler](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope), and making it inside a scope crashes the program.</span>
+If you keep checking for a file, each failed read leaves a task and an
+exception in memory. When you only need to know whether to retry, return
+a status. Pass 0 for `note.txt` or 1 for `other.txt`. Retry only
+on `Missing`. Other errors give `Failed`.
 
-</div>
+<!-- sample: sdk/test/fixtures/temporaryfiles/Program.cs show -->
+```csharp
+enum ReadStatus { Shown, Missing, Failed }
+
+static async Task<int> Show(int id)
+{
+    string path = id == 0 ? "note.txt" : "other.txt";
+    string text = await File.ReadAllTextAsync(path);
+    Console.WriteLine(text);
+    return text.Length;
+}
+
+static Exception? Attempt(int id) => Catch.Run(() =>
+{
+    var reader = new Temporary.AsyncHandler(
+        new Func<int, Task<int>>(Show));
+    _ = reader.RunAsync(id).Result;
+});
+
+static ReadStatus TryShow(int id)
+{
+    using var scope = Temporary.Open();
+    var error = Attempt(id);
+    if (error == null) return ReadStatus.Shown;
+    if (error is FileNotFoundException) return ReadStatus.Missing;
+    return ReadStatus.Failed;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryfiles/Program.fs show -->
+```fsharp no-check reason="the temporary_files SDK test builds and runs it"
+type ReadStatus = Shown = 0 | Missing = 1 | Failed = 2
+
+let show (id: int) = task {
+    let path = if id = 0 then "note.txt" else "other.txt"
+    let! (text: string) = File.ReadAllTextAsync(path)
+    Console.WriteLine(text)
+    return text.Length
+}
+
+let tryShow (id: int) =
+    use scope = Temporary.Open()
+    let error = Catch.Run(Action(fun () ->
+        let reader = Temporary.AsyncHandler(fun n -> show n)
+        reader.RunAsync(id).Result |> ignore))
+    match error with
+    | null -> ReadStatus.Shown
+    | :? FileNotFoundException -> ReadStatus.Missing
+    | _ -> ReadStatus.Failed
+```
+
+The handler prints the text before it frees the read buffer. On failure
+it passes the exception to its caller. Creating the handler inside
+`Temporary.Open()` lets that scope reclaim the exception too.
+`.Result` waits inside the scope, so the scope never crosses an `await`.
+Only the status comes out. This needs a build newer than SDK 0.27.0.
+
+<span class="lang-text" data-lang="csharp">The explicit `new Func`
+creates the delegate inside this call. It keeps the compiler from
+[caching a delegate](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope)
+that would outlive the scope.</span>
 
 An exception that nobody handles ends the program. See
 [Catch errors in async code](../errors/catch-errors-in-async-code.html).
@@ -286,7 +412,7 @@ The array from `ReadAllBytesAsync` and the string from `ReadAllTextAsync` are ne
 garbage collector, so they normally stay in memory until the program ends. If you read files again and again:
 
 - For whole files, await each read or write directly in a
-  [`Temporary.AsyncHandler`](../memory/temporary-async-waits.html#save-an-order-and-print-the-ticket).
+  [`Temporary.AsyncHandler`](#reuse-the-writer).
   The handler frees the data when it returns. File calls need a build newer than SDK 0.27.0.
 - For a large file, reuse one buffer as in `CountBytesAsync`. To free the buffer and the
   stream, wait for the task inside an object scope, as [`CountBytes` does](#free-what-each-call-creates).

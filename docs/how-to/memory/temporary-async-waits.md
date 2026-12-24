@@ -138,6 +138,8 @@ You get the same error when you never await the call.
 If you cancel the handler, it still waits for the file operation to finish. The file may therefore be
 written although the caller gets an `OperationCanceledException`.
 
+You can also [create the byte array in the handler](../system/read-files-with-async.html#reuse-the-writer)
+before calling `WriteAllBytesAsync`.
 To read a big file piece by piece, see [Read a large file in
 pieces](../system/read-files-with-async.html#read-a-large-file-in-pieces).
 

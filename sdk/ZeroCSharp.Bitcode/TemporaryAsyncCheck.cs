@@ -205,7 +205,8 @@ static partial class TemporaryCheck
                 // A split array stays in the round. F# builds char[] for
                 // Trim, while Roslyn loads a span over static data.
                 case Code.Ldtoken when !loop && IsCharData(op):
-                case Code.Newarr when !loop && op.Operand is TypeReference { MetadataType: MetadataType.Char }:
+                case Code.Newarr when !loop && op.Operand is TypeReference
+                    { MetadataType: MetadataType.Char or MetadataType.Byte }:
                 case Code.Stelem_I2 or Code.Ldelem_Ref when !loop:
                 case Code.Ldelem_Any when !loop && op.Operand is TypeReference { MetadataType: MetadataType.String }:
                 // Both compilers can load 42L as ldc.i4 followed by conv.i8.
@@ -276,6 +277,15 @@ static partial class TemporaryCheck
                             throw Unknown(step, op, "an HTTP request without a direct await or let!");
                         continue;
                     }
+                    // F# emits Array.zeroCreate<byte> for the local write buffer.
+                    if (!loop && op.OpCode.Code == Code.Call && call is GenericInstanceMethod
+                        {
+                            HasThis: false, Name: "ZeroCreate",
+                            DeclaringType: { FullName: "Microsoft.FSharp.Collections.ArrayModule",
+                                Scope: AssemblyNameReference { Name: "FSharp.Core" } },
+                            GenericArguments: [{ MetadataType: MetadataType.Byte }],
+                            ReturnType.FullName: "!!0[]"
+                        } && Takes(call, "System.Int32")) continue;
                     if (!loop && WholeFileAsync(call))
                     {
                         if (!DirectAwait(step, op, builder))
