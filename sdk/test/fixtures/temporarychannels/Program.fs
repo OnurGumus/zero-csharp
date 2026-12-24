@@ -2,6 +2,33 @@ module Program
 open System
 open System.IO
 
+// docs:turns
+type Log() =
+    member val Entries: int[] = Array.zeroCreate 9
+    member val Started = 0 with get, set
+    member val Count = 0 with get, set
+
+let takeTurns (log: Log) =
+    log.Started <- log.Started + 1
+    let id = log.Started
+    for _ in 1 .. 3 do
+        log.Entries.[log.Count] <- id
+        log.Count <- log.Count + 1
+        Fiber.Yield()
+
+let printTurns () =
+    use scope = Temporary.Open()
+    let log = Log()
+    let worker = Action<Log>(takeTurns)
+    Fiber.Spawn(log, worker) |> ignore
+    Fiber.Spawn(log, worker) |> ignore
+    Fiber.Spawn(log, worker) |> ignore
+    Fiber.Run()
+    for i in 0 .. log.Count - 1 do
+        Console.Write(log.Entries.[i])
+    Console.WriteLine()
+// docs:end
+
 // docs:stages
 type Stages() =
     member val Numbers = FiberChannel<int>(4)
@@ -110,6 +137,12 @@ let badGap (name: string) =
     Console.WriteLine(name)
     Fiber.Run()
 
+let badYield () =
+    use scope = Temporary.Open()
+    Fiber.Spawn(Log(), Action<Log>(takeTurns)) |> ignore
+    Fiber.Yield()
+    Fiber.Run()
+
 let badAction (worker: Action<Stages>) =
     use scope = Temporary.Open()
     Fiber.Spawn(Stages(), worker) |> ignore
@@ -131,6 +164,15 @@ let badSend (channel: FiberChannel<string>) (name: string) =
 let badPipe (pipe: Pipe) =
     use scope = Temporary.Open()
     saved <- pipe.AsStream()
+
+let badLog (log: Log) =
+    Fiber.Yield()
+    saved <- log.Entries
+
+let saveEntries () =
+    use scope = Temporary.Open()
+    Fiber.Spawn(Log(), Action<Log>(badLog)) |> ignore
+    Fiber.Run()
 
 let badSave (p: Stages) = saved <- p
 
@@ -181,9 +223,11 @@ let main _ =
     let work = Arena.Create(16384un)
     if pipeline () <> 338350 || sendLines work <> 42 ||
        copyBytes work <> 100 then exit 1
+    printTurns ()
     let used = work.Used
     let before = GC.GetTotalAllocatedBytes()
     for _ in 1 .. 100 do
+        printTurns ()
         if pipeline () <> 338350 then exit 2
         if sendLines work <> 42 then exit 3
         if copyBytes work <> 100 then exit 4

@@ -274,13 +274,6 @@ for id in 1 .. 3 do
 Fiber.Run()
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again**, because each run makes a new log. Make the log once, and empty
-it before each run. In F#, use an array for it: `::` makes a new object for every number.
-
-</div>
-
 The numbers are added in the order `1 2 3 1 2 3 1 2 3`. (The F# program puts each new number at
 the front of its list, so the list holds them in reverse.) Without `Fiber.Yield()` the order would
 be `1 1 1 2 2 2 3 3 3`, because each fiber would finish before the next one starts.
@@ -294,6 +287,92 @@ be `1 1 1 2 2 2 3 3 3`, because each fiber would finish before the next one star
                    adds 2, yields                       1 2 3 1 2
  ...
 ```
+
+### Free the log after each run
+
+In native Zero, running the example again creates another log. The F#
+list also allocates a cell for each entry. If you need the log later, keep
+one array and reset its count before the next run.
+
+If you only need the log until you print it, give the three fibers one
+[temporary scope](../memory/temporary-scopes.html). In SDK builds newer
+than 0.27.0, you can call `Fiber.Yield()` in the worker. Each worker takes
+a number when it starts and writes it three times. Nine entries fit in
+the shared array.
+
+<!-- sample: sdk/test/fixtures/temporarychannels/Program.cs turns -->
+```csharp
+sealed class Log
+{
+    public readonly int[] Entries = new int[9];
+    public int Started;
+    public int Count;
+}
+
+static void TakeTurns(Log log)
+{
+    int id = ++log.Started;
+    for (int round = 0; round < 3; round++)
+    {
+        log.Entries[log.Count++] = id;
+        Fiber.Yield();
+    }
+}
+
+static void PrintTurns()
+{
+    using var scope = Temporary.Open();
+    var log = new Log();
+    var worker = new Action<Log>(TakeTurns);
+    Fiber.Spawn(log, worker);
+    Fiber.Spawn(log, worker);
+    Fiber.Spawn(log, worker);
+    Fiber.Run();
+    for (int i = 0; i < log.Count; i++)
+        Console.Write(log.Entries[i]);
+    Console.WriteLine();
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarychannels/Program.fs turns -->
+```fsharp no-check reason="the temporary_channels SDK test builds and runs it"
+type Log() =
+    member val Entries: int[] = Array.zeroCreate 9
+    member val Started = 0 with get, set
+    member val Count = 0 with get, set
+
+let takeTurns (log: Log) =
+    log.Started <- log.Started + 1
+    let id = log.Started
+    for _ in 1 .. 3 do
+        log.Entries.[log.Count] <- id
+        log.Count <- log.Count + 1
+        Fiber.Yield()
+
+let printTurns () =
+    use scope = Temporary.Open()
+    let log = Log()
+    let worker = Action<Log>(takeTurns)
+    Fiber.Spawn(log, worker) |> ignore
+    Fiber.Spawn(log, worker) |> ignore
+    Fiber.Spawn(log, worker) |> ignore
+    Fiber.Run()
+    for i in 0 .. log.Count - 1 do
+        Console.Write(log.Entries.[i])
+    Console.WriteLine()
+```
+
+Call `PrintTurns()` in C# or `printTurns ()` in F#. Each run prints
+`123123123`. The fibers share one thread, and each finishes writing its
+entry before it yields.
+
+Create the log and the worker before the first `Spawn`. Put the three
+calls to `Spawn` together and follow them with `Fiber.Run()`. The SDK
+checks that every fiber finishes before the scope can close. Print the
+log inside the scope so the array and the worker can be freed together
+on return.
 
 <a id="what-lets-the-other-fibers-run"></a>
 

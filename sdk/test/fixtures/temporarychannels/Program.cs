@@ -4,6 +4,39 @@ using System.IO;
 
 static class Program
 {
+    // docs:turns
+    sealed class Log
+    {
+        public readonly int[] Entries = new int[9];
+        public int Started;
+        public int Count;
+    }
+
+    static void TakeTurns(Log log)
+    {
+        int id = ++log.Started;
+        for (int round = 0; round < 3; round++)
+        {
+            log.Entries[log.Count++] = id;
+            Fiber.Yield();
+        }
+    }
+
+    static void PrintTurns()
+    {
+        using var scope = Temporary.Open();
+        var log = new Log();
+        var worker = new Action<Log>(TakeTurns);
+        Fiber.Spawn(log, worker);
+        Fiber.Spawn(log, worker);
+        Fiber.Spawn(log, worker);
+        Fiber.Run();
+        for (int i = 0; i < log.Count; i++)
+            Console.Write(log.Entries[i]);
+        Console.WriteLine();
+    }
+    // docs:end
+
     // docs:stages
     sealed class Stages
     {
@@ -140,6 +173,14 @@ static class Program
         Fiber.Run();
     }
 
+    static void BadYield()
+    {
+        using var scope = Temporary.Open();
+        Fiber.Spawn(new Log(), new Action<Log>(TakeTurns));
+        Fiber.Yield();
+        Fiber.Run();
+    }
+
     static void BadAction(Action<Stages> worker)
     {
         using var scope = Temporary.Open();
@@ -170,6 +211,19 @@ static class Program
     {
         using var scope = Temporary.Open();
         saved = pipe.AsStream();
+    }
+
+    static void BadLog(Log log)
+    {
+        Fiber.Yield();
+        saved = log.Entries;
+    }
+
+    static void SaveEntries()
+    {
+        using var scope = Temporary.Open();
+        Fiber.Spawn(new Log(), new Action<Log>(BadLog));
+        Fiber.Run();
     }
 
     static void BadSave(Stages p) => saved = p;
@@ -234,10 +288,12 @@ static class Program
         var work = Arena.Create(16384);
         if (Pipeline() != 338350 || SendLines(work) != 42 ||
             CopyBytes(work) != 100) return 1;
+        PrintTurns();
         nuint used = work.Used;
         long before = GC.GetTotalAllocatedBytes();
         for (int i = 0; i < 100; i++)
         {
+            PrintTurns();
             if (Pipeline() != 338350) return 2;
             if (SendLines(work) != 42) return 3;
             if (CopyBytes(work) != 100) return 4;

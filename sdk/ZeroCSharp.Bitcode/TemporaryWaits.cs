@@ -12,6 +12,7 @@ static partial class TemporaryCheck
     const string NewPeriodic = $"System.Void {Periodic}::.ctor(System.TimeSpan)";
     const string Tick = $"System.Boolean {Periodic}::WaitForNextTick()";
     const string PollStop = $"System.Boolean {StopToken}::get_IsCancellationRequested()";
+    const string FiberYield = "System.Void Fiber::Yield()";
     const string Sleep = "System.Void Fiber::Sleep(System.Int64)";
     const string SleepUntilCanceled = $"System.Boolean Fiber::Sleep(System.Int64,{StopToken})";
 
@@ -35,8 +36,8 @@ static partial class TemporaryCheck
                 return true;
             return call.DeclaringType.Scope.Name == "BflatLib" && call.FullName == Tick && contracts.Value.Contains(Tick);
         }
-        return !call.HasThis && call.DeclaringType.Scope.Name == "BflatLib" &&
-            call.FullName is Sleep or SleepUntilCanceled && contracts.Value.Contains(call.FullName);
+        return !call.HasThis && call.DeclaringType.Scope is AssemblyNameReference { Name: "BflatLib" } &&
+            call.FullName is FiberYield or Sleep or SleepUntilCanceled && contracts.Value.Contains(call.FullName);
     }
 
     // Sleep parks the current fiber, whose allocator is restored on

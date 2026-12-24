@@ -161,6 +161,23 @@ static partial class TemporaryCheck
                 i.Operand is FieldDefinition { FullName: "System.Object Fiber/Record::Body" } && i.Previous.OpCode.Code == Code.Ldnull))
             throw new ToolFailure("temporary-contracts", "Cannot verify that Fiber.Run waits for every fiber.");
 
+        // Yield requeues the current record and switches back to the
+        // scheduler. It must not register a callback or start another task.
+        var giveTurn = Method("Yield");
+        if (giveTurn.FullName != FiberYield || !giveTurn.IsStatic || giveTurn.Body.HasExceptionHandlers ||
+            giveTurn.Body.Instructions is not [
+                { OpCode.Code: Code.Call } scheduler, { OpCode.Code: Code.Stloc_0 },
+                { OpCode.Code: Code.Ldloc_0 }, { OpCode.Code: Code.Ldfld,
+                    Operand: FieldDefinition { FullName: "Fiber/Record* Fiber/Scheduler::Current" } },
+                { OpCode.Code: Code.Stloc_1 }, { OpCode.Code: Code.Ldloc_1 },
+                { OpCode.Code: Code.Ldc_I4_0 }, { OpCode.Code: Code.Conv_U },
+                { OpCode.Code: Code.Bne_Un_S or Code.Bne_Un } active, { OpCode.Code: Code.Ret },
+                { OpCode.Code: Code.Ldloc_0 } resume, { OpCode.Code: Code.Ldloc_1 }, { OpCode.Code: Code.Call } enqueue,
+                { OpCode.Code: Code.Ldloc_0 }, { OpCode.Code: Code.Ldloc_1 }, { OpCode.Code: Code.Call } suspend,
+                { OpCode.Code: Code.Ret }] || scheduler.Operand != Method("get_This") || active.Operand != resume ||
+            enqueue.Operand != Method("Enqueue") || suspend.Operand != Method("SwitchToScheduler"))
+            throw new ToolFailure("temporary-contracts", "Cannot verify Fiber.Yield.");
+
         var pipe = module.GetType("Pipe");
         var stream = module.GetType("PipeStream");
         var channel = module.GetType("FiberChannel`1");
@@ -182,7 +199,7 @@ static partial class TemporaryCheck
                 i.OpCode.Code == Code.Stsfld && !(method == start && i.Operand is FieldDefinition { Name: "s_yield" } &&
                     i.Previous.OpCode.Code == Code.Ldftn && i.Previous.Operand == Method("Yield")))
                 throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {method.FullName} at {i}");
-        signatures.AddRange([FiberSpawn, FiberRun, NewChannel, ReceiveInt, SendInt, CloseChannel,
+        signatures.AddRange([FiberSpawn, FiberRun, FiberYield, NewChannel, ReceiveInt, SendInt, CloseChannel,
             NewPipe, AsPipeStream, ReadPipe, WritePipe, ClosePipe]);
     }
 }

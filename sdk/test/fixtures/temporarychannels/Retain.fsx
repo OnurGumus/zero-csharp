@@ -31,5 +31,14 @@ let retainText () =
     il.InsertBefore(first, il.Create(OpCodes.Stfld, saved))
     save "Write" lib
 
+// Return before the current worker has been put back on the ready queue.
+let skipYield () =
+    use lib = ModuleDefinition.ReadModule(args.[1])
+    let giveTurn = lib.GetType("Fiber").Methods |> Seq.find (fun m -> m.Name = "Yield")
+    let il = giveTurn.Body.GetILProcessor()
+    il.InsertBefore(giveTurn.Body.Instructions.[0], il.Create(OpCodes.Ret))
+    save "Yield" lib
+
 changeLoop ()
+skipYield ()
 retainText ()

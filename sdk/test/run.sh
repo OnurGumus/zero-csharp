@@ -5963,6 +5963,7 @@ test_temporary_channels() {
         project=${lang}temporary
         dir=$(fixture "$project" "channels-$lang")
         cp "sdk/test/fixtures/temporarychannels/Program.$lang" "$dir/Program.$lang"
+        awk 'BEGIN { for (i=0; i<101; i++) print "123123123"; print "channels passed" }' > "$dir/expected"
         for opt in true false; do
             if ! run_in "$dir" "channels-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
                 -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
@@ -5970,19 +5971,20 @@ test_temporary_channels() {
             fi
             LOG=$dir/result
             if ! (cd "$dir" && run_limited 40 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
-               ! grep -q '^channels passed' "$LOG" || grep -qi unobserved "$LOG"; then
+               ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
                 fail "$name" "$lang execution with Optimize=$opt"; return
             fi
             if run_in "$dir" "channels-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
                 -p:Optimize="$opt" -p:DefineConstants=REJECT; then
                 fail "$name" "$lang accepted unsafe fiber groups with Optimize=$opt"; return
             fi
-            for guard in Missing Branch Gap Action Outer Arena Send Pre After Pipe Save Buffer Nested; do
+            for guard in Missing Branch Gap Yield Action Outer Arena Send Pre After Pipe Save Log Buffer Nested; do
                 code=ZERO036
-                case "$guard" in Save|Pipe|Buffer|Nested) code=ZERO035 ;; esac
+                case "$guard" in Save|Log|Pipe|Buffer|Nested) code=ZERO035 ;; esac
                 local pattern="[Bb]ad$guard"
-                # Optimized F# can inline badSave into the delegate.
+                # Optimized F# can inline a worker into the delegate.
                 if [ "$guard" = Save ]; then pattern="($pattern|saveParent@[0-9]+.Invoke)"; fi
+                if [ "$guard" = Log ]; then pattern="($pattern|saveEntries@[0-9]+[.]Invoke)"; fi
                 if ! grep -Eq "$code: .*$pattern " "$LOG"; then
                     fail "$name" "$lang expected $code for $guard with Optimize=$opt"; return
                 fi
@@ -5995,9 +5997,10 @@ test_temporary_channels() {
         sdk/test/fixtures/temporarychannels/Retain.fsx "$lib" "$dir" > "$LOG" 2>&1; then
         fail "$name" "could not modify scheduler and pipe"; return
     fi
-    for guard in RunUntil Write; do
+    for guard in RunUntil Yield Write; do
         diagnostic="ZERO035: .*saved"
         if [ "$guard" = RunUntil ]; then diagnostic="Cannot verify that Fiber.Run waits"; fi
+        if [ "$guard" = Yield ]; then diagnostic="Cannot verify Fiber.Yield"; fi
         if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$dir/$guard.dll" "$dir/new.txt" > "$LOG" 2>&1 ||
            ! grep -q "$diagnostic" "$LOG"; then
             fail "$name" "accepted a modified $guard"; return
