@@ -191,6 +191,12 @@ namespace System.Runtime
 #else
                 if (!Enabled)
                     Initialize();
+#if ZERO_SDK
+                // A using guard's implicit finally can be this thread's
+                // first recovery point. Initialize its thread-static slot
+                // before activating the guard, even on a new worker.
+                _ = CatchFrames.Innermost;
+#endif
 #endif
                 bool previous = Active;
                 Active = true;

@@ -404,6 +404,11 @@ static class Program
 
     static int Main()
     {
+        // The implicit finally is the first recovery point on this thread.
+        bool entered = false;
+        using (Arena.GuardHeapAllocations())
+            entered = true;
+        if (!entered) return 19;
         // No prior Catch.Run or Temporary to install the tracker.
         var arena = Arena.Create();
         for (int i = 0; i < 5; i++)
