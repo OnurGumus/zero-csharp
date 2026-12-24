@@ -11,6 +11,7 @@ for owner, name, count, label in
       "System.Net.Sockets.NetworkStream", "Read", 3, "ReadArray"
       "System.Net.Sockets.NetworkStream", "Write", 3, "WriteArray"
       "System.Net.Sockets.Socket", "TryConnect", 2, "Connect"
+      "System.Net.Sockets.Socket", "TryConnect", 3, "TimedConnect"
       "System.Net.Sockets.Socket", "Dispose", 0, "Dispose"
       "System.Net.Sockets.TcpClient", "GetStream", 0, "Stream"
       "System.Net.Sockets.NetworkStream", "Write", 1, "Write"
@@ -26,3 +27,21 @@ for owner, name, count, label in
     il.InsertBefore(start, il.Create(OpCodes.Ldarg_0))
     il.InsertBefore(start, il.Create(OpCodes.Stsfld, saved))
     lib.Write(System.IO.Path.Combine(args.[2], label + ".dll"))
+
+// The caller can reuse an address. Even a private cache on it would
+// retain the array allocated by this lookup after the scope closed.
+let cacheFamily () =
+    use lib = ModuleDefinition.ReadModule(args.[1])
+    let t = lib.GetType("System.Net.IPAddress")
+    let getter = t.Methods |> Seq.find (fun m -> m.Name = "get_AddressFamily")
+    let field = FieldDefinition("saved", FieldAttributes.Private, ArrayType(lib.TypeSystem.Byte))
+    t.Fields.Add(field)
+    let il = getter.Body.GetILProcessor()
+    let start = getter.Body.Instructions.[0]
+    il.InsertBefore(start, il.Create(OpCodes.Ldarg_0))
+    il.InsertBefore(start, il.Create(OpCodes.Ldc_I4_1))
+    il.InsertBefore(start, il.Create(OpCodes.Newarr, lib.TypeSystem.Byte))
+    il.InsertBefore(start, il.Create(OpCodes.Stfld, field))
+    lib.Write(System.IO.Path.Combine(args.[2], "Family.dll"))
+
+cacheFamily ()

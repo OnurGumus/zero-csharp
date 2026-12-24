@@ -816,13 +816,14 @@ static partial class TemporaryCheck
                     }
                     if (LookupOutput(op))
                     {
+                        var lookup = (MethodReference)op.Next.Operand;
+                        if (lookup.FullName == TimedConnect) Pop(); // millisecondsTimeout
                         var key = Pop();
                         var lookupOwner = Pop();
-                        var lookup = (MethodReference)op.Next.Operand;
                         if (SocketOutput(lookup))
                         {
                             if (lookupOwner.Receiver != TemporaryReceiver.Socket || key.Receiver != TemporaryReceiver.Endpoint ||
-                                contracts == null || !contracts.Value.Contains(TryConnect))
+                                contracts == null || !contracts.Value.Contains(lookup.FullName))
                                 throw Unknown(method, op, "TryConnect on an unverified socket or endpoint");
                             Assign(local, default);
                         }
@@ -1040,7 +1041,7 @@ static partial class TemporaryCheck
                         stack.Add(init[0] with { Receiver = TemporaryReceiver.FileInfo });
                         break;
                     }
-                    if (contracts != null && NetworkConstructor(ctor, init, contracts) is var network &&
+                    if (contracts != null && NetworkConstructor(ctor, contracts) is var network &&
                         network != TemporaryReceiver.Unknown)
                     {
                         stack.Add(init[0] with { Receiver = network });

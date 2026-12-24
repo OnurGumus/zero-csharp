@@ -39,6 +39,18 @@ static class Program
     }
     // docs:end
 
+    // docs:deadline
+    static SocketError ConnectWithin(IPAddress address, int port, int milliseconds)
+    {
+        using var scope = Temporary.Open();
+        using var socket = new Socket(address.AddressFamily,
+            SocketType.Stream, ProtocolType.Tcp);
+        var server = new IPEndPoint(address, port);
+        socket.TryConnect(server, milliseconds, out SocketError error);
+        return error;
+    }
+    // docs:end
+
     // docs:catch
     static Exception? Attempt(int port) => Catch.Run(() =>
     {
@@ -173,6 +185,20 @@ static class Program
         return client.Client!.TryConnect(endpoint, out _);
     }
 
+    static bool BadTimedEndpoint(EndPoint endpoint)
+    {
+        using var scope = Temporary.Open();
+        using var client = new TcpClient();
+        return client.Client!.TryConnect(endpoint, 200, out _);
+    }
+
+    static bool BadTimedSocket(Socket socket)
+    {
+        using var scope = Temporary.Open();
+        var server = new IPEndPoint(IPAddress.Loopback, 80);
+        return socket.TryConnect(server, 200, out _);
+    }
+
     static void BadOuter(TcpClient client)
     {
         using var scope = Temporary.Open();
@@ -193,6 +219,9 @@ static class Program
         listener.Start();
         int port = ((IPEndPoint)listener.LocalEndpoint).Port;
         if (ConnectOnce(port) != SocketError.Success) throw new Exception("connect");
+        listener.AcceptTcpClient().Dispose();
+        if (ConnectWithin(IPAddress.Loopback, port, 5000) != SocketError.Success)
+            throw new Exception("timed connect");
         listener.AcceptTcpClient().Dispose();
         if (!Connected(port)) throw new Exception("callback");
         listener.AcceptTcpClient().Dispose();
@@ -223,6 +252,9 @@ static class Program
         long before = 0;
         for (int i = 0; i <= 32; i++)
         {
+            if (ConnectWithin(IPAddress.Loopback, port, 0) != SocketError.TimedOut ||
+                ConnectWithin(IPAddress.Loopback, port, 5000) != SocketError.ConnectionRefused)
+                throw new Exception("connect deadline");
             if (ConnectOnce(port) != SocketError.ConnectionRefused || Connected(port))
                 throw new Exception("expected refusal");
             if (CountAddresses("localhost") == 0) throw new Exception("resolve");

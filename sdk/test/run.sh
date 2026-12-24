@@ -6331,11 +6331,11 @@ test_temporary_network() {
                 -p:Optimize="$opt" -p:DefineConstants=REJECT; then
                 fail "$name" "$lang accepted unsafe socket operations with Optimize=$opt"; return
             fi
-            for guard in Address Text Alias Socket Stream Client Error Throw Endpoint Outer Async; do
+            for guard in Address Text Alias Socket Stream Client Error Throw Endpoint TimedEndpoint TimedSocket Outer Async; do
                 case "$guard" in
                     Throw) expect='ZERO036: .*[Bb]adThrow .*IOException.ctor' ;;
                     Alias) expect='ZERO036: .*[Bb]adAlias .*Object.ToString' ;;
-                    Endpoint) expect='ZERO036: .*[Bb]adEndpoint .*TryConnect' ;;
+                    Endpoint|TimedEndpoint|TimedSocket) expect="ZERO036: .*[Bb]ad$guard .*TryConnect" ;;
                     Outer) expect='ZERO036: .*[Bb]adOuter .*TcpClient.GetStream' ;;
                     Async) expect='ZERO036: .*[Bb]adAsync .*TcpClient.ConnectAsync' ;;
                     *) expect="ZERO035: .*[Bb]ad$guard .*after disposal" ;;
@@ -6347,7 +6347,7 @@ test_temporary_network() {
         done
     done
     check_temporary_contracts "$name" network temporarynetwork/Retain.fsx \
-        Lookup BeginLookup Address Connect Dispose Stream Write Read \
+        Lookup BeginLookup Address Family Connect TimedConnect Dispose Stream Write Read \
         AcceptClient TryAccept ReadArray WriteArray || return
     pass "$name"
 }

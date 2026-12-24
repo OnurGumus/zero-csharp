@@ -21,6 +21,8 @@ static partial class TemporaryCheck
     const string NewClient = $"System.Void {ClientSocket}::.ctor()";
     const string ConnectSocket = $"System.Void {Socket}::Connect(System.Net.EndPoint)";
     const string TryConnect = $"System.Boolean {Socket}::TryConnect(System.Net.EndPoint,{Sockets}SocketError&)";
+    const string TimedConnect = $"System.Boolean {Socket}::TryConnect(System.Net.EndPoint,System.Int32,{Sockets}SocketError&)";
+    const string AddressFamily = $"{Sockets}AddressFamily {Address}::get_AddressFamily()";
     const string ConnectPair = $"System.Tuple`2<System.Boolean,{Sockets}SocketError>";
     const string ClientHandle = $"{Socket} {ClientSocket}::get_Client()";
     const string ClientStream = $"{NetworkStream} {ClientSocket}::GetStream()";
@@ -28,13 +30,13 @@ static partial class TemporaryCheck
     const string NetworkWrite = $"System.Void {StreamType}::Write({ReadBytes})";
     const string NetworkRead = $"System.Void {StreamType}::ReadExactly({WriteBytes})";
 
-    static bool SocketOutput(MethodReference call) => call.HasThis && call.FullName == TryConnect &&
+    static bool SocketOutput(MethodReference call) => call.HasThis && call.FullName is TryConnect or TimedConnect &&
         call.DeclaringType.Scope is AssemblyNameReference { Name: "BflatLib" };
 
     static bool SocketPair(TypeReference type) => type is GenericInstanceType
         { FullName: ConnectPair, GenericArguments: [_, { Scope.Name: "BflatLib" }] } && FromCore(type);
 
-    static R NetworkConstructor(MethodReference ctor, Value[] args, Lazy<HashSet<string>> contracts)
+    static R NetworkConstructor(MethodReference ctor, Lazy<HashSet<string>> contracts)
     {
         // With optimizations off, F# pairs the boolean and the out enum.
         if (SocketPair(ctor.DeclaringType) && Takes(ctor, "!0", "!1")) return R.ConnectResult;
@@ -45,7 +47,9 @@ static partial class TemporaryCheck
         {
             NewClient => R.TcpClient,
             NewSocket => R.Socket,
-            NewEndpoint when args[1].Receiver == R.IPAddress => R.Endpoint,
+            // The endpoint is exact even if its address is borrowed.
+            // Only nonvirtual address members are used to connect.
+            NewEndpoint => R.Endpoint,
             _ => R.Unknown
         };
     }
@@ -74,13 +78,14 @@ static partial class TemporaryCheck
         }
         if (type.Scope is not AssemblyNameReference { Name: "BflatLib" } ||
             call.FullName is not (ClientHandle or ClientStream or ClientTimeout or ConnectSocket or NetworkRead or NetworkWrite
-                or AcceptClient or StreamReadArray or StreamWriteArray) ||
+                or AcceptClient or AddressFamily or StreamReadArray or StreamWriteArray) ||
             !contracts.Value.Contains(call.FullName)) return null;
         return (self.Receiver, call.FullName) switch
         {
             // Accept is nonvirtual and always constructs a new client,
             // even when the listener predates the scope.
             (_, AcceptClient) => fresh with { Receiver = R.TcpClient },
+            (_, AddressFamily) => default(Value),
             (R.TcpClient, ClientHandle) => fresh with { Receiver = R.Socket },
             (R.TcpClient, ClientStream) => fresh with { Receiver = R.NetworkStream },
             (R.TcpClient, ClientTimeout) => default(Value),
@@ -135,9 +140,16 @@ static partial class TemporaryCheck
                     op.OpCode.Code == Code.Stelem_Ref && method.Name is not ("TryGetHostAddresses" or "Addresses") ||
                     op.OpCode.Code == Code.Stfld && op.Operand is FieldReference field &&
                         (field.DeclaringType != method.DeclaringType || field.DeclaringType.FullName == Listener ||
+                         // A caller-supplied address can outlive the attempt.
+                         field.DeclaringType.FullName == Address && !method.IsConstructor && !field.FieldType.IsPrimitive ||
                          field.DeclaringType.FullName == Socket && !field.FieldType.IsValueType))
                     throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {method.FullName} at {op}");
                 if (op.Operand is not MethodReference call) continue;
+                // An IPAddress argument can be a subclass. No virtual
+                // dispatch on that borrowed address may see the scope.
+                if (call.DeclaringType.FullName == Address && op.OpCode.Code == Code.Callvirt &&
+                    call is not MethodDefinition { IsVirtual: false })
+                    throw new ToolFailure("temporary-contracts", $"Cannot verify dispatch of {call.FullName}");
                 if (call.FullName == TryAccept &&
                     (method.FullName != $"{Socket} {Socket}::Accept()" ||
                      op.Previous?.Previous?.OpCode.Code is not (Code.Ldloca or Code.Ldloca_S)))
@@ -164,7 +176,8 @@ static partial class TemporaryCheck
         }
 
         foreach (string entry in new[] { DnsLookup, NewClient, NewSocket, NewEndpoint, ClientHandle, ClientStream,
-            ClientTimeout, ConnectSocket, TryConnect, AcceptClient, NetworkRead, NetworkWrite, StreamReadArray, StreamWriteArray,
+            ClientTimeout, ConnectSocket, TryConnect, TimedConnect, AddressFamily, AcceptClient,
+            NetworkRead, NetworkWrite, StreamReadArray, StreamWriteArray,
             StreamReadArray.Replace(StreamType, NetworkStream), StreamWriteArray.Replace(StreamType, NetworkStream),
             $"System.String {Address}::ToString()", $"System.Void {Socket}::Dispose()",
             $"System.Void {ClientSocket}::Dispose()", $"System.Void {NetworkStream}::Dispose(System.Boolean)",
@@ -172,6 +185,7 @@ static partial class TemporaryCheck
         {
             if (!entries.TryGetValue(entry, out var method) ||
                 method.DeclaringType.FullName == NetworkStream && (!method.IsVirtual || method.IsNewSlot) ||
+                entry is TryConnect or TimedConnect or AddressFamily && (method.IsVirtual || method.IsStatic) ||
                 entry is NetworkWrite or StreamReadArray or StreamWriteArray && !method.IsVirtual ||
                 entry == $"System.String {Address}::ToString()" && (!method.IsVirtual || method.IsNewSlot) ||
                 entry.EndsWith("::Dispose()") && (!method.IsVirtual || !method.IsFinal))

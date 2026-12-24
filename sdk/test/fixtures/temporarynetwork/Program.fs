@@ -32,6 +32,16 @@ let connectOnce (port: int) =
     error
 // docs:end
 
+// docs:deadline
+let connectWithin (address: IPAddress) (port: int) (milliseconds: int) =
+    use scope = Temporary.Open()
+    use socket = new Socket(address.AddressFamily,
+                            SocketType.Stream, ProtocolType.Tcp)
+    let server = IPEndPoint(address, port)
+    let _, error = socket.TryConnect(server, milliseconds)
+    error
+// docs:end
+
 // docs:catch
 let connected (port: int) =
     use scope = Temporary.Open()
@@ -132,6 +142,18 @@ let badEndpoint (endpoint: EndPoint) =
     let ok, _ = client.Client.TryConnect(endpoint)
     ok
 
+let badTimedEndpoint (endpoint: EndPoint) =
+    use scope = Temporary.Open()
+    use client = new TcpClient()
+    let ok, _ = client.Client.TryConnect(endpoint, 200)
+    ok
+
+let badTimedSocket (socket: Socket) =
+    use scope = Temporary.Open()
+    let server = IPEndPoint(IPAddress.Loopback, 80)
+    let ok, _ = socket.TryConnect(server, 200)
+    ok
+
 let badOuter (client: TcpClient) =
     use scope = Temporary.Open()
     client.GetStream().Write(ReadOnlySpan<byte>("hello"B))
@@ -148,6 +170,9 @@ let main _ =
     listener.Start()
     let port = (listener.LocalEndpoint :?> IPEndPoint).Port
     if connectOnce port <> SocketError.Success then failwith "connect"
+    listener.AcceptTcpClient().Dispose()
+    if connectWithin IPAddress.Loopback port 5000 <> SocketError.Success then
+        failwith "timed connect"
     listener.AcceptTcpClient().Dispose()
     if not (connected port) then failwith "callback"
     listener.AcceptTcpClient().Dispose()
@@ -171,6 +196,9 @@ let main _ =
     showAddresses "::1"
     let mutable before = 0L
     for i in 0 .. 32 do
+        if connectWithin IPAddress.Loopback port 0 <> SocketError.TimedOut ||
+           connectWithin IPAddress.Loopback port 5000 <> SocketError.ConnectionRefused then
+            failwith "connect deadline"
         if connectOnce port <> SocketError.ConnectionRefused || connected port then
             failwith "expected refusal"
         if countAddresses "localhost" = 0 then failwith "resolve"
