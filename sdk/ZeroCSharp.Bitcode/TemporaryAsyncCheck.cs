@@ -296,6 +296,8 @@ static partial class TemporaryCheck
                     if (type.Scope.Name == "System.Private.CoreLib" &&
                         type.FullName is "System.InvalidOperationException" or "System.OperationCanceledException" &&
                         call.Name == ".ctor") continue;
+                    if (!loop && op.OpCode.Code == Code.Newobj && type.Scope.Name == "System.Private.CoreLib" &&
+                        call.FullName == "System.Void System.IO.IOException::.ctor(System.String)") continue;
                     if (IsString(call) && call.Name == "Concat" &&
                         call.Parameters.All(p => p.ParameterType.MetadataType == MetadataType.String)) continue;
                     // A wait in a leaf helper suspends the same way as a

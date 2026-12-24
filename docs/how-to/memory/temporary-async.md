@@ -258,6 +258,12 @@ file, waiting for a time, and simple web requests. [Wait for files, timers and w
 requests](temporary-async-waits.html) shows each of them. It also accepts [calls to your own async
 functions](../concurrency/async-memory.html#await-a-helper-inside-a-request).
 
+A newer build also accepts `new IOException(message)` in a handler. A failure
+copies the exception to the handler's own storage. If you often retry a failed
+request and only need to know whether it worked, [create the handler in a
+temporary scope](../errors/catch-errors-in-async-code.html#free-what-a-failed-task-leaves)
+and wait for the result there.
+
 If your function needs something else, you can manage the memory yourself: [Free the memory with an
 arena](../concurrency/async-memory.html#free-the-memory-with-an-arena) has the rules for that.
 

@@ -612,6 +612,12 @@ static partial class TemporaryCheck
                         Follow(op.Next.Next, frame);
                         continue;
                     }
+                    if (contracts != null && DefaultRequestToken(op, region, targets))
+                    {
+                        Assign(local, default);
+                        Follow(op.Next.Next, frame);
+                        continue;
+                    }
                     if (contracts != null && ChannelReceive(op, region, targets, contracts))
                     {
                         Pop(); // the channel
@@ -951,6 +957,15 @@ static partial class TemporaryCheck
                         stack.Add(default);
                         break;
                     }
+                    if (contracts != null && ctor.DeclaringType.Scope.Name == "BflatLib" &&
+                        ctor.FullName == NewHandler && contracts.Value.Contains(NewHandler) &&
+                        init[1].Function is { Target: { IsStatic: true } requestBody } &&
+                        op.Previous?.Previous?.Operand == requestBody)
+                    {
+                        // The normal async check also verifies the handler's body.
+                        stack.Add(init[0] with { Receiver = TemporaryReceiver.AsyncHandler });
+                        break;
+                    }
                     if (contracts != null && ChannelConstructor(ctor, init, contracts))
                     {
                         stack.Add(init[0]);
@@ -1084,6 +1099,15 @@ static partial class TemporaryCheck
                     var inputs = Inputs(call);
                     Value result;
                     var type = call.DeclaringType.FullName;
+                    if (contracts != null && call.HasThis && call.FullName == StartRequest &&
+                        call.DeclaringType.Scope.Name == "BflatLib")
+                    {
+                        if (JoinedRequest(method, op, inputs[0], region, targets, contracts) is not { } joined)
+                            throw Unknown(method, op, "RunAsync without a local handler and immediate Result");
+                        stack.Add(default); // Only the int crosses the join.
+                        Follow(joined.Next, frame);
+                        continue;
+                    }
                     if (call.HasThis && call.Name == "Invoke" &&
                         (IsDelegate(call.DeclaringType) || IsFSharpFunction(call.DeclaringType)))
                         result = Apply(method, op, inputs[0], inputs[1..], depth, contracts);

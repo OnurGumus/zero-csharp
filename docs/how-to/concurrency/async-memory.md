@@ -101,7 +101,9 @@ The build checks that nothing is used too late. It is still experimental, accept
 of async operations, and works in native programs on targets with [fibers](use-fibers.html). [Keep
 temporary objects across an await](../memory/temporary-async.html) explains it step by step.
 
-- Create the handler once, outside the loop. Await each result before you use the handler again.
+- For repeated reads, create the handler once outside the loop. Await each result
+  before using the handler again. If you expect frequent failures, you can
+  [free the copied exception on each attempt](../errors/catch-errors-in-async-code.html#free-what-a-failed-task-leaves).
 - To run several pieces of work at once inside a request, start them with
   [`group.Run(id)`](../memory/temporary-async.html#wait-for-every-child). Each has its own arena
   on the same thread. The request ends only after all of them have ended, even if one fails or is
@@ -230,13 +232,98 @@ let! (letters: int[]) =
         Task.Run(fun () -> countLetters second "weather"))
 ```
 
-<div class="leak-note">
+The two arenas free the work of `CountLetters`. The outer tasks from `Task.Run` and
+`WhenAll` and the result array still take memory on every call. For a long-running
+program, start a fixed set of workers once or put the two reads in a temporary group.
 
-⚠️ **The calls of `Task.Run` and `WhenAll` leak if they run again and again.** They stand outside the
-scopes, so their tasks stay in memory. Start a fixed number of such tasks once, and let each one loop
-over its share of the work with its own arena.
+<a id="read-two-pages"></a>
 
-</div>
+### Read two pages in one temporary request
+
+Suppose you only need the combined length of the pages. A
+[temporary group](../memory/temporary-async.html#wait-for-every-child) lets both
+reads run at once and frees the tasks and the text after each request.
+This example needs a newer build than SDK 0.27.0. Import `System`, `System.Threading`
+and `System.Threading.Tasks`.
+
+First, give each page a number. A delay stands in for the wait for a reply.
+Page 1 is `news page` (9 characters). Page 2 is `weather page` (12 characters).
+
+<!-- sample: sdk/test/fixtures/temporaryrequests/Program.cs page -->
+```csharp
+static async Task<int> PageLength(int page)
+{
+    string name = page == 1 ? "news" : "weather";
+    await Temporary.Delay(page == 1 ? 3 : 1);
+    string text = name + " page";
+    return text.Length;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryrequests/Program.fs page -->
+```fsharp no-check reason="the temporary_requests SDK test builds and runs it"
+let pageLength (page: int) = task {
+    let name = if page = 1 then "news" else "weather"
+    do! Temporary.Delay(if page = 1 then 3 else 1)
+    let text = name + " page"
+    return text.Length
+}
+```
+
+For just one page, make a handler once with `new Temporary.AsyncHandler(PageLength)`
+in C# or `Temporary.AsyncHandler(fun n -> pageLength n)` in F#. If you call it `one`,
+`await one.RunAsync(1)` or `let! size = one.RunAsync(1)` gives 9.
+
+For both pages, start two children before waiting for either one. Each has its own
+temporary memory. The child checks for cancellation before starting the read.
+
+<!-- sample: sdk/test/fixtures/temporaryrequests/Program.cs both -->
+```csharp
+static async Task<int> ReadPage(int page, CancellationToken stop)
+{
+    stop.ThrowIfCancellationRequested();
+    return await PageLength(page);
+}
+
+static async Task<int> Both(Temporary.Group group, int first)
+{
+    var news = group.Run(first);
+    var weather = group.Run(first + 1);
+    int a = await news;
+    int b = await weather;
+    return a + b;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryrequests/Program.fs both -->
+```fsharp no-check reason="the temporary_requests SDK test builds and runs it"
+let readPage (page: int) (stop: CancellationToken) = task {
+    stop.ThrowIfCancellationRequested()
+    let! size = pageLength page
+    return size
+}
+
+let both (group: Temporary.Group) (first: int) = task {
+    let news = group.Run(first)
+    let weather = group.Run(first + 1)
+    let! a = news
+    let! b = weather
+    return a + b
+}
+```
+
+Make `pair` once before the loop, with `new Temporary.AsyncHandler(Both, ReadPage)`
+in C# or `Temporary.AsyncHandler((fun g n -> both g n), (fun n t -> readPage n t))`
+in F#. Use `await pair.RunAsync(1)` or `let! total = pair.RunAsync(1)` in the loop.
+The answer is 21. Wait for that result before using `pair` again.
+
+The group waits for both children even if one fails. The caller receives the
+failure in that case. If failures happen often, see
+[where exceptions are stored](../errors/catch-errors-in-async-code.html#free-what-a-failed-task-leaves).
 
 <a id="await-a-helper-inside-a-request"></a>
 
@@ -310,3 +397,5 @@ This section is for people working on zero-csharp itself, not for SDK projects.
 
 - `samples/Tasks.cs` checks that the waits marked 0 in the table allocate nothing, and that
   `CountLetters` leaves nothing on the heap.
+- `sdk/test/run.sh temporary_requests` runs the one-page and two-page examples in C# and F#
+  and checks that each request leaves no child running.

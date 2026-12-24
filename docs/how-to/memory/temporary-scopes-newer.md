@@ -376,6 +376,9 @@ refuses `Exception.Message` because a subclass can override it.
   in a native C# executable with only the core library and BflatLib. Construct the
   serializer inside the scope with `new XmlSerializer(typeof(Order))`. Keep the
   order and its lines there. The SDK checks the generated serializer and its registration.
+- **Failed requests** can [return a success flag](../errors/catch-errors-in-async-code.html#free-what-a-failed-task-leaves).
+  Construct the handler in the scope, read `RunAsync(id).Result` immediately and catch the
+  error there. A pending task must never leave the scope.
 - **Fibers** can [keep objects across a sleep](../concurrency/use-fibers.html#free-what-a-fiber-makes).
   Pass a token to `Fiber.Sleep` to [stop early](../concurrency/cancel-work-and-set-timeouts.html#cancel-a-fibers-wait)
   or [wait for ticks on a local timer](../concurrency/use-timers.html#repeat-short-timers).
