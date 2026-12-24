@@ -9,10 +9,10 @@ index: 3
 often you don't need all of it at once. This page shows how to go through a file with one small buffer, so that the
 program needs the same little memory for a file of any size. It uses a **file handle**, which creates no objects.
 
-`FileStream`, which you may know from .NET, can read in pieces too, and other methods accept it because it is a
-`Stream`. [Use streams](use-streams.html) shows it. Choose a file handle when you open many files, or when the
-program runs on a small machine. Each `FileStream` is an object with a buffer of 4096 bytes, and a native
-Zero program has no garbage collector to free it.
+If another method needs a `Stream`, a [`FileStream`](use-streams.html) can also read in pieces.
+Its default buffer takes 4096 bytes. With a newer build than SDK 0.27.0,
+[open the stream inside `Temporary.Open()`](use-streams.html#free-each-stream) to free the stream
+and its buffer after each file. On a small machine, a file handle saves you that extra buffer.
 
 ## Write a file and read it six bytes at a time
 

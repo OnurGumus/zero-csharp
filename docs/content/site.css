@@ -41,6 +41,17 @@ main.prose .lang-pane > pre:has(> code.language-csharp) { margin-inline: -1.5rem
   }
 }
 
+/* A warning below an example that leaks when it runs repeatedly. */
+main.prose .leak-note {
+  margin: .75rem 0 1.5rem;
+  padding: .625rem .875rem;
+  border-left: .25rem solid #bf8700;
+  border-radius: .25rem;
+  background: rgb(191 135 0 / .12);
+  font-size: .875rem;
+}
+main.prose .leak-note > p { margin: 0; }
+
 /* Guide text size. Prose sizes headings, spacing, and inline code relative to it. */
 main.prose { font-size: 0.9375rem; }
 /* A long inline call can be wider than a phone. Keep code blocks scrollable. */

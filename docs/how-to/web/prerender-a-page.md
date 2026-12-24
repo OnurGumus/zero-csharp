@@ -123,6 +123,10 @@ public static int Main(string[] args)
 }
 ```
 
+This program makes many strings and frees none of them. That is fine here, because it runs once for each
+build and then ends. In a server, the same code would need an
+[object scope](../memory/run-dotnet-code-in-an-arena.html) for each page.
+
 `board.AddStartingCards()` is the method that the module's `Main` calls too. So the prerendered
 board is the board that the module starts with.
 

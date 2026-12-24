@@ -703,6 +703,7 @@ data a place that fits how long it is needed:
 | the IDs, flags and titles of up to 1,000 tasks | the page closes | arrays of a fixed size, made once and used again for every change |
 | a request, its reply and the text in it | the page has copied the new list out of the reply | the request arena, freed after each request |
 | the JSON for the rows on the screen | Lit has read it | the drawing arena, emptied at the next drawing |
+| what the server makes to answer a request | the answer is sent | freed by the server for you ([what a request may keep](../network/serve-http.html#what-a-request-may-keep)) |
 
 An [arena](../../concepts/glossary.html#arena) is a block of memory that is freed or emptied
 all at once. In your own code, begin with [temporary scopes](../memory/temporary-scopes.html),

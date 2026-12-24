@@ -63,6 +63,60 @@ Add one `[JsonSerializable(...)]` line for each type that you pass to `Serialize
 Types that are used inside it, such as the class of a property, are found automatically. You need no
 package and no setting for this.
 
+### Free the objects
+
+The program above reads one person and ends, so it needs nothing more. Most programs read many, one for each
+request or file. In [zero mode](../../concepts/glossary.html#zero-mode) there is no garbage collector, so each
+person that `Deserialize` makes, with the strings in it, stays in memory until the program ends.
+
+So read in a function that opens an **object scope**. While the scope is open, new objects go into an
+[arena](../../concepts/glossary.html#arena), a block of memory that you made before. When it closes, they are all
+freed, and the next call uses the same memory:
+
+<!-- sample: samples/JsonSerialization.cs free -->
+```csharp
+static void Greet(Arena work, string json)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: nothing made in the block is used after it.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        Person person = JsonSerializer.Deserialize(
+            json, AppJson.Default.Person)!;
+        Console.WriteLine($"Hello {person.Name}, {person.Age}");
+    }   // the person and the name are freed here
+}
+```
+
+Make the arena once, and pass it to every call:
+
+<!-- sample: samples/JsonSerialization.cs free-use -->
+```csharp
+Arena work = Arena.Create(16 * 1024);
+Greet(work, "{\"Name\":\"Ada\",\"Age\":36}");
+Greet(work, "{\"Name\":\"Alan\",\"Age\":41}");
+```
+
+```text
+Hello Ada, 36
+Hello Alan, 41
+```
+
+Without the scope, each call leaves about 360 bytes. With it, 100 calls leave nothing. The same works for
+`Serialize`, whose text is a new string.
+
+- To return one string, copy it out of the scope: `return scope.CopyOut(person.Name);`. For a whole object, see
+  [Keep a result with `CopyOut`](../memory/run-dotnet-code-in-an-arena.html#keep-a-result-with-copyout). Numbers
+  need no copy.
+- If the text may be wrong, call `Catch.Run` inside the scope, as
+  [`TryGreet`](#catch-the-error-and-free-the-objects) does. If an exception leaves the scope, the scope's objects stay in
+  the arena.
+- Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
+  can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+- A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check
+  `JsonSerializer` in it yet and stops with error `ZERO036`.
+
 ### Why the context is needed
 
 In .NET, `JsonSerializer.Serialize(value)` without a context looks at the class while the program runs,
@@ -231,6 +285,12 @@ indented: {
 }
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** `new JsonSerializerOptions` and `new AppJson(options)` make new objects each time. Create `custom` once and keep it. Read and write with it in a function with an [object scope](#free-the-objects).
+
+</div>
+
 The first text has the name in capitals, a comment, and a comma after the last value. Strict JSON
 refuses the last two, and the options allow them.
 
@@ -257,8 +317,71 @@ Console.WriteLine(error?.Message);
 The JSON value could not be converted to System.Int32. Path: $.Corners[1].X | LineNumber: 1 | BytePositionInLine: 9.
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The lambda, the objects, and the exception with its message are new each time. The [next section](#catch-the-error-and-free-the-objects) frees them.
+
+</div>
+
 The path tells you which value is wrong: `$` is the whole document, and `$.Corners[1].X` is the `X` of
 the second corner. Lines and bytes are counted from 0.
+
+### Catch the error and free the objects
+
+This function reads a person from a text that may be wrong. The [object scope](#free-the-objects) also frees the
+exception:
+
+```csharp no-sample
+static void TryGreet(Arena work, string json)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: nothing made in the block is used after it.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        string text = json;     // for the lambda: see below
+        Person person = null;
+        Exception error = Catch.Run(() =>
+        {
+            person = JsonSerializer.Deserialize(
+                text, AppJson.Default.Person);
+        });
+        if (error != null)
+            Console.WriteLine(error.Message);
+        else if (person == null)
+            Console.WriteLine("There is no person in the text.");
+        else
+            Console.WriteLine($"Hello {person.Name}");
+    }   // the person, the lambda and the exception are freed here
+}
+```
+
+It uses the first program's `Person` and `AppJson`. Call it with one arena for all texts:
+
+```csharp no-sample
+Arena work = Arena.Create(16 * 1024);
+TryGreet(work, "{\"Name\":\"Ada\",\"Age\":36}");
+TryGreet(work, "{\"Name\":\"Ada\",\"Age\":\"x\"}");
+TryGreet(work, "null");
+```
+
+```text
+Hello Ada
+The JSON value could not be converted to System.Int32. Path: $.Age | LineNumber: 0 | BytePositionInLine: 23.
+There is no person in the text.
+```
+
+100 calls leave nothing, whether the text is right or wrong. Four details matter:
+
+- **The text `null` is valid JSON**, so it gives no error, but `person` is `null`. Without the test, reading
+  `person.Name` would stop the program.
+- **`Catch.Run` is inside the scope.** If it is around the scope, the exception jumps over the end of the scope, and
+  the scope's objects stay in the arena.
+- **The lambda uses `text`, which is declared inside the scope.** C# makes the object for a lambda where its variables
+  are declared. For the parameter `json`, that is before the scope opens, and each call would leave 24 bytes.
+- **The lambda uses a local variable at all.** C# makes a lambda that uses none only once and keeps it. If that happens
+  inside the scope, the kept lambda is freed too, and the program crashes
+  ([more about this](../memory/fix-objects-that-outlive-a-scope.html)).
 
 ## When the build fails: ZERO019
 

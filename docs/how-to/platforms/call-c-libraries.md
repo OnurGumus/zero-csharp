@@ -93,23 +93,45 @@ with an address and warns about it. `#nowarn "9"` says that this file does it on
 
 ### Pass a string that you have in a variable
 
-Turn the string into bytes yourself, and add the 0:
+Turn the string into bytes yourself, and add the 0. This method goes into the program above. It also needs
+`using System;` and `using System.Text;`:
 
 ```csharp no-sample
-byte[] bytes = Encoding.UTF8.GetBytes(name + "\0");
-unsafe
+static void Say(string text)
 {
-    // SAFETY: bytes ends with a zero byte, and puts only reads it.
-    fixed (byte* text = bytes)
-        puts(text);
+    // Room for 255 bytes of text and the zero.
+    Span<byte> bytes = stackalloc byte[256];
+    int length = Encoding.UTF8.GetBytes(text, bytes[..255]);
+    bytes[length] = 0;
+    unsafe
+    {
+        // SAFETY: a zero byte ends the text, and puts only reads it.
+        fixed (byte* start = bytes)
+            puts(start);
+    }
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a fragment: say is the function above"
-say (System.Text.Encoding.UTF8.GetBytes(name + "\000"))
+```fsharp no-sample no-check reason="a zero program: built and run by hand"
+// Also needs: open System and open System.Text
+let sayText (text: string) =
+    // Room for 255 bytes of text and the zero.
+    let start = NativePtr.stackalloc<byte> 256
+    let bytes = Span<byte>(NativePtr.toVoidPtr start, 256)
+    let length = Encoding.UTF8.GetBytes(text, bytes.Slice(0, 255))
+    bytes[length] <- 0uy
+    puts (NativePtr.toNativeInt start) |> ignore
 ```
+
+`stackalloc` makes a small buffer that disappears when the method returns. So you can call the method as often as you like,
+and 100 calls left 0 bytes behind. In .NET you might write `Encoding.UTF8.GetBytes(text + "\0")`. That creates a string and an
+array on every call. A native Zero program has no garbage collector, so they would stay in memory until the program ends, 59
+bytes for the text `Zoë`.
+
+A text of more than 255 bytes stops the program with an `ArgumentException`. For texts of any length, use an array, and free it
+with an [object scope](../memory/run-dotnet-code-in-an-arena.html).
 
 ### If the lines come in the wrong order
 

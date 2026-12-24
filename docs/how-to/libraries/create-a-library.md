@@ -110,6 +110,11 @@ Table: 0.79 square metres
 
 When you change the library and build the program again, both are rebuilt.
 
+`Circle` is a struct, so making one creates no object. A program can measure millions of circles, and its memory
+doesn't grow. That matters here, because a zero program has no garbage collector: what a library creates with `new`
+stays until the program ends. [Design a library](design-a-library.html#let-the-caller-choose-where-a-result-lives)
+shows how a library returns a list without a leak.
+
 To give the program to someone, send only the program file. The compiler copies the parts of the
 library that the program uses into it. You will also see a `Geometry.dll` in the program's `bin`
 folder, but it was needed only for the build.

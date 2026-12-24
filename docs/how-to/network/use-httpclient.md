@@ -49,6 +49,12 @@ client.Dispose()
 <!doctype html>
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The answer and its text stay in memory. For more than a few requests, see [Requests that you repeat](#requests-that-you-repeat).
+
+</div>
+
 `GetStringAsync` returns the text of the answer. The `await` in C# lets other tasks run until the answer is there. In F#,
 `.Result` waits for it at the top level of a program. Inside a `task { }` you would write `let!`.
 
@@ -99,6 +105,12 @@ match client.TrySend(request) with
 | true, reply, _ -> Console.WriteLine(int reply.StatusCode)
 | false, _, error -> Console.WriteLine(error)
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Put the request in a function with a temporary scope or an arena. [Requests that you repeat](#requests-that-you-repeat) has both versions. Make the client once, outside the function.
+
+</div>
 
 It prints one of these three:
 
@@ -155,6 +167,12 @@ page that doesn't exist, this prints:
 failed: Response status code does not indicate success: 404 (Not Found).
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The tasks, the answer and the exception stay in memory, and no scope can stay open across an `await`. For requests all day, use `TrySend` as in [Requests that you repeat](#requests-that-you-repeat).
+
+</div>
+
 `GetAsync`, `PostAsync`, `PutAsync`, `DeleteAsync` and `SendAsync` return the whole response, so they don't throw for a 404.
 Look at `IsSuccessStatusCode` or `StatusCode` there.
 
@@ -193,6 +211,12 @@ client.Dispose()
 ```text
 Tea
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** One such request leaves about 4 KB. [Read JSON again and again](#read-json-again-and-again) shows a function that frees it.
+
+</div>
 
 To turn the text into an object of your own class, see [Serialize JSON](../text/serialize-json.html). The methods
 `GetFromJsonAsync` and `PostAsJsonAsync` from .NET aren't in this package.
@@ -244,6 +268,12 @@ The server in this test answered with the number of the new item:
 {"id":8}
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** [Send data again and again](#send-data-again-and-again) shows a function that frees each request.
+
+</div>
+
 For bytes, use `ByteArrayContent`. In the F# version, the types after `use!` and `let!` are needed. Without them, the compiler
 reports the error FS0072, because it doesn't know the type when it reaches `reply.StatusCode`.
 
@@ -283,6 +313,12 @@ let ask (client: HttpClient) = task {
     printfn "%d" (int reply.StatusCode)
 }
 ```
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** For many requests, add the header to the `request` in one of the functions of [Requests that you repeat](#requests-that-you-repeat). A header of the client is set only once and leaves nothing.
+
+</div>
 
 There is no `Headers.Authorization` property. Write the header as text, as above.
 
@@ -353,7 +389,47 @@ A native Zero program has no garbage collector, so the objects of each request s
 a few requests this doesn't matter. A program that asks a server every second for weeks needs more and more memory. A
 request with a very short answer uses about 3 KB (measured with SDK 0.27.0 on a Mac).
 
-To free this memory, make the request inside an **object scope**. While it is open, new objects go into an
+There are two ways to free this memory. Use the first one if your SDK accepts it.
+
+### Use a temporary scope
+
+A [temporary scope](../memory/temporary-scopes.html) frees everything that was created in it when the function ends. The
+SDK checks during the build that nothing is used after that. **It accepts `TrySend` only in builds newer than SDK 0.27.0**:
+
+<!-- sample: sdk/test/fixtures/cstemporaryhttp/Program.cs try-send -->
+```csharp no-check reason="Built by the temporary_http SDK test with the NuGet packages"
+static void ShowMessage(HttpClient client, string url)
+{
+    using var scope = Temporary.Open();
+    using var request = new HttpRequestMessage(HttpMethod.Get, url);
+    if (client.TrySend(request, out var reply, out string error))
+        Console.WriteLine(reply.Content.ReadAsString());
+    else
+        Console.WriteLine(error);
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/fstemporaryhttp/Program.fs try-send -->
+```fsharp no-check reason="Built by the temporary_http SDK test with the NuGet packages"
+let showMessage (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    use request = new HttpRequestMessage(HttpMethod.Get, url)
+    match client.TrySend(request) with
+    | true, reply, _ -> Console.WriteLine(reply.Content.ReadAsString())
+    | false, _, error -> Console.WriteLine(error)
+```
+
+You can call this function as often as you like, also from several tasks at the same time, because each call gets memory of
+its own. In our test, hundreds of calls left nothing in memory, with an answer and without one.
+
+SDK 0.27.0 stops with the error `ZERO036` here. Use an arena then.
+
+### Use an arena
+
+This works with every version, and for code that the SDK can't check, such as reading JSON. Make the request inside an
+**object scope**. While it is open, new objects go into an
 [arena](../../concepts/glossary.html#arena), a block of memory that is freed as a whole. This function returns the length of a
 page and keeps nothing else:
 
@@ -397,7 +473,7 @@ let lengthOf (workspace: Arena) (client: HttpClient) (url: string) =
 let client = new HttpClient()
 let replies = Arena.Create(64un * 1024un)
 for round in 1 .. 3 do
-    printfn "%d" (lengthOf replies client "https://example.com/")
+    Console.WriteLine(lengthOf replies client "https://example.com/")
 printfn "Arena bytes in use: %d" replies.Used
 client.Dispose()
 ```
@@ -412,6 +488,151 @@ Arena bytes in use: 0
 Create the client outside the scope, as here, because its open connections must live longer. `GetString` is the version of
 `GetStringAsync` without `await`. [Run ordinary .NET code in an arena](../memory/run-dotnet-code-in-an-arena.html) explains
 object scopes, and how to take a string out of one.
+
+Three rules keep this safe:
+
+- **Calls that use the same arena must run one after another.** While one call waits for its server, other tasks and fibers
+  run. If one of them used the same arena, the first call to end would free memory that the other still needs, and the
+  program would crash. Give each thread, and each task or fiber that sends requests, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+- **Nothing made in the scope may be used after it.** A number can leave, and a string only as a copy.
+- **An exception must not leave the scope.** `GetString` throws if there is no answer, and what the scope created then stays
+  in the arena. `TrySend` doesn't throw. For a call that can throw,
+  write a method with a [`Catch.Run`](../errors/recover-from-errors.html) and
+  call it inside the scope. It must be a method of its own: C# makes the object for a lambda's variables at the start of the
+  method, and here that would be before the scope opens. `ReadName` below shows it.
+
+### Read JSON again and again
+
+This function prints the name of an item. It prints `not found` if there is no such item, no answer, or an answer that isn't
+the JSON we expect, such as the login page of a proxy:
+
+```csharp no-sample
+static void PrintName(Arena work, HttpClient client, int id)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: the name is printed here, and nobody keeps it.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+        Console.WriteLine(ReadName(client, id) ?? "not found");
+}   // the request, the answer and the document are freed here
+
+static string ReadName(HttpClient client, int id)
+{
+    string name = null;
+    Catch.Run(() =>   // the answer may not be the JSON we expect
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"http://127.0.0.1:5080/items/{id}");
+        if (!client.TrySend(request, out var reply, out _)
+            || !reply.IsSuccessStatusCode)
+            return;
+        using var item = JsonDocument.Parse(reply.Content.ReadAsString());
+        name = item.RootElement.GetProperty("name").GetString();
+    });
+    return name;
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let readName (client: HttpClient) (id: int) =
+    let work () =
+        let url = "http://127.0.0.1:5080/items/" + id.ToString()
+        use request = new HttpRequestMessage(HttpMethod.Get, url)
+        match client.TrySend(request) with
+        | true, reply, _ when reply.IsSuccessStatusCode ->
+            use item = JsonDocument.Parse(reply.Content.ReadAsString())
+            item.RootElement.GetProperty("name").GetString()
+        | _ -> null
+    match Catch.result work with
+    | Ok name -> name
+    | Error _ -> null   // the answer wasn't the JSON we expect
+
+[<Safety "the name is printed here, and nobody keeps it">]
+let printName (work: Arena) (client: HttpClient) (id: int) =
+    arena work {
+        match readName client id with
+        | null -> Console.WriteLine("not found")
+        | name -> Console.WriteLine(name)
+    }   // the request, the answer and the document are freed here
+```
+
+`JsonDocument.Parse` and `GetProperty` throw if the answer is wrong. The `Catch.Run` in `ReadName` handles that, inside the
+scope. Create the client and the arena once, before your loop:
+
+```csharp no-sample
+var client = new HttpClient();
+Arena work = Arena.Create(64 * 1024);
+for (int id = 7; id <= 8; id++)
+    PrintName(work, client, id);
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let client = new HttpClient()
+let work = Arena.Create(64un * 1024un)
+for id in 7 .. 8 do
+    printName work client id
+```
+
+If the server has only item 7, this prints:
+
+```text
+Tea
+not found
+```
+
+A call leaves nothing in memory. The function gets the number and builds the address itself, inside the scope. An address built
+in the loop would stay in memory after every call.
+
+If the caller needs the name, copy it out of the scope. <span class="lang-text" data-lang="csharp">Let the function return
+`scope.CopyOut(ReadName(client, id))`.</span><span class="lang-text" data-lang="fsharp">Write `return readName client id` in
+`arena`, which copies it.</span> The copy stays in memory, 28 bytes for `Tea`.
+
+### Send data again and again
+
+This function sends a new item and returns the status, or 0 if there was no answer:
+
+```csharp no-sample
+static int AddItem(Arena work, HttpClient client, string url, string json)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only a number leaves the block.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, url);
+        request.Content = new StringContent(
+            json, Encoding.UTF8, "application/json");
+        if (client.TrySend(request, out var reply, out string error))
+            return (int)reply.StatusCode;
+        Console.WriteLine(error);
+        return 0;
+    }   // the request and the answer are freed here
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+[<Safety "only a number leaves the scope">]
+let addItem (work: Arena) (client: HttpClient) (url: string) (json: string) =
+    arena work {
+        use request = new HttpRequestMessage(HttpMethod.Post, url)
+        request.Content <-
+            new StringContent(json, Encoding.UTF8, "application/json")
+        match client.TrySend(request) with
+        | true, reply, _ -> return int reply.StatusCode
+        | false, _, error ->
+            Console.WriteLine(error)
+            return 0
+    }   // the request and the answer are freed here
+```
+
+In a build newer than SDK 0.27.0, a temporary scope accepts this request too. Then you need no arena.
+
 
 ## Common error messages
 

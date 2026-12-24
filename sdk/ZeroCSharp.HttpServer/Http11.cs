@@ -321,7 +321,7 @@ internal static class Http11
         if (lines.Length > 101) throw new BadRequest(431);
         var request = RequestLine(lines[0], out bool requireHost);
         var fields = request.Headers;
-        StringBuilder protocols = null;
+        Dictionary<string, StringBuilder> repeated = null;
         for (int i = 1; i < lines.Length; i++)
         {
             int colon = lines[i].IndexOf(':');
@@ -330,13 +330,24 @@ internal static class Http11
             string value = lines[i].Substring(colon + 1).Trim(' ', '\t');
             if (!HttpHeaders.Token(name) || !FieldValue(value)) throw new BadRequest(400);
             if (fields.TryAdd(name, value)) continue;
-            // RFC 6455 section 11.3.4 permits several offer fields, in order.
-            if (!name.Equals(WebSocketHandshake.ProtocolHeader, StringComparison.OrdinalIgnoreCase))
+            // A proxy that reads these differently would disagree about where
+            // the request ends, or which site it's for.
+            if (name.Equals("Host", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase))
                 throw new BadRequest(400);
-            protocols ??= new StringBuilder().Append(fields[name]);
-            protocols.Append(',').Append(value);
+            // Joined in order, without the empty ones, as in ASP.NET Core.
+            repeated ??= new(StringComparer.OrdinalIgnoreCase);
+            if (!repeated.TryGetValue(name, out var values))
+                repeated.Add(name, values = new StringBuilder().Append(fields[name]));
+            if (value.Length == 0) continue;
+            // RequestCookies splits at semicolons (RFC 9113 section 8.2.3).
+            if (values.Length != 0)
+                values.Append(name.Equals("Cookie", StringComparison.OrdinalIgnoreCase) ? "; " : ",");
+            values.Append(value);
         }
-        if (protocols != null) fields[WebSocketHandshake.ProtocolHeader] = protocols.ToString();
+        if (repeated != null)
+            foreach (var field in repeated) fields[field.Key] = field.Value.ToString();
         if (fields.TryGetValue("Host", out string host) ? !ValidHost(host) : requireHost)
             throw new BadRequest(400);
         bool chunked = fields.TryGetValue("Transfer-Encoding", out string coding);

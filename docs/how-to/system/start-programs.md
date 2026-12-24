@@ -64,6 +64,85 @@ ProcessExitStatus status = Process.Run("git", new[] { "--version" });
 
 Pass `silent: true` to throw the child's output away.
 
+### Run a program again and again
+
+A native Zero program has no garbage collector. Every object that a call creates stays in memory until the program ends:
+the result, the text, and the buffers that read it. For `git --version`, one call of `RunAndCaptureText` leaves about 33 KB
+behind, and one `Process.Run` about 6 KB (SDK 0.27.0, on a Mac). If you start one program, that doesn't matter. If you start
+one every second, it does.
+
+This function frees everything but the text that it returns:
+
+```csharp no-sample
+using System;
+using System.Diagnostics;
+
+static class Program
+{
+    static string OutputOf(Arena work, string program, string[] args)
+    {
+        Arena.ObjectScope scope;
+        // SAFETY: only the copied string leaves the block.
+        unsafe { scope = work.OpenObjectScope(); }
+        using (scope)
+        {
+            ProcessTextOutput result =
+                Process.RunAndCaptureText(program, args);
+            return scope.CopyOut(result.StandardOutput);
+        }   // the result and all buffers are freed here
+    }
+
+    static void Main()
+    {
+        Arena work = Arena.Create(64 * 1024);   // made once
+        string[] version = { "--version" };
+        for (int i = 0; i < 3; i++)
+            Console.Write(OutputOf(work, "git", version));
+    }
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+open System
+open System.Diagnostics
+
+[<Safety "only the copied string leaves the block">]
+let outputOf (work: Arena) (program: string) (args: string[]) =
+    arena work {
+        let result = Process.RunAndCaptureText(program, args)
+        return result.StandardOutput
+    }   // the result and all buffers are freed here
+
+let work = Arena.Create(64un * 1024un) // made once
+let version = [| "--version" |]
+for _ in 1 .. 3 do
+    Console.Write(outputOf work "git" version)
+```
+
+```text
+git version 2.44.0
+git version 2.44.0
+git version 2.44.0
+```
+
+The **object scope** sends all new objects to an [arena](../../concepts/glossary.html#arena), a block of memory that you made
+before, and frees them when it closes. <span class="lang-text" data-lang="csharp">`CopyOut`</span><span class="lang-text" data-lang="fsharp">`return`</span>
+makes a copy of the text outside the arena. That copy stays, 60 bytes for this line. If you need only a number, such as the exit
+code, return that, and nothing stays.
+[Run ordinary .NET code in an arena](../memory/run-dotnet-code-in-an-arena.html) explains object scopes from the start. A
+[temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check these calls in it and stops with
+`ZERO036`.
+
+Two calls that run at the same time must not use the same arena, because the first to finish would free the other's memory.
+Give each thread, and each task or fiber that calls the function, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+
+**An exception must not leave the scope**, or the objects stay in the arena. If the program may be missing, put the
+`Catch.Run` [inside the scope](#when-a-program-cant-start).
+
+The examples below are parts of such a function. A ⚠️ below an example says so.
+
 ## Pass arguments
 
 Pass the arguments as a list, one item for each argument, as in the examples above. The child gets
@@ -154,6 +233,12 @@ cat.WaitForExit();
 
 Afterwards `first` is `"HELLO"` and `rest` is `"WORLD\n"`.
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The `Process`, its streams and the two strings stay in memory, about 22 KB. `using` closes them, but doesn't free them. Do this in [a function with an object scope](#run-a-program-again-and-again).
+
+</div>
+
 **Close `StandardInput` when you have sent everything.** Many programs read until their input ends.
 If you don't close it, the child waits for more input and your program waits for the child.
 
@@ -196,6 +281,12 @@ foreach (ProcessOutputLine line in git.ReadAllLines())
 git.WaitForExit();
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** Every line is a new string, and `"error: " + line.Content` is another one. Put the whole example in [a function with an object scope](#run-a-program-again-and-again).
+
+</div>
+
 `Process.RunAndCaptureText` reads both streams for you, so it is safe too.
 
 ## Environment and working directory
@@ -220,6 +311,12 @@ Ada
 /
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The `ProcessStartInfo` has a copy of all environment variables. Make it and use it in [a function with an object scope](#run-a-program-again-and-again).
+
+</div>
+
 Your own program's variables and directory don't change.
 
 ## When a program can't start
@@ -241,7 +338,52 @@ Exception? missing = Catch.Run(() => Process.Run("no-such-program-anywhere"));
 Check("a missing program: Win32Exception", missing is Win32Exception);
 ```
 
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The exception and its message stay in memory, about 10 KB. Use `TryRun` below inside [an object scope](#run-a-program-again-and-again).
+
+</div>
+
 Handle the `TimeoutException` of `RunAndCaptureText` in the same way.
+
+To try programs again and again, put the `Catch.Run` in a method of its own, and call that method inside the scope:
+
+```csharp no-sample
+static int ExitCodeOf(Arena work, string program, string[] args)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only a number leaves the block.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+        return TryRun(program, args);
+}
+
+// The exit code, or -1 if the program couldn't start.
+static int TryRun(string program, string[] args)
+{
+    Exception error = Catch.Run(
+        () => Process.Run(program, args), out ProcessExitStatus status);
+    return error == null ? status.ExitCode : -1;
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+[<Safety "only a number leaves the block">]
+let exitCodeOf (work: Arena) (program: string) (args: string[]) =
+    arena work {
+        match Catch.result (fun () -> Process.Run(program, args)) with
+        | Ok status -> return status.ExitCode
+        | Error _ -> return -1
+    }
+```
+
+100 calls with a missing program left 0 bytes behind.
+<span class="lang-text" data-lang="csharp">Keep the two methods apart: the lambda uses `program` and `args`, so its object is made at the start of
+the method that has these parameters. In `ExitCodeOf` that would be before the scope opens. A lambda that uses no variable
+from around it is worse: the compiler [keeps it for later calls](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope),
+and if it was made inside a scope, the program crashes.</span>
 
 If you give a name without a directory, such as `git`, the system searches for it. On Linux, macOS
 and Android it looks next to your program, then in the current directory, then in each directory of
@@ -278,6 +420,12 @@ await counter;
 ```
 
 The sample checks that `ticks` is at least 5 at the end, so the counter really ran during the wait.
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** One `RunAsync` leaves about 6 KB, and an object scope can't stay open across an `await`. Instead, call [a function with an object scope](#run-a-program-again-and-again) in a fiber: `Task.Run(() => { ... })`, with the loop and the arena inside it. While it waits there, your other tasks go on.
+
+</div>
 
 Here `Task.Run` starts the counter on a [fiber](../../concepts/glossary.html#fiber): a small thread
 that the program switches itself. All fibers of the main thread take turns on it, and one that waits
@@ -316,6 +464,12 @@ first.WaitForExit();
 ```
 
 `piped.StandardOutput` is `"PIPED|TEXT\n"`.
+
+<div class="leak-note">
+
+⚠️ **This leaks if it runs again and again.** The two `ProcessStartInfo`s, the handles and the result stay in memory. Put the whole example in [a function with an object scope](#run-a-program-again-and-again).
+
+</div>
 
 `SafeProcessHandle.Start` starts a program without creating a `Process` object. The child uses your
 program's streams, or the handles you set.

@@ -27,6 +27,28 @@ public static class Program
         Console.WriteLine(error == null ? $"{what}: no exception" : $"{what}: {Kind(error)}: {error.Message}");
     }
 
+    // docs:free
+    static void PrintBook(Arena work, string id, string title)
+    {
+        Arena.ObjectScope scope;
+        // SAFETY: nothing made in the block is used after it.
+        unsafe { scope = work.OpenObjectScope(); }
+        using (scope)
+        {
+            var text = new StringBuilder();
+            var settings = new XmlWriterSettings { OmitXmlDeclaration = true };
+            using (XmlWriter xml = XmlWriter.Create(text, settings))
+            {
+                xml.WriteStartElement("book");
+                xml.WriteAttributeString("id", id);
+                xml.WriteElementString("title", title);
+                xml.WriteEndElement();
+            }
+            Console.WriteLine(text);
+        }   // the writer, its settings and the text are freed here
+    }
+    // docs:end
+
     public static void Main()
     {
         // docs:write
@@ -44,6 +66,12 @@ public static class Program
             xml.WriteEndElement();
         }
         Console.WriteLine(text);
+        // docs:end
+
+        // docs:free-use
+        Arena work = Arena.Create(16 * 1024);
+        PrintBook(work, "7", "Dune");
+        PrintBook(work, "8", "Emma");
         // docs:end
 
         // Namespaces: a prefix given, the default one, and one made up for an

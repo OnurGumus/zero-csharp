@@ -136,6 +136,32 @@ The example shows two ways to call `GetBytes`. The first returns a new array. In
 you make it in a [scope](memory.html#a-temporary-scope). The second writes into a buffer that
 you give it and makes nothing new, so it is the better one in a loop.
 
+`GetString` has the same problem: every call makes a new string. If you only want to print the
+text, turn the bytes into characters in a buffer:
+
+```csharp no-sample
+static void PrintUtf8(ReadOnlySpan<byte> utf8)
+{
+    Span<char> text = stackalloc char[64];
+    int length = Encoding.UTF8.GetChars(utf8, text);
+    Console.WriteLine(text.Slice(0, length));
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let printUtf8 (utf8: byte[]) =
+    let text = Span.stackalloc<char> 64
+    let length = Encoding.UTF8.GetChars(ReadOnlySpan<byte>(utf8), text)
+    Console.WriteLine(Span.asReadOnly (text.Slice(0, length)))
+```
+
+`stackalloc` takes the buffer from the method's own memory, which is free again when the method
+returns. So a call leaves nothing behind. With `GetString`, each call for the text above leaves a
+string of 42 bytes. The buffer must have room for the whole text, or the program ends with an
+`ArgumentException`. One character per byte is always enough.
+
 ### Text or bytes that don't fit
 
 ASCII has no `ï`, and some sequences of bytes aren't valid UTF-8. By default you get a

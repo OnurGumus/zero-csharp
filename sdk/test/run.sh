@@ -340,7 +340,7 @@ test_payload_complete() {
              native/wasm/System.Private.CoreLib.dll native/wasm/{runtime,simd,reactor}.c native/wasm/catch.s native/wasm/zero-dom.js \
              native/arm/System.Private.CoreLib.dll native/arm/{runtime,semihost,rp2350}.c native/arm/rp2350.S \
              native/arm/{an505,an386,rp2350}.ld.in \
-             tools/zero-bitcode/zero-bitcode.dll tools/zero-bitcode/zero-bitcode.runtimeconfig.json \
+             tools/zero-bitcode/zero-bitcode.dll tools/zero-bitcode/zero-bitcode.runtimeconfig.json tools/zero-bitcode/temporary-contracts.txt \
              tools/zero-bitcode/SharpCompress.dll tools/zero-bitcode/Mono.Cecil.dll tools/zero-bitcode/THIRD-PARTY-NOTICES.txt \
              analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll analyzers/ZeroCSharp.Xml.dll analyzers/ZeroCSharp.Shapes.dll tools/zero-fsshapes/zero-fsshapes.dll tools/zero-fsshapes/FSharp.Compiler.Service.dll tools/zero-fsshapes/THIRD-PARTY-NOTICES.txt analyzers/ZeroCSharp.ThreadStatics.dll THIRD-PARTY-NOTICES.txt \
              dotnet/lib/Fibers.cs dotnet/lib/Tasks.cs dotnet/compat/{Shims,Fibers,Additions,SignalChain}.cs dotnet/compat-zero/{CryptoBridge,TlsBridge,ZeroStartup}.cs \
@@ -4799,6 +4799,89 @@ test_temporary_docs() {
     pass "$name"
 }
 
+test_temporary_streams() {
+    local name="synchronous temporary streams" lang project dir opt guard cases expect
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "streams-$lang")
+        cp "sdk/test/fixtures/temporarystreams/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "streams-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")"); then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if [ "$(grep -c '^0123--6789one$' "$LOG")" != 11 ]; then
+                fail "$name" "$lang wrong log contents with Optimize=$opt"; return
+            fi
+            cases="ESCAPE RETAIN"
+            if [ "$lang" = cs ]; then cases="$cases MERGE LATE"; fi
+            for guard in $cases; do
+                case "$guard" in
+                    ESCAPE) expect='ZERO035: .*saved' ;;
+                    RETAIN|MERGE) expect='ZERO036: .*StreamReader.ctor' ;;
+                    LATE) expect='ZERO035: .*after disposal' ;;
+                esac
+                if run_in "$dir" "streams-$lang-$opt-$guard" build -p:ZeroBuildsNative=false \
+                    -p:Optimize="$opt" -p:DefineConstants="$guard" ||
+                   ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    # Keep the SDK intact. Only the compiler's references change.
+    local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
+    local copy=$WORK/streams-contracts tool=$payload/tools/zero-bitcode/zero-bitcode.dll
+    local lib=$copy/ref/BflatLib.dll altered
+    mkdir -p "$copy/ref"
+    cp -R "$payload/ref/." "$copy/ref/"
+    LOG=$WORK/streams-contracts.log
+    if ! dotnet fsi --reference:"$payload/tools/zero-bitcode/Mono.Cecil.dll" \
+        --exec sdk/test/fixtures/temporarystreams/RetainReader.fsx \
+        "$payload/ref/BflatLib.dll" "$lib" "$copy/dispose.dll" "$copy" > "$LOG" 2>&1; then
+        fail "$name" "could not build retaining readers"; return
+    fi
+    for altered in "$lib" "$copy/dispose.dll"; do
+        if dotnet "$tool" temporary-contracts "$altered" "$copy/new.txt" > "$LOG" 2>&1 ||
+           ! grep -q 'ZERO035: .*saved' "$LOG"; then
+            fail "$name" "generated contracts for $altered"; return
+        fi
+    done
+    local owner method
+    for owner in TextReader StreamReader; do
+        for method in ReadLine ReadToEnd; do
+            altered=$copy/$owner-$method.dll
+            if dotnet "$tool" temporary-contracts "$altered" "$copy/new.txt" > "$LOG" 2>&1 ||
+               ! grep -Fq "Cannot verify StreamReader.$method dispatch" "$LOG"; then
+                fail "$name" "missed altered dispatch for $owner.$method"; return
+            fi
+        done
+    done
+    if dotnet "$tool" temporary-loops "$WORK/streams-fs/bin/Debug/$TFM/fstemporary.dll" \
+        --diagnose-only "$payload/ref/FSharp.Control.dll" "$lib" > "$LOG" 2>&1 ||
+       ! grep -q 'contracts do not match' "$LOG"; then
+        fail "$name" "ignored the F# library reference"; return
+    fi
+    if dotnet "$tool" check-temporary "$WORK/streams-cs/bin/Debug/$TFM/cstemporary.dll" \
+        --references "$payload/ref/BflatLib.dll" "$copy/dispose.dll" > "$LOG" 2>&1 ||
+       ! grep -q 'contracts do not match' "$LOG"; then
+        fail "$name" "accepted a conflicting renamed library"; return
+    fi
+    for lang in cs fs; do
+        if run_in "$WORK/streams-$lang" "streams-$lang-refdir" build --no-incremental \
+            -p:ZeroBuildsNative=false "-p:ZeroRefDir=$copy/ref/" ||
+           ! grep -q 'contracts do not match' "$LOG"; then
+            fail "$name" "$lang ignored ZeroRefDir"; return
+        fi
+    done
+    pass "$name"
+}
+
 # Exercise the I/O worker with a new handler, then reuse it after warm-up.
 test_temporary_files() {
     local name="async temporary files" lang project dir opt level mode guard case cases expect expected feature
@@ -5759,7 +5842,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(temporary temporary_arena temporary_docs temporary_async temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database
