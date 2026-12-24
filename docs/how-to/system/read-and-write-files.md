@@ -90,11 +90,40 @@ let fruit = [| "apple"; "pear" |]
 File.WriteAllText("fruit.txt", String.Join("\n", fruit) + "\n")
 ```
 
-<div class="leak-note">
+For a file you write often, you can avoid building one large string with
+`Join` and `+`. Write the lines one at a time and put the stream and writer
+in a [temporary scope](use-streams.html#read-and-write-text). The scoped
+examples on this page need a native SDK build newer than 0.27.0.
 
-⚠️ **This leaks if it runs again and again.** `Join` and `+` make new strings. If you write such a file often, do it in a function with an [object scope](#where-the-strings-and-arrays-live).
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.cs write-lines -->
+```csharp
+static void WriteLines(string path, string[] lines)
+{
+    using var scope = Temporary.Open();
+    using var writer = new StreamWriter(File.Create(path));
+    foreach (string line in lines)
+    {
+        writer.Write(line);
+        writer.Write("\n");
+    }
+}
+```
 
-</div>
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.fs write-lines -->
+```fsharp no-check reason="the temporary_streams SDK test builds and runs it"
+let writeLines (path: string) (lines: string[]) =
+    use scope = Temporary.Open()
+    use writer = new StreamWriter(File.Create(path))
+    for line in lines do
+        writer.Write(line)
+        writer.Write("\n")
+```
+
+Pass `"fruit.txt"` and the `fruit` array above. Writing `"\n"` explicitly
+keeps the same line endings on every platform, including after the last
+item. The writer closes the file before the scope frees both buffers.
 
 If you read bytes, you often need the numbers in them. `BinaryPrimitives` gets them out, for example with
 `BinaryPrimitives.ReadUInt32LittleEndian(bytes)`. See
@@ -120,24 +149,67 @@ Open the file first, and pass what you get:
 | `new StreamWriter("log.txt")` or `File.CreateText("log.txt")` | `new StreamWriter(File.Create("log.txt"))` |
 | `new StreamWriter("log.txt", append: true)` or `File.AppendText("log.txt")` | `new StreamWriter(File.OpenAppend("log.txt"))` |
 
-This program writes two lines, adds a third one, and then prints the file:
+To write a log, append a line and then print the result, call these functions
+in order with `"log.txt"` as the path. Each one opens its own temporary scope.
+Import `System` and `System.IO`.
 
-```csharp no-sample
-using System;
-using System.IO;
+First create the file and write two lines. This replaces any existing log.
 
-using (var writer = new StreamWriter(File.Create("log.txt")))
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.cs write-log -->
+```csharp
+static void WriteLog(string path)
 {
+    using var scope = Temporary.Open();
+    using var writer = new StreamWriter(File.Create(path));
     writer.WriteLine("one");
     writer.WriteLine("two");
 }
+```
 
-using (var writer = new StreamWriter(File.OpenAppend("log.txt")))
-    writer.WriteLine("three");
+<div class="fs-alt"></div>
 
-using (var reader = new StreamReader(File.OpenRead("log.txt")))
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.fs write-log -->
+```fsharp no-check reason="the temporary_streams SDK test builds and runs it"
+let writeLog (path: string) =
+    use scope = Temporary.Open()
+    use writer = new StreamWriter(File.Create(path))
+    writer.WriteLine("one")
+    writer.WriteLine("two")
+```
+
+Next open the file at the end. The first two lines stay in place.
+
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.cs add-line -->
+```csharp
+static void AddLine(string path)
 {
-    string line;
+    using var scope = Temporary.Open();
+    using var writer = new StreamWriter(File.OpenAppend(path));
+    writer.WriteLine("three");
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.fs add-line -->
+```fsharp no-check reason="the temporary_streams SDK test builds and runs it"
+let addLine (path: string) =
+    use scope = Temporary.Open()
+    use writer = new StreamWriter(File.OpenAppend(path))
+    writer.WriteLine("three")
+```
+
+Finally open the file for reading. Each call to `ReadLine` returns the next
+line without its line ending.
+
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.cs print -->
+```csharp
+static void PrintLog(string path)
+{
+    using var scope = Temporary.Open();
+    using var file = File.OpenRead(path);
+    using var reader = new StreamReader(file);
+    string? line;
     while ((line = reader.ReadLine()) != null)
         Console.WriteLine(line);
 }
@@ -145,29 +217,16 @@ using (var reader = new StreamReader(File.OpenRead("log.txt")))
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-open System
-open System.IO
-
-let writeLog () =
-    use writer = new StreamWriter(File.Create("log.txt"))
-    writer.WriteLine("one")
-    writer.WriteLine("two")
-
-let addToLog () =
-    use writer = new StreamWriter(File.OpenAppend("log.txt"))
-    writer.WriteLine("three")
-
-let printLog () =
-    use reader = new StreamReader(File.OpenRead("log.txt"))
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.fs print -->
+```fsharp no-check reason="the temporary_streams SDK test builds and runs it"
+let printLog (path: string) =
+    use scope = Temporary.Open()
+    use file = File.OpenRead(path)
+    use reader = new StreamReader(file)
     let mutable line = reader.ReadLine()
     while not (isNull line) do
         Console.WriteLine(line)
         line <- reader.ReadLine()
-
-writeLog ()
-addToLog ()
-printLog ()
 ```
 
 ```text
@@ -176,18 +235,10 @@ two
 three
 ```
 
-<div class="leak-note">
-
-⚠️ **Each writer leaves about 9 KB in memory, and the reader about 20 KB.**
-Keep one writer open or [add lines without a writer](#write-again-and-again).
-
-</div>
-
-With a newer build than SDK 0.27.0, put the read loop in
-[a function with `Temporary.Open()`](use-streams.html#read-and-write-text).
-It frees the reader, the file stream and the lines after printing them. The SDK
-still refuses the writer in a temporary scope. For SDK 0.27.0, use
-[an object scope](#where-the-strings-and-arrays-live).
+The scopes free the writers, reader, streams and text after each call.
+If you are appending many lines in one call, keep the writer open for the
+whole loop or [add lines without a writer](#write-again-and-again).
+For SDK 0.27.0, use [an object scope](#where-the-strings-and-arrays-live).
 
 `using` in C# and `use` in F# are important here. The writer collects text in memory and writes it out in larger
 pieces. At the end of the `using` block it writes the rest and closes the file. Without that, the last lines can

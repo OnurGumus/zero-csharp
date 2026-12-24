@@ -70,6 +70,8 @@ static partial class TemporaryCheck
             (Takes(ctor) || Takes(ctor, "System.Int32") || Takes(ctor, "System.Byte[]") ||
              Takes(ctor, "System.Byte[]", "System.Boolean")))
             return inputs[0] with { Receiver = TemporaryReceiver.Stream };
+        if (contracts != null && StreamWriterCreation(ctor, inputs) && contracts.Value.Contains(ctor.FullName))
+            return inputs[0] with { Receiver = TemporaryReceiver.StreamWriter };
         if (contracts != null && ctor.DeclaringType.FullName == ReaderType &&
             inputs.Length >= 2 && inputs[1].Is(TemporaryReceiver.Stream) && contracts.Value.Contains(ctor.FullName))
             return inputs[0] with { Receiver = TemporaryReceiver.StreamReader };
@@ -88,6 +90,8 @@ static partial class TemporaryCheck
                 return new Value(TemporaryOrigin.Allocation, $"{call.Name} at {method.Name} IL_{op.Offset:x4}", TemporaryReceiver.Stream);
             return null;
         }
+        if (inputs[0].Is(TemporaryReceiver.StreamWriter))
+            return StreamWriterOperation(call, op.OpCode.Code, contracts.Value) ? nothing : null;
         bool stream = inputs[0].Is(TemporaryReceiver.Stream);
         bool reader = inputs[0].Is(TemporaryReceiver.StreamReader);
         if (!stream && !reader) return null;
@@ -105,8 +109,10 @@ static partial class TemporaryCheck
                 contracts.Value.Contains($"System.String {ReaderType}::{call.Name}()"))
                 return inputs[0].Read();
         }
-        // Both exact stream implementations copy synchronously. No async,
-        // CopyTo (arbitrary destination) or virtual dispatch to user code.
+        if (stream && call.FullName is CopyStream or CopyChunks &&
+            inputs[1].Is(TemporaryReceiver.Stream) && contracts.Value.Contains(call.FullName))
+            return nothing;
+        // Both exact stream implementations copy synchronously.
         if (stream && type.FullName is StreamType or "System.IO.FileStream" or "System.IO.MemoryStream")
         {
             bool safe = call.Name switch

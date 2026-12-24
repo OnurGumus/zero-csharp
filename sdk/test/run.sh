@@ -5787,9 +5787,24 @@ test_temporary_streams() {
             if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")"); then
                 fail "$name" "$lang execution with Optimize=$opt"; return
             fi
-            if [ "$(grep -c '^0123--6789one$' "$LOG")" != 11 ]; then
+            if [ "$(grep -c '^0123--6789one$' "$LOG")" != 11 ] ||
+               [ "$(sed -n '2,4p' "$LOG")" != $'one\ntwo\nthree' ]; then
                 fail "$name" "$lang wrong log contents with Optimize=$opt"; return
             fi
+            if run_in "$dir" "streams-$lang-$opt-output" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=OUTPUT; then
+                fail "$name" "$lang accepted unsafe stream output with Optimize=$opt"; return
+            fi
+            for guard in Writer Encoding Copy Source Return; do
+                case "$guard" in
+                    Writer|Encoding) expect="ZERO036: .*[Bb]ad$guard .*StreamWriter.ctor" ;;
+                    Copy|Source) expect="ZERO036: .*[Bb]ad$guard .*Stream.CopyTo" ;;
+                    Return) expect='ZERO035: .*[Bb]adReturn .*after disposal' ;;
+                esac
+                if ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang expected $expect with Optimize=$opt"; return
+                fi
+            done
             cases="ESCAPE RETAIN"
             if [ "$lang" = cs ]; then cases="$cases MERGE LATE"; fi
             for guard in $cases; do
@@ -5816,14 +5831,20 @@ test_temporary_streams() {
     if ! dotnet fsi --reference:"$payload/tools/zero-bitcode/Mono.Cecil.dll" \
         --exec sdk/test/fixtures/temporarystreams/RetainReader.fsx \
         "$payload/ref/BflatLib.dll" "$lib" "$copy/dispose.dll" "$copy" > "$LOG" 2>&1; then
-        fail "$name" "could not build retaining readers"; return
+        fail "$name" "could not build altered stream libraries"; return
     fi
-    for altered in "$lib" "$copy/dispose.dll"; do
+    for altered in "$lib" "$copy/dispose.dll" "$copy/StreamWriter-.ctor-4.dll" "$copy/StreamWriter-Flush-1.dll" \
+        "$copy/TextWriter-WriteLine-1.dll" "$copy/TextWriter-Dispose-0.dll" "$copy/StreamWriter-Dispose-1.dll" \
+        "$copy/Stream-CopyTo-1.dll" "$copy/Stream-CopyTo-2.dll"; do
         if dotnet "$tool" temporary-contracts "$altered" "$copy/new.txt" > "$LOG" 2>&1 ||
            ! grep -q 'ZERO035: .*saved' "$LOG"; then
             fail "$name" "generated contracts for $altered"; return
         fi
     done
+    if dotnet "$tool" temporary-contracts "$copy/StreamWriter-Flush.dll" "$copy/new.txt" > "$LOG" 2>&1 ||
+       ! grep -q 'Cannot verify dispatch of System.Void System.IO.TextWriter::Flush' "$LOG"; then
+        fail "$name" "missed altered dispatch for StreamWriter.Flush"; return
+    fi
     local owner method
     for owner in TextReader StreamReader; do
         for method in ReadLine ReadToEnd; do

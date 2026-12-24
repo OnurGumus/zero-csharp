@@ -186,19 +186,39 @@ reports failure without allocating a stream.
 
 ## Read and write text
 
-`StreamReader` and `StreamWriter` turn bytes into text and back. They work on top of a stream:
+To write two lines to `"log.txt"`, pass that path to the function below.
+`File.Create` replaces the file if it already exists. Wrap the stream in a
+`StreamWriter` to turn the text into UTF-8 bytes.
 
-```csharp no-sample
-using (var writer = new StreamWriter(File.Create("log.txt")))
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.cs write-log -->
+```csharp
+static void WriteLog(string path)
 {
+    using var scope = Temporary.Open();
+    using var writer = new StreamWriter(File.Create(path));
     writer.WriteLine("one");
     writer.WriteLine("two");
 }
 ```
 
-To print the file, call the following function with `"log.txt"`. Open the temporary
-scope before opening the file, so it frees the reader, both buffers and all the
-lines when the function returns.
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.fs write-log -->
+```fsharp no-check reason="the temporary_streams SDK test builds and runs it"
+let writeLog (path: string) =
+    use scope = Temporary.Open()
+    use writer = new StreamWriter(File.Create(path))
+    writer.WriteLine("one")
+    writer.WriteLine("two")
+```
+
+Open the scope first. At the end of the function, the writer flushes its buffer
+and closes the file. Then the scope frees the writer, the stream and their buffers.
+If you have many lines for the same file, keep the writer open for the whole loop
+or [append text directly](read-and-write-files.html#write-again-and-again).
+
+Now pass the same path to this function. A `StreamReader` turns the bytes back
+into text, one line at a time.
 
 <!-- sample: sdk/test/fixtures/temporarystreams/Program.cs print -->
 ```csharp
@@ -232,34 +252,45 @@ one
 two
 ```
 
-<div class="leak-note">
+### Read back what you wrote
 
-⚠️ **Opening a new writer each time leaves its buffer in memory.** Keep one writer
-open or [append text directly](read-and-write-files.html#write-again-and-again).
-The SDK still refuses `StreamWriter` inside `Temporary.Open()`.
+Here the reader needs the same stream after the writer finishes. Pass
+`leaveOpen: true` to the writer (the last argument in F#). End the writer's
+block before rewinding the stream so that even a short line reaches the buffer
+of the memory stream.
 
-</div>
-
-In .NET you can also give the constructor a file name. Here it takes only a stream, so open the
-file first, as above. Disposing the writer or the reader also disposes the stream under it. If you
-still need the stream afterwards, pass `leaveOpen: true`:
-
-```csharp no-sample
-var stream = new MemoryStream();
-using (var writer = new StreamWriter(stream, leaveOpen: true))
-    writer.WriteLine("hello");
-stream.Position = 0;
-using var reader = new StreamReader(stream);
-string? line = reader.ReadLine();   // "hello"
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.cs leave-open -->
+```csharp
+static bool ReadBack()
+{
+    using var scope = Temporary.Open();
+    using var stream = new MemoryStream();
+    using (var writer = new StreamWriter(stream, leaveOpen: true))
+        writer.WriteLine("hello");
+    stream.Position = 0;
+    using var reader = new StreamReader(stream);
+    return reader.ReadLine() == "hello";
+}
 ```
 
-<div class="leak-note">
+<div class="fs-alt"></div>
 
-⚠️ **This example leaves about 17 KB in memory each time.** If you need the
-`StreamWriter`, use an [object scope](#object-scope). If you already have UTF-8 bytes,
-[write them directly to a temporary memory stream](#keep-data-in-memory).
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.fs leave-open -->
+```fsharp no-check reason="the temporary_streams SDK test builds and runs it"
+let readBack () =
+    use scope = Temporary.Open()
+    use stream = new MemoryStream()
+    do
+        use writer = new StreamWriter(stream, null, -1, true)
+        writer.WriteLine("hello")
+    stream.Position <- 0L
+    use reader = new StreamReader(stream)
+    reader.ReadLine() = "hello"
+```
 
-</div>
+The function returns `true`. The reader closes the stream and the scope frees
+the text and buffers. If you already have UTF-8 bytes, you can also
+[write them directly](#keep-data-in-memory).
 
 `ReadLine` creates a string for each line. Even inside a temporary scope the strings
 stay in memory until the scope closes. For a very large file, read bytes into one
@@ -272,6 +303,9 @@ About encodings:
 - A `StreamWriter` writes UTF-8 without that mark. If you pass an encoding, it uses that one and
   writes its mark first, as in .NET. `Encoding.UTF8` starts with the bytes `EF BB BF`, and
   `Encoding.Unicode` writes UTF-16.
+- Inside a temporary scope, use the default encoding or `Encoding.UTF8`.
+  The checker refuses an encoding supplied by the caller because it can run
+  its own code when the writer hands it a buffer.
 
 <a id="any-stream"></a>
 
@@ -316,22 +350,43 @@ let countBytes (stream: Stream) =
 for, even when more will come later. It returns 0 only at the end. If you need an exact number of
 bytes, use `ReadExactly`. `ReadAtLeast` waits for a minimum.
 
-To copy one stream to another, use `CopyTo`:
+### Copy from one stream to another
 
-```csharp no-sample
-using (var from = File.OpenRead("photo.jpg"))
-using (var to = File.Create("copy.jpg"))
-    from.CopyTo(to);
+`CopyTo` reads from the current position to the end. For example, use
+`"photo.jpg"` as the source and `"copy.jpg"` as the destination. Choose a
+different file for the destination because `File.Create` replaces its contents.
+
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.cs copy -->
+```csharp
+static void Copy(string source, string destination)
+{
+    using var scope = Temporary.Open();
+    using var input = File.OpenRead(source);
+    using var output = File.Create(destination);
+    input.CopyTo(output);
+}
 ```
 
-<div class="leak-note">
+<div class="fs-alt"></div>
 
-⚠️ **Each copy leaves about 9 KB in memory** for the two streams and their buffers.
-The SDK refuses `CopyTo` inside `Temporary.Open()`. To copy files repeatedly, use
-[`File.Copy` with a span](copy-move-and-delete-files.html#back-up-a-file-again-and-again),
-which creates nothing.
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.fs copy -->
+```fsharp no-check reason="the temporary_streams SDK test builds and runs it"
+let copy (source: string) (destination: string) =
+    use scope = Temporary.Open()
+    use input = File.OpenRead(source)
+    use output = File.Create(destination)
+    input.CopyTo(output)
+```
 
-</div>
+Create both streams inside the same scope. The SDK can check `FileStream` and
+`MemoryStream` here. It refuses a stream passed in by the caller because its
+`Read` or `Write` method could keep a temporary buffer. The files close before
+the scope frees both streams and their buffers.
+
+If you only need to copy a file, [`File.Copy` with a span](copy-move-and-delete-files.html#back-up-a-file-again-and-again)
+allocates nothing.
+
+### Check what a stream supports
 
 Some streams can't do everything: a network connection has no position, for example. If you don't
 know what you were given, check `CanRead`, `CanWrite` and `CanSeek` first. Calling something the
@@ -477,8 +532,8 @@ let countLines (path: string) =
 Only the count leaves the scope. All the lines stay in memory until the function returns.
 For a very large file, [reuse one buffer](#any-stream) instead.
 
-Create the stream inside the scope. If you pass in a stream, its `Read` implementation could
-keep the reader's temporary buffer. The build refuses that case with `ZERO036`.
+Create the stream inside the scope. If you pass in a stream, its `Read` or `Write`
+implementation could keep a temporary buffer. The build refuses that case with `ZERO036`.
 
 <a id="object-scope"></a>
 

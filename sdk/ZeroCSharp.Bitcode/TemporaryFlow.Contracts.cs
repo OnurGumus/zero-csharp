@@ -16,7 +16,7 @@ internal enum TemporaryReceiver
     StringReader, XmlSettings, XmlReader, XmlWriter, XmlOutput, XmlRawWriter, XmlNameTable,
     XDocument, XElement, XAttribute, XElements, XIterator,
     DomDocument, DomNode, DomList, DomIterator, StringWriter, JsonNode, JsonSettings, XmlSerializer, XmlNamespaces,
-    WorkArena, StrBuilder, FormatHandler, AppendHandler, BoxedScalar, InvariantCulture
+    WorkArena, StrBuilder, FormatHandler, AppendHandler, BoxedScalar, InvariantCulture, StreamWriter
 }
 
 internal static class TemporaryFlow
@@ -33,7 +33,7 @@ internal static class TemporaryFlow
         origin == TemporaryOrigin.Allocation && actual == required &&
         required is TemporaryReceiver.Dictionary or TemporaryReceiver.StringBuilder or TemporaryReceiver.UriBuilder or
             TemporaryReceiver.AlternateLookup or TemporaryReceiver.Http or
-            TemporaryReceiver.Stream or TemporaryReceiver.StreamReader or
+            TemporaryReceiver.Stream or TemporaryReceiver.StreamReader or TemporaryReceiver.StreamWriter or
             TemporaryReceiver.ByteBuffer or TemporaryReceiver.JsonWriter or TemporaryReceiver.JsonReader or
             TemporaryReceiver.StringReader or TemporaryReceiver.XmlSettings or
             TemporaryReceiver.XmlReader or TemporaryReceiver.XmlWriter or
