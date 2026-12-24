@@ -807,6 +807,11 @@ public partial struct Arena
                 if (!TryPaddedSize(size, align, out nuint needed))
                     return OutOfMemory(state);
 
+                // EndBlock can leave only a small part of maxCapacity.
+                // Count the actual padding for a page-aligned end.
+                if (Guarded(state) && align <= s_guardPage && size != 0)
+                    needed = GuardedBlockSize(needed, align);
+
                 nuint normal = NextNormalSize(state);
                 // Under a limit, a normal block shrinks to what is left, so
                 // the request fails only if it doesn't fit in that.
