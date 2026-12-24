@@ -35,8 +35,9 @@ request. Never keep a request object or its strings in a field or background tas
 This is a subset of ASP.NET Core Minimal APIs for native TCP targets. It
 serves plain HTTP/1.0 and HTTP/1.1. The server buffers bodies by default.
 Supply `Content-Length` or, on HTTP/1.1, `Transfer-Encoding: chunked`.
-The server combines repeated `Sec-WebSocket-Protocol` offers in order.
-It rejects other duplicate headers, conflicting framing, other transfer
+The server joins the values of a repeated header with commas, in order, and
+those of `Cookie` with semicolons. It rejects a repeated `Host`,
+`Content-Length` or `Transfer-Encoding`, conflicting framing, other transfer
 codings and `Expect`. The request line and up to 100 fields
 must fit in 16 KiB. Defaults are up to four active requests, a 1 MiB body limit
 and a 15 second deadline for the whole request (headers and body together).
