@@ -1144,6 +1144,52 @@ static partial class Program
         }
     }
 
+#if ZERO && !ZERO_DOTNET
+    static void Abandon(ServiceProvider provider)
+    {
+        // No using. The caller's recovery point closes this scope.
+        var scope = provider.CreateScope();
+        var tenant = scope.ServiceProvider.GetRequiredService<Shop.Numbered>();
+        throw new InvalidOperationException(tenant.Name);
+    }
+
+    static string RecoverMessage(ServiceProvider provider, Arena child)
+    {
+        // SAFETY: close this scope before constructing the exception.
+        Arena.ObjectScope inner;
+        unsafe { inner = child.AllocateObjectsHere(); }
+        try
+        {
+            inner.Dispose();
+            Abandon(provider);
+            return null;
+        }
+        catch (InvalidOperationException e) { return e.Message; }
+    }
+
+    static bool RecoveryArena()
+    {
+        using var provider = Common().AddScoped<Shop.Numbered>().BuildServiceProvider();
+        var parent = Arena.Create();
+        var child = Arena.Create();
+        string message;
+        // SAFETY: only the comparison result outlives these arenas.
+        unsafe
+        {
+            using (parent.AllocateObjectsHere())
+            {
+                RecoverMessage(provider, child); // warm up the provider and copy helpers
+                using (Arena.GuardHeapAllocations())
+                    message = RecoverMessage(provider, child);
+            }
+            bool copied = message != null && !ReferenceEquals(message, parent.CopyOut(message));
+            child.Destroy();
+            parent.Destroy();
+            return copied;
+        }
+    }
+#endif
+
     // The inner exception is on the heap, and its text in the scope.
     static void HeapInner()
     {
@@ -1654,6 +1700,9 @@ static partial class Program
         NoItems();
         Validation();
         Async();
+#if ZERO && !ZERO_DOTNET
+        if (!RecoveryArena()) return 1;
+#endif
         Console.WriteLine("injection passed");
         return 0;
     }

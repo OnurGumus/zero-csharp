@@ -881,7 +881,14 @@ public static partial class Catch
             if (failed)
             {
 #if !ZERO_DOTNET
-                // Run has put its allocator back, an inner mark's owner not yet.
+                // A public Run restored its allocator before calling us.
+                // RunInner closes the other marks before their owners return.
+#if ZERO_SDK
+                // Restore before any service cleanup can promote the error.
+                // Scopes closed during the try updated this snapshot.
+                if (mark->Kind == CatchKind.Region && !CatchFrames.InInterrupt)
+                    mark->Allocator.Restore();
+#endif
                 if (mark->Kind == CatchKind.Cleanup)
                 {
                     mark->Home.Use();
