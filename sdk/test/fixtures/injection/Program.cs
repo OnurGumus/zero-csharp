@@ -35,6 +35,13 @@ namespace Shop
 
     public sealed class Box<T>(T item) { public T Item => item; }
 
+    // The compiler makes this lambda once and keeps it in a hidden static.
+    public sealed class Doubles
+    {
+        readonly Func<int, int> _twice = x => x * 2;
+        public int Of(int x) => _twice(x);
+    }
+
     public class Many
     {
         public string Used;
@@ -864,6 +871,20 @@ static partial class Program
         }
     }
 
+    // A lambda that uses no variables is made once, inside the first scope,
+    // and used by the scopes after it.
+    static void LambdaWithoutVariables()
+    {
+        using var provider = new ServiceCollection().AddScoped<Shop.Doubles>()
+            .AddScoped<Shop.Asks>(_ => new Shop.Asks(() => "always the same")).BuildServiceProvider();
+        for (int i = 1; i <= 3; i++)
+        {
+            using var scope = provider.CreateScope();
+            Console.WriteLine("without variables: " + scope.ServiceProvider.GetRequiredService<Shop.Doubles>().Of(i) + ", " +
+                scope.ServiceProvider.GetRequiredService<Shop.Asks>().Now);
+        }
+    }
+
     // Outside the container's scopes such a lambda is kept as ever: a loop
     // doesn't make one each time round.
     static void LambdaInLoop()
@@ -1432,6 +1453,7 @@ static partial class Program
         LambdaInFactory();
         LambdaFromOutside();
         LambdaInLoop();
+        LambdaWithoutVariables();
         LateDisposal();
         HeapInner();
         Details();

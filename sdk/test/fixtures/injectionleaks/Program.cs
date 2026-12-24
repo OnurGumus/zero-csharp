@@ -38,6 +38,10 @@ sealed class Orders
     }
     public int Total => _db.Rows + _audit.Rows + _hours;
 }
+// The compiler keeps this lambda, and the one in the factory below, in a
+// hidden static: made in the first scope, used by all of them.
+sealed class Doubles { readonly Func<int, int> _twice = x => x * 2; public int Of(int x) => _twice(x); }
+sealed class Asks(Func<int> ask) { public int Now => ask(); }
 sealed class Fails { public Fails(IDb db) => throw new InvalidOperationException("no luck with " + db.Rows); }
 
 interface INowhere { }
@@ -508,6 +512,13 @@ static class Program
         for (int i = 0; i < rounds; i++)
         {
             if (kind == "plain") Serve();
+            else if (kind == "keptlambda")
+            {
+                using var scope = s_provider.CreateScope();
+                int now = scope.ServiceProvider.GetRequiredService<Asks>().Now;
+                if (scope.ServiceProvider.GetRequiredService<Doubles>().Of(i) + now != i * 2 + 7)
+                    Environment.FailFast("a kept lambda answered something else");
+            }
             else if (kind == "throws") Guarded(arena, s_throwing, "total 89");
             else if (kind == "constructor") Guarded(arena, s_failing, "no luck with 40");
             else if (kind == "dispose") Guarded(arena, s_badClose, "can't close with 40");
@@ -552,6 +563,8 @@ static class Program
         services.AddTransient<Audit>();
         services.AddScoped<Orders>();
         services.AddScoped<LongText>();
+        services.AddScoped<Doubles>();
+        services.AddScoped<Asks>(_ => new Asks(() => 7));
         services.AddScoped<Fails>();
         services.AddScoped<BadClose>();
         services.AddScoped<NeedsMissing>();

@@ -831,7 +831,7 @@ test_injection() {
     if ! run_in "$dir" injectionleaks-build build; then fail "$name" "injectionleaks failed to build"; return; fi
     for kind in plain throws constructor dispose missing ambiguous captive cycle rebuild async nested \
         fibers handed file filefails lazy lazyoutlives outlives deep fibercloses \
-        fibercatches threads shared race home writer; do
+        fibercatches threads shared race home writer keptlambda; do
         LOG=$WORK/injectionleaks-$kind.log
         if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe "bin/Debug/$TFM/injectionleaks")" "$kind" 2000); then
             fail "$name" "$kind"; return

@@ -156,6 +156,9 @@ a lambda it calls: number 2, from outside
 a lambda it calls: number 2, from outside
 a lambda it calls: number 2, from outside
 a loop's lambda: kept, 9
+without variables: 2, always the same
+without variables: 4, always the same
+without variables: 6, always the same
 closed late: tenant number 9
 closed late: tenant number 11
 wrapped: tenant number 13
