@@ -97,7 +97,7 @@ static partial class TemporaryCheck
         Check(stream, $"System.Void {stream}::Release(System.Boolean)", "ResponseReader.get_CanReuse",
             $"System.Void {handler}::Release({connection},System.Boolean)");
         Check(StreamType, ReadOne, "Span`1..ctor", $"System.Int32 {StreamType}::Read({WriteBytes})", "Span`1.get_Item");
-        var read = Check(stream, ReadResponse.Replace(StreamType, stream), "Stream.ValidateBufferArguments",
+        var read = Check(stream, StreamReadArray.Replace(StreamType, stream), "Stream.ValidateBufferArguments",
             "MemoryExtensions.AsSpan", $"System.Int32 {StreamType}::Read({WriteBytes})");
         var span = Check(stream, $"System.Int32 {stream}::Read({WriteBytes})", "Span`1.get_Length",
             "ResponseStream.Begin", "ResponseStream.Receive");

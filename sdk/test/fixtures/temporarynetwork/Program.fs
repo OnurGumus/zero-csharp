@@ -1,6 +1,7 @@
 module Program
 
 open System
+open System.IO
 open System.Net
 open System.Net.Sockets
 open System.Text
@@ -41,6 +42,22 @@ let connected (port: int) =
     match error with null -> true | _ -> false
 // docs:end
 
+// docs:serve
+let serveOne (listener: TcpListener) =
+    use scope = Temporary.Open()
+    let error = Catch.Run(Action(fun () ->
+        use client = listener.AcceptTcpClient()
+        let stream = client.GetStream()
+        let buffer: byte[] = Array.zeroCreate 512
+        let mutable n = stream.Read(buffer, 0, buffer.Length)
+        while n > 0 do
+            if buffer.[0] = byte '!' then
+                raise (IOException("a bad request"))
+            stream.Write(buffer, 0, n)
+            n <- stream.Read(buffer, 0, buffer.Length)))
+    match error with null -> true | _ -> false
+// docs:end
+
 // docs:dns
 let showAddresses (host: string) =
     use scope = Temporary.Open()
@@ -52,7 +69,39 @@ let countAddresses (host: string) =
     use scope = Temporary.Open()
     Dns.GetHostAddresses(host).Length
 
+let checkServer listener (port: int) bad =
+    use peer = new TcpClient()
+    peer.Client.Connect(IPEndPoint(IPAddress.Loopback, port))
+    peer.ReceiveTimeout <- 5000
+    let stream = peer.GetStream()
+    let message = if bad then "!"B else "hello"B
+    stream.Write(ReadOnlySpan<byte>(message))
+    peer.Client.Shutdown(SocketShutdown.Send)
+    let before = GC.GetTotalAllocatedBytes()
+    if serveOne listener = bad then failwith "serve status"
+    if GC.GetTotalAllocatedBytes() <> before then failwith "server heap grew"
+    let reply: byte[] = Array.zeroCreate 5
+    if not bad then
+        stream.ReadExactly(Span<byte>(reply))
+        if Encoding.UTF8.GetString(reply) <> "hello" then failwith "echo"
+    if stream.Read(Span<byte>(reply)) <> 0 || stream.Error <> SocketError.Success then
+        failwith "server did not close"
+
 #if REJECT
+let badClient (listener: TcpListener) =
+    use scope = Temporary.Open()
+    listener.AcceptTcpClient()
+
+let badError (listener: TcpListener) =
+    use scope = Temporary.Open()
+    Catch.Run(Action(fun () ->
+        use client = listener.AcceptTcpClient()
+        raise (IOException("a bad request"))))
+
+let badThrow bad =
+    use scope = Temporary.Open()
+    if bad then raise (IOException("outside Catch.Run"))
+
 let badAddress (host: string) =
     use scope = Temporary.Open()
     (Dns.GetHostAddresses(host)).[0]
@@ -112,7 +161,11 @@ let main _ =
         if countAddresses "localhost" = 0 then failwith "resolve"
         ask p) |> ignore
     Fiber.Run()
+    for _ in 1 .. 32 do
+        checkServer listener port true
+        checkServer listener port false
     listener.Stop()
+    if serveOne listener then failwith "stopped listener"
     ask port
     showAddresses "127.0.0.1"
     showAddresses "::1"

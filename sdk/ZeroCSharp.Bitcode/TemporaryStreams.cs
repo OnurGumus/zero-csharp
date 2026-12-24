@@ -11,6 +11,8 @@ static partial class TemporaryCheck
     const string ReaderDispose = "System.Void System.IO.TextReader::Dispose()";
     const string ReaderDisposeSlot = "System.Void System.IO.TextReader::Dispose(System.Boolean)";
     const string ReaderDisposeOverride = "System.Void System.IO.StreamReader::Dispose(System.Boolean)";
+    const string StreamReadArray = $"System.Int32 {StreamType}::Read(System.Byte[],System.Int32,System.Int32)";
+    const string StreamWriteArray = $"System.Void {StreamType}::Write(System.Byte[],System.Int32,System.Int32)";
     const string ReadBytes = "System.ReadOnlySpan`1<System.Byte>";
     const string WriteBytes = "System.Span`1<System.Byte>";
 

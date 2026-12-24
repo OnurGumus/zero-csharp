@@ -384,7 +384,8 @@ static partial class TemporaryCheck
     }
 
     static Value Analyze(MethodDefinition method, Op[] body, Value[] args, int depth, int scope,
-        Lazy<HashSet<string>>? contracts, List<ExceptionHandler>? nested = null, bool codec = false, Op? opening = null)
+        Lazy<HashSet<string>>? contracts, List<ExceptionHandler>? nested = null, bool codec = false,
+        Op? opening = null, bool catchAction = false)
     {
         bool library = contracts == null;
         var work = WorkArena(method, opening);
@@ -907,6 +908,15 @@ static partial class TemporaryCheck
                     Pop();
                     stack.Add(Fresh().Read());
                     break;
+                // Only the direct Catch.Run(Action) body has this recovery
+                // boundary. Its result already carries the scope's lifetime.
+                case Code.Newobj when catchAction && op.Operand is MethodReference
+                    { HasThis: true, FullName: "System.Void System.IO.IOException::.ctor(System.String)",
+                      DeclaringType.Scope: AssemblyNameReference { Name: "System.Private.CoreLib" } } &&
+                    op.Next is { OpCode.Code: Code.Throw } raise && region.Contains(raise) && !targets.Contains(raise):
+                    Pop(); // message
+                    returned ??= default(Value); // a caught throw can be the only exit
+                    continue;
                 case Code.Newobj when op.Operand is MethodReference span && ByteArraySpan(span):
                     stack.Add(Pop().Read());
                     break;
@@ -1085,7 +1095,7 @@ static partial class TemporaryCheck
                     break;
                 case Code.Ldlen: Pop(); stack.Add(default); break;
                 case Code.Conv_I: case Code.Conv_I4: case Code.Conv_I8:
-                case Code.Conv_U1 when library: case Code.Conv_U: case Code.Conv_U4: case Code.Conv_U8:
+                case Code.Conv_U1: case Code.Conv_U: case Code.Conv_U4: case Code.Conv_U8:
                 // F# isNull emits box on a reference type. Keep its lifetime.
                 case Code.Box when op.Operand is TypeReference
                     { MetadataType: MetadataType.String } or TypeReference { FullName: JNode, Scope.Name: "BflatLib" }: break;
@@ -1234,7 +1244,7 @@ static partial class TemporaryCheck
                         call.DeclaringType.Scope is AssemblyNameReference { Name: "BflatLib" } && contracts.Value.Contains(DnsLookup))
                         result = ReadOnlyArrayUse(method, op, region, targets)
                             ? Fresh() with { Receiver = TemporaryReceiver.Addresses } : Fresh();
-                    else if (contracts != null && NetworkCall(call, inputs, contracts, Fresh()) is { } networkResult)
+                    else if (contracts != null && NetworkCall(call, op.OpCode.Code, inputs, contracts, Fresh()) is { } networkResult)
                         result = networkResult;
                     else if (contracts != null && FileCall(call, inputs, contracts) is { } fileResult)
                         result = fileResult;

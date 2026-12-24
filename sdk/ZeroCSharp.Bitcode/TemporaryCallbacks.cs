@@ -120,6 +120,7 @@ static partial class TemporaryCheck
         var receiver = callback.Bound == TemporaryOrigin.Outside
             ? default : new Value(callback.Bound, function.Source);
         Value[] inputs = target.HasThis ? [receiver, .. arguments] : arguments;
-        return Analyze(target, target.Body.Instructions.ToArray(), inputs, depth + 1, -1, contracts, nested);
+        return Analyze(target, target.Body.Instructions.ToArray(), inputs, depth + 1, -1, contracts, nested,
+            catchAction: catchAction);
     }
 }

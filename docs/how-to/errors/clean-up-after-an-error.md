@@ -68,20 +68,6 @@ let serveGuarded (client: TcpClient) =
     Result.isOk served
 ```
 
-<div class="leak-note">
-
-⚠️ **A failed connection leaves an exception behind.** The F# example also
-allocates a buffer and a callback per connection. The SDK cannot check
-`ServeGuarded` inside `Temporary.Open()`. In a long-running server, use a
-[manual object scope](../memory/run-dotnet-code-in-an-arena.html#free-the-objects-of-every-round)
-around the call. Each connection needs its own arena because it can wait
-while other connections run.
-
-In C#, keep the `static` lambda in a `static readonly` field so the compiler
-doesn't [cache it in the first connection's scope](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope).
-
-</div>
-
 The connection, `client`, comes from outside. After a bad request, `Catch.Run` returns the
 exception, `client.Dispose()` runs on the next line, and the method returns false. The server can
 go on with its other connections.
@@ -99,6 +85,81 @@ explains this form.
 The comment mentions [fibers](../../concepts/glossary.html#fiber). A fiber is a lightweight
 thread, and a server usually gives each connection its own. A throw is only caught by a
 `Catch.Run` in the same fiber, so each connection needs its own call.
+
+### Free the memory of each connection
+
+Closing a connection releases its socket. In native Zero, a failed
+`ServeGuarded` call still leaves the exception in memory. The F# version
+also allocates a callback and a buffer on every call.
+
+If the worker can accept the connection itself, open a
+[temporary scope](../memory/temporary-scopes.html) around `Catch.Run`.
+Keep the listener outside so it can accept the next connection. This
+version needs an SDK build newer than 0.27.0 and the namespaces
+`System`, `System.IO` and `System.Net.Sockets`.
+
+<!-- sample: sdk/test/fixtures/temporarynetwork/Program.cs serve -->
+```csharp
+static Exception? Serve(TcpListener listener) => Catch.Run(() =>
+{
+    using var client = listener.AcceptTcpClient();
+    var stream = client.GetStream();
+    var buffer = new byte[512];
+    int n;
+    while ((n = stream.Read(buffer, 0, buffer.Length)) > 0)
+    {
+        if (buffer[0] == (byte)'!')
+            throw new IOException("a bad request");
+        stream.Write(buffer, 0, n);
+    }
+});
+
+static bool ServeOne(TcpListener listener)
+{
+    using var scope = Temporary.Open();
+    return Serve(listener) == null;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarynetwork/Program.fs serve -->
+```fsharp no-check reason="the temporary_network SDK test builds and runs it"
+let serveOne (listener: TcpListener) =
+    use scope = Temporary.Open()
+    let error = Catch.Run(Action(fun () ->
+        use client = listener.AcceptTcpClient()
+        let stream = client.GetStream()
+        let buffer: byte[] = Array.zeroCreate 512
+        let mutable n = stream.Read(buffer, 0, buffer.Length)
+        while n > 0 do
+            if buffer.[0] = byte '!' then
+                raise (IOException("a bad request"))
+            stream.Write(buffer, 0, n)
+            n <- stream.Read(buffer, 0, buffer.Length)))
+    match error with null -> true | _ -> false
+```
+
+Call `ServeOne(listener)` in C# or `serveOne listener` in F# with a
+started listener. The call waits for one connection. It returns `false`
+if accepting the connection or handling it throws. A read that returns
+zero ends the loop. Check `stream.Error` if you need to distinguish a
+broken connection from a normal end of input.
+
+On a normal return, `using` or `use` closes the client. On a throw,
+`Catch.Run` closes the socket because the callback opened it. Only the
+Boolean leaves the scope, so the client, stream, buffer, callback and
+any exception can all be freed together. In the SDK test, 32 bad requests
+alternated with 32 successful ones. The heap stayed the same size across
+each call.
+
+If another fiber accepts the connection and passes the client to
+`ServeGuarded`, the SDK cannot check that client's `GetStream()` inside
+`Temporary.Open()`. For that version, use a
+[manual object scope](../memory/run-dotnet-code-in-an-arena.html#free-the-objects-of-every-round)
+around the call. Give each active connection its own arena. In C#, keep
+the `static` lambda in a `static readonly` field so the compiler doesn't
+[cache it in the first connection's scope](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope).
 
 ## What Catch.Run cleans up for you
 

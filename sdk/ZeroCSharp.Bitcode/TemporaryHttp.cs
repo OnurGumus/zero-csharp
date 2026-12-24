@@ -67,7 +67,6 @@ static partial class TemporaryCheck
     const string GetStream = $"{StreamType} {Client}::GetStream(System.String)";
     const string GetHeaders = $"{Response} {Client}::Get(System.String,System.Net.Http.HttpCompletionOption)";
     const string OpenContent = $"{StreamType} {Content}::ReadAsStream()";
-    const string ReadResponse = $"System.Int32 {StreamType}::Read(System.Byte[],System.Int32,System.Int32)";
     const string ReadOne = $"System.Int32 {StreamType}::ReadByte()";
 
     // A lease has to be disposed even on a normal early return. Match the
@@ -112,7 +111,7 @@ static partial class TemporaryCheck
         if (receiver is R.StreamingReply or R.ResponseStream && FromCore(type) &&
             call.FullName == "System.Void System.IDisposable::Dispose()") return default(Value);
         if (receiver == R.ResponseStream && type.Scope is AssemblyNameReference { Name: "BflatLib" } &&
-            call.FullName is ReadResponse or ReadOne) return default(Value);
+            call.FullName is StreamReadArray or ReadOne) return default(Value);
         if (type.Scope is not AssemblyNameReference { Name: HttpAssembly }) return null;
         switch (call.FullName)
         {

@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -53,6 +54,28 @@ static class Program
     }
     // docs:end
 
+    // docs:serve
+    static Exception? Serve(TcpListener listener) => Catch.Run(() =>
+    {
+        using var client = listener.AcceptTcpClient();
+        var stream = client.GetStream();
+        var buffer = new byte[512];
+        int n;
+        while ((n = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            if (buffer[0] == (byte)'!')
+                throw new IOException("a bad request");
+            stream.Write(buffer, 0, n);
+        }
+    });
+
+    static bool ServeOne(TcpListener listener)
+    {
+        using var scope = Temporary.Open();
+        return Serve(listener) == null;
+    }
+    // docs:end
+
     // docs:dns
     static void ShowAddresses(string host)
     {
@@ -68,7 +91,46 @@ static class Program
         return Dns.GetHostAddresses(host).Length;
     }
 
+    static void CheckServer(TcpListener listener, int port, bool bad)
+    {
+        Span<byte> reply = stackalloc byte[5];
+        using var peer = new TcpClient();
+        peer.Client!.Connect(new IPEndPoint(IPAddress.Loopback, port));
+        peer.ReceiveTimeout = 5000;
+        var stream = peer.GetStream();
+        stream.Write(bad ? "!"u8 : "hello"u8);
+        peer.Client!.Shutdown(SocketShutdown.Send);
+        long before = GC.GetTotalAllocatedBytes();
+        if (ServeOne(listener) == bad) throw new Exception("serve status");
+        if (GC.GetTotalAllocatedBytes() != before) throw new Exception("server heap grew");
+        if (!bad)
+        {
+            stream.ReadExactly(reply);
+            if (Encoding.UTF8.GetString(reply) != "hello") throw new Exception("echo");
+        }
+        if (stream.Read(reply) != 0 || stream.Error != SocketError.Success)
+            throw new Exception("server did not close");
+    }
+
 #if REJECT
+    static TcpClient BadClient(TcpListener listener)
+    {
+        using var scope = Temporary.Open();
+        return listener.AcceptTcpClient();
+    }
+
+    static Exception? BadError(TcpListener listener)
+    {
+        using var scope = Temporary.Open();
+        return Serve(listener);
+    }
+
+    static void BadThrow(bool bad)
+    {
+        using var scope = Temporary.Open();
+        if (bad) throw new IOException("outside Catch.Run");
+    }
+
     static IPAddress BadAddress(string host)
     {
         using var scope = Temporary.Open();
@@ -148,7 +210,13 @@ static class Program
             Ask(p);
         });
         Fiber.Run();
+        for (int i = 0; i < 32; i++)
+        {
+            CheckServer(listener, port, true);
+            CheckServer(listener, port, false);
+        }
         listener.Stop();
+        if (ServeOne(listener)) throw new Exception("stopped listener");
         Ask(port);
         ShowAddresses("127.0.0.1");
         ShowAddresses("::1");

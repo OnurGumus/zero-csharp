@@ -9,6 +9,9 @@ static partial class TemporaryCheck
     const string Sockets = "System.Net.Sockets.";
     const string Socket = Sockets + "Socket";
     const string ClientSocket = Sockets + "TcpClient";
+    const string Listener = Sockets + "TcpListener";
+    const string TryAccept = $"System.Boolean {Socket}::TryAccept({Socket}&,{Sockets}SocketError&)";
+    const string AcceptClient = $"{ClientSocket} {Listener}::AcceptTcpClient()";
     const string NetworkStream = Sockets + "NetworkStream";
     const string Address = "System.Net.IPAddress";
     const string Endpoint = "System.Net.IPEndPoint";
@@ -47,7 +50,8 @@ static partial class TemporaryCheck
         };
     }
 
-    static Value? NetworkCall(MethodReference call, Value[] args, Lazy<HashSet<string>> contracts, Value fresh)
+    static Value? NetworkCall(MethodReference call, Code code, Value[] args,
+        Lazy<HashSet<string>> contracts, Value fresh)
     {
         if (!call.HasThis)
         {
@@ -69,15 +73,21 @@ static partial class TemporaryCheck
             return null;
         }
         if (type.Scope is not AssemblyNameReference { Name: "BflatLib" } ||
-            call.FullName is not (ClientHandle or ClientStream or ClientTimeout or ConnectSocket or NetworkRead or NetworkWrite) ||
+            call.FullName is not (ClientHandle or ClientStream or ClientTimeout or ConnectSocket or NetworkRead or NetworkWrite
+                or AcceptClient or StreamReadArray or StreamWriteArray) ||
             !contracts.Value.Contains(call.FullName)) return null;
         return (self.Receiver, call.FullName) switch
         {
+            // Accept is nonvirtual and always constructs a new client,
+            // even when the listener predates the scope.
+            (_, AcceptClient) => fresh with { Receiver = R.TcpClient },
             (R.TcpClient, ClientHandle) => fresh with { Receiver = R.Socket },
             (R.TcpClient, ClientStream) => fresh with { Receiver = R.NetworkStream },
             (R.TcpClient, ClientTimeout) => default(Value),
             (R.Socket, ConnectSocket) when args[1].Receiver == R.Endpoint => default(Value),
-            (R.NetworkStream, NetworkRead or NetworkWrite) => default(Value),
+            (R.NetworkStream, NetworkRead) => default(Value),
+            // A direct call would bypass the checked NetworkStream override.
+            (R.NetworkStream, NetworkWrite or StreamReadArray or StreamWriteArray) when code == Code.Callvirt => default(Value),
             _ => null
         };
     }
@@ -88,12 +98,25 @@ static partial class TemporaryCheck
     static void VerifyNetwork(ModuleDefinition module, List<string> signatures)
     {
         var seen = new HashSet<MethodDefinition>();
-        var types = new[] { Socket, ClientSocket, NetworkStream, Address, Endpoint,
+        var types = new[] { Socket, ClientSocket, Listener, NetworkStream, Address, Endpoint,
             Sockets + "SocketProgress", "System.Net.Dns", StreamType }
             .Select(module.GetType).ToHashSet();
         if (types.Contains(null))
             throw new ToolFailure("temporary-contracts", "Missing network type.");
         var entries = types.SelectMany(t => t.Methods).ToDictionary(m => m.FullName);
+        if (!entries.TryGetValue(AcceptClient, out var accept))
+            throw new ToolFailure("temporary-contracts", $"Cannot verify {AcceptClient}");
+        Visit(accept);
+        // The listener outlives the scope. Verify the fresh client and
+        // the nonvirtual calls that reach the accepting socket.
+        if (accept.IsStatic || accept.IsVirtual || accept.Body.HasExceptionHandlers || accept.Body.Instructions is not [
+                { OpCode.Code: Code.Ldarg_0 },
+                { OpCode.Code: Code.Call, Operand: MethodDefinition { IsVirtual: false, FullName: $"{Socket} {Listener}::get_Started()" } },
+                { OpCode.Code: Code.Callvirt, Operand: MethodDefinition { IsVirtual: false, FullName: $"{Socket} {Socket}::Accept()" } },
+                { OpCode.Code: Code.Newobj, Operand: MethodDefinition { FullName: $"System.Void {ClientSocket}::.ctor({Socket})" } },
+                { OpCode.Code: Code.Ret }])
+            throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {AcceptClient}");
+
         void Visit(MethodDefinition method)
         {
             if (!seen.Add(method)) return;
@@ -103,20 +126,36 @@ static partial class TemporaryCheck
                 if (op.OpCode.Code is Code.Stsfld or Code.Ldsfld or Code.Ldsflda or Code.Calli or Code.Ldvirtftn or
                         Code.Cpobj or Code.Cpblk ||
                     op.OpCode.Code == Code.Stobj && op.Operand is not TypeReference { FullName: "Catch/Ticket" } ||
-                    op.OpCode.Code == Code.Stind_Ref && method.Name is not
+                    // TryAccept writes the socket through an out parameter.
+                    // Never allow the address of a reference field as its destination.
+                    op.OpCode.Code == Code.Ldflda && op.Operand is FieldReference address && !address.FieldType.IsValueType ||
+                    op.OpCode.Code == Code.Ldelema && method.FullName == TryAccept ||
+                    op.OpCode.Code == Code.Stind_Ref && method.FullName != TryAccept && method.Name is not
                         ("TryParse" or "TryGetHostAddresses" or "TryToIP" or "Resolve" or "EndLookup") ||
                     op.OpCode.Code == Code.Stelem_Ref && method.Name is not ("TryGetHostAddresses" or "Addresses") ||
-                    op.OpCode.Code == Code.Stfld && op.Operand is FieldReference field && field.DeclaringType != method.DeclaringType)
+                    op.OpCode.Code == Code.Stfld && op.Operand is FieldReference field &&
+                        (field.DeclaringType != method.DeclaringType || field.DeclaringType.FullName == Listener ||
+                         field.DeclaringType.FullName == Socket && !field.FieldType.IsValueType))
                     throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {method.FullName} at {op}");
                 if (op.Operand is not MethodReference call) continue;
+                if (call.FullName == TryAccept &&
+                    (method.FullName != $"{Socket} {Socket}::Accept()" ||
+                     op.Previous?.Previous?.OpCode.Code is not (Code.Ldloca or Code.Ldloca_S)))
+                    throw new ToolFailure("temporary-contracts", $"Cannot verify output of {TryAccept}");
                 if (call is MethodDefinition nested && types.Contains(nested.DeclaringType))
                 {
-                    // ReadAtLeast dispatches to the override checked below.
-                    if (nested.FullName != $"System.Int32 {StreamType}::Read({WriteBytes})") Visit(nested);
+                    // ReadAtLeast and the array overloads dispatch to the
+                    // checked span overrides on this exact NetworkStream.
+                    if (nested.FullName is NetworkWrite or $"System.Int32 {StreamType}::Read({WriteBytes})")
+                    {
+                        if (op.OpCode.Code != Code.Callvirt || !nested.IsVirtual)
+                            throw new ToolFailure("temporary-contracts", $"Cannot verify dispatch of {nested.FullName}");
+                    }
+                    else Visit(nested);
                 }
                 else if (call.DeclaringType.FullName == Sockets + "SocketNative" &&
                          call is MethodDefinition native && call.Name is "Resolve" or "BeginLookup" or "EndLookup" or
-                             "Addresses" or "Read" or "Connect" or "ConnectStart" or "Write" or
+                             "Addresses" or "Read" or "Accept" or "AcceptOnce" or "Connect" or "ConnectStart" or "Write" or
                              "Send" or "SendSome" or "Receive" or "ReceiveOnce")
                     Visit(native);
                 else if (!NetworkLeaf(call))
@@ -125,19 +164,20 @@ static partial class TemporaryCheck
         }
 
         foreach (string entry in new[] { DnsLookup, NewClient, NewSocket, NewEndpoint, ClientHandle, ClientStream,
-            ClientTimeout, ConnectSocket, TryConnect, NetworkRead, NetworkWrite,
+            ClientTimeout, ConnectSocket, TryConnect, AcceptClient, NetworkRead, NetworkWrite, StreamReadArray, StreamWriteArray,
+            StreamReadArray.Replace(StreamType, NetworkStream), StreamWriteArray.Replace(StreamType, NetworkStream),
             $"System.String {Address}::ToString()", $"System.Void {Socket}::Dispose()",
             $"System.Void {ClientSocket}::Dispose()", $"System.Void {NetworkStream}::Dispose(System.Boolean)",
             $"System.Int32 {NetworkStream}::Read({WriteBytes})", $"System.Void {NetworkStream}::Write({ReadBytes})" })
         {
             if (!entries.TryGetValue(entry, out var method) ||
                 method.DeclaringType.FullName == NetworkStream && (!method.IsVirtual || method.IsNewSlot) ||
-                entry == NetworkWrite && !method.IsVirtual ||
+                entry is NetworkWrite or StreamReadArray or StreamWriteArray && !method.IsVirtual ||
                 entry == $"System.String {Address}::ToString()" && (!method.IsVirtual || method.IsNewSlot) ||
                 entry.EndsWith("::Dispose()") && (!method.IsVirtual || !method.IsFinal))
                 throw new ToolFailure("temporary-contracts", $"Cannot verify dispatch of {entry}");
-            // The base Write is never invoked on this exact NetworkStream.
-            if (entry != NetworkWrite) Visit(method);
+            // These calls dispatch to the NetworkStream overrides in this list.
+            if (entry is not (NetworkWrite or StreamReadArray or StreamWriteArray)) Visit(method);
             signatures.Add(entry);
         }
     }
@@ -152,7 +192,7 @@ static partial class TemporaryCheck
             "System.String System.String::FromChars(System.ReadOnlySpan`1<System.Char>)") return true;
         return type.FullName switch
         {
-            Sockets + "SocketNative" => call.Name is "Create" or "CloseHandle" or "Abandon" or
+            Sockets + "SocketNative" => call.Name is "Create" or "CloseHandle" or "Abandon" or "accept" or "Prepare" or
                 "Wait" or "ConnectResult" or "connect" or "get_Errno" or "InProgress" or "WouldBlock" or
                 "Interrupted" or "LastError" or
                 "SetOption" or "WakeAll" or "Deadline" or "get_MSG_NOSIGNAL" or "sendto" or "recvfrom" or "Failed" or
