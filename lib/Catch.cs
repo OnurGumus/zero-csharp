@@ -991,6 +991,7 @@ public static partial class Catch
     }
 
     // The caller holds the handle lock and both pointers are live.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static unsafe void Link(CatchFrame* frame, OpenHandle* handle)
     {
         unsafe
@@ -1035,6 +1036,7 @@ public static partial class Catch
 
     // Ordinary resources and locks belong to the first public Catch.Run.
     // Object and temporary scopes unwind before an inner handler runs.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     static unsafe CatchFrame* Listing(CatchFrame* frame)
     {
         unsafe
