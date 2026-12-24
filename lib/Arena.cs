@@ -106,6 +106,7 @@ public partial struct Arena
         public bool PerAllocation; // Overruns or Underruns: one block per allocation
         public bool Underruns;     // guard before the data instead of after it
         public bool Watched;       // on the leak report's list: Restore and Reset tell its growth watch
+        public bool Pooled;        // TemporaryPool's
         public nuint Used;         // bytes handed out, padding excluded
         public nuint Capacity;     // sum of all block sizes
         public nuint PeakUsed;     // the highest Used and Capacity so far;

@@ -972,7 +972,7 @@ static partial class Program
     {
         string prefix = "number " + Common().Count;
 #if ZERO && !ZERO_DOTNET
-        Arena work = Arena.Create();
+        Arena work = Arena.Create(4096, "temporary"); // the library's own have that name, too
         InArena(work, Builds(prefix));
         Arena.ObjectScope objects;
         unsafe { objects = work.AllocateObjectsHere(); } // SAFETY: destroyed below, when nothing in it is used anymore

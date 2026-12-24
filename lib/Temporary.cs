@@ -248,16 +248,16 @@ public partial struct Arena
             created = true;
             Arena memory = Create(getpagesize() <= 1024 ? 512u : 16384u,
                 "temporary", throwOnOutOfMemory: true);
+            unsafe { memory._state->Pooled = true; } // SAFETY: just created
             KeptForGood(memory);
             return memory;
         }
 
-        // Whether memory is one of the pool's: what is in it goes when its user is done.
+        // Whether memory is one of the pool's: what is in it goes when its
+        // user is done. (A program may call an arena "temporary", too.)
         internal static bool Owns(Arena memory)
         {
-            string name = "temporary";
-            // SAFETY: a live arena's state, whose Name is compared only.
-            unsafe { return memory._state != null && memory._state->Name == System.Runtime.CompilerServices.Unsafe.As<string, nint>(ref name); }
+            unsafe { return memory._state != null && memory._state->Pooled; } // SAFETY: a live arena's state
         }
 
         internal static Arena Take()
