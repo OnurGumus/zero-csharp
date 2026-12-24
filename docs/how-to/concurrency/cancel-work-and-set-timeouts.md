@@ -54,12 +54,9 @@ true`.
   task that may be canceled.
 - `pause.IsCanceled` then tells you what happened.
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The source and the task stay in memory, although `using`
-disposes the source. Run it in a function with an [object scope](#free-what-a-timeout-leaves-behind).
-
-</div>
+In zero mode, disposing the source stops its timer. The source and the task still take up memory.
+For repeated waits, [give each request temporary memory](#free-what-a-timeout-leaves-behind)
+or [sleep in a fiber](#cancel-a-fibers-wait).
 
 If you write a plain `await pause` instead, the cancellation is thrown as an exception, and
 because nothing can catch it, the whole program ends:
@@ -134,13 +131,9 @@ The conversion to `Task` is needed because `SuppressThrowing` can't be used on a
 operation takes a token of its own, as `Task.Delay` and many methods in this library do, pass the
 token there, so that the operation stops too.
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again**, about 700 bytes per call in C#. You can't free that memory
-at once either, because `Load` still uses it in the background. Pass the token to the operation, as
-[below](#free-what-a-timeout-leaves-behind).
-
-</div>
+In zero mode this C# example keeps about 700 bytes per call. Keep the memory alive until
+`Load` finishes, even if the caller has already printed `gave up`. The SDK refuses
+`WaitAsync` inside `Temporary.Open()` for this reason.
 
 .NET also has `WaitAsync(timeout)` without a token. That form is not there yet. A token source
 with a time does the same, as above. So does `Task.WhenAny`, which returns the task that is done
@@ -161,100 +154,139 @@ if obj.ReferenceEquals(first, page) then printfn "%s" page.Result
 else printfn "gave up"
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks too if it runs again and again.** Here nothing stops the loser, so prefer a token that the
-operation itself gets, as in the next section.
-
-</div>
+`WhenAny` also leaves tasks in memory in zero mode. The slower task can still be running.
+Wait for both tasks before freeing their memory. If you control the operation, you can
+often use a single wait instead.
 
 <a id="free-what-a-timeout-leaves-behind"></a>
 
 ### Free what a timeout leaves behind
 
-Zero has no garbage collector. So the source, the tasks and the page of every request stay in memory
-until the program ends. A program that asks a server every few seconds should free them.
+If you make the same request over and over, give each call a time limit and its own temporary
+memory. The call must finish using that memory before it returns. The examples below need a
+**newer build than SDK 0.27.0** and a native target with [fibers](use-fibers.html).
+Use `System`, `System.Threading` and `System.Threading.Tasks` in the examples.
 
-To do that, open an [object scope](../../concepts/glossary.html#object-scope) in
-an ordinary function. While it is open, all new objects go into an
-[arena](../../concepts/glossary.html#arena), a block of memory that the caller made before.
-When it closes, they are freed. By then the work must have **ended**, not only the waiting. So `Load`
-now takes the token and stops when it is canceled:
+#### In an async function
 
-```csharp no-sample
-static void PrintNews(Arena work, int limit)
+Here the request takes 50 milliseconds. To simulate it, `Load` waits for 50 milliseconds or
+the given limit, whichever is shorter. It checks the clock again when it resumes, since another
+fiber may have kept it waiting. A timeout returns zero. A successful call returns the length
+of the page, so the string can be freed in either case.
+
+<!-- sample: sdk/test/fixtures/temporarywaits/Program.cs load -->
+```csharp
+static async Task<int> Load(int limit)
 {
-    Arena.ObjectScope scope;
-    // SAFETY: the token ends the wait, so the task ends in the block.
-    unsafe { scope = work.OpenObjectScope(); }
-    using (scope)
+    if (limit <= 0) return 0;
+    long start = Environment.TickCount64;
+    string page = "news page".ToUpperInvariant();
+    await Temporary.Delay(limit < 50 ? limit : 50);
+    if (Environment.TickCount64 - start >= limit) return 0;
+    return page.Length;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarywaits/Program.fs load -->
+```fsharp no-check reason="the temporary_waits SDK test builds and runs it"
+let load (limit: int) = task {
+    if limit <= 0 then return 0
+    else
+        let start = Environment.TickCount64
+        let page = "news page".ToUpperInvariant()
+        do! Temporary.Delay(if limit < 50 then limit else 50)
+        if Environment.TickCount64 - start >= int64 limit then return 0
+        else return page.Length
+}
+```
+
+Create one [`Temporary.AsyncHandler`](../memory/temporary-async.html) for the whole batch.
+Await each call before starting the next. The handler frees the page after each call.
+
+<!-- sample: sdk/test/fixtures/temporarywaits/Program.cs request -->
+```csharp
+static async Task<int> ReadPages()
+{
+    var load = new Temporary.AsyncHandler(Load);
+    int first = await load.RunAsync(20);
+    int second = await load.RunAsync(2000);
+    return first + second;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarywaits/Program.fs request -->
+```fsharp no-check reason="the temporary_waits SDK test builds and runs it"
+let readPages () = task {
+    let handler = Temporary.AsyncHandler(fun limit -> load limit)
+    let! first = handler.RunAsync(20)
+    let! second = handler.RunAsync(2000)
+    return first + second
+}
+```
+
+With a 20 ms limit the first call returns zero. The second has two seconds, so it normally
+returns 9. In a server, keep the handler outside the request loop.
+
+[`Temporary.Delay`](../memory/temporary-async-waits.html#wait-for-a-time) starts its timer
+when you await it. Canceling the handler during a delay still leaves it waiting for that timer.
+For a real network request, the operation itself needs to honor the deadline. A delay alone
+can't interrupt it.
+
+#### In a fiber
+
+If the work runs in small steps, check the time left before each step. Here each part takes
+10 milliseconds. A different fiber can also cancel the wait by calling `Cancel()` on the
+source that supplied `stop`.
+
+<!-- sample: sdk/test/fixtures/temporarywaits/Program.cs news -->
+```csharp
+static void PrintNews(string name, int limit, CancellationToken stop)
+{
+    using var scope = Temporary.Open();
+    long start = Environment.TickCount64;
+    string page = name + " page";
+    for (int part = 0; part < 5; part++)
     {
-        using var source = new CancellationTokenSource(limit);
-        Task<string> page = Load("news", 50, source.Token);
-        ((Task)page).ConfigureAwait(
-                ConfigureAwaitOptions.SuppressThrowing)
-            .GetAwaiter().GetResult();
-        Console.WriteLine(page.IsCanceled ? "gave up" : page.Result);
-    }   // the source, the task and the page are freed here
-}
-
-static async Task<string> Load(
-    string name, int milliseconds, CancellationToken token)
-{
-    await Task.Delay(milliseconds, token);
-    return $"{name} page";
-}
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-let load (name: string) (milliseconds: int) (token: CancellationToken) =
-    task {
-        do! Task.Delay(milliseconds, token)
-        return name + " page"
+        long left = limit - (Environment.TickCount64 - start);
+        if (left <= 0 || !Fiber.Sleep(left < 10 ? left : 10, stop) ||
+            Environment.TickCount64 - start >= limit)
+        {
+            Console.WriteLine("gave up");
+            return;
+        }
     }
-
-[<Safety "the token ends the wait, so the task ends in the scope">]
-let printNews (work: Arena) (limit: int) =
-    arena work {
-        use source = new CancellationTokenSource(limit)
-        let page = load "news" 50 source.Token
-        (page :> Task).ConfigureAwait(
-            ConfigureAwaitOptions.SuppressThrowing)
-            .GetAwaiter().GetResult()
-        printfn "%s" (if page.IsCanceled then "gave up" else page.Result)
-    }   // the source, the task and the page are freed here
-```
-
-```csharp no-sample
-Arena work = Arena.Create(16 * 1024);     // once, before any loop
-PrintNews(work, 20);      // gave up
-PrintNews(work, 200);     // news page
+    Console.WriteLine(page);
+}
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-let work = Arena.Create(16un * 1024un)     // once, before any loop
-printNews work 20      // gave up
-printNews work 200     // news page
+<!-- sample: sdk/test/fixtures/temporarywaits/Program.fs news -->
+```fsharp no-check reason="the temporary_waits SDK test builds and runs it"
+let printNews (name: string) (limit: int) (stop: CancellationToken) =
+    use scope = Temporary.Open()
+    let start = Environment.TickCount64
+    let page = name + " page"
+    let mutable part = 0
+    let mutable waiting = true
+    while waiting && part < 5 do
+        let left = int64 limit - (Environment.TickCount64 - start)
+        waiting <-
+            left > 0L &&
+            Fiber.Sleep((if left < 10L then left else 10L), stop) &&
+            Environment.TickCount64 - start < int64 limit
+        if waiting then part <- part + 1
+    Console.WriteLine(if waiting then page else "gave up")
 ```
 
-A hundred calls leave nothing on the heap.
-
-- `GetAwaiter().GetResult()` waits like `await`, but in an ordinary function. A scope can't stay open
-  across an `await`.
-- Don't use `WaitAsync` or `WhenAny` for a timeout inside the scope. They give up while the work goes
-  on, and it would then use freed memory.
-- If the request itself can fail, look at `page.IsFaulted` before you read `page.Result`. Otherwise the
-  exception leaves the scope, and the scope's objects stay in the arena.
-- Calls that use the same arena must run one after another, or the program crashes. Give each task,
-  fiber or thread that calls the function
-  [an arena of its own](async-memory.html#wait-inside-an-object-scope).
-
-SDK 0.27.0 doesn't accept `Task.Delay` in a [temporary scope](../memory/temporary-async.html)
-(`ZERO036`), so this example uses an arena.
+Run this function [in a fiber](use-fibers.html#free-what-a-fiber-makes). With the name
+`"news"` and a limit of 1 millisecond it prints `gave up`. With 2000 milliseconds and no
+cancellation it normally prints `news page`. The [temporary scope](../memory/temporary-scopes.html)
+frees the page on both paths. No task is left running after the timeout.
 
 ## Stop a loop
 
@@ -309,17 +341,49 @@ let! steps = work stop.Token
 printfn "%d steps" steps
 ```
 
-<div class="leak-note">
+Each `Task.Delay` makes a new task. For a long async loop, use
+[`PeriodicTimer.WaitForNextTickAsync`](async-memory.html#what-waiting-costs) to avoid a new
+task each round.
 
-⚠️ **The loop leaks a little in every round**, because each `Task.Delay` is a new task. If it runs for a
-long time, wait with a [`PeriodicTimer`](async-memory.html#what-waiting-costs), which allocates nothing
-per round. If you start such a loop again and again, run it in an
-[object scope](#free-what-a-timeout-leaves-behind).
+If you're running on a fiber, you can also free the timer when the loop ends. Replace the
+async `Work` above with this ordinary function and call it without `await`. It needs a newer
+build than SDK 0.27.0.
 
-</div>
+<!-- sample: sdk/test/fixtures/temporarywaits/Program.cs work -->
+```csharp
+static int Work(CancellationToken stop)
+{
+    using var scope = Temporary.Open();
+    using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(5));
+    int steps = 0;
+    while (!stop.IsCancellationRequested && timer.WaitForNextTick())
+        if (!stop.IsCancellationRequested) steps++;
+    return steps;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarywaits/Program.fs work -->
+```fsharp no-check reason="the temporary_waits SDK test builds and runs it"
+let work (stop: CancellationToken) =
+    use scope = Temporary.Open()
+    use timer = new PeriodicTimer(TimeSpan.FromMilliseconds(5.0))
+    let mutable steps = 0
+    while not stop.IsCancellationRequested && timer.WaitForNextTick() do
+        if not stop.IsCancellationRequested then steps <- steps + 1
+    steps
+```
+
+The scope owns the timer. `WaitForNextTick()` lets other fibers run, and the loop checks for
+cancellation again before counting the tick. It may take until the next tick to notice a
+stop request. Use the default clock and keep the timer local. An asynchronous tick or a
+custom clock could keep a reference to the timer after the scope closes.
 
 To stop it at another moment, for example when the user presses a key, make the source without a
 time and call `stop.Cancel()` there.
+
+<a id="cancel-a-fibers-wait"></a>
 
 ## Cancel a fiber's wait
 
@@ -332,6 +396,35 @@ waits take a token too, and they never throw. They return `false` instead:
   [`FiberChannel`](use-channels.html#pass-values-through-channels) returns `false` if it was
   canceled. It also returns `false` when the channel is closed and empty, so look at the token to
   know which it was.
+
+To repeat a cancelable sleep, pass in the caller's token. With a newer build than SDK 0.27.0
+you can put the sleep in a temporary scope.
+
+<!-- sample: sdk/test/fixtures/temporarywaits/Program.cs pause -->
+```csharp
+static bool Pause(int milliseconds, CancellationToken stop)
+{
+    using var scope = Temporary.Open();
+    return Fiber.Sleep(milliseconds, stop);
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarywaits/Program.fs pause -->
+```fsharp no-check reason="the temporary_waits SDK test builds and runs it"
+let pause (milliseconds: int) (stop: CancellationToken) =
+    use scope = Temporary.Open()
+    Fiber.Sleep(int64 milliseconds, stop)
+```
+
+On a fiber, `Fiber.Sleep` removes its wake callback before returning. The scope then frees the
+objects made for that wait. If the token was already canceled, `Pause` returns `false` immediately.
+Outside a fiber the token is checked only before sleeping.
+
+Use one source for all waits that should stop together and cancel it from another fiber on
+the same thread. A canceled token stays canceled. If you create a new source outside the
+scope for every wait, those sources still take up memory.
 
 ## What works as in .NET, and what doesn't
 
@@ -351,3 +444,4 @@ controls](use-timers.html#use-another-clock).
 This section is for people working on zero-csharp itself, not for SDK projects.
 
 - Cancellation is in `lib/Cancellation.cs`. `samples/Tasks.cs` and `samples/Fibers.fs` test it.
+- Run `sdk/test/run.sh temporary_waits` to test the temporary examples in C# and F#.

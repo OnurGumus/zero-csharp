@@ -109,8 +109,8 @@ temporary objects across an await](../memory/temporary-async.html) explains it s
 - To wait for a time inside a handler, use
   [`Temporary.Delay`](../memory/temporary-async.html#wait-for-a-timer). The check doesn't accept
   `Task.Delay`.
-- `Temporary.Open()`, the form without `await`, must be closed before the next wait. Use it only
-  in a function that finishes without waiting.
+- Close `Temporary.Open()` before an `await`. With a newer build than SDK 0.27.0 a fiber can
+  [call `Fiber.Sleep` inside the scope](use-fibers.html#free-what-a-fiber-makes).
 
 <a id="wait-inside-an-object-scope"></a>
 

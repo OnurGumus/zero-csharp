@@ -181,6 +181,8 @@ handler. `Temporary.Delay` starts the timer only when you await it. Without `awa
 - Canceling the handler doesn't end the wait early. If your program must react to a cancellation quickly,
   wait for a short time.
 
+To give each call a time limit, [check the elapsed time after the delay](../concurrency/cancel-work-and-set-timeouts.html#free-what-a-timeout-leaves-behind).
+
 ### Advance time in a test
 
 Pass a clock to `Temporary.Delay(10, clock)`. Store it outside the handler in a

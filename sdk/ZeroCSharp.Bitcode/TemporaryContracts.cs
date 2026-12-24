@@ -144,6 +144,7 @@ static partial class TemporaryCheck
         Verify(implementation, [reader, default]);
         Verify(entry, [reader]);
         VerifyStreamOutput(module, signatures);
+        VerifySynchronousWaits(module, signatures);
         VerifyProcesses(module, signatures);
         VerifyCatchAction(module, signatures);
         VerifyJsonReader(module, signatures);

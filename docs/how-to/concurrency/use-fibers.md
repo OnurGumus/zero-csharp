@@ -102,80 +102,65 @@ A fiber gives its stack back when it ends, so in C# you can run the program abov
 without using more memory. But Zero has no garbage collector. If the fiber makes objects, such as a
 string, they stay in memory until the program ends.
 
-To free them, open an [object scope](../../concepts/glossary.html#object-scope) in the fiber. While
-it is open, all new objects of this fiber go into an
-[arena](../../concepts/glossary.html#arena), a block of memory that you made before.
-When it closes, they are freed. Here each dish gets a label:
+With a **newer build than SDK 0.27.0**, open a
+[temporary scope](../memory/temporary-scopes.html) inside each fiber. Here the cook makes a
+label before going to sleep and uses it again after waking up.
 
-```csharp no-sample
-static void Cook((Arena work, string name, int milliseconds) dish)
+<!-- sample: sdk/test/fixtures/temporarywaits/Program.cs cook -->
+```csharp
+static void Cook(string name, int milliseconds)
 {
-    Arena.ObjectScope scope;
-    // SAFETY: nothing made in the block is used after it.
-    unsafe { scope = dish.work.OpenObjectScope(); }
-    using (scope)
-    {
-        string label = $"{dish.name} for table 4";
-        Fiber.Sleep(dish.milliseconds);
-        Console.WriteLine($"{label}: ready");
-    }   // label is freed here
+    using var scope = Temporary.Open();
+    string label = name + " for table 4";
+    Fiber.Sleep(milliseconds);
+    Console.WriteLine(label + ": ready");
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-[<Safety "nothing made in the scope is used after it">]
-let cook (struct (work: Arena, name: string, milliseconds: int)) =
-    arena work {
-        let label = name + " for table 4"
-        Fiber.Sleep(int64 milliseconds)
-        Console.WriteLine(label + ": ready")
-    }   // label is freed here
-
-// Made once: passing `cook` itself makes a new object each time.
-let cookDish = Action<struct (Arena * string * int)>(cook)
+<!-- sample: sdk/test/fixtures/temporarywaits/Program.fs cook -->
+```fsharp no-check reason="the temporary_waits SDK test builds and runs it"
+let cook (name: string) (milliseconds: int) =
+    use scope = Temporary.Open()
+    let label = name + " for table 4"
+    Fiber.Sleep(int64 milliseconds)
+    Console.WriteLine(label + ": ready")
 ```
 
-The fibers take turns while their scopes are open, so **each fiber needs an arena of its own**. Make the
-arenas once, and use them for every meal:
+Each fiber gets its own temporary memory. While the tea is waiting, the toast can finish
+and free its label. The tea still has its own label when it wakes up.
 
-```csharp no-sample
-Arena tea = Arena.Create(4096);
-Arena toast = Arena.Create(4096);
-for (int meal = 1; meal <= 3; meal++)
+<!-- sample: sdk/test/fixtures/temporarywaits/Program.cs meal -->
+```csharp
+static void Meal()
 {
-    Fiber.Spawn((tea, "tea", 30), Cook);
-    Fiber.Spawn((toast, "toast", 10), Cook);
+    Fiber.Spawn(30, static ms => Cook("tea", ms));
+    Fiber.Spawn(10, static ms => Cook("toast", ms));
     Fiber.Run();
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-let tea = Arena.Create(4096un)
-let toast = Arena.Create(4096un)
-for meal in 1 .. 3 do
-    Fiber.Spawn(struct (tea, "tea", 30), cookDish) |> ignore
-    Fiber.Spawn(struct (toast, "toast", 10), cookDish) |> ignore
+<!-- sample: sdk/test/fixtures/temporarywaits/Program.fs meal -->
+```fsharp no-check reason="the temporary_waits SDK test builds and runs it"
+let tea = Action<int>(cook "tea")
+let toast = Action<int>(cook "toast")
+
+let meal () =
+    Fiber.Spawn(30, tea) |> ignore
+    Fiber.Spawn(10, toast) |> ignore
     Fiber.Run()
 ```
 
-A hundred meals leave nothing on the heap. Without the scopes, each meal leaves about 110 bytes in C#.
+Call `Meal()` in C# or `meal ()` in F# to run both fibers. The F# version creates its two
+actions once so it can reuse them for every meal. The SDK checks that neither label leaves
+`Cook`. Keep `Fiber.Spawn` and `Fiber.Run` outside the scope.
 
-Never let two fibers that can wait share one arena. The first scope to close frees memory that the other
-fiber still needs, and the program crashes. The same holds for
-[tasks](async-memory.html#wait-inside-an-object-scope) and
-[threads](protect-shared-data.html#give-each-thread-its-own-arena). SDK 0.27.0 refuses `Fiber.Sleep` in
-a [temporary scope](../memory/temporary-scopes.html) (`ZERO036`), so this example uses arenas.
-
-<div class="lang-text" data-lang="fsharp">
-
-In F#, the first program on this page leaves about 160 bytes per run, because an ordinary tuple and the
-function that you pass are objects. The `struct` tuple and `cookDish` avoid both.
-
-</div>
+For a wait you can stop early, [pass a token to `Fiber.Sleep`](cancel-work-and-set-timeouts.html#cancel-a-fibers-wait).
+If you manage [arenas](async-memory.html#wait-inside-an-object-scope) by hand, give each
+fiber its own arena. Closing one scope in a shared arena can free objects another fiber still needs.
 
 ## When a fiber gives up its turn
 

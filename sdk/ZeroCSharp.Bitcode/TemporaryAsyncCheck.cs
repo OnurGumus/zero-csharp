@@ -256,7 +256,7 @@ static partial class TemporaryCheck
                         (Gate(load) || (loop ? StaticHandler(load) : Clock(load) || HttpInput(load))) && ret.OpCode.Code == Code.Ret)
                         continue;
                     if (loop && LoopCall(call)) continue;
-                    if (!loop && HttpStatus(call)) continue;
+                    if (!loop && (HttpStatus(call) || MillisecondClock(call))) continue;
                     if (!loop && BufferedGet(call, true))
                     {
                         if (!DirectAwait(step, op, builder))

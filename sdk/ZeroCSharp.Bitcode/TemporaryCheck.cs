@@ -650,6 +650,13 @@ static partial class TemporaryCheck
                         Follow(tensor.Next, frame);
                         continue;
                     }
+                    if (contracts != null && PollCancellation(op, region, targets, contracts))
+                    {
+                        if (mayBorrow) frame.EndDictionaryLoans();
+                        stack.Add(default);
+                        Follow(op.Next.Next, frame);
+                        continue;
+                    }
                     if (!library && DateRead(op, region, targets) is { } date)
                     {
                         CheckRead(op);
@@ -922,6 +929,12 @@ static partial class TemporaryCheck
                         stack.Add(default);
                         break;
                     }
+                    if (contracts != null && ctor.DeclaringType.Scope.Name == "BflatLib" &&
+                        ctor.FullName == NewPeriodic && contracts.Value.Contains(NewPeriodic))
+                    {
+                        stack.Add(init[0] with { Receiver = TemporaryReceiver.PeriodicTimer });
+                        break;
+                    }
                     if (contracts != null && CompressionConstructor(ctor, init, contracts))
                     {
                         stack.Add(init[0] with { Receiver = TemporaryReceiver.Stream });
@@ -1091,6 +1104,8 @@ static partial class TemporaryCheck
                         result = Fresh().Read();
                     else if (!library && IsString(call) && call.FullName == "System.String System.String::Concat(System.String[])")
                         result = Fresh().Read();
+                    else if (contracts != null && (MillisecondClock(call) || SynchronousWait(call, inputs, contracts)))
+                        result = default;
                     else if (contracts != null && ArchiveCall(call, inputs, contracts, Fresh()) is { } archiveResult)
                         result = archiveResult;
                     else if (contracts != null && StreamCall(call, inputs, method, op, contracts) is { } streamResult)

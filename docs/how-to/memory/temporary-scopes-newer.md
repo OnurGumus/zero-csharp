@@ -376,6 +376,9 @@ refuses `Exception.Message` because a subclass can override it.
   in a native C# executable with only the core library and BflatLib. Construct the
   serializer inside the scope with `new XmlSerializer(typeof(Order))`. Keep the
   order and its lines there. The SDK checks the generated serializer and its registration.
+- **Fibers** can [keep objects across a sleep](../concurrency/use-fibers.html#free-what-a-fiber-makes).
+  Pass a token to `Fiber.Sleep` to [stop early](../concurrency/cancel-work-and-set-timeouts.html#cancel-a-fibers-wait)
+  or use a local `PeriodicTimer` with `WaitForNextTick()` for a loop.
 - **Compression** can [pack and unpack files](../libraries/compress-data.html#compress-many-files)
   and read ZIP entries. Open both ends of a copy inside the scope. To keep unpacked bytes,
   pass in a buffer and return the count.

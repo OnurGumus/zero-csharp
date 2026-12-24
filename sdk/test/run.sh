@@ -5784,6 +5784,56 @@ test_temporary_json_writer() {
     pass "$name"
 }
 
+test_temporary_waits() {
+    local name="temporary fiber waits and timeouts" lang project dir opt guard code
+    local tools=${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "waits-$lang")
+        cp "sdk/test/fixtures/temporarywaits/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "waits-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 40 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! grep -q 'waits passed' "$LOG" || grep -qi unobserved "$LOG" ||
+               [ "$(grep -c 'gave up' "$LOG")" != 2 ] || ! grep -q 'news page' "$LOG" ||
+               ! grep -q 'toast for table 4: ready' "$LOG" || ! grep -q 'tea for table 4: ready' "$LOG"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "waits-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe waits with Optimize=$opt"; return
+            fi
+            for guard in Delay Wait Race Source Register Outer Async Provider Save After; do
+                code=ZERO036
+                case "$guard" in Save|After) code=ZERO035 ;; esac
+                if ! grep -q "$code: .*[Bb]ad$guard " "$LOG"; then
+                    fail "$name" "$lang expected $code for $guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    local lib=$tools/../../ref/BflatLib.dll diagnostic
+    LOG=$dir/modified.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec \
+        sdk/test/fixtures/temporarywaits/Retain.fsx "$lib" "$dir" > "$LOG" 2>&1; then
+        fail "$name" "could not modify wait methods"; return
+    fi
+    for guard in Dispose Unlink Register WaitForNextTick; do
+        diagnostic="ZERO035: .*saved"
+        case "$guard" in Dispose|Unlink) diagnostic="Cannot verify cancellation callback removal" ;; esac
+        if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$dir/$guard.dll" "$dir/new.txt" > "$LOG" 2>&1 ||
+           ! grep -q "$diagnostic" "$LOG"; then
+            fail "$name" "accepted a retaining $guard"; return
+        fi
+    done
+    pass "$name"
+}
+
 test_temporary_compression() {
     local name="temporary compression and ZIP files" lang project dir opt guard code kind
     local packages=${NUGET_PACKAGES:-$HOME/.nuget/packages}
@@ -7145,7 +7195,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_compression temporary_database temporary_tensors temporary_processes temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_waits temporary_compression temporary_database temporary_tensors temporary_processes temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database
