@@ -179,8 +179,9 @@ It would be broken if you put the string in a list that was made outside, or pas
 still running when the row is done. The next row would then write over the string.
 To keep one of the strings, [copy it out of the arena](../memory/keep-a-string.html).
 
-You may know the simpler `Temporary.Open()`, whose use the SDK checks for you. That check can't
-follow `reader.GetString(0)`, which is why this example uses an arena.
+A build newer than SDK 0.27.0 can check [a temporary scope around the whole query](databases.html#read-a-column-that-can-be-null).
+Here the reader lives across many scopes, one per row. The SDK can't check a call to
+`GetString` on that older reader, so this example uses an arena.
 
 To have the lifetimes in such a method checked, give it the arena and the reader as parameters and
 mark it with `[NoEscape]`. [Check row lifetimes](../errors/prove-nothing-outlives-a-scope.html#check-row-lifetimes-with-noescape)

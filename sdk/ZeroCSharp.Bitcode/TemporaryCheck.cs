@@ -975,6 +975,11 @@ static partial class TemporaryCheck
                 // F# isNull emits box on a reference type. Keep its lifetime.
                 case Code.Box when op.Operand is TypeReference
                     { MetadataType: MetadataType.String } or TypeReference { FullName: JNode, Scope.Name: "BflatLib" }: break;
+                // Copy a numeric scalar out of its temporary box.
+                case Code.Unbox_Any when !library && !targets.Contains(op) && region.Contains(op.Previous) &&
+                    op.Previous.Operand is MethodReference { FullName: DbScalar, DeclaringType.Scope.Name: DataPackage } &&
+                    op.Operand is TypeReference { MetadataType: MetadataType.Int32 or MetadataType.Int64 }:
+                    Pop(); stack.Add(default); break;
                 // F# emits unbox.any for a cast to these reference types.
                 case Code.Unbox_Any when op.Operand is TypeReference
                     { Scope.Name: "BflatLib", FullName: Node or DomElement or JsonError }:
@@ -1065,6 +1070,9 @@ static partial class TemporaryCheck
                         result = serialized;
                     else if (contracts != null && BuilderCall(call, inputs, contracts, Fresh()) is { } built)
                         result = built;
+                    else if (contracts != null &&
+                        DatabaseCall(method, op, call, inputs, contracts, Fresh(), nested, targets) is { } dbResult)
+                        result = dbResult;
                     else if (contracts != null && ProcessCall(call, inputs, contracts, Fresh()) is { } processResult)
                         result = processResult;
                     else if (contracts != null && TensorCall(call, Fresh()) is { } tensorResult && contracts.Value.Contains(TensorCore))

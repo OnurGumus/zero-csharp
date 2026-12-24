@@ -5784,6 +5784,99 @@ test_temporary_json_writer() {
     pass "$name"
 }
 
+test_temporary_database() {
+    local name="temporary database commands" lang project dir opt guard code cases lib
+    local packages=${NUGET_PACKAGES:-$HOME/.nuget/packages}
+    local payload=$packages/zerocsharp.sdk/$VERSION_FOLDER/payload
+    local data=$packages/zerocsharp.data/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.Data.dll
+    local sqlite=$packages/zerocsharp.data.sqlite/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.Data.Sqlite.dll
+    local pg=$packages/zerocsharp.data.postgresql/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.Data.PostgreSql.dll
+    can_build "$name" || return
+    case "$HOST_OS" in
+        Darwin) if [ -z "${ZeroLibraryPath:-}" ] &&
+                   { [ ! -f /opt/homebrew/opt/sqlite/lib/libsqlite3.dylib ] ||
+                     [ ! -f /opt/homebrew/opt/libpq/lib/libpq.dylib ]; }; then
+                    skip "$name" "install sqlite and libpq with Homebrew"; return
+                fi
+                local ZeroLibraryPath=${ZeroLibraryPath:-"/opt/homebrew/opt/sqlite/lib;/opt/homebrew/opt/libpq/lib"}
+                export ZeroLibraryPath ;;
+        Linux)  if [ -z "${ZeroLibraryPath:-}" ]; then
+                    for lib in sqlite3 pq; do
+                        if ! compgen -G "/usr/lib/*/lib$lib.so" >/dev/null && [ ! -e "/usr/lib64/lib$lib.so" ]; then
+                            skip "$name" "install libsqlite3-dev and libpq-dev"; return
+                        fi
+                    done
+                fi ;;
+        *) skip "$name" "needs Linux or macOS"; return ;;
+    esac
+    for lang in cs fs; do
+        project=database
+        if [ "$lang" = fs ]; then project=databasefs; fi
+        dir=$(fixture "$project" "temporary-data-$lang")
+        cp "sdk/test/fixtures/temporarydatabase/Program.$lang" "$dir/Program.$lang"
+        # Compile both providers in the same program.
+        sed -i.bak 's/PackageReference Condition="[^"]*"/PackageReference/' "$dir/$project.${lang}proj"
+        for opt in true false; do
+            if ! run_in "$dir" "database-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 90 "$LOG" "bin/Debug/$TFM/$project") ||
+               ! grep -q "SQLite passed" "$LOG" ||
+               { [ -n "${ZERO_TEST_POSTGRES:-}" ] && ! grep -q "PostgreSQL passed" "$LOG"; }; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            # An earlier valid reference must not mask a renamed DLL with the same identity.
+            if [ "$opt" = true ]; then
+                for lib in "$data" "$sqlite" "$pg"; do
+                    cp "$lib" "$dir/other.dll"
+                    printf '\0' >> "$dir/other.dll"
+                    LOG=$dir/conflict.log
+                    if dotnet "$payload/tools/zero-bitcode/zero-bitcode.dll" check-temporary \
+                        "$dir/bin/Debug/$TFM/$project.dll" --references "$payload/ref/BflatLib.dll" \
+                        "$data" "$sqlite" "$pg" "$dir/other.dll" > "$LOG" 2>&1 ||
+                       ! grep -q 'ZERO036: .*[Cc]ountItems ' "$LOG"; then
+                        fail "$name" "$lang ignored conflicting $lib"; return
+                    fi
+                done
+            fi
+            if run_in "$dir" "database-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe database code with Optimize=$opt"; return
+            fi
+            cases="Save Text Owner Base Async Reader Tx Parameter"
+            if [ "$lang" = cs ]; then cases="$cases Replace"; fi
+            for guard in $cases; do
+                code=ZERO036
+                case "$guard" in Save|Text) code=ZERO035 ;; esac
+                if ! grep -q "$code: .*[Bb]ad$guard " "$LOG"; then
+                    fail "$name" "$lang expected $code for $guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    local tools=$payload/tools/zero-bitcode diagnostic
+    LOG=$dir/modified.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec \
+        sdk/test/fixtures/temporarydatabase/Retain.fsx "$data" "$dir" > "$LOG" 2>&1; then
+        fail "$name" "could not modify the database library"; return
+    fi
+    for lib in DbDataReader DbTransaction; do
+        diagnostic="ZERO035: .*saved"
+        if [ "$lib" = DbTransaction ]; then diagnostic="Cannot verify cleanup"; fi
+        if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
+            "$dir/new.txt" "$dir/$lib.dll" "$sqlite" "$pg" > "$LOG" 2>&1 ||
+           ! grep -q "$diagnostic" "$LOG"; then
+            fail "$name" "accepted a retaining $lib"; return
+        fi
+    done
+    pass "$name"
+    if [ -z "${ZERO_TEST_POSTGRES:-}" ]; then
+        skip "temporary PostgreSQL execution" "set ZERO_TEST_POSTGRES to a disposable database"
+    fi
+}
+
 test_temporary_tensors() {
     local name="temporary tensor views and results" lang project dir opt guard code cases i
     local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
@@ -6988,7 +7081,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_tensors temporary_processes temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_database temporary_tensors temporary_processes temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

@@ -376,6 +376,9 @@ refuses `Exception.Message` because a subclass can override it.
   in a native C# executable with only the core library and BflatLib. Construct the
   serializer inside the scope with `new XmlSerializer(typeof(Order))`. Keep the
   order and its lines there. The SDK checks the generated serializer and its registration.
+- **SQLite and PostgreSQL** can [run a statement per scope](../libraries/databases.html#free-what-a-statement-creates).
+  Keep the connection open, create the command inside the scope and return a number.
+  Bind readers and transactions with `using` or `use` and keep async calls outside.
 - **Tensors** can [add a row and return a total](../speed/use-tensors.html#free-the-temporaries).
   Keep the input tables across calls. Make the intermediate `float` tensors and views inside the
   scope and return a number. Writing through a view changes the caller's array.
