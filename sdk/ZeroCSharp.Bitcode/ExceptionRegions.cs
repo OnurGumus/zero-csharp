@@ -10,7 +10,7 @@ using static Mono.Cecil.Cil.OpCodes;
 
 namespace ZeroBitcode;
 
-sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, ModuleDefinition lib, bool fsharp, bool services)
+sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, ModuleDefinition lib, bool fsharp, ModuleDefinition? services)
 {
     internal static ToolFailure Error(string reason) => new("exceptions", "error ZERO039: " + reason);
 
@@ -28,6 +28,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             resolver.AddSearchDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         var options = new ReaderParameters { AssemblyResolver = resolver };
         using var system = ModuleDefinition.ReadModule(corePath, options);
+        var injection = references.FirstOrDefault(Reflection.IsInjectionLibrary);
+        using var services = injection == null ? null : ModuleDefinition.ReadModule(injection, options);
         var outputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string path in references)
         {
@@ -44,7 +46,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             if (library.Assembly.Name.HasPublicKey)
                 throw Error($"cannot rewrite signed library {path}");
             bool fsharp = library.AssemblyReferences.Any(r => r.Name == "FSharp.Core");
-            Rewrite(library, system, fsharp, references.Any(Reflection.IsInjectionLibrary));
+            Rewrite(library, system, fsharp, services);
             CompilerCaches.WriteWithSymbols(library, output);
         }
     }
@@ -87,7 +89,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             !(handlers.Count == 1 && IsAsync(method) && IsBuilderCatch(method, handlers[0]));
     }
 
-    public static void Rewrite(ModuleDefinition program, ModuleDefinition system, bool fsharp, bool services)
+    public static void Rewrite(ModuleDefinition program, ModuleDefinition system, bool fsharp, ModuleDefinition? services)
     {
         // Recovery shares the allocator and scratch snapshots in BflatLib.
         using var lib = ModuleDefinition.ReadModule(Path.Combine(Path.GetDirectoryName(system.FileName)!, "BflatLib.dll"));
@@ -97,7 +99,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
     }
 
     readonly bool allowTypeFilter = fsharp;
-    readonly MethodReference? finish = services ? Helper(module, lib, "Finish") : null;
+    readonly MethodReference? finish = services != null ? Helper(module, lib, "Finish") : null;
+    readonly TypeDefinition? serviceScope = services?.GetType("Microsoft.Extensions.DependencyInjection.ServiceScope");
     readonly MethodReference protect = Helper(module, lib, "Protect");
     readonly MethodReference protectGeneric = Helper(module, lib, "ProtectGeneric");
     readonly MethodReference scopeOrder = Helper(module, lib, "ScopeOrder");
@@ -306,11 +309,18 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             type is { FullName: "Microsoft.Extensions.DependencyInjection.IServiceScope",
                 Scope.Name: "ZeroCSharp.DependencyInjection" };
 
+        // The same local can hold a boxed scope or an unrelated object.
+        // Only check at runtime for stores that reach a handler or exit,
+        // and only when the program uses dependency injection.
+        bool MayBoxScope(TypeReference type) => Runtime.serviceScope != null &&
+            (ServiceScopeInterface(type) || type.FullName is "System.Object" or "System.IDisposable" or "System.ValueType");
+
         MethodReference RetainMethod(FieldDefinition field)
         {
             var type = originalTypes[field];
-            if (!ServiceScope(type)) return Runtime.retainScope;
-            var retain = type.Resolve()?.Methods.SingleOrDefault(m => m.Name == "RetainForHandler" && m.IsStatic);
+            if (ObjectScope(type)) return Runtime.retainScope;
+            string name = ServiceScope(type) ? "RetainForHandler" : "RetainBoxedForHandler";
+            var retain = Runtime.serviceScope?.Methods.SingleOrDefault(m => m.Name == name && m.IsStatic);
             if (retain == null)
                 throw Unsupported("retaining a service scope with this version of ZeroCSharp.DependencyInjection");
             return module.ImportReference(retain);
@@ -382,13 +392,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         {
             var v = store.Operand;
             var type = originalTypes[slots[v]];
-            bool service = ServiceScope(type);
-            // Boxing hides the cleanup ticket. Check the interface even
-            // when a factory performed the boxing, and direct conversions
-            // to object or IDisposable at the assignment site.
-            bool boxed = ServiceScopeInterface(type) ||
-                store.Previous is { OpCode.Code: Code.Box, Operand: TypeReference value } && ServiceScope(value);
-            if (!boxed && !ContainsScope(type)) return 0;
+            bool service = ServiceScope(type) || MayBoxScope(type);
+            if (!service && !ContainsScope(type)) return 0;
             // A ref local can already point at the destination when the
             // try starts. Reads via that alias never name the stored slot.
             if (type is ByReferenceType ||
@@ -400,9 +405,6 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             foreach (var region in regions)
             {
                 if (at < region.Begin || at >= region.End || !LiveAfterExit(store, region)) continue;
-                if (boxed)
-                    throw Unsupported("keeping a boxed ServiceScope across a protected block. " +
-                        "Assign CreateScope() to a ServiceScope local instead");
                 // A service scope owns a cleanup ticket but does not
                 // install an allocator that needs reactivation on failure.
                 if (service)
@@ -686,10 +688,15 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                             int levels = state == null ? owner.ScopeDepth(op) : 0;
                             if (levels > 0)
                             {
-                                Address();
-                                Emit(Op.Create(Ldflda, owner.Bind(field)));
+                                var retain = owner.RetainMethod(field);
+                                if (retain.Parameters[0].ParameterType is ByReferenceType)
+                                {
+                                    Address();
+                                    Emit(Op.Create(Ldflda, owner.Bind(field)));
+                                }
+                                else Emit(Op.Create(Ldloc, value));
                                 Emit(Op.Create(Ldc_I4, levels));
-                                Emit(Op.Create(Call, owner.RetainMethod(field)));
+                                Emit(Op.Create(Call, retain));
                             }
                             break;
                         default:

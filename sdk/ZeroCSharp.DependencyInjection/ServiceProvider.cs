@@ -68,6 +68,12 @@ namespace Microsoft.Extensions.DependencyInjection
         public static void RetainForHandler(ref ServiceScope scope, int levels) =>
             Catch.RetainScope(scope._ticket, levels);
 
+        /// <summary>Also handles factories and copies that hide the scope's static type.</summary>
+        public static void RetainBoxedForHandler(object? value, int levels)
+        {
+            if (value is ServiceScope scope) Catch.RetainScope(scope._ticket, levels);
+        }
+
         public IServiceProvider ServiceProvider =>
             _record != null && Volatile.Read(ref _record.Generation) == _generation
                 ? _record.State! : throw ServiceScopeState.Disposed();

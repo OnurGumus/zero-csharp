@@ -1,10 +1,7 @@
 #if SCOPE_CAPTURE || SCOPE_SAVE || SCOPE_IDENTITY || SCOPE_FORWARD
 #define CALLBACK
 #endif
-#if SCOPE_INTERFACE || SCOPE_FACTORY || SCOPE_OBJECT || SCOPE_DISPOSABLE
-#define BOXED
-#endif
-#if SCOPE_OUT || SCOPE_REF || SCOPE_FIELD || SCOPE_STATIC || SCOPE_ALIAS || SCOPE_HOLDER || CALLBACK || BOXED
+#if SCOPE_OUT || SCOPE_REF || SCOPE_FIELD || SCOPE_STATIC || SCOPE_ALIAS || SCOPE_HOLDER || CALLBACK
 using System;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -18,8 +15,6 @@ sealed class Indirect
     static Func<IServiceProvider> Identity(Func<IServiceProvider> read) => read;
     struct Holder { public ServiceScope Value; }
     static Holder Wrapped(ServiceProvider provider) => new Holder { Value = provider.CreateScope() };
-
-    static IServiceScope Boxed(ServiceProvider provider) => provider.CreateScope();
 
     static void Open(ServiceProvider provider, out ServiceScope result)
         => result = provider.CreateScope();
@@ -36,12 +31,6 @@ sealed class Indirect
         Holder holder = default;
 #elif SCOPE_CAPTURE || SCOPE_IDENTITY
         Func<IServiceProvider> read = null;
-#elif SCOPE_INTERFACE || SCOPE_FACTORY
-        IServiceScope local = null;
-#elif SCOPE_OBJECT
-        object local = null;
-#elif SCOPE_DISPOSABLE
-        IDisposable local = null;
 #elif SCOPE_OUT || SCOPE_REF
         ServiceScope local = default;
 #endif
@@ -51,8 +40,6 @@ sealed class Indirect
             Open(provider, out local);
 #elif SCOPE_HOLDER
             holder = Wrapped(provider);
-#elif SCOPE_FACTORY
-            local = Boxed(provider);
 #elif CALLBACK
             var captured = provider.CreateScope();
 #if SCOPE_SAVE
@@ -90,8 +77,6 @@ sealed class Indirect
             _ = read();
 #elif SCOPE_SAVE || SCOPE_FORWARD
             _ = s_read();
-#elif BOXED
-            _ = ((IServiceScope)local).ServiceProvider;
 #else
             _ = local.ServiceProvider;
 #endif

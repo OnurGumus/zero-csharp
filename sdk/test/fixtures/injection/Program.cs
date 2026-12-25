@@ -1155,6 +1155,39 @@ static partial class Program
     }
 
 #if ZERO && !ZERO_DOTNET
+    static object BoxObject(ServiceProvider provider) => provider.CreateScope();
+    static IDisposable BoxDisposable(ServiceProvider provider) => provider.CreateScope();
+    static IServiceScope BoxInterface(ServiceProvider provider) => provider.CreateScope();
+
+    static bool BoxedScopes(ServiceProvider provider, bool factory)
+    {
+        object saved = null;
+        IDisposable disposable = null;
+        IServiceScope typed = null;
+        object other = null;
+        try
+        {
+            object copy = factory ? BoxObject(provider) : provider.CreateScope();
+            saved = copy;
+            disposable = factory ? BoxDisposable(provider) : provider.CreateScope();
+            typed = factory ? BoxInterface(provider) : provider.CreateScope();
+            other = provider;
+            throw new InvalidOperationException();
+        }
+        catch (InvalidOperationException)
+        {
+            return ((IServiceScope)saved).ServiceProvider != null &&
+                ((IServiceScope)disposable).ServiceProvider != null &&
+                typed.ServiceProvider != null && ReferenceEquals(other, provider);
+        }
+        finally
+        {
+            typed?.Dispose();
+            disposable?.Dispose();
+            ((IDisposable)saved)?.Dispose();
+        }
+    }
+
     static bool SeparateRollbacks(ServiceProvider provider)
     {
         int first = 0, second = 0;
@@ -1811,6 +1844,7 @@ static partial class Program
         {
             for (int i = 0; i < 2; i++)
             {
+                if (!BoxedScopes(provider, i == 0)) return 6;
                 if (!SeparateRollbacks(provider)) return 5;
                 if (!LocalCallbacks(provider)) return 4;
                 if (!RetainedWork(provider)) return 3;
