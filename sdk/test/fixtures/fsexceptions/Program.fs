@@ -84,7 +84,7 @@ let passed (inner: (unit -> unit) -> string) (error: exn) =
         finally step 1
     with e -> step 2; if obj.ReferenceEquals(e, error) && order = 12 then "passed" else "wrong"
 
-// In Release, fsc marks the last call of these as a tail call.
+// In Release, fsc makes a tail call of the last call in these.
 let ending (next: string -> string -> string) work =
     try work () with :? FormatException -> step 4
     next "a" "b"
@@ -93,10 +93,23 @@ let measured (work: Arena) = arena work {
     use stream = new System.IO.MemoryStream()
     stream.WriteByte 1uy
     return int stream.Length }
+// Two functions that end by calling each other must not fill the stack.
+#if DEBUG
+let rounds = 1000
+#else
+let rounds = 3_000_000
+#endif
+let rec reading n =
+    (try (if n = 3 then raise (FormatException "bad")) with :? FormatException -> step 5)
+    waiting (n + 1)
+and waiting n =
+    (try () finally (if n = 4 then step 6))
+    if n > rounds then n else reading (n + 1)
 let ends () =
     order <- 0
     let text = ending (fun a b -> a + b) (fun () -> raise (FormatException "bad"))
-    text = "ab" && order = 4 && measured (Arena.Create()) = 1
+    text = "ab" && order = 4 && measured (Arena.Create()) = 1 &&
+        (order <- 0; reading 1 > rounds) && order = 56
 
 let listens () =
     let fail () = raise (FormatException "bad")

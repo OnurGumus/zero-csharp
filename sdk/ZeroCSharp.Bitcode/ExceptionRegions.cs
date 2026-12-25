@@ -363,11 +363,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             foreach (var v in source.Variables)
                 if (v.VariableType is PinnedType pinned)
                     v.VariableType = pinned.ElementType;
-            // In Release, fsc marks a method's last call as a tail call. An
-            // ordinary call does the same and only keeps this frame.
-            foreach (var i in source.Instructions)
-                if (i.OpCode.Code == Code.Tail)
-                    i.OpCode = OpCodes.Nop;
+            // A tail call, which fsc makes of a last call in Release, can stay:
+            // IL allows none in a protected block, so every region is done.
             if (source.Instructions.Any(i => i.OpCode.Code is Code.Jmp or Code.Arglist))
                 throw Unsupported("jumps to other methods or variable arguments in a method with handlers");
 

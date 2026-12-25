@@ -86,3 +86,15 @@ let listed () = [
 let around (work: Arena) =
     try arena work { return NativeInterop.NativePtr.stackalloc<byte> 4 |> ignore }
     with _ -> ()
+
+// A builder of your own gets functions, unless it is inline.
+type Log() =
+    member _.Delay(body: unit -> int) = body
+    member _.Run(body: unit -> int) = body ()
+    member _.Return(value: int) = value
+let log = Log()
+let logged () =
+    try log {
+            NativeInterop.NativePtr.stackalloc<byte> 4 |> ignore
+            return 1 }
+    with _ -> 0
