@@ -13,6 +13,7 @@
 
 #include <cbm.h>
 #include <cx16.h>
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -3064,17 +3065,21 @@ i32 cs_closedir(void *opened)
 // registers a function must keep. Runtime imports keep their names (no cs_)
 // and take the shadow stack first (see wasm/runtime.c); body gets the
 // caller's.
-#include <setjmp.h>
-
-void ZeroCatchCall(void *shadowStack, void **saved, void (*body)(void *, void *), void *argument)
+//
+// A call into another code bank selects it in RAM_BANK and puts the caller's
+// back after the call. A jump out of body skips that, so do it here. Both
+// functions stay in fixed RAM: the bank changes while they run.
+FIXED_RAM void ZeroCatchCall(void *shadowStack, void **saved, void (*body)(void *, void *), void *argument)
 {
     jmp_buf buffer;
+    volatile unsigned char bank = RAM_BANK;
     *saved = buffer;
     if (setjmp(buffer) == 0)
         body(shadowStack, argument);
+    RAM_BANK = bank;
 }
 
-void ZeroCatchJump(void *shadowStack, void *saved)
+FIXED_RAM void ZeroCatchJump(void *shadowStack, void *saved)
 {
     (void)shadowStack;
     longjmp(*(jmp_buf *)saved, 1);
