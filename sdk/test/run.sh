@@ -6935,7 +6935,7 @@ test_port_check() {
     code=0; run_in "$dir" port-unknown zero check cs/App.csproj --framework net8.0 || code=$?
     if [ "$code" != 2 ] || ! grep -q "Unknown framework" "$LOG"; then fail "$name" "accepted a nonexistent target"; return; fi
     mv "$dir/cs/Program.cs" "$dir/cs/Original.txt"
-    sed 's/>Exe</>library</' "$dir/cs/App.csproj" > "$dir/cs/Library.csproj"
+    sed 's/>Exe</>library</; s|</OutputType>|&<NativeLib>Shared</NativeLib>|' "$dir/cs/App.csproj" > "$dir/cs/Library.csproj"
     echo 'public class Library { }' > "$dir/cs/Program.cs"
     if ! run_in "$dir" port-library zero check cs/Library.csproj; then fail "$name" "lowercase library failed"; return; fi
     mv "$dir/cs/Review.txt" "$dir/cs/Program.cs"
@@ -6946,9 +6946,14 @@ test_port_check() {
     done
     mv "$dir/cs/Handlers.txt" "$dir/cs/Program.cs"
     code=0; run_in "$dir" port-cs-handlers zero check cs/App.csproj || code=$?
-    if [ "$code" != 1 ] || ! grep -Fq "Exception handling differences (2)" "$LOG" ||
+    if [ "$code" != 1 ] || ! grep -Fq "Exception handling differences (8)" "$LOG" ||
         ! grep -Fq "Program.cs(4," "$LOG" || ! grep -Fq "Program.cs(12," "$LOG"; then
-        fail "$name" "expected an iterator and a stackalloc in a handler"; return
+        fail "$name" "expected four iterators and four stackallocs"; return
+    fi
+    # Where handlers don't run, every one is reported, and nothing else.
+    code=0; run_in "$dir" port-cs-off zero check cs/Library.csproj || code=$?
+    if [ "$code" != 1 ] || ! grep -Fq "Exception handling differences (4)" "$LOG" || ! grep -Fq "doesn't run catch" "$LOG"; then
+        fail "$name" "expected every handler of a native library"; return
     fi
     code=0; run_in "$dir" port-multi zero check fs/App.fsproj || code=$?
     if [ "$code" != 2 ] || ! grep -q -- "--framework" "$LOG"; then fail "$name" "framework choice missing"; return; fi
@@ -6956,7 +6961,7 @@ test_port_check() {
     code=0; run_in "$dir" port-fs-review zero check fs/App.fsproj --framework net11.0 || code=$?
     if [ "$code" != 1 ]; then fail "$name" "F# findings exited with $code"; return; fi
     for pattern in "3 source files" "Review.fs(4," "FS0741" "ProjectReference" "Possible reflection (1)" \
-        "Exception handling differences (0)" \
+        "Exception handling differences (1)" "Review.fs(26," \
         "Possible allocations in loops (1)"; do
         if ! grep -Fq "$pattern" "$LOG"; then fail "$name" "F# report missing $pattern"; return; fi
     done

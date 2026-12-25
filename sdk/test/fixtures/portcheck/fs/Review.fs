@@ -20,3 +20,9 @@ let conditional (items: int[]) = task {
         try return items[0] with _ -> return -1
     else return 0
 }
+
+let buffer () =
+    try
+        let bytes = NativeInterop.NativePtr.stackalloc<byte> 4
+        NativeInterop.NativePtr.read bytes
+    with _ -> 0uy
