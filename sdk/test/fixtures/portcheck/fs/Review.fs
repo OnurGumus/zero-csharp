@@ -50,3 +50,30 @@ let afterUse () =
     use stream = new System.IO.MemoryStream()
     let bytes = NativeInterop.NativePtr.stackalloc<byte> 4
     stream.Length
+
+// Not in a protected block: fixed has no handler, a temporary scope has rules
+// of its own, and a builder or lazy gets a function.
+let pinned (text: byte[]) =
+    use p = fixed text
+    NativeInterop.NativePtr.stackalloc<byte> 4 |> ignore
+let scoped () =
+    use scope = Temporary.Open()
+    NativeInterop.NativePtr.stackalloc<byte> 4 |> ignore
+let waiting () = task {
+    use stream = new System.IO.MemoryStream()
+    try NativeInterop.NativePtr.stackalloc<byte> 4 |> ignore
+    with _ -> ()
+}
+let later () =
+    try lazy (NativeInterop.NativePtr.stackalloc<byte> 4 |> ignore)
+    with _ -> lazy ()
+
+// An ordinary try inside a builder is one.
+let mixed () = task {
+    let size =
+        try
+            NativeInterop.NativePtr.stackalloc<byte> 4 |> ignore
+            4
+        with _ -> 0
+    return size
+}

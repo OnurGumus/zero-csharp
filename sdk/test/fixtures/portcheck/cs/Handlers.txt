@@ -48,4 +48,11 @@ static class Sizes
         Span<byte> own = stackalloc byte[4];
         return own.Length + size;
     }
+    // The build has other rules for a temporary scope (ZERO036).
+    public static int Temporarily()
+    {
+        using var scope = Temporary.Open();
+        Span<byte> own = stackalloc byte[4];
+        return own.Length;
+    }
 }

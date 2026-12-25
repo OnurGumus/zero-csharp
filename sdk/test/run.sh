@@ -6991,7 +6991,7 @@ test_port_check() {
     code=0; run_in "$dir" port-fs-review zero check fs/App.fsproj --framework net11.0 || code=$?
     if [ "$code" != 1 ]; then fail "$name" "F# findings exited with $code"; return; fi
     for pattern in "3 source files" "Review.fs(4," "FS0741" "ProjectReference" "Possible reflection (1)" \
-        "Exception handling differences (3)" "Review.fs(26," "Review.fs(31," "Review.fs(51," \
+        "Exception handling differences (4)" "Review.fs(26," "Review.fs(31," "Review.fs(51," "Review.fs(75," \
         "Possible allocations in loops (1)"; do
         if ! grep -Fq "$pattern" "$LOG"; then fail "$name" "F# report missing $pattern"; return; fi
     done
