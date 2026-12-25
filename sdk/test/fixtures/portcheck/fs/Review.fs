@@ -77,3 +77,12 @@ let mixed () = task {
         with _ -> 0
     return size
 }
+
+// These handlers end up in the method itself.
+let listed () = [
+    use stream = new System.IO.MemoryStream()
+    NativeInterop.NativePtr.stackalloc<byte> 4 |> ignore
+    yield 1 ]
+let around (work: Arena) =
+    try arena work { return NativeInterop.NativePtr.stackalloc<byte> 4 |> ignore }
+    with _ -> ()
