@@ -37,19 +37,36 @@ let private usingDeclaration (node: SyntaxNode) =
     | :? LocalDeclarationStatementSyntax as local -> not (local.UsingKeyword.IsKind SyntaxKind.None)
     | _ -> false
 
+/// Temporary.Open() has rules of its own (ZERO036), and its cleanup isn't
+/// rewritten.
+let private opensTemporary (value: SyntaxNode) =
+    match value with
+    | :? InvocationExpressionSyntax as call -> call.Expression.ToString() = "Temporary.Open"
+    | _ -> false
+
+let private onlyTemporary (declaration: VariableDeclarationSyntax) =
+    declaration.Variables |> Seq.forall (fun v -> not (isNull v.Initializer) && opensTemporary v.Initializer.Value)
+
+let private protectingDeclaration (node: SyntaxNode) =
+    match node with
+    | :? LocalDeclarationStatementSyntax as local -> usingDeclaration node && not (onlyTemporary local.Declaration)
+    | _ -> false
+
 /// Whether the statement around a node protects it with a handler.
 let private protects (node: SyntaxNode, parent: SyntaxNode) =
     match parent with
     | :? TryStatementSyntax as t -> node = t.Block || (node :? CatchClauseSyntax && not (isNull t.Finally))
-    | :? UsingStatementSyntax as u -> node = u.Statement
+    | :? UsingStatementSyntax as u ->
+        node = u.Statement &&
+        not (if isNull u.Declaration then opensTemporary u.Expression else onlyTemporary u.Declaration)
     | :? LockStatementSyntax as l -> node = l.Statement
     | :? CommonForEachStatementSyntax as f -> node = f.Statement
     | :? BlockSyntax | :? GlobalStatementSyntax | :? CompilationUnitSyntax | :? SwitchSectionSyntax ->
         parent.ChildNodes()
         |> Seq.takeWhile (fun n -> n <> node)
         |> Seq.exists (function
-            | :? GlobalStatementSyntax as g -> usingDeclaration g.Statement
-            | n -> usingDeclaration n)
+            | :? GlobalStatementSyntax as g -> protectingDeclaration g.Statement
+            | n -> protectingDeclaration n)
     | _ -> false
 
 let private refusedHandler (node: SyntaxNode) =
@@ -125,15 +142,17 @@ let fsharp handlersRun defines file source =
         // Only the bodies translated by a computation expression builder
         // get its handlers. Conditions, arguments and local functions are
         // ordinary expressions, even when they appear inside task { }.
-        let rec inBodyOf builders handler path =
+        let rec inBodyOf accepts handler path =
             let contains (body: SynExpr) = Range.rangeContainsRange body.Range handler
             match path with
             | SyntaxNode.SynExpr (SynExpr.ComputationExpr _) ::
               SyntaxNode.SynExpr (SynExpr.App(funcExpr = SynExpr.Ident id)) :: _ ->
-                List.contains id.idText builders
-            | SyntaxNode.SynExpr (SynExpr.ArrayOrListComputed _) :: _ -> List.contains "seq" builders
+                accepts id.idText
+            // A builder with arguments, such as arena work { }.
+            | SyntaxNode.SynExpr (SynExpr.ComputationExpr _) :: _ -> accepts ""
+            | SyntaxNode.SynExpr (SynExpr.ArrayOrListComputed _) :: _ -> accepts "seq"
             | SyntaxNode.SynMatchClause (SynMatchClause(resultExpr = body)) :: outer ->
-                contains body && inBodyOf builders handler outer
+                contains body && inBodyOf accepts handler outer
             | SyntaxNode.SynExpr parent :: outer ->
                 let translated =
                     match parent with
@@ -145,24 +164,35 @@ let fsharp handlersRun defines file source =
                     | SynExpr.For(doBody = body) | SynExpr.ForEach(bodyExpr = body)
                     | SynExpr.TryFinally(tryExpr = body) -> contains body
                     | _ -> false
-                translated && inBodyOf builders handler outer
+                translated && inBodyOf accepts handler outer
             | _ -> false
-        let handledByBuilder = inBodyOf [ "task"; "backgroundTask"; "async" ]
+        let handledByBuilder = inBodyOf (fun name -> List.contains name [ "task"; "backgroundTask"; "async" ])
         // A handler in a value that the sequence yields is an ordinary one.
-        let handledBySequence = inBodyOf [ "seq" ]
-        // The body of a function that the block makes is outside its try.
-        let inTry (inner: range) =
-            path
-            |> List.takeWhile (function
-                | SyntaxNode.SynExpr (SynExpr.Lambda _ | SynExpr.MatchLambda _)
-                | SyntaxNode.SynBinding (SynBinding(headPat = SynPat.LongIdent(argPats = SynArgPats.Pats (_ :: _)))) -> false
-                | _ -> true)
-            |> List.exists (function
-                | SyntaxNode.SynExpr (SynExpr.TryWith(tryExpr = body) | SynExpr.TryFinally(tryExpr = body)) ->
-                    Range.rangeContainsRange body.Range inner
-                | SyntaxNode.SynExpr (SynExpr.LetOrUse binding) when binding.IsUse ->
-                    Range.rangeContainsRange binding.Body.Range inner
-                | _ -> false)
+        let handledBySequence = inBodyOf (fun name -> name = "seq")
+        let inBuilder = inBodyOf (fun _ -> true)
+        // fixed only pins, and Temporary.Open() has rules of its own (ZERO036).
+        let rec needsNoHandler = function
+            | SynExpr.Paren(expr = value) | SynExpr.Typed(expr = value) -> needsNoHandler value
+            | SynExpr.Fixed _ -> true
+            | SynExpr.App(funcExpr = SynExpr.LongIdent(longDotId = name)) ->
+                (name.LongIdent |> List.map _.idText) = [ "Temporary"; "Open" ]
+            | _ -> false
+        // Look out as far as the method that fsc makes. A builder gets the
+        // rest of its block as a function, so its try and use are calls.
+        let rec inTry (inner: range) path =
+            let contains (body: SynExpr) = Range.rangeContainsRange body.Range inner
+            let protects (block: SynExpr) outer = not (inBuilder block.Range outer) || inTry inner outer
+            match path with
+            | SyntaxNode.SynExpr (SynExpr.Lambda _ | SynExpr.MatchLambda _ | SynExpr.Lazy _ | SynExpr.ComputationExpr _) :: _
+            | SyntaxNode.SynBinding (SynBinding(headPat = SynPat.LongIdent(argPats = SynArgPats.Pats (_ :: _)))) :: _
+            | [] -> false
+            | SyntaxNode.SynExpr (SynExpr.TryWith(tryExpr = body) | SynExpr.TryFinally(tryExpr = body) as block) :: outer
+                when contains body -> protects block outer
+            | SyntaxNode.SynExpr (SynExpr.LetOrUse binding as block) :: outer
+                when binding.IsUse && contains binding.Body &&
+                     not (binding.Bindings |> List.forall (fun (SynBinding(expr = value)) -> needsNoHandler value)) ->
+                protects block outer
+            | _ :: outer -> inTry inner outer
         match node with
         | SyntaxNode.SynExpr expr ->
             match expr with
@@ -173,7 +203,7 @@ let fsharp handlersRun defines file source =
             | SynExpr.TryFinally _ when not handlersRun && not (handledByBuilder expr.Range path) ->
                 add expr.Range Exceptions "In this project a raise skips a synchronous finally. Put the cleanup after Catch.Run."
             | SynExpr.LongIdent(longDotId = name) when
-                handlersRun && inTry expr.Range && (List.last name.LongIdent).idText = "stackalloc" ->
+                handlersRun && inTry expr.Range path && (List.last name.LongIdent).idText = "stackalloc" ->
                 add expr.Range Exceptions "The native build refuses stackalloc inside try, or after use (ZERO039). Allocate before it."
             | SynExpr.DotGet(longDotId = name) | SynExpr.LongIdent(longDotId = name) ->
                 let last = List.last name.LongIdent
