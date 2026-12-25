@@ -854,6 +854,9 @@ public static partial class Catch
         public bool CloseLater;              // a Catch.Run took it while Busy: the last of them closes it
         public bool Taken;                   // a Catch.Run took it (CloseAll), as opposed to its owner closing it (Claim)
         public bool Deferred;                // a callback owned by this invocation only
+#if ZERO_SDK
+        public bool RegionOwned;             // scopes and callbacks follow the immediate parent
+#endif
     }
 
     /// <summary>What a File or Socket keeps of its record, from Opened.</summary>
@@ -1198,6 +1201,11 @@ public static partial class Catch
             handle->Wake = wake;
             handle->Taken = false;
             handle->Deferred = deferred;
+#if ZERO_SDK
+            // An object scope has a Close function just like a file.
+            // Remember which list the caller selected even after a move.
+            handle->RegionOwned = innerFrame != null;
+#endif
             handle->CloseLater = false;
             handle->Value = value;
             Lock();
@@ -1612,7 +1620,11 @@ public static partial class Catch
                 while (opened != null)
                 {
                     OpenHandle* next = opened->Next;
+#if ZERO_SDK
+                    bool file = outer != files && !opened->RegionOwned;
+#else
                     bool file = outer != files && opened->Close != null && !opened->Deferred;
+#endif
                     OpenHandle** link = file ? filePlace : place;
                     opened->Link = link;
                     if (link == null)
@@ -1721,7 +1733,11 @@ public static partial class Catch
                     OpenHandle* next = null;
                     var item = (OpenHandle*)mark->Handles;
                     for (; item != null && item != ticket.Handle; item = item->Next)
-                        if (item->Deferred && next == null) next = item;
+                    {
+                        // A newer scope owns the callbacks above its ticket.
+                        if (IsScope(item)) next = null;
+                        else if (item->Deferred && next == null) next = item;
+                    }
                     if (item == null || item->Uses != ticket.Uses || next == null)
                     {
                         Unlock();

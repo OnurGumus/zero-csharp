@@ -15,6 +15,29 @@ static class Program
         }
     }
 
+    static void LeaveOpen(Arena arena)
+    {
+        // SAFETY: the caller throws before any object can escape.
+        unsafe { _ = arena.AllocateObjectsHere(); }
+    }
+
+    static bool HandOverToParent(Arena arena)
+    {
+        int completed = 0;
+        for (int i = 0; i < 5; i++)
+        {
+            try
+            {
+                try { LeaveOpen(arena); }
+                finally { completed++; }
+                _ = (new int[1])[index];
+            }
+            catch (IndexOutOfRangeException) { }
+        }
+        // ZeroLeakReport also verifies all five records were retired.
+        return completed == 5;
+    }
+
     static void ThrowInScope(Arena arena, bool rewindObjects)
     {
         // SAFETY: the using cleanup promotes the exception before rewinding.
@@ -521,6 +544,7 @@ static class Program
         if (!CopiedScope(arena, second, true)) return 18;
         if (!RethrowExisting(arena, false) || !RethrowExisting(arena, true)) return 20;
         if (!MixedGraph(arena)) return 21;
+        if (!HandOverToParent(arena)) return 22;
         Finish(second);
         Finish(arena);
         Console.WriteLine("PASS");

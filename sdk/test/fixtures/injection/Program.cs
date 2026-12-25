@@ -1155,6 +1155,29 @@ static partial class Program
     }
 
 #if ZERO && !ZERO_DOTNET
+    static bool SeparateRollbacks(ServiceProvider provider)
+    {
+        int first = 0, second = 0;
+        var error = Catch.Run(() =>
+        {
+            var a = provider.CreateScope();
+            Catch.Defer(() => first++);
+            var b = provider.CreateScope();
+            Catch.Defer(() => second++);
+            try
+            {
+                try { throw new InvalidOperationException(); }
+                finally { a.Dispose(); }
+            }
+            catch (InvalidOperationException)
+            {
+                _ = b.ServiceProvider;
+                b.Dispose();
+            }
+        });
+        return error == null && first == 1 && second == 0;
+    }
+
     static ServiceScope BeginWork(ServiceProvider provider)
     {
         var scope = provider.CreateScope();
@@ -1788,6 +1811,7 @@ static partial class Program
         {
             for (int i = 0; i < 2; i++)
             {
+                if (!SeparateRollbacks(provider)) return 5;
                 if (!LocalCallbacks(provider)) return 4;
                 if (!RetainedWork(provider)) return 3;
                 if (!ScopeInHandler(provider)) return 2;
