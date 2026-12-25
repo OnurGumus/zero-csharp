@@ -74,6 +74,105 @@ static class Program
     }
     // docs:end
 
+    // docs:joined-price
+    static async Task<int> LoadPrice(int id)
+    {
+        if (id < 0 || id > int.MaxValue / 2) return -1;
+        await Temporary.Delay(10);
+        return id * 2;
+    }
+
+    static ScriptEngine PrepareJoined(Temporary.AsyncHandler prices)
+    {
+        var host = new ScriptHost();
+        if (!host.TryAdd("price", ReadPrices, 5,
+                         id => prices.RunAsync(id).Result))
+            throw new Exception("Could not register price");
+        var vm = new ScriptEngine(host);
+        if (vm.Compile("return price(input);") != ScriptStatus.Ready)
+            throw new Exception("Invalid rule");
+        return vm;
+    }
+
+    static int JoinedQuote(ScriptEngine vm, int item)
+    {
+        if (vm.Start(item, fuel: 7, permissions: ReadPrices)
+            != ScriptStatus.Running) return -1;
+        return vm.Run() == ScriptStatus.Completed ? vm.Value : -1;
+    }
+    // docs:end
+
+    // docs:timed-price
+    static ScriptEngine PrepareTimed(Temporary.AsyncHandler prices)
+    {
+        var busy = Task.FromResult(-1);
+        var pending = busy;
+        return PreparePrices((id, token) =>
+        {
+            if (!pending.IsCompleted) return busy;
+            pending = prices.RunAsync(id, token).AsTask();
+            return pending;
+        });
+    }
+    // docs:end
+
+    static void CheckJoined()
+    {
+        var prices = new Temporary.AsyncHandler(LoadPrice);
+        var vm = PrepareJoined(prices);
+        vm.Start(21, fuel: 7, permissions: 0);
+        if (vm.Run() != ScriptStatus.PermissionDenied)
+            throw new Exception("missing permission check");
+        vm.Start(21, fuel: 5, permissions: ReadPrices);
+        if (vm.Run() != ScriptStatus.FuelExhausted || prices.Completed != 0)
+            throw new Exception("missing fuel check");
+        if (JoinedQuote(vm, -1) != -1 ||
+            JoinedQuote(vm, int.MaxValue / 2 + 1) != -1 ||
+            JoinedQuote(vm, int.MaxValue / 2) != int.MaxValue - 1)
+            throw new Exception("joined price bounds");
+        long completed = prices.Completed;
+        long before = GC.GetTotalAllocatedBytes();
+        for (int i = 1; i <= 100; i++)
+            if (JoinedQuote(vm, i) != i * 2) throw new Exception("joined price");
+        if (prices.Completed != completed + 100 || prices.Outstanding != 0 ||
+            prices.LiveCapacity != 0 || GC.GetTotalAllocatedBytes() != before)
+            throw new Exception("joined price storage");
+    }
+
+    static readonly TaskCompletionSource<int> Gate = new();
+
+    static async Task<int> GatedPrice(int id)
+    {
+        var items = new System.Collections.Generic.List<int> { id };
+        int extra = await Gate.Task;
+        return items[0] + extra;
+    }
+
+    static void CheckTimed()
+    {
+        var fast = PrepareTimed(new Temporary.AsyncHandler(LoadPrice));
+        if (QuoteAsync(fast, 21).Result != 42 || QuoteAsync(fast, 22).Result != 44)
+            throw new Exception("timed price");
+
+        var prices = new Temporary.AsyncHandler(GatedPrice);
+        var vm = PrepareTimed(prices);
+        vm.Start(21, fuel: 7, permissions: ReadPrices);
+        if (vm.RunAsync(timeoutMilliseconds: 50, maxAsyncCalls: 1).Result
+            != ScriptStatus.TimedOut || prices.Outstanding != 1 ||
+            prices.LiveCapacity == 0 || prices.Completed != 0)
+            throw new Exception("pending price lost");
+        if (QuoteAsync(vm, 22).Result != -1 || vm.Status != ScriptStatus.Completed ||
+            prices.Outstanding != 1)
+            throw new Exception("busy price");
+        Gate.SetResult(10);
+        Fiber.Run();
+        if (prices.Completed != 1 || prices.Outstanding != 0 ||
+            prices.LiveCapacity != 0 || vm.Value != -1)
+            throw new Exception("late price");
+        if (QuoteAsync(vm, 32).Result != 42 || prices.Completed != 2)
+            throw new Exception("reuse after timeout");
+    }
+
     static async Task CheckAsync()
     {
         long start = GC.GetTotalAllocatedBytes();
@@ -160,6 +259,8 @@ static class Program
         if (GC.GetTotalAllocatedBytes() != before) throw new Exception("heap grew");
         app.Stop();
         server.Wait();
+        CheckJoined();
+        CheckTimed();
         CheckAsync().Wait();
         Console.WriteLine("prices passed");
     }

@@ -13,9 +13,11 @@ There are two ways to give a rule more. You can let it **read fields** of an obj
 functions** of your program. In both cases you name exactly what the rule may use, and it can't reach anything
 else.
 
-The examples use `ZeroCSharp.Script` 0.27.0 in a zero program or a .NET 11 program, except for the
-[temporary lookup](#free-the-response-after-each-price-lookup), which needs a newer native SDK. For an
-ordinary .NET 8 or 10 program there is `ZeroScript` 0.1.0-preview.9. It doesn't have `TryAddArray`, `Bind` and
+The examples use `ZeroCSharp.Script` 0.27.0 in a zero program or a .NET 11 program, except for
+the [async handler](#reclaim-each-lookup-in-a-loop) and the
+[temporary HTTP lookup](#free-the-response-after-each-price-lookup). Both need a native SDK build
+newer than 0.27.0. For an ordinary .NET 8 or 10 program there is `ZeroScript` 0.1.0-preview.9.
+It doesn't have `TryAddArray`, `Bind` and
 queries such as `Where` and `Sum`, which came later.
 
 ```xml
@@ -310,9 +312,9 @@ Reusing the engine saves about 18 KiB of setup per additional call. On an Arm64 
 
 A timeout ends the wait. A lookup that ignores cancellation can still be running when
 `RunAsync` returns, so a temporary scope around the call could free memory the lookup
-still uses. If a synchronous lookup works for your rule,
-[open a temporary scope inside the lookup](#free-the-response-after-each-price-lookup)
-to reclaim its request and response after each call.
+still uses. For a loop, [wait for each lookup and reclaim its memory](#reclaim-each-lookup-in-a-loop).
+If you need a deadline, [keep the lookup alive until it finishes](#keep-the-deadline).
+For synchronous HTTP, [open a temporary scope inside the lookup](#free-the-response-after-each-price-lookup).
 
 </div>
 
@@ -329,6 +331,135 @@ You can also pass a `CancellationToken`. The rule makes one call at a time.
 The example gives the rule exactly the fuel it needs, 7 units: one to read `input`, five for the call and one to
 return. With 6, the lookup would still happen, but the rule would then stop with `FuelExhausted` before it
 could return.
+
+### Reclaim each lookup in a loop
+
+If the rule can wait until the lookup finishes, register a regular function
+with `TryAdd`. The rule calls `price(input)`. Inside the function,
+[`Temporary.AsyncHandler`](../memory/temporary-async.html) keeps the lookup's
+objects alive across the delay and reclaims them before returning the price.
+
+For both examples below, use a native SDK build newer than 0.27.0 with the
+matching `ZeroCSharp.Script` package. The experimental handler needs
+[fibers](../concurrency/use-fibers.html). Keep it on the thread that created
+it. Use `ReadPrices` (`readPrices` in F#) from the example above. In F#, the
+guard uses subtraction because the handler check rejects division.
+
+<!-- sample: sdk/test/fixtures/temporaryscript/Program.cs joined-price -->
+```csharp
+static async Task<int> LoadPrice(int id)
+{
+    if (id < 0 || id > int.MaxValue / 2) return -1;
+    await Temporary.Delay(10);
+    return id * 2;
+}
+
+static ScriptEngine PrepareJoined(Temporary.AsyncHandler prices)
+{
+    var host = new ScriptHost();
+    if (!host.TryAdd("price", ReadPrices, 5,
+                     id => prices.RunAsync(id).Result))
+        throw new Exception("Could not register price");
+    var vm = new ScriptEngine(host);
+    if (vm.Compile("return price(input);") != ScriptStatus.Ready)
+        throw new Exception("Invalid rule");
+    return vm;
+}
+
+static int JoinedQuote(ScriptEngine vm, int item)
+{
+    if (vm.Start(item, fuel: 7, permissions: ReadPrices)
+        != ScriptStatus.Running) return -1;
+    return vm.Run() == ScriptStatus.Completed ? vm.Value : -1;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryscript/Program.fs joined-price -->
+```fsharp no-check reason="the temporary_script SDK test builds and runs it"
+let loadPrice (id: int) = task {
+    if id < 0 || id > Int32.MaxValue - id then return -1
+    else
+        do! Temporary.Delay(10)
+        return id * 2
+}
+
+let prepareJoined (prices: Temporary.AsyncHandler) =
+    let host = ScriptHost()
+    let call = Func<int, int>(fun id -> prices.RunAsync(id).Result)
+    if not (host.TryAdd("price", readPrices, 5, call)) then
+        failwith "Could not register price"
+    let vm = ScriptEngine(host)
+    if vm.Compile("return price(input);".AsSpan())
+       <> ScriptStatus.Ready then
+        failwith "Invalid rule"
+    vm
+
+let joinedQuote (vm: ScriptEngine) (item: int) =
+    if vm.Start(item, fuel = 7, permissions = readPrices)
+       = ScriptStatus.Running && vm.Run() = ScriptStatus.Completed then
+        vm.Value
+    else -1
+```
+
+In C#, create `var prices = new Temporary.AsyncHandler(LoadPrice);` and
+`var vm = PrepareJoined(prices);` once. Then call `JoinedQuote(vm, 21)`.
+In F#, use `let prices = Temporary.AsyncHandler(fun id -> loadPrice id)`,
+`let vm = prepareJoined prices` and `joinedQuote vm 21`. Both return 42.
+
+On native Zero, `.Result` lets other fibers run while it waits. It consumes the
+result once, so the next call can reuse the handler. After warm-up, 100 quotes
+added no bytes to the lasting heap in either language. The rule still checks
+permission and fuel, but it has **no deadline**. A lookup that never finishes
+holds up the rule.
+
+### Keep the deadline
+
+If the rule must return on time, keep `PreparePrices` and `QuoteAsync` from
+the async example. Give this engine its own handler. Each call to
+`AsTask()` copies the result into a task that can outlive the lookup.
+The next call can use the handler once that task finishes.
+
+<!-- sample: sdk/test/fixtures/temporaryscript/Program.cs timed-price -->
+```csharp
+static ScriptEngine PrepareTimed(Temporary.AsyncHandler prices)
+{
+    var busy = Task.FromResult(-1);
+    var pending = busy;
+    return PreparePrices((id, token) =>
+    {
+        if (!pending.IsCompleted) return busy;
+        pending = prices.RunAsync(id, token).AsTask();
+        return pending;
+    });
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryscript/Program.fs timed-price -->
+```fsharp no-check reason="the temporary_script SDK test builds and runs it"
+let prepareTimed (prices: Temporary.AsyncHandler) =
+    let busy = Task.FromResult(-1)
+    let mutable pending = busy
+    preparePrices (fun id token ->
+        if not pending.IsCompleted then busy
+        else
+            pending <- prices.RunAsync(id, token).AsTask()
+            pending)
+```
+
+Create `prices` as above. In C#, use `var vm = PrepareTimed(prices);` and
+`await QuoteAsync(vm, 21)`. In F#, use `let vm = prepareTimed prices` and
+`let! price = quoteAsync vm 21`.
+
+If the deadline expires during `Temporary.Delay`, `RunAsync` returns
+`TimedOut` and the delay keeps running. A second rule run during that wait
+returns `Completed` with a price of -1. The helper returns -1 in both cases.
+When the delay ends, the handler frees the lookup's temporary objects and
+discards the canceled result. The engine and `AsTask()` still allocate on
+each lookup.
 
 ## Let a rule use an object of yours
 

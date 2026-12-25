@@ -70,6 +70,95 @@ let quoteAsync (vm: ScriptEngine) (item: int) = task {
 }
 // docs:end
 
+// docs:joined-price
+let loadPrice (id: int) = task {
+    if id < 0 || id > Int32.MaxValue - id then return -1
+    else
+        do! Temporary.Delay(10)
+        return id * 2
+}
+
+let prepareJoined (prices: Temporary.AsyncHandler) =
+    let host = ScriptHost()
+    let call = Func<int, int>(fun id -> prices.RunAsync(id).Result)
+    if not (host.TryAdd("price", readPrices, 5, call)) then
+        failwith "Could not register price"
+    let vm = ScriptEngine(host)
+    if vm.Compile("return price(input);".AsSpan())
+       <> ScriptStatus.Ready then
+        failwith "Invalid rule"
+    vm
+
+let joinedQuote (vm: ScriptEngine) (item: int) =
+    if vm.Start(item, fuel = 7, permissions = readPrices)
+       = ScriptStatus.Running && vm.Run() = ScriptStatus.Completed then
+        vm.Value
+    else -1
+// docs:end
+
+// docs:timed-price
+let prepareTimed (prices: Temporary.AsyncHandler) =
+    let busy = Task.FromResult(-1)
+    let mutable pending = busy
+    preparePrices (fun id token ->
+        if not pending.IsCompleted then busy
+        else
+            pending <- prices.RunAsync(id, token).AsTask()
+            pending)
+// docs:end
+
+let checkJoined () =
+    let prices = Temporary.AsyncHandler(fun id -> loadPrice id)
+    let vm = prepareJoined prices
+    vm.Start(21, fuel = 7, permissions = 0u) |> ignore
+    if vm.Run() <> ScriptStatus.PermissionDenied then
+        failwith "missing permission check"
+    vm.Start(21, fuel = 5, permissions = readPrices) |> ignore
+    if vm.Run() <> ScriptStatus.FuelExhausted || prices.Completed <> 0L then
+        failwith "missing fuel check"
+    if joinedQuote vm -1 <> -1 || joinedQuote vm (Int32.MaxValue / 2 + 1) <> -1 ||
+       joinedQuote vm (Int32.MaxValue / 2) <> Int32.MaxValue - 1 then
+        failwith "joined price bounds"
+    let completed = prices.Completed
+    let before = GC.GetTotalAllocatedBytes()
+    for i = 1 to 100 do
+        if joinedQuote vm i <> i * 2 then failwith "joined price"
+    if prices.Completed <> completed + 100L || prices.Outstanding <> 0 ||
+       prices.LiveCapacity <> 0un || GC.GetTotalAllocatedBytes() <> before then
+        failwith "joined price storage"
+
+let gate = TaskCompletionSource<int>()
+
+let gatedPrice (id: int) = task {
+    let items = System.Collections.Generic.List<int>()
+    items.Add(id)
+    let! extra = gate.Task
+    return items[0] + extra
+}
+
+let checkTimed () =
+    let fast = prepareTimed (Temporary.AsyncHandler(fun id -> loadPrice id))
+    if (quoteAsync fast 21).Result <> 42 || (quoteAsync fast 22).Result <> 44 then
+        failwith "timed price"
+
+    let prices = Temporary.AsyncHandler(fun id -> gatedPrice id)
+    let vm = prepareTimed prices
+    vm.Start(21, fuel = 7, permissions = readPrices) |> ignore
+    if vm.RunAsync(timeoutMilliseconds = 50, maxAsyncCalls = 1).Result
+       <> ScriptStatus.TimedOut || prices.Outstanding <> 1 ||
+       prices.LiveCapacity = 0un || prices.Completed <> 0L then
+        failwith "pending price lost"
+    if (quoteAsync vm 22).Result <> -1 || vm.Status <> ScriptStatus.Completed ||
+       prices.Outstanding <> 1 then
+        failwith "busy price"
+    gate.SetResult(10)
+    Fiber.Run()
+    if prices.Completed <> 1L || prices.Outstanding <> 0 ||
+       prices.LiveCapacity <> 0un || vm.Value <> -1 then
+        failwith "late price"
+    if (quoteAsync vm 32).Result <> 42 || prices.Completed <> 2L then
+        failwith "reuse after timeout"
+
 let checkAsync () = task {
     let start = GC.GetTotalAllocatedBytes()
     let vm = preparePrices lookup
@@ -153,6 +242,8 @@ let main _ =
     if GC.GetTotalAllocatedBytes() <> before then failwith "heap grew"
     app.Stop()
     server.Wait()
+    checkJoined ()
+    checkTimed ()
     (checkAsync ()).Wait()
     Console.WriteLine("prices passed")
     0

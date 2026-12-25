@@ -185,6 +185,10 @@ handler. `Temporary.Delay` starts the timer only when you await it. Without `awa
 
 To give each call a time limit, [check the elapsed time after the delay](../concurrency/cancel-work-and-set-timeouts.html#free-what-a-timeout-leaves-behind).
 
+If the caller must return before the delay ends, see how a
+[ZeroScript rule handles a late price](../libraries/call-your-code-from-a-rule.html#keep-the-deadline).
+It lets the handler finish and checks whether it is busy before starting another lookup.
+
 ### Advance time in a test
 
 Pass a clock to `Temporary.Delay(10, clock)`. Store it outside the handler in a
