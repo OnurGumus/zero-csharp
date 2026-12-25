@@ -159,12 +159,23 @@ static partial class TemporaryCheck
                 { OpCode.Code: Code.Stfld, Operand: FieldReference { Name: "_used" } }])
             throw new ToolFailure("temporary-contracts", "Cannot verify SSE buffer ownership.");
 
+        // Value types can contain references. In particular, a copy of
+        // SseItem<T> would survive the clearing of Current in TakeCurrent.
+        bool SafeStore(MethodDefinition method, FieldReference target) =>
+            target.FieldType.MetadataType is MetadataType.Boolean or MetadataType.Int32 ||
+            method == append && target.Name == "_bytes" && target.FieldType.FullName == "System.Byte[]" ||
+            target.Name == "_retry" && target.FieldType is GenericInstanceType
+            {
+                ElementType.FullName: "System.Nullable`1",
+                GenericArguments: [{ FullName: "System.TimeSpan" } duration]
+            } nullable && FromCore(nullable.ElementType) && FromCore(duration);
+
         foreach (var method in cursor.Methods.Where(m => m.Name is "MoveNext" or "Scan" or "Process")
             .Concat(field.Methods.Where(m => m.Name is "Append" or "Clear" or "Text" or "get_Bytes")))
             if (!method.HasBody || method.Body.Instructions.Any(i =>
                 i.OpCode.Code is Code.Stsfld or Code.Calli or Code.Ldftn or Code.Ldvirtftn or Code.Stind_Ref or Code.Stelem_Ref ||
-                i.OpCode.Code == Code.Stfld && i.Operand is FieldReference f &&
-                    !f.FieldType.IsValueType && !(method == append && f.Name == "_bytes")))
+                i.OpCode.Code is Code.Cpobj or Code.Cpblk or Code.Stobj ||
+                i.OpCode.Code == Code.Stfld && i.Operand is FieldReference f && !SafeStore(method, f)))
                 throw new ToolFailure("temporary-contracts", $"Cannot verify SSE storage in {method.FullName}.");
     }
 }

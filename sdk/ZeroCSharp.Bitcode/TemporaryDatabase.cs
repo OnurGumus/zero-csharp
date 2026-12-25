@@ -45,19 +45,80 @@ static partial class TemporaryCheck
         }
     }
 
+    // The packed library must detach on the error path while Connection is
+    // still set. A provider can also detach during rollback, in which case
+    // Dispose goes straight to the throw. Check the actual branch targets.
+    static bool ClearsActiveTransaction(ModuleDefinition module)
+    {
+        const string connection = "System.Data.Common.DbConnection";
+        const string active = $"{Transaction} {connection}::Active";
+        const string action = "System.Void System.Action::.ctor(System.Object,System.IntPtr)";
+        var transaction = module.GetType(Transaction);
+        var dispose = transaction?.Methods.SingleOrDefault(m => m.FullName == $"System.Void {Transaction}::Dispose()");
+        if (transaction?.IsSealed != true || dispose is not { HasBody: true, Body.HasExceptionHandlers: false } ||
+            dispose.Body.Instructions is not [
+                { OpCode.Code: Code.Ldarg_0 },
+                { OpCode.Code: Code.Call, Operand: MethodDefinition get },
+                { OpCode.Code: Code.Brfalse_S or Code.Brfalse, Operand: Op missing },
+                { OpCode.Code: Code.Ldarg_0 }, { OpCode.Code: Code.Call } readActive,
+                { OpCode.Code: Code.Ldfld, Operand: FieldDefinition { FullName: active } },
+                { OpCode.Code: Code.Ldarg_0 },
+                { OpCode.Code: Code.Beq_S or Code.Beq, Operand: Op attached },
+                { OpCode.Code: Code.Ret } inactive,
+                { OpCode.Code: Code.Ldarg_0 } rollback,
+                { OpCode.Code: Code.Ldftn, Operand: MethodDefinition { FullName: $"System.Void {Transaction}::Rollback()" } },
+                { OpCode.Code: Code.Newobj, Operand: MethodReference { FullName: action } },
+                { OpCode.Code: Code.Call, Operand: MethodReference { FullName: CatchAction, DeclaringType.Scope.Name: "BflatLib" } },
+                { OpCode.Code: Code.Stloc_0 }, { OpCode.Code: Code.Ldloc_0 },
+                { OpCode.Code: Code.Brtrue_S or Code.Brtrue, Operand: Op failed },
+                { OpCode.Code: Code.Ret },
+                { OpCode.Code: Code.Ldarg_0 } onError, { OpCode.Code: Code.Call } reread,
+                { OpCode.Code: Code.Stloc_1 }, { OpCode.Code: Code.Ldloc_1 },
+                { OpCode.Code: Code.Brfalse_S or Code.Brfalse, Operand: Op detached },
+                { OpCode.Code: Code.Ldarg_0 },
+                { OpCode.Code: Code.Call, Operand: MethodDefinition detach },
+                { OpCode.Code: Code.Ldloc_1 },
+                { OpCode.Code: Code.Ldftn, Operand: MethodDefinition { FullName: $"System.Void {connection}::Close()" } },
+                { OpCode.Code: Code.Newobj, Operand: MethodReference { FullName: action } },
+                { OpCode.Code: Code.Call, Operand: MethodReference { FullName: CatchAction, DeclaringType.Scope.Name: "BflatLib" } },
+                { OpCode.Code: Code.Pop }, { OpCode.Code: Code.Ldloc_0 } rethrow, { OpCode.Code: Code.Throw }
+            ] || missing != inactive || attached != rollback || failed != onError || detached != rethrow ||
+            readActive.Operand != get || reread.Operand != get)
+            return false;
+
+        // Detach must clear Active on the same connection tested above before
+        // it drops its own link. No early return or alternate receiver.
+        return get.FullName == $"{connection} {Transaction}::get_Connection()" &&
+            get is { HasBody: true, Body.HasExceptionHandlers: false } &&
+            get.Body.Instructions is [
+                { OpCode.Code: Code.Ldarg_0 },
+                { OpCode.Code: Code.Ldfld, Operand: FieldDefinition { FullName: $"{connection} {Transaction}::<Connection>k__BackingField" } },
+                { OpCode.Code: Code.Ret }] &&
+            detach.FullName == $"System.Void {Transaction}::Detach()" &&
+            detach is { HasBody: true, Body.HasExceptionHandlers: false } &&
+            detach.Body.Instructions is [
+                { OpCode.Code: Code.Ldarg_0 },
+                { OpCode.Code: Code.Ldflda, Operand: FieldDefinition { FullName: $"Catch/Deferred {Transaction}::_cleanup" } },
+                { OpCode.Code: Code.Call, Operand: MethodReference { FullName: "System.Boolean Catch/Deferred::Cancel()", DeclaringType.Scope.Name: "BflatLib" } },
+                { OpCode.Code: Code.Pop }, { OpCode.Code: Code.Ldarg_0 },
+                { OpCode.Code: Code.Call } readConnection,
+                { OpCode.Code: Code.Ldnull },
+                { OpCode.Code: Code.Stfld, Operand: FieldDefinition { FullName: active } },
+                { OpCode.Code: Code.Ldarg_0 }, { OpCode.Code: Code.Ldnull },
+                { OpCode.Code: Code.Call, Operand: MethodDefinition { FullName: $"System.Void {Transaction}::set_Connection({connection})" } },
+                { OpCode.Code: Code.Ret }] && readConnection.Operand == get;
+    }
+
     // A connection can outlive all the commands. Only a reader and a
     // transaction may be installed on it, with matching cleanup below.
     static void CheckDatabaseStores(ModuleDefinition module, string prefix)
     {
         const string connection = "System.Data.Common.DbConnection";
-        bool clearsReader = false, clearsTransaction = false, detachesOnFailure = false;
+        bool clearsReader = false;
         foreach (var method in module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody))
         foreach (var op in method.Body.Instructions)
         {
             string owner = method.DeclaringType.FullName;
-            if (owner == Transaction && method.Name == "Dispose" && op.OpCode.Code == Code.Call &&
-                op.Operand is MethodDefinition { FullName: $"System.Void {Transaction}::Detach()" })
-                detachesOnFailure = true;
             if (op.Operand is not FieldReference field) continue;
             if (op.OpCode.Code == Code.Stsfld)
             {
@@ -83,16 +144,13 @@ static partial class TemporaryCheck
                 {
                     if (method.Name == "Start" && op.Previous.OpCode.Code == Code.Ldarg_0) continue;
                     if (method.Name == "Detach" && op.Previous.OpCode.Code == Code.Ldnull)
-                    {
-                        clearsTransaction = true;
                         continue;
-                    }
                 }
             }
             else continue;
             throw new ToolFailure("temporary-contracts", $"ZERO035: {method.FullName} can retain {field.FullName}");
         }
-        if (prefix == "" && !(clearsReader && clearsTransaction && detachesOnFailure))
+        if (prefix == "" && (!clearsReader || !ClearsActiveTransaction(module)))
             throw new ToolFailure("temporary-contracts", "Cannot verify cleanup of the active reader and transaction.");
     }
 

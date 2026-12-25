@@ -6358,9 +6358,9 @@ test_temporary_database() {
         sdk/test/fixtures/temporarydatabase/Retain.fsx "$data" "$dir" > "$LOG" 2>&1; then
         fail "$name" "could not modify the database library"; return
     fi
-    for lib in DbDataReader DbTransaction; do
+    for lib in DbDataReader DbTransaction ReversedGuard SkipClear; do
         diagnostic="ZERO035: .*saved"
-        if [ "$lib" = DbTransaction ]; then diagnostic="Cannot verify cleanup"; fi
+        if [ "$lib" != DbDataReader ]; then diagnostic="Cannot verify cleanup"; fi
         if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
             "$dir/new.txt" "$dir/$lib.dll" "$sqlite" "$pg" > "$LOG" 2>&1 ||
            ! grep -q "$diagnostic" "$LOG"; then
@@ -6988,13 +6988,18 @@ test_temporary_sse() {
     done
     LOG=$dir/contract.log
     if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec \
-        sdk/test/fixtures/temporarysse/KeepCurrent.fsx "$http" "$dir/other.dll" > "$LOG" 2>&1; then
+        sdk/test/fixtures/temporarysse/KeepCurrent.fsx "$http" "$dir/other.dll" "$dir/copy.dll" > "$LOG" 2>&1; then
         fail "$name" "could not prepare altered parser"; return
     fi
     if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
         "$dir/new.txt" "$compression" "$dir/other.dll" > "$LOG" 2>&1 ||
        ! grep -q 'Cannot verify SseReader clearing Current' "$LOG"; then
         fail "$name" "accepted a cursor retaining Current"; return
+    fi
+    if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
+        "$dir/new.txt" "$compression" "$dir/copy.dll" > "$LOG" 2>&1 ||
+       ! grep -q 'Cannot verify SSE storage in .*::Process' "$LOG"; then
+        fail "$name" "accepted a cursor saving a second copy of Current"; return
     fi
     pass "$name"
 }
