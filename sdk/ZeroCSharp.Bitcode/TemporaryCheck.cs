@@ -404,7 +404,7 @@ static partial class TemporaryCheck
             address.OpCode.Code is Code.Ldloca or Code.Ldloca_S &&
             region.Contains(address) && address.Next is { } call && region.Contains(call) &&
             !targets.Contains(call) && call.OpCode.Code is Code.Call or Code.Callvirt &&
-            call.Operand is MethodReference m && (IsDictionaryLookup(m) || IsHeaderLookup(m) || SocketOutput(m) || CacheLookup(m));
+            call.Operand is MethodReference m && (IsDictionaryLookup(m) || IsHeaderLookup(m) || SocketOutput(m) || TlsOutput(m) || CacheLookup(m));
 
         // Keep snapshots only at jump targets. Straight-line instructions
         // can reuse the current frame without copying the locals and stack.
@@ -864,6 +864,14 @@ static partial class TemporaryCheck
                                 throw Unknown(method, op, "TryConnect on an unverified socket or endpoint");
                             Assign(local, default);
                         }
+                        else if (TlsOutput(lookup))
+                        {
+                            if (contracts == null || !contracts.Value.Contains(TlsAuthenticate) ||
+                                !lookupOwner.Is(TemporaryReceiver.Tls) || !key.Is(TemporaryReceiver.TlsOptions) ||
+                                method.Body.Variables[local].VariableType.MetadataType != MetadataType.String)
+                                throw Unknown(method, op, "TryAuthenticateAsClient with unverified stream or options");
+                            Assign(local, Fresh().Read()); // error text belongs to the scope
+                        }
                         else if (CacheLookup(lookup))
                         {
                             if (contracts == null || !contracts.Value.Contains(CachePackage) ||
@@ -1099,7 +1107,7 @@ static partial class TemporaryCheck
                         stack.Add(init[0] with { Receiver = TemporaryReceiver.FileInfo });
                         break;
                     }
-                    if (contracts != null && NetworkConstructor(ctor, contracts) is var network &&
+                    if (contracts != null && NetworkConstructor(ctor, init, contracts) is var network &&
                         network != TemporaryReceiver.Unknown)
                     {
                         stack.Add(init[0] with { Receiver = network });

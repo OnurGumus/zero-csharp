@@ -6503,7 +6503,48 @@ test_temporary_network() {
     done
     check_temporary_contracts "$name" network temporarynetwork/Retain.fsx \
         Lookup BeginLookup Address Family Connect TimedConnect Dispose Stream Write Read \
-        AcceptClient TryAccept ReadArray WriteArray || return
+        AcceptClient TryAccept ReadArray WriteArray StreamDispose StreamClose \
+        TlsCtor Handshake TlsDispose TlsRead TlsWrite Host Run || return
+    pass "$name"
+}
+
+test_temporary_tls() {
+    local name="temporary TLS connections" lang project dir opt guard expect
+    if ! command -v python3 >/dev/null || ! openssl version 2>/dev/null | grep -Eq '^OpenSSL [34]\.' ||
+       [ "$HOST_OS" = Windows ]; then
+        skip "$name" "needs Python 3 and OpenSSL 3 or 4 on Unix"; return
+    fi
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "tls-$lang")
+        cp "sdk/test/fixtures/temporarytls/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "tls-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! python3 sdk/test/temporary-tls.py "$(exe "$dir/bin/Debug/$TFM/$project")" > "$LOG" 2>&1; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "tls-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe TLS operations with Optimize=$opt"; return
+            fi
+            for guard in Error Line Stream Options Callback; do
+                case "$guard" in
+                    Stream) expect='ZERO036: .*[Bb]adStream .*SslStream.ctor' ;;
+                    Options) expect='ZERO036: .*[Bb]adOptions .*TryAuthenticateAsClient' ;;
+                    Callback) expect='ZERO036: .*[Bb]adCallback .*RemoteCertificateValidationCallback' ;;
+                    *) expect="ZERO035: .*[Bb]ad$guard .*after disposal" ;;
+                esac
+                if ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
     pass "$name"
 }
 
@@ -7853,7 +7894,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_script temporary_compression temporary_database temporary_tensors temporary_processes temporary_network temporary_file_operations temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_script temporary_compression temporary_database temporary_tensors temporary_processes temporary_network temporary_tls temporary_file_operations temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

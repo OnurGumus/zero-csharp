@@ -36,15 +36,17 @@ static partial class TemporaryCheck
     static bool SocketPair(TypeReference type) => type is GenericInstanceType
         { FullName: ConnectPair, GenericArguments: [_, { Scope.Name: "BflatLib" }] } && FromCore(type);
 
-    static R NetworkConstructor(MethodReference ctor, Lazy<HashSet<string>> contracts)
+    static R NetworkConstructor(MethodReference ctor, Value[] args, Lazy<HashSet<string>> contracts)
     {
         // With optimizations off, F# pairs the boolean and the out enum.
         if (SocketPair(ctor.DeclaringType) && Takes(ctor, "!0", "!1")) return R.ConnectResult;
         if (ctor.DeclaringType.Scope is not AssemblyNameReference { Name: "BflatLib" } ||
-            ctor.FullName is not (NewClient or NewSocket or NewEndpoint) ||
+            ctor.FullName is not (NewClient or NewSocket or NewEndpoint or NewTls or NewTlsOptions) ||
             !contracts.Value.Contains(ctor.FullName)) return R.Unknown;
         return ctor.FullName switch
         {
+            NewTls when args[1] is { IsAllocation: true, Receiver: R.NetworkStream } => R.Tls,
+            NewTlsOptions => R.TlsOptions,
             NewClient => R.TcpClient,
             NewSocket => R.Socket,
             // The endpoint is exact even if its address is borrowed.
@@ -70,7 +72,7 @@ static partial class TemporaryCheck
         {
             if (self.Receiver == R.ConnectResult && SocketPair(type) && Takes(call) &&
                 call.Name is "get_Item1" or "get_Item2") return default(Value);
-            if (self.Receiver is R.TcpClient or R.Socket &&
+            if ((self.Receiver is R.TcpClient or R.Socket || self.Is(R.Tls)) &&
                 call.FullName == "System.Void System.IDisposable::Dispose()") return default(Value);
             if (self.Receiver == R.IPAddress && call.FullName == "System.String System.Object::ToString()" &&
                 contracts.Value.Contains(DnsLookup)) return fresh;
@@ -78,7 +80,7 @@ static partial class TemporaryCheck
         }
         if (type.Scope is not AssemblyNameReference { Name: "BflatLib" } ||
             call.FullName is not (ClientHandle or ClientStream or ClientTimeout or ConnectSocket or NetworkRead or NetworkWrite
-                or AcceptClient or AddressFamily or StreamReadArray or StreamWriteArray) ||
+                or AcceptClient or AddressFamily or SetTlsHost or StreamReadArray or StreamWriteArray) ||
             !contracts.Value.Contains(call.FullName)) return null;
         return (self.Receiver, call.FullName) switch
         {
@@ -91,6 +93,8 @@ static partial class TemporaryCheck
             (R.TcpClient, ClientTimeout) => default(Value),
             (R.Socket, ConnectSocket) when args[1].Receiver == R.Endpoint => default(Value),
             (R.NetworkStream, NetworkRead) => default(Value),
+            (R.TlsOptions, SetTlsHost) when self.Is(R.TlsOptions) => default(Value),
+            (R.Tls, StreamWriteArray) when self.Is(R.Tls) && code == Code.Callvirt => default(Value),
             // A direct call would bypass the checked NetworkStream override.
             (R.NetworkStream, NetworkWrite or StreamReadArray or StreamWriteArray) when code == Code.Callvirt => default(Value),
             _ => null
@@ -178,13 +182,14 @@ static partial class TemporaryCheck
         foreach (string entry in new[] { DnsLookup, NewClient, NewSocket, NewEndpoint, ClientHandle, ClientStream,
             ClientTimeout, ConnectSocket, TryConnect, TimedConnect, AddressFamily, AcceptClient,
             NetworkRead, NetworkWrite, StreamReadArray, StreamWriteArray,
+            $"System.Void {NetworkStream}::Flush()", $"{Sockets}SocketError {NetworkStream}::get_LastWriteError()",
             StreamReadArray.Replace(StreamType, NetworkStream), StreamWriteArray.Replace(StreamType, NetworkStream),
             $"System.String {Address}::ToString()", $"System.Void {Socket}::Dispose()",
             $"System.Void {ClientSocket}::Dispose()", $"System.Void {NetworkStream}::Dispose(System.Boolean)",
             $"System.Int32 {NetworkStream}::Read({WriteBytes})", $"System.Void {NetworkStream}::Write({ReadBytes})" })
         {
             if (!entries.TryGetValue(entry, out var method) ||
-                method.DeclaringType.FullName == NetworkStream && (!method.IsVirtual || method.IsNewSlot) ||
+                method.DeclaringType.FullName == NetworkStream && method.Name != "get_LastWriteError" && (!method.IsVirtual || method.IsNewSlot) ||
                 entry is TryConnect or TimedConnect or AddressFamily && (method.IsVirtual || method.IsStatic) ||
                 entry is NetworkWrite or StreamReadArray or StreamWriteArray && !method.IsVirtual ||
                 entry == $"System.String {Address}::ToString()" && (!method.IsVirtual || method.IsNewSlot) ||

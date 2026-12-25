@@ -112,7 +112,8 @@ static partial class TemporaryCheck
         if (contracts != null && StreamWriterCreation(ctor, inputs) && contracts.Value.Contains(ctor.FullName))
             return inputs[0] with { Receiver = TemporaryReceiver.StreamWriter };
         if (contracts != null && ctor.DeclaringType.FullName == ReaderType &&
-            inputs.Length >= 2 && inputs[1].Is(TemporaryReceiver.Stream) && contracts.Value.Contains(ctor.FullName))
+            inputs.Length >= 2 && (inputs[1].Is(TemporaryReceiver.Stream) || inputs[1].Is(TemporaryReceiver.Tls)) &&
+            contracts.Value.Contains(ctor.FullName))
             return inputs[0] with { Receiver = TemporaryReceiver.StreamReader };
         return null;
     }

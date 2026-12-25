@@ -15,6 +15,15 @@ for owner, name, count, label in
       "System.Net.Sockets.Socket", "Dispose", 0, "Dispose"
       "System.Net.Sockets.TcpClient", "GetStream", 0, "Stream"
       "System.Net.Sockets.NetworkStream", "Write", 1, "Write"
+      "System.IO.Stream", "Dispose", 0, "StreamDispose"
+      "System.IO.Stream", "Close", 0, "StreamClose"
+      "System.Net.Security.SslStream", ".ctor", 1, "TlsCtor"
+      "System.Net.Security.SslStream", "TryAuthenticateAsClient", 2, "Handshake"
+      "System.Net.Security.SslStream", "Dispose", 1, "TlsDispose"
+      "System.Net.Security.SslStream", "Read", 3, "TlsRead"
+      "System.Net.Security.SslStream", "Write", 3, "TlsWrite"
+      "System.Net.Security.SslClientAuthenticationOptions", "set_TargetHost", 1, "Host"
+      "System.Net.Security.TlsClientHandshake", "Run", 0, "Run"
       "System.Net.Sockets.NetworkStream", "Read", 1, "Read" ] do
     use lib = ModuleDefinition.ReadModule(args.[1])
     let t = lib.GetType(owner)
