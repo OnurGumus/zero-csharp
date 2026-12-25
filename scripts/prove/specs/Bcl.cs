@@ -192,6 +192,7 @@ static class BclSpecs
             required == TemporaryReceiver.AlternateLookup || required == TemporaryReceiver.Http ||
             required == TemporaryReceiver.Stream || required == TemporaryReceiver.StreamReader ||
             required == TemporaryReceiver.Tls || required == TemporaryReceiver.TlsOptions ||
+            required == TemporaryReceiver.MessageCipher || required == TemporaryReceiver.Rsa ||
             required == TemporaryReceiver.Certificate || required == TemporaryReceiver.Chain ||
             required == TemporaryReceiver.ChainPolicy || required == TemporaryReceiver.ExtraStore ||
             required == TemporaryReceiver.ApplicationPolicy || required == TemporaryReceiver.Oid ||

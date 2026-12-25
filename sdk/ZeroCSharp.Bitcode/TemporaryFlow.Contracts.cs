@@ -20,7 +20,7 @@ internal enum TemporaryReceiver
     Properties, Constructors, Property, Constructor, ReflectedValue, AsyncHandler, FileInfo,
     HttpValues, HttpIterator, HttpLookup, StreamingReply, StreamingContent, ResponseStream,
     TcpClient, Socket, Endpoint, NetworkStream, Tls, TlsOptions, ConnectResult, Addresses, IPAddress, MemoryCache, StringKey,
-    Certificate, Chain, ChainPolicy, ExtraStore, ApplicationPolicy, Oid
+    Certificate, Chain, ChainPolicy, ExtraStore, ApplicationPolicy, Oid, MessageCipher, Rsa
 }
 
 internal static class TemporaryFlow
@@ -38,6 +38,7 @@ internal static class TemporaryFlow
         required is TemporaryReceiver.Dictionary or TemporaryReceiver.MemoryCache or TemporaryReceiver.StringBuilder or TemporaryReceiver.UriBuilder or
             TemporaryReceiver.AlternateLookup or TemporaryReceiver.Http or
             TemporaryReceiver.Tls or TemporaryReceiver.TlsOptions or
+            TemporaryReceiver.MessageCipher or TemporaryReceiver.Rsa or
             TemporaryReceiver.Certificate or TemporaryReceiver.Chain or TemporaryReceiver.ChainPolicy or
             TemporaryReceiver.ExtraStore or TemporaryReceiver.ApplicationPolicy or TemporaryReceiver.Oid or
             TemporaryReceiver.Stream or TemporaryReceiver.StreamReader or TemporaryReceiver.StreamWriter or

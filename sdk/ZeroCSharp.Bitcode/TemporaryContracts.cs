@@ -180,6 +180,7 @@ static partial class TemporaryCheck
         VerifyNetwork(module, signatures);
         VerifyTls(module, signatures);
         VerifyCertificates(module, signatures);
+        VerifyCrypto(module, signatures);
         VerifyStreamOutput(module, signatures);
         VerifySynchronousWaits(module, signatures);
         VerifyFiberGroup(module, signatures);
@@ -199,14 +200,16 @@ static partial class TemporaryCheck
         VerifyJsonViews(module, signatures, Check);
         VerifyRegex(module, signatures);
         VerifyTextBuilders(module, signatures);
-        // Integer parsing and tensor operations use zerocore. A replacement
+        // Integer parsing, hexadecimal formatting and tensor operations use zerocore. A replacement
         // core with the same public signatures cannot use these summaries.
         var refs = Path.GetDirectoryName(Path.GetFullPath(library))!;
         foreach (var layout in new[] { ".", "../native/llp64", "../native/arm", "../native/wasm",
             "../native/c64", "../native/cx16" })
         {
             var core = Path.Combine(refs, layout, "System.Private.CoreLib.dll");
-            if (File.Exists(core)) signatures.Add(CheckedCore + Fingerprint(core));
+            if (!File.Exists(core)) continue;
+            VerifyHexBytes(core);
+            signatures.Add(CheckedCore + Fingerprint(core));
         }
         string reflection = Path.Combine(refs, ReflectionApi + ".dll");
         if (File.Exists(reflection)) VerifyReflectionApi(reflection, signatures);

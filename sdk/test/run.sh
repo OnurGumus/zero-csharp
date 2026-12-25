@@ -6511,21 +6511,28 @@ test_temporary_network() {
 }
 
 test_temporary_tls() {
-    check_temporary_tls tls "temporary TLS connections"
+    check_temporary_crypto tls "temporary TLS connections"
 }
 
 test_temporary_certificates() {
-    check_temporary_tls certificates "temporary certificate checks"
+    check_temporary_crypto certificates "temporary certificate checks"
 }
 
-check_temporary_tls() {
-    local kind=$1 name=$2 lang project dir opt guard expect guards
+test_temporary_crypto() {
+    check_temporary_crypto crypto "temporary cryptography examples"
+}
+
+check_temporary_crypto() {
+    local kind=$1 name=$2 lang project dir opt guard expect guards script=temporary-tls.py
     if ! command -v python3 >/dev/null || ! openssl version 2>/dev/null | grep -Eq '^OpenSSL [34]\.' ||
        [ "$HOST_OS" = Windows ]; then
         skip "$name" "needs Python 3 and OpenSSL 3 or 4 on Unix"; return
     fi
     can_build "$name" || return
-    if [ "$kind" = certificates ]; then
+    if [ "$kind" = crypto ]; then
+        script=temporary-crypto.py
+        guards="Mac Random Hex File Rsa Cipher Import Outer"
+    elif [ "$kind" = certificates ]; then
         guards="Certificate Store Issuer Purpose Policy Error"
     else
         guards="Error Line Stream Options Callback"
@@ -6540,7 +6547,7 @@ check_temporary_tls() {
                 fail "$name" "$lang build with Optimize=$opt"; return
             fi
             LOG=$dir/result
-            if ! python3 sdk/test/temporary-tls.py "$(exe "$dir/bin/Debug/$TFM/$project")" "$kind" > "$LOG" 2>&1; then
+            if ! python3 "sdk/test/$script" "$(exe "$dir/bin/Debug/$TFM/$project")" "$kind" > "$LOG" 2>&1; then
                 fail "$name" "$lang execution with Optimize=$opt"; return
             fi
             if run_in "$dir" "$kind-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
@@ -6549,6 +6556,8 @@ check_temporary_tls() {
             fi
             for guard in $guards; do
                 case "$guard" in
+                    Import) expect='ZERO036: .*[Bb]adImport .*ImportSubjectPublicKeyInfo' ;;
+                    Outer) expect='ZERO036: .*[Bb]adOuter .*ChaCha20Poly1305.Encrypt' ;;
                     Issuer|Purpose) expect="ZERO036: .*[Bb]ad$guard .*Collection.Add" ;;
                     Policy) expect='ZERO036: .*[Bb]adPolicy .*set_ChainPolicy' ;;
                     Stream) expect='ZERO036: .*[Bb]adStream .*SslStream.ctor' ;;
@@ -6562,7 +6571,21 @@ check_temporary_tls() {
             done
         done
     done
-    if [ "$kind" = certificates ]; then
+    if [ "$kind" = crypto ]; then
+        check_temporary_contracts "$name" crypto temporarycrypto/Retain.fsx \
+            Mac Compare Random Encrypt Decrypt CipherDispose Import Verify RsaDispose File core/Hex || return
+        local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
+        for lang in cs fs; do
+            project=${lang}temporary
+            LOG="$WORK/crypto-$lang/conflict.log"
+            if dotnet "$payload/tools/zero-bitcode/zero-bitcode.dll" check-temporary \
+                "$WORK/crypto-$lang/bin/Debug/$TFM/$project.dll" --references "$payload/ref/BflatLib.dll" \
+                "$payload/ref/System.Private.CoreLib.dll" "$WORK/crypto-contracts/core/System.Private.CoreLib.dll" > "$LOG" 2>&1 ||
+               ! grep -q 'ZERO036: .*[Pp]rintRequestId .*Convert.ToHexString' "$LOG"; then
+                fail "$name" "$lang ignored conflicting core libraries"; return
+            fi
+        done
+    elif [ "$kind" = certificates ]; then
         check_temporary_contracts "$name" certificates temporarycertificates/Retain.fsx \
             Read Der Host CertificateDispose Build ChainDispose Issuer Purpose Roots || return
     fi
@@ -7915,7 +7938,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_script temporary_compression temporary_database temporary_tensors temporary_processes temporary_network temporary_tls temporary_certificates temporary_file_operations temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_script temporary_compression temporary_database temporary_tensors temporary_processes temporary_network temporary_tls temporary_certificates temporary_crypto temporary_file_operations temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

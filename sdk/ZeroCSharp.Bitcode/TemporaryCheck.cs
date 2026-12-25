@@ -54,7 +54,7 @@ static partial class TemporaryCheck
         var contracts = new Lazy<HashSet<string>>(() => ReadContracts(
             references is { Length: > 0 } ? references : controlFile == null ? [] :
                 [Path.Combine(Path.GetDirectoryName(Path.GetFullPath(controlFile))!, "BflatLib.dll")],
-            module.GetTypeReferences().Any(type => type.Namespace == "System.Numerics.Tensors") || calls.Any(IsIntParse)));
+            module.GetTypeReferences().Any(type => type.Namespace == "System.Numerics.Tensors") || calls.Any(m => IsIntParse(m) || IsHexString(m))));
         if (File.Exists(output)) File.Delete(output);
         bool inspectLoops = controlFile != null && calls.Any(IsRequest);
         bool registrations = output != null && FSharpInvocations.Needed(module);
@@ -662,6 +662,20 @@ static partial class TemporaryCheck
                         Follow(op.Next.Next, frame);
                         continue;
                     }
+                    if (contracts != null && op.Operand is VariableDefinition
+                        { VariableType.MetadataType: MetadataType.Int32 } && region.Contains(op.Next) &&
+                        !targets.Contains(op.Next) && op.Next is { OpCode.Code: Code.Call or Code.Callvirt,
+                            Operand: MethodReference { HasThis: true, FullName: ImportPublicKey,
+                                DeclaringType.Scope: AssemblyNameReference { Name: "BflatLib" } } })
+                    {
+                        Pop(); // encoded key
+                        if (!Pop().Is(TemporaryReceiver.Rsa) || !contracts.Value.Contains(ImportPublicKey))
+                            throw Unknown(method, op, "ImportSubjectPublicKeyInfo on an unverified RSA object");
+                        Assign(local, default); // bytesRead
+                        if (mayBorrow) frame.EndDictionaryLoans();
+                        Follow(op.Next.Next, frame);
+                        continue;
+                    }
                     if (contracts != null && ChannelReceive(op, region, targets, contracts))
                     {
                         Pop(); // the channel
@@ -1107,6 +1121,13 @@ static partial class TemporaryCheck
                         stack.Add(init[0] with { Receiver = TemporaryReceiver.FileInfo });
                         break;
                     }
+                    if (contracts != null && ctor.FullName == NewCipher &&
+                        ctor.DeclaringType.Scope is AssemblyNameReference { Name: "BflatLib" } &&
+                        contracts.Value.Contains(NewCipher))
+                    {
+                        stack.Add(init[0] with { Receiver = TemporaryReceiver.MessageCipher });
+                        break;
+                    }
                     if (contracts != null && CertificateConstructor(ctor, contracts) is var cert &&
                         cert != TemporaryReceiver.Unknown)
                     {
@@ -1333,11 +1354,13 @@ static partial class TemporaryCheck
                         call.DeclaringType.Scope is AssemblyNameReference { Name: "BflatLib" } && contracts.Value.Contains(DnsLookup))
                         result = ReadOnlyArrayUse(method, op, region, targets)
                             ? Fresh() with { Receiver = TemporaryReceiver.Addresses } : Fresh();
+                    else if (contracts != null && CryptoCall(call, inputs, contracts, Fresh()) is { } cryptoResult)
+                        result = cryptoResult;
                     else if (contracts != null && CertificateCall(call, inputs, contracts, Fresh()) is { } certResult)
                         result = certResult;
                     else if (contracts != null && NetworkCall(call, op.OpCode.Code, inputs, contracts, Fresh()) is { } networkResult)
                         result = networkResult;
-                    else if (contracts != null && FileCall(call, inputs, contracts) is { } fileResult)
+                    else if (contracts != null && FileCall(call, inputs, contracts, Fresh()) is { } fileResult)
                         result = fileResult;
                     else if (contracts != null && StreamCall(call, inputs, method, op, contracts) is { } streamResult)
                         result = streamResult;

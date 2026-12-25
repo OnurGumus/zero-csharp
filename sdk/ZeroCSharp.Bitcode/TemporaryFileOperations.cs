@@ -9,7 +9,10 @@ static partial class TemporaryCheck
 
     const string FileExists = $"System.Boolean File::Exists({CharSpanName})";
 
-    static bool FileOperation(MethodReference m) => m.FullName is
+    const string ReadFileBytes = "System.Byte[] File::ReadAllBytes(System.String)";
+    const string ReadCheckedBytes = $"System.Int32 File::ReadChecked(File,{WriteBytes})";
+
+    static bool FileOperation(MethodReference m) => m.FullName is ReadFileBytes or
         "System.Void File::Copy(System.String,System.String)" or
         "System.Void File::Copy(System.String,System.String,System.Boolean)" or
         "System.Void File::Move(System.String,System.String)" or
@@ -24,11 +27,11 @@ static partial class TemporaryCheck
         "System.DateTime FileSystemInfo::get_LastWriteTimeUtc()" or
         "System.Int64 FileInfo::get_Length()";
 
-    static Value? FileCall(MethodReference call, Value[] args, Lazy<HashSet<string>> contracts)
+    static Value? FileCall(MethodReference call, Value[] args, Lazy<HashSet<string>> contracts, Value fresh)
     {
         if (call.DeclaringType.Scope.Name != "BflatLib") return null;
         if (!call.HasThis && FileOperation(call) && contracts.Value.Contains(call.FullName))
-            return default(Value);
+            return call.FullName == ReadFileBytes ? fresh : default(Value);
         if (!call.HasThis || !args[0].Is(TemporaryReceiver.FileInfo) ||
             !FileProperty(call) || !contracts.Value.Contains(call.FullName)) return null;
         // Both strings belong to the local descriptor. The timestamp and
@@ -74,7 +77,7 @@ static partial class TemporaryCheck
 
                 if (op.Operand is not MethodReference call) continue;
                 if (call is MethodDefinition target && (target.DeclaringType == info ||
-                    target.DeclaringType == common || target.FullName == FileExists || target.DeclaringType == file &&
+                    target.DeclaringType == common || target.FullName is FileExists or ReadCheckedBytes || target.DeclaringType == file &&
                     target.Parameters.Any(p => p.ParameterType.MetadataType == MetadataType.String) ||
                     target.FullName is "System.Void System.IO.FileNotFoundException::.ctor(System.String,System.String)" or
                         "System.String Path::GetFullPath(System.String)"))
@@ -94,9 +97,10 @@ static partial class TemporaryCheck
         if (FromCore(call.DeclaringType))
             return call.DeclaringType.FullName switch
             {
+                ReadBytes or WriteBytes => call.Name is ".ctor" or "get_Length" or "get_Item" or "Slice" or "ToArray" or "op_Implicit",
                 "System.Object" or "System.IO.IOException" or "System.IO.DirectoryNotFoundException" or
                     "System.IO.PathTooLongException" or "System.UnauthorizedAccessException" or
-                    "System.Span`1<System.Char>" or WriteBytes => call.Name == ".ctor",
+                    "System.Span`1<System.Char>" => call.Name == ".ctor",
                 "System.ArgumentNullException" => call.Name == "ThrowIfNull",
                 "System.ArgumentException" => call.Name is ".ctor" or "ThrowIfNullOrEmpty",
                 "System.String" => call.Name is ".ctor" or "Concat" or "get_Length" or "get_Chars",
@@ -105,7 +109,17 @@ static partial class TemporaryCheck
                 _ => false
             };
 
+        if (call is GenericInstanceMethod { ElementMethod: MethodDefinition } && call.FullName is
+            "System.Span`1<T> System.MemoryExtensions::AsSpan<System.Byte>(T[])" or
+            "System.Span`1<T> System.MemoryExtensions::AsSpan<System.Byte>(T[],System.Int32)") return true;
         return call is MethodDefinition && call.FullName is
+            $"File File::Open({CharSpanName},System.Char,System.Boolean,FileError&,System.Boolean)" or
+            "System.Boolean File::get_IsOpen()" or "System.Int64 File::get_Length()" or
+            $"System.Int32 File::Read({WriteBytes})" or "System.Void File::Close()" or
+            "System.Void FileSystem::ClearError()" or "System.Boolean FileSystem::get_ErrorSet()" or
+            "System.Void System.IO.EndOfStreamException::.ctor()" or
+            "System.Void File::TooLong(File)" or "System.Void HeldRoom::Free()" or
+            $"{WriteBytes} HeldRoom::Bytes(System.Int32)" or $"{WriteBytes} HeldRoom::Grow({ReadBytes},System.Int32)" or
             "System.Boolean File::get_FullPaths()" or "System.Int32 File::get_FullRoom()" or
             "System.Void File::FreePath(HeldRoom&)" or "System.Exception Catch::NoMemory()" or
             $"FileError File::DeleteFull({CharSpanName})" or
