@@ -316,9 +316,9 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             type is { FullName: "System.Runtime.ObjectAllocator/LastingScope", Scope.Name: "System.Private.CoreLib" }
                 or { FullName: "Arena/HeapGuard", Scope.Name: "BflatLib" };
 
-        // A helper can return a whole ref struct without a single stfld
-        // in the protected method. Only a direct scope slot can be retained
-        // and reactivated. Check nested fields as well as closed type arguments.
+        // A helper can return a whole struct without a single stfld in
+        // the protected method. ServiceScope fits in ordinary structs too.
+        // Check nested fields as well as closed type arguments.
         // BflatLib's Temporary.Scope has its own cleanup protocol.
         static bool ContainsScope(TypeReference type, TypeReference? owner = null, IMethodSignature? call = null)
         {
@@ -344,20 +344,25 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     return ((System.Reflection.GenericParameterAttributes)p.Attributes &
                         System.Reflection.GenericParameterAttributes.AllowByRefLike) != 0;
                 }
-                if (!field.IsValueType || field.IsPrimitive ||
-                    field.Scope.Name is "BflatLib" or "System.Private.CoreLib") return false;
-                var definition = field.Resolve();
-                if (definition == null || !definition.CustomAttributes.Any(a =>
-                    a.AttributeType.FullName == "System.Runtime.CompilerServices.IsByRefLikeAttribute"))
-                    return false;
+                if (!field.IsValueType || field.IsPrimitive) return false;
                 // A field can name its enclosing type as a generic argument.
                 seen ??= [];
                 if (!seen.Add(field)) return false;
-                return field is GenericInstanceType instance &&
-                        instance.GenericArguments.Any(t => Check(t, signature)) ||
-                    definition.Fields.Any(f => !f.IsStatic && Check(f.FieldType, signature: false));
+                if (field is GenericInstanceType instance &&
+                    instance.GenericArguments.Any(t => Check(t, signature))) return true;
+                if (field.Scope.Name is "BflatLib" or "System.Private.CoreLib") return false;
+                var definition = field.Resolve();
+                // Await passes the entire machine by ref. Check its hoisted
+                // locals at their stores, not at the call to the builder.
+                if (definition == null || definition.IsEnum || IsAsyncMachine(definition)) return false;
+                return definition.Fields.Any(f => !f.IsStatic && Check(f.FieldType, signature: false));
             }
         }
+
+        static bool IsAsyncMachine(TypeDefinition type) =>
+            type.Interfaces.Any(i => i.InterfaceType.FullName == "System.Runtime.CompilerServices.IAsyncStateMachine")
+            && type.CustomAttributes.Any(a =>
+                a.AttributeType.FullName == "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
 
         // A helper can set an out/ref argument and then throw before
         // control returns to the caller. A check after the call is too late.
@@ -396,7 +401,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     throw Unsupported("keeping an allocator override assigned inside a protected block " +
                         "for use after it. Open Lasting or GuardHeapAllocations before the try");
                 if (!ObjectScope(type))
-                    throw Unsupported("keeping a ref struct containing Arena.ObjectScope, ServiceScope or an allocator override " +
+                    throw Unsupported("keeping a struct containing Arena.ObjectScope, ServiceScope or an allocator override " +
                         "across a protected block. Keep the scope in a separate local variable");
                 levels++;
                 if (!region.Retained.Contains(slots[v])) region.Retained.Add(slots[v]);
@@ -415,7 +420,31 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     a.AttributeType.FullName == "System.Runtime.CompilerServices.CompilerGeneratedAttribute"))
                 return false;
             int at = Index(store);
-            return !regions.Any(r => r.Begin <= at && at < r.End && LiveAfterExit(store, r));
+            return !regions.Any(r => r.Begin <= at && at < r.End &&
+                (LiveAfterExit(store, r) || CaptureEscapes(type, r)));
+        }
+
+        // A catch can read the field indirectly by invoking a delegate
+        // made from this closure. Follow delegate locals as well as the
+        // field itself. An inline callback used inside the try stays local.
+        bool CaptureEscapes(TypeDefinition closure, Region region)
+        {
+            if (IsAsyncMachine(closure)) return false;
+            for (int i = 0; i < source.Instructions.Count; i++)
+            {
+                var op = source.Instructions[i];
+                if (op.OpCode.Code is not (Code.Ldftn or Code.Ldvirtftn) ||
+                    op.Operand is not MethodReference target ||
+                    target.DeclaringType.GetElementType().FullName != closure.FullName) continue;
+                if (i < region.Begin || i >= region.End) return true;
+                var use = op.Next?.Next; // ldftn, newobj delegate, use
+                while (use != null && use.OpCode.Code is Code.Nop or Code.Dup) use = use.Next;
+                if (use == null) continue;
+                if (use.OpCode.Code is Code.Stfld or Code.Stsfld or Code.Stobj or Code.Stelem_Ref ||
+                    use.OpCode.Code is Code.Stloc or Code.Starg && LiveAfterExit(use, region))
+                    return true;
+            }
+            return false;
         }
 
         // A handler can continue at a loop header before the assignment.
@@ -546,7 +575,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                             !ObjectScope(receiver.DeclaringType) && !AllocatorOverride(receiver.DeclaringType) &&
                             !ServiceScope(receiver.DeclaringType) &&
                             ContainsScope(receiver.DeclaringType):
-                            throw owner.Unsupported("calling a method by reference on a ref struct containing " +
+                            throw owner.Unsupported("calling a method by reference on a struct containing " +
                                 "Arena.ObjectScope, ServiceScope or an allocator override inside a protected block. " +
                                 "Keep the scope in a separate local variable");
                         case Code.Call or Code.Callvirt or Code.Calli or Code.Newobj

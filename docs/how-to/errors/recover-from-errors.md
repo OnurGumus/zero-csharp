@@ -72,7 +72,9 @@ For dependency injection, assign the result of `CreateScope()` directly
 to a `ServiceScope` local if a handler needs it. The SDK keeps that scope
 alive through the handler. Writing it to a field or through `ref` or
 `out` inside the protected block can hide its lifetime and gets ZERO039.
-Use the local directly instead of a `ref` alias.
+Use the local directly instead of a `ref` alias. A struct wrapping the
+scope or a delegate capturing it can also hide the scope from the
+handler. Keep those values inside the protected block.
 The check covers methods in referenced Zero libraries, even unused ones.
 F# supports the simple type test above. A desktop C# program that needs a
 handler rewrite must have a standard entry point and no named native exports.

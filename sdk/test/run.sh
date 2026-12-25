@@ -749,7 +749,7 @@ test_exception_state() {
     done
     for alias in WRAPPED_SCOPE WRAPPED_CALL; do
         if run_in "$dir" "exception-$alias" build -p:DefineConstants="$alias" ||
-           ! grep -q 'ZERO039.*WrappedScope.*ref struct containing Arena.ObjectScope' "$LOG"; then
+           ! grep -q 'ZERO039.*WrappedScope.*struct containing Arena.ObjectScope' "$LOG"; then
             fail "$name" "missing nested object scope diagnostic ($alias)"; return
         fi
     done
@@ -1152,7 +1152,7 @@ test_injection() {
         fail "$name" "no ZERO041 for an abstract class"; return
     fi
     dir=$(fixture injection injection-lifetime)
-    for kind in SCOPE_OUT SCOPE_REF SCOPE_FIELD SCOPE_STATIC SCOPE_ALIAS; do
+    for kind in SCOPE_OUT SCOPE_REF SCOPE_FIELD SCOPE_STATIC SCOPE_ALIAS SCOPE_HOLDER SCOPE_CAPTURE; do
         if run_in "$dir" "injection-$kind" build -p:Case="$kind" ||
            ! grep -q 'ZERO039.*Indirect.*Recover.*ServiceScope' "$LOG"; then
             fail "$name" "missing service scope lifetime diagnostic ($kind)"; return
