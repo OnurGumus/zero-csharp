@@ -109,15 +109,24 @@ static class Program
         using var round = Temporary.Open(arena);
         Fiber.Spawn(1, work);
     }
-#elif ARENA_YIELD
-    static void Suspend(Arena arena)
-    {
-        using var round = Temporary.Open(arena);
-        Fiber.Yield();
-    }
 #endif
 
-    static int Worker()
+#if ARENA_YIELD_LEAK
+    static int[] saved;
+#endif
+    static int AcrossYield(Arena arena, int marker)
+    {
+        using var round = Temporary.Open(arena);
+        var values = new int[1];
+        values[0] = marker;
+        Fiber.Yield();
+#if ARENA_YIELD_LEAK
+        saved = values;
+#endif
+        return values[0];
+    }
+
+    static int Worker(int marker)
     {
         var arena = Arena.Create(4096);
         nuint before = arena.Used;
@@ -131,6 +140,8 @@ static class Program
         if (FactorialDigits(arena, 100) != 158 || arena.Used != before ||
             FactorialDigits(arena, 20) != 19 || arena.Used != before || !CheckNumbers(3))
             result = -1;
+        if (marker != 0 && (AcrossYield(arena, marker) != marker || arena.Used != before))
+            result = -1;
         // SAFETY: the calls returned only scalars and closed their rounds.
         unsafe { arena.Destroy(); }
         return result;
@@ -138,10 +149,11 @@ static class Program
 
     static int Main()
     {
-        int fiber = 0;
-        Fiber.Spawn(0, _ => fiber = Worker());
-        var task = Task.Run(Worker);
+        int first = 0, second = 0;
+        Fiber.Spawn(1, n => first = Worker(n));
+        Fiber.Spawn(2, n => second = Worker(n));
+        var task = Task.Run(() => Worker(0));
         Fiber.Run();
-        return fiber == 3 && task.Result == 3 ? 0 : 1;
+        return first == 3 && second == 3 && task.Result == 3 ? 0 : 1;
     }
 }
