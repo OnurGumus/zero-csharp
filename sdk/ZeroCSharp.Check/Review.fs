@@ -150,7 +150,7 @@ let fsharp handlersRun defines file source =
                 accepts id.idText
             // A builder with arguments, such as arena work { }.
             | SyntaxNode.SynExpr (SynExpr.ComputationExpr _) :: _ -> accepts ""
-            | SyntaxNode.SynExpr (SynExpr.ArrayOrListComputed _) :: _ -> accepts "seq"
+            | SyntaxNode.SynExpr (SynExpr.ArrayOrListComputed _) :: _ -> accepts "[ ]"
             | SyntaxNode.SynMatchClause (SynMatchClause(resultExpr = body)) :: outer ->
                 contains body && inBodyOf accepts handler outer
             | SyntaxNode.SynExpr parent :: outer ->
@@ -168,8 +168,10 @@ let fsharp handlersRun defines file source =
             | _ -> false
         let handledByBuilder = inBodyOf (fun name -> List.contains name [ "task"; "backgroundTask"; "async" ])
         // A handler in a value that the sequence yields is an ordinary one.
-        let handledBySequence = inBodyOf (fun name -> name = "seq")
-        let inBuilder = inBodyOf (fun _ -> true)
+        let handledBySequence = inBodyOf (fun name -> name = "seq" || name = "[ ]")
+        // These get each block as a function. The others, such as arena, can
+        // be inline, and a list is built in the method itself.
+        let takesFunctions name = List.contains name [ "task"; "backgroundTask"; "async"; "seq" ]
         // fixed only pins, and Temporary.Open() has rules of its own (ZERO036).
         let rec needsNoHandler = function
             | SynExpr.Paren(expr = value) | SynExpr.Typed(expr = value) -> needsNoHandler value
@@ -177,13 +179,14 @@ let fsharp handlersRun defines file source =
             | SynExpr.App(funcExpr = SynExpr.LongIdent(longDotId = name)) ->
                 (name.LongIdent |> List.map _.idText) = [ "Temporary"; "Open" ]
             | _ -> false
-        // Look out as far as the method that fsc makes. A builder gets the
-        // rest of its block as a function, so its try and use are calls.
+        // Look out as far as the method that fsc makes.
         let rec inTry (inner: range) path =
             let contains (body: SynExpr) = Range.rangeContainsRange body.Range inner
-            let protects (block: SynExpr) outer = not (inBuilder block.Range outer) || inTry inner outer
+            let protects (block: SynExpr) outer = not (inBodyOf takesFunctions block.Range outer) || inTry inner outer
             match path with
-            | SyntaxNode.SynExpr (SynExpr.Lambda _ | SynExpr.MatchLambda _ | SynExpr.Lazy _ | SynExpr.ComputationExpr _) :: _
+            | SyntaxNode.SynExpr (SynExpr.ComputationExpr _) ::
+              SyntaxNode.SynExpr (SynExpr.App(funcExpr = SynExpr.Ident id)) :: _ when takesFunctions id.idText -> false
+            | SyntaxNode.SynExpr (SynExpr.Lambda _ | SynExpr.MatchLambda _ | SynExpr.Lazy _) :: _
             | SyntaxNode.SynBinding (SynBinding(headPat = SynPat.LongIdent(argPats = SynArgPats.Pats (_ :: _)))) :: _
             | [] -> false
             | SyntaxNode.SynExpr (SynExpr.TryWith(tryExpr = body) | SynExpr.TryFinally(tryExpr = body) as block) :: outer

@@ -84,6 +84,20 @@ let passed (inner: (unit -> unit) -> string) (error: exn) =
         finally step 1
     with e -> step 2; if obj.ReferenceEquals(e, error) && order = 12 then "passed" else "wrong"
 
+// In Release, fsc marks the last call of these as a tail call.
+let ending (next: string -> string -> string) work =
+    try work () with :? FormatException -> step 4
+    next "a" "b"
+[<Safety "only a number leaves the scope">]
+let measured (work: Arena) = arena work {
+    use stream = new System.IO.MemoryStream()
+    stream.WriteByte 1uy
+    return int stream.Length }
+let ends () =
+    order <- 0
+    let text = ending (fun a b -> a + b) (fun () -> raise (FormatException "bad"))
+    text = "ab" && order = 4 && measured (Arena.Create()) = 1
+
 let listens () =
     let fail () = raise (FormatException "bad")
     let first = try whenListening fail with _ -> "passed on"
@@ -143,6 +157,7 @@ let main _ =
         elif not (matches ()) then 4
         elif not (closed ()) then 5
         elif not (listens ()) then 6
+        elif not (ends ()) then 7
         else
             Console.WriteLine("PASS")
             0
