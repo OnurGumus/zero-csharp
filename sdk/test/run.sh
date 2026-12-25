@@ -1677,7 +1677,7 @@ test_web_tutorial() {
 # RAM, so it comes with its code in banks (NATIVE.BNK, named after the project)
 # and with cx16/math.c from the package. Where x16emu is, it runs.
 test_cx16_target() {
-    local name="cx16 target" dir math out
+    local name="cx16 target" dir math out group
     can_build "$name" || return
     case "$HOST_RID" in
         linux-x64|win-x64) ;;
@@ -1720,6 +1720,13 @@ test_cx16_target() {
             fail "$name" "SmallMathFunctions's output: $(cat "$WORK/cx16.diff")"; return
         fi
     fi
+    # Handlers and using need the runtime's saved stack position.
+    for group in HANDLERS_ONLY CATCH_API_ONLY; do
+        dir=$(fixture csexceptions "cx16-$group")
+        if ! run_in "$dir" "cx16-$group" build -c Release -p:ZeroTarget=cx16 -p:DefineConstants="$group"; then
+            fail "$name" "exception handling ($group) did not build"; return
+        fi
+    done
     # Cleaning takes the bank file with it.
     if ! run_in "$math" cx16-clean clean -p:ZeroTarget=cx16; then fail "$name" "dotnet clean failed"; return; fi
     if [ -e "$out/native.prg" ] || [ -e "$out/NATIVE.BNK" ]; then fail "$name" "dotnet clean left the program behind"; return; fi

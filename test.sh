@@ -438,6 +438,7 @@ CX16_SAMPLES=(
     SmallFibers
     SmallChannels
     SmallScratch
+    SmallCatches
     SmallNativeSource
 )
 # Microcontrollers: no SIMD to benchmark, no PC screen for Vga. Blink,
