@@ -64,7 +64,12 @@ let private refusedHandler (node: SyntaxNode) =
         Some "The native build refuses this foreach in an iterator (ZERO039), unless it loops over an array or a span."
     | :? StackAllocArrayCreationExpressionSyntax | :? ImplicitStackAllocArrayCreationExpressionSyntax ->
         Seq.append [ node ] (node.Ancestors())
-        |> Seq.takeWhile (fun n -> not (n :? AnonymousFunctionExpressionSyntax || n :? LocalFunctionStatementSyntax))
+        // Stop at the function: a top-level statement is a member too, but a
+        // using declaration there protects the ones after it.
+        |> Seq.takeWhile (function
+            | :? AnonymousFunctionExpressionSyntax | :? LocalFunctionStatementSyntax -> false
+            | :? MemberDeclarationSyntax as n -> n :? GlobalStatementSyntax
+            | _ -> true)
         |> Seq.filter (fun n -> not (isNull n.Parent) && protects (n, n.Parent))
         |> Seq.toList
         |> function
@@ -155,6 +160,8 @@ let fsharp handlersRun defines file source =
             |> List.exists (function
                 | SyntaxNode.SynExpr (SynExpr.TryWith(tryExpr = body) | SynExpr.TryFinally(tryExpr = body)) ->
                     Range.rangeContainsRange body.Range inner
+                | SyntaxNode.SynExpr (SynExpr.LetOrUse binding) when binding.IsUse ->
+                    Range.rangeContainsRange binding.Body.Range inner
                 | _ -> false)
         match node with
         | SyntaxNode.SynExpr expr ->
@@ -167,7 +174,7 @@ let fsharp handlersRun defines file source =
                 add expr.Range Exceptions "In this project a raise skips a synchronous finally. Put the cleanup after Catch.Run."
             | SynExpr.LongIdent(longDotId = name) when
                 handlersRun && inTry expr.Range && (List.last name.LongIdent).idText = "stackalloc" ->
-                add expr.Range Exceptions "The native build refuses stackalloc inside try (ZERO039). Allocate before it."
+                add expr.Range Exceptions "The native build refuses stackalloc inside try, or after use (ZERO039). Allocate before it."
             | SynExpr.DotGet(longDotId = name) | SynExpr.LongIdent(longDotId = name) ->
                 let last = List.last name.LongIdent
                 if reflection.Contains last.idText || (last.idText = "CreateInstance" && name.LongIdent |> List.exists (fun i -> i.idText = "Activator")) then

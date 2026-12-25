@@ -37,3 +37,15 @@ static void Fill(string path, List<int> sizes)
     finally { }
     Action other = () => { Span<byte> own = stackalloc byte[4]; };
 }
+using var last = new StringReader("a");
+Span<byte> late = stackalloc byte[4];
+Console.WriteLine(Sizes.Of(late.Length));
+// A method of a type is outside the using declaration above.
+static class Sizes
+{
+    public static int Of(int size)
+    {
+        Span<byte> own = stackalloc byte[4];
+        return own.Length + size;
+    }
+}
