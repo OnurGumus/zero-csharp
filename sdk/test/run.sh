@@ -6650,6 +6650,7 @@ test_temporary_recovery() {
             fi
             LOG=$dir/result
             if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               [ "$(grep -c '^one$' "$LOG")" != 101 ] ||
                ! grep -q '^recovery passed' "$LOG"; then
                 fail "$name" "$lang execution with Optimize=$opt"; return
             fi

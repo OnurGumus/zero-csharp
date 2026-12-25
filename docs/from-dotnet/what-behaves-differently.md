@@ -188,37 +188,88 @@ Commander X16 or the microcontrollers. In both worlds, don't save a hash code in
 
 ## Threads
 
-**An exception in the body of `Parallel.For` stops the program,** even if the whole loop is inside a `Catch.Run`. Catch it
-inside the body instead:
+**An exception that escapes a `Parallel.For` iteration stops the program.** An outer
+`Catch.Run` can't catch it. Call `Catch.Run` inside the iteration so the worker can
+handle the error before it returns.
 
-```csharp no-sample
-int failed = 0;
-Parallel.For(0, items.Length, i =>
+For example, you can count how many files won't open. Give each attempt its own
+temporary scope. Once you know whether the file opened, close the scope and count
+any failure with `Interlocked.Increment` so concurrent updates are safe.
+
+This example needs a build newer than SDK 0.27.0. Import `System`, `System.IO`,
+`System.Threading` and `System.Threading.Tasks`.
+
+<!-- sample: sdk/test/fixtures/temporaryrecovery/Program.cs parallel -->
+```csharp
+sealed class FileChecks
 {
-    Exception? error = Catch.Run(() => Work(items[i]));
-    if (error != null)
-        Interlocked.Increment(ref failed);
-});
+    readonly string[] paths;
+    readonly Action<int> check;
+    int failed;
+
+    public FileChecks(string[] paths)
+    {
+        this.paths = paths;
+        check = Check;
+    }
+
+    static Exception? TryOpen(string path) => Catch.Run(() =>
+    {
+        using var file = File.OpenRead(path);
+    });
+
+    static bool CanOpen(string path)
+    {
+        using var scope = Temporary.Open();
+        return TryOpen(path) == null;
+    }
+
+    void Check(int i)
+    {
+        if (!CanOpen(paths[i]))
+            Interlocked.Increment(ref failed);
+    }
+
+    public int CountFailures()
+    {
+        failed = 0;
+        Parallel.For(0, paths.Length, check);
+        return failed;
+    }
+}
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-let failed = [| 0 |]
-Parallel.For(0, items.Length, fun i ->
-    match Catch.Run(fun () -> work items[i]) with
-    | null -> ()
-    | _ -> Interlocked.Increment(&failed[0]) |> ignore)
-|> ignore
+<!-- sample: sdk/test/fixtures/temporaryrecovery/Program.fs parallel -->
+```fsharp no-check reason="the temporary_recovery SDK test builds and runs it"
+let canOpen (path: string) =
+    use scope = Temporary.Open()
+    let error = Catch.Run(Action(fun () ->
+        use file = File.OpenRead(path)
+        ()))
+    match error with null -> true | _ -> false
+
+type FileChecks(paths: string[]) =
+    let mutable failed = 0
+
+    let check = Action<int>(fun i ->
+        if not (canOpen paths[i]) then
+            Interlocked.Increment(&failed) |> ignore)
+
+    member _.CountFailures() =
+        failed <- 0
+        Parallel.For(0, paths.Length, check) |> ignore
+        failed
 ```
 
-<div class="leak-note">
+Create `FileChecks` once with an array of paths. Call `CountFailures()` for each batch.
+If two of the files won't open, the result is 2. The next call starts at zero.
+Wait for the call to finish before changing the array or starting another batch on the
+same instance.
 
-⚠️ **This leaks if it runs again and again.** The function that you give to `Catch.Run` uses `i`, so it is a new object
-for each item, of about 80 bytes. In C#, `Catch.Run(ref item, static (ref int n) => Work(n))` makes none, where `item`
-is a local copy of `items[i]`.
-
-</div>
+The workers share the array and the counter. Each worker reuses the same loop callback,
+and its temporary scope reclaims the callback passed to `Catch.Run` and any exception.
 
 [Run a loop on every processor](../how-to/concurrency/run-in-parallel.html) has more about parallel loops.
 

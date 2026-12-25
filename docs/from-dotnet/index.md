@@ -49,39 +49,61 @@ for i in 0 .. copies - 1 do
 
 ### A catch block doesn't run
 
-`try` and `catch` compile, but when something throws, the program prints the message and stops. To go on
-after an error, run the code with `Catch.Run`. It returns the exception, or `null` if there was none:
+In native zero mode, `try` and `catch` compile, but an exception normally stops the program.
+To keep going when a file is missing, put the read inside `Catch.Run`. It returns the exception
+on failure and `null` on success.
 
-```csharp no-sample
-Exception e = Catch.Run(static () =>
+Open a temporary scope **before** calling `Catch.Run`. That way, even if the read fails, control
+returns to code that can close the scope. This example needs a build newer than SDK 0.27.0
+and uses `System` and `System.IO`.
+
+<!-- sample: sdk/test/fixtures/temporaryrecovery/Program.cs show -->
+```csharp
+enum ReadStatus { Shown, Missing, Failed }
+
+static Exception? PrintFile(string path) => Catch.Run(() =>
 {
-    Console.WriteLine(File.ReadAllText("missing.txt"));
+    using var file = File.OpenRead(path);
+    using var reader = new StreamReader(file);
+    Console.WriteLine(reader.ReadToEnd());
 });
-if (e is FileNotFoundException)
-    Console.WriteLine("no such file");
-else if (e != null)
-    throw e;
+
+static ReadStatus ShowFile(string path)
+{
+    using var scope = Temporary.Open();
+    var error = PrintFile(path);
+    if (error == null) return ReadStatus.Shown;
+    if (error is FileNotFoundException) return ReadStatus.Missing;
+    return ReadStatus.Failed;
+}
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-match Catch.Run(fun () ->
-    Console.WriteLine(File.ReadAllText "missing.txt")) with
-| null -> ()
-| :? FileNotFoundException -> printfn "no such file"
-| error -> raise error
+<!-- sample: sdk/test/fixtures/temporaryrecovery/Program.fs show -->
+```fsharp no-check reason="the temporary_recovery SDK test builds and runs it"
+type ReadStatus = Shown = 0 | Missing = 1 | Failed = 2
+
+let showFile (path: string) =
+    use scope = Temporary.Open()
+    let error = Catch.Run(Action(fun () ->
+        use file = File.OpenRead(path)
+        use reader = new StreamReader(file)
+        Console.WriteLine(reader.ReadToEnd())))
+    match error with
+    | null -> ReadStatus.Shown
+    | :? FileNotFoundException -> ReadStatus.Missing
+    | _ -> ReadStatus.Failed
 ```
 
-<div class="leak-note">
+Call `ShowFile("notes.txt")` in C# or `showFile "notes.txt"` in F#. If the file exists and
+the read succeeds, you see its contents and get `Shown`. For `Missing`, you can print
+“no such file” and continue. Treat `Failed` separately so other errors don't go unnoticed.
 
-⚠️ **This leaks if it runs again and again.** The text of the file stays in memory, and so does the exception when the file is
-missing. In a loop, free them as in [Free a whole report](first-port.html#free-a-whole-report). <span class="lang-text" data-lang="csharp">Then
-don't write the lambda as `static () => ...`, or without a variable from outside: the compiler makes such a lambda
-only once and keeps it, but the scope frees it, and the next round crashes. Give the function the file name as a
-parameter, and use it in the lambda.</span>
-
-</div>
+Only the status leaves the scope. The scope reclaims the text, the callback and any exception.
+In C#, the helper takes the path as an argument so the compiler creates the callback after the
+scope opens. To report the error in detail,
+[print its message inside the scope](../how-to/errors/recover-from-errors.html#print-the-original-message).
 
 ### Most of reflection is missing
 
