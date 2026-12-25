@@ -1,4 +1,4 @@
-#if SCOPE_OUT || SCOPE_REF || SCOPE_FIELD || SCOPE_STATIC || SCOPE_ALIAS || SCOPE_HOLDER || SCOPE_CAPTURE
+#if SCOPE_OUT || SCOPE_REF || SCOPE_FIELD || SCOPE_STATIC || SCOPE_ALIAS || SCOPE_HOLDER || SCOPE_CAPTURE || SCOPE_SAVE || SCOPE_IDENTITY || SCOPE_FORWARD
 using System;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -7,6 +7,9 @@ sealed class Indirect
 {
     ServiceScope _field;
     static ServiceScope s_field;
+    static Func<IServiceProvider> s_read;
+    static void Save(Func<IServiceProvider> read) => s_read = read;
+    static Func<IServiceProvider> Identity(Func<IServiceProvider> read) => read;
     struct Holder { public ServiceScope Value; }
     static Holder Wrapped(ServiceProvider provider) => new Holder { Value = provider.CreateScope() };
 
@@ -23,7 +26,7 @@ sealed class Indirect
         ref ServiceScope alias = ref local;
 #elif SCOPE_HOLDER
         Holder holder = default;
-#elif SCOPE_CAPTURE
+#elif SCOPE_CAPTURE || SCOPE_IDENTITY
         Func<IServiceProvider> read = null;
 #elif SCOPE_OUT || SCOPE_REF
         ServiceScope local = default;
@@ -34,9 +37,18 @@ sealed class Indirect
             Open(provider, out local);
 #elif SCOPE_HOLDER
             holder = Wrapped(provider);
-#elif SCOPE_CAPTURE
+#elif SCOPE_CAPTURE || SCOPE_SAVE || SCOPE_IDENTITY || SCOPE_FORWARD
             var captured = provider.CreateScope();
+#if SCOPE_SAVE
+            Save(() => captured.ServiceProvider);
+#elif SCOPE_IDENTITY
+            read = Identity(() => captured.ServiceProvider);
+#elif SCOPE_FORWARD
+            Func<IServiceProvider> callback = () => captured.ServiceProvider;
+            Save(callback);
+#else
             read = () => captured.ServiceProvider;
+#endif
 #elif SCOPE_REF
             Replace(provider, ref local);
 #elif SCOPE_FIELD
@@ -58,8 +70,10 @@ sealed class Indirect
             _ = alias.ServiceProvider;
 #elif SCOPE_HOLDER
             _ = holder.Value.ServiceProvider;
-#elif SCOPE_CAPTURE
+#elif SCOPE_CAPTURE || SCOPE_IDENTITY
             _ = read();
+#elif SCOPE_SAVE || SCOPE_FORWARD
+            _ = s_read();
 #else
             _ = local.ServiceProvider;
 #endif

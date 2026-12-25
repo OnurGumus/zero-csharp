@@ -1190,6 +1190,19 @@ static partial class Program
         return error?.Message == "local" && Log.CheckWork(true);
     }
 
+    static IServiceProvider ReadNow(Func<IServiceProvider> read) => read();
+
+    static bool LocalCallbacks(ServiceProvider provider)
+    {
+        try
+        {
+            using var scope = provider.CreateScope();
+            Func<IServiceProvider> read = () => scope.ServiceProvider;
+            return ReferenceEquals(read(), ReadNow(() => scope.ServiceProvider));
+        }
+        catch { return false; }
+    }
+
     static bool ScopeInHandler(ServiceProvider provider)
     {
         ServiceScope scope = default;
@@ -1775,6 +1788,7 @@ static partial class Program
         {
             for (int i = 0; i < 2; i++)
             {
+                if (!LocalCallbacks(provider)) return 4;
                 if (!RetainedWork(provider)) return 3;
                 if (!ScopeInHandler(provider)) return 2;
                 Log.CheckRollback();

@@ -420,8 +420,15 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     a.AttributeType.FullName == "System.Runtime.CompilerServices.CompilerGeneratedAttribute"))
                 return false;
             int at = Index(store);
-            return !regions.Any(r => r.Begin <= at && at < r.End &&
-                (LiveAfterExit(store, r) || CaptureEscapes(type, r)));
+            foreach (var region in regions)
+            {
+                if (at < region.Begin || at >= region.End) continue;
+                if (LiveAfterExit(store, region)) return false;
+                if (CaptureEscapes(type, region))
+                    throw Unsupported("a callback that may carry a ServiceScope outside a protected block. " +
+                        "Invoke it directly inside the block or open the scope before the try");
+            }
+            return true;
         }
 
         // A catch can read the field indirectly by invoking a delegate
@@ -437,14 +444,63 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     op.Operand is not MethodReference target ||
                     target.DeclaringType.GetElementType().FullName != closure.FullName) continue;
                 if (i < region.Begin || i >= region.End) return true;
-                var use = op.Next?.Next; // ldftn, newobj delegate, use
-                while (use != null && use.OpCode.Code is Code.Nop or Code.Dup) use = use.Next;
-                if (use == null) continue;
-                if (use.OpCode.Code is Code.Stfld or Code.Stsfld or Code.Stobj or Code.Stelem_Ref ||
-                    use.OpCode.Code is Code.Stloc or Code.Starg && LiveAfterExit(use, region))
-                    return true;
+                if (op.Next?.OpCode != Newobj || !UsedLocally(op.Next.Next)) return true;
             }
             return false;
+
+            // A call may store or return the callback. Follow copies into
+            // locals and require a known consumer on every read. Taking
+            // the address of a local also allows the delegate to escape.
+            bool UsedLocally(Op? use)
+            {
+                while (use?.OpCode == Nop) use = use.Next;
+                if (use == null || Index(use) < region.Begin || Index(use) >= region.End) return false;
+                if (use.OpCode == Pop || InvokedHere(use)) return true;
+                if (use.OpCode == Call && use.Operand is MethodReference helper)
+                    return InvokesLastArgument(helper);
+                if (use.OpCode != Stloc || LiveAfterExit(use, region)) return false;
+                foreach (var read in source.Instructions)
+                    if (read.Operand == use.Operand && read.OpCode != Stloc &&
+                        (read.OpCode != Ldloc || !InvokedHere(read.Next))) return false;
+                return true;
+            }
+        }
+
+        static bool InvokedHere(Op? use)
+        {
+            while (use?.OpCode == Nop) use = use.Next;
+            // Catch.Run(Func<T>, out T) takes the result address last.
+            if (use?.OpCode.Code is Code.Ldloca or Code.Ldloca_S or Code.Ldarga or Code.Ldarga_S)
+                return use.Next?.OpCode == Call && use.Next.Operand is MethodReference
+                    { DeclaringType: { FullName: "Catch", Scope.Name: "BflatLib" }, Name: "Run", Parameters.Count: 2 };
+            if (use?.OpCode.Code is not (Code.Call or Code.Callvirt) ||
+                use.Operand is not MethodReference call) return false;
+            return call is { DeclaringType: { FullName: "Catch", Scope.Name: "BflatLib" }, Name: "Run" } ||
+                call is { Name: "Invoke", HasThis: true, Parameters.Count: 0 } &&
+                call.DeclaringType.Resolve()?.BaseType?.FullName == "System.MulticastDelegate";
+        }
+
+        // Accept synchronous wrappers such as Fails(label, action) when
+        // every load of the callback goes straight to an invocation. The
+        // callee may still have the short argument opcodes from Roslyn.
+        static bool InvokesLastArgument(MethodReference helper)
+        {
+            if (helper.Resolve() is not { IsStatic: true, HasBody: true, Parameters.Count: > 0 } target ||
+                target.IsAbstract || target.IsVirtual)
+                return false;
+            var parameter = target.Parameters[^1];
+            foreach (var op in target.Body.Instructions)
+            {
+                if (op.OpCode == Jmp) return false;
+                if (op.OpCode.Code is >= Code.Ldarg_0 and <= Code.Ldarg_3)
+                {
+                    if (op.OpCode.Code - Code.Ldarg_0 != parameter.Index) continue;
+                }
+                else if (op.Operand != parameter) continue;
+                else if (op.OpCode.Code is not (Code.Ldarg or Code.Ldarg_S)) return false;
+                if (!InvokedHere(op.Next)) return false;
+            }
+            return true;
         }
 
         // A handler can continue at a loop header before the assignment.
