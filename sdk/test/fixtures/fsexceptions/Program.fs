@@ -58,6 +58,12 @@ let condition (retry: bool) work =
     try work (); "none"
     with e when retry -> e.Message
 
+// fsc reads this through a property.
+let mutable listening = false
+let whenListening work =
+    try work (); "none"
+    with e when listening -> e.Message
+
 let typed (last: bool) work =
     try work (); "none"
     with :? FormatException as e when not last -> e.Message
@@ -77,6 +83,12 @@ let passed (inner: (unit -> unit) -> string) (error: exn) =
         try inner (fun () -> raise error)
         finally step 1
     with e -> step 2; if obj.ReferenceEquals(e, error) && order = 12 then "passed" else "wrong"
+
+let listens () =
+    let fail () = raise (FormatException "bad")
+    let first = try whenListening fail with _ -> "passed on"
+    listening <- true
+    first = "passed on" && whenListening fail = "bad"
 
 // finally and use work in a sequence. A with doesn't, so the build refuses it.
 let closed () =
@@ -130,6 +142,7 @@ let main _ =
         elif parse "bad" <> -1 || parse "42" <> 42 then 3
         elif not (matches ()) then 4
         elif not (closed ()) then 5
+        elif not (listens ()) then 6
         else
             Console.WriteLine("PASS")
             0
