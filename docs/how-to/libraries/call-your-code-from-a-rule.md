@@ -225,27 +225,37 @@ A price may come from a database or a web service, and that takes time. For this
 return await price(input);
 ```
 
-In this example, waiting for 10 milliseconds takes the place of a real lookup. `Quote(21)` returns 42:
+Compile the rule once and reuse the engine for one price at a time. Here a 10 ms delay
+stands in for the lookup. The example doubles the item number and returns -1 if the number
+is negative or the price would overflow. Import `System.Threading` and `System.Threading.Tasks`.
 
-<!-- sample: samples/ScriptAsync.cs quote -->
-```csharp no-check reason="Run by the ScriptAsync sample on native targets and .NET"
-static async Task<int> Quote(int item)
+<!-- sample: sdk/test/fixtures/temporaryscript/Program.cs async-price -->
+```csharp
+const uint ReadPrices = 1;
+
+static async Task<int> Lookup(int id, CancellationToken token)
 {
-    static async Task<int> Lookup(int id, CancellationToken token)
-    {
-        await Task.Delay(10, token);
-        return id * 2;
-    }
+    if (id < 0 || id > int.MaxValue / 2) return -1;
+    await Task.Delay(10, token);
+    return id * 2;
+}
 
-    const uint readPrices = 1;
+static ScriptEngine PreparePrices(
+    Func<int, CancellationToken, Task<int>> lookup)
+{
     var host = new ScriptHost();
-    if (!host.TryAddAsync("price", readPrices, 5, Lookup)) return -1;
+    if (!host.TryAddAsync("price", ReadPrices, 5, lookup))
+        throw new Exception("Could not register price");
     var vm = new ScriptEngine(host);
     if (vm.Compile("return await price(input);") != ScriptStatus.Ready)
-        return -1;
-    if (vm.Start(input: item, fuel: 7, permissions: readPrices)
-        != ScriptStatus.Running) return -1;
+        throw new Exception("Invalid rule");
+    return vm;
+}
 
+static async Task<int> QuoteAsync(ScriptEngine vm, int item)
+{
+    if (vm.Start(item, fuel: 7, permissions: ReadPrices)
+        != ScriptStatus.Running) return -1;
     var status = await vm.RunAsync(timeoutMilliseconds: 1000,
                                    maxAsyncCalls: 1);
     return status == ScriptStatus.Completed ? vm.Value : -1;
@@ -254,42 +264,55 @@ static async Task<int> Quote(int item)
 
 <div class="fs-alt"></div>
 
-<!-- sample: dotnet/ZeroCSharp.Script/Price.fsx quote -->
-```fsharp no-check reason="Run with dotnet fsi against the .NET 11 library"
-let quote (item: int) = task {
-    let lookup = Func<int, CancellationToken, Task<int>>(fun id token -> task {
+<!-- sample: sdk/test/fixtures/temporaryscript/Program.fs async-price -->
+```fsharp no-check reason="the temporary_script SDK test builds and runs it"
+let readPrices = 1u
+
+let lookup (id: int) (token: CancellationToken) = task {
+    if id < 0 || id > Int32.MaxValue / 2 then return -1
+    else
         do! Task.Delay(10, token)
         return id * 2
-    })
+}
 
-    let readPrices = 1u
+let preparePrices (lookup: int -> CancellationToken -> Task<int>) =
     let host = ScriptHost()
-    if not (host.TryAddAsync("price", readPrices, 5, lookup)) then return -1
+    let call = Func<int, CancellationToken, Task<int>>(lookup)
+    if not (host.TryAddAsync("price", readPrices, 5, call)) then
+        failwith "Could not register price"
+    let vm = ScriptEngine(host)
+    if vm.Compile("return await price(input);".AsSpan())
+       <> ScriptStatus.Ready then
+        failwith "Invalid rule"
+    vm
+
+let quoteAsync (vm: ScriptEngine) (item: int) = task {
+    if vm.Start(item, fuel = 7, permissions = readPrices)
+       <> ScriptStatus.Running then return -1
     else
-        let vm = ScriptEngine(host)
-        let rule = "return await price(input);"
-        if vm.Compile(rule.AsSpan()) <> ScriptStatus.Ready then return -1
-        elif vm.Start(input = item, fuel = 7, permissions = readPrices)
-             <> ScriptStatus.Running then return -1
-        else
-            let! status = vm.RunAsync(timeoutMilliseconds = 1000,
-                                      maxAsyncCalls = 1)
-            return if status = ScriptStatus.Completed then vm.Value else -1
+        let! status = vm.RunAsync(timeoutMilliseconds = 1000,
+                                  maxAsyncCalls = 1)
+        return if status = ScriptStatus.Completed then vm.Value else -1
 }
 ```
 
-It needs `using System.Threading;` and `using System.Threading.Tasks;` as well (`open` in F#). To keep it short, the
-example returns -1 for every failure. In your program, look at the status to tell them apart.
+In C#, create the engine with `var vm = PreparePrices(Lookup);` and call
+`await QuoteAsync(vm, 21)`. In an F# task, use `let vm = preparePrices lookup` and
+`let! price = quoteAsync vm 21`. Both give 42. Wait for each call to finish before starting
+the next one on that engine. The example returns -1 if a run fails. Check the status
+in your program if you need to distinguish a timeout from other failures.
 
 <div class="leak-note">
 
-⚠️ **Repeated async calls retain memory in a native Zero program.** The host and engine in
-`Quote` take about 20 KB. Create them once and reuse them. The tasks still leave about
-1.4 KB per run. A timeout can end the wait while the lookup is still running, so closing
-a temporary scope when `RunAsync` returns could free data the lookup still needs.
+⚠️ **Async tasks still take memory on every call in a native Zero program.**
+Reusing the engine saves about 18 KiB of setup per additional call. On an Arm64 Mac,
+20 more calls used an average of about 1.4 KiB each in C# and 2.3 KiB in F#.
 
-If the caller can wait for each lookup to finish, [open a temporary scope inside the
-lookup](#free-the-response-after-each-price-lookup).
+A timeout ends the wait. A lookup that ignores cancellation can still be running when
+`RunAsync` returns, so a temporary scope around the call could free memory the lookup
+still uses. If a synchronous lookup works for your rule,
+[open a temporary scope inside the lookup](#free-the-response-after-each-price-lookup)
+to reclaim its request and response after each call.
 
 </div>
 

@@ -1,6 +1,8 @@
 module Program
 open System
 open System.Net.Http
+open System.Threading
+open System.Threading.Tasks
 open Microsoft.AspNetCore.Builder
 open ZeroScript
 
@@ -36,6 +38,77 @@ let quote (vm: ScriptEngine) (item: int) =
        && vm.Run() = ScriptStatus.Completed then vm.Value
     else -1
 // docs:end
+
+// docs:async-price
+let readPrices = 1u
+
+let lookup (id: int) (token: CancellationToken) = task {
+    if id < 0 || id > Int32.MaxValue / 2 then return -1
+    else
+        do! Task.Delay(10, token)
+        return id * 2
+}
+
+let preparePrices (lookup: int -> CancellationToken -> Task<int>) =
+    let host = ScriptHost()
+    let call = Func<int, CancellationToken, Task<int>>(lookup)
+    if not (host.TryAddAsync("price", readPrices, 5, call)) then
+        failwith "Could not register price"
+    let vm = ScriptEngine(host)
+    if vm.Compile("return await price(input);".AsSpan())
+       <> ScriptStatus.Ready then
+        failwith "Invalid rule"
+    vm
+
+let quoteAsync (vm: ScriptEngine) (item: int) = task {
+    if vm.Start(item, fuel = 7, permissions = readPrices)
+       <> ScriptStatus.Running then return -1
+    else
+        let! status = vm.RunAsync(timeoutMilliseconds = 1000,
+                                  maxAsyncCalls = 1)
+        return if status = ScriptStatus.Completed then vm.Value else -1
+}
+// docs:end
+
+let checkAsync () = task {
+    let start = GC.GetTotalAllocatedBytes()
+    let vm = preparePrices lookup
+    let setup = GC.GetTotalAllocatedBytes() - start
+    let! price = quoteAsync vm 21
+    let! negative = quoteAsync vm -1
+    let! last = quoteAsync vm (Int32.MaxValue / 2)
+    let! over = quoteAsync vm (Int32.MaxValue / 2 + 1)
+    if price <> 42 || negative <> -1 || last <> Int32.MaxValue - 1 || over <> -1 then
+        failwith "price bounds"
+    let before = GC.GetTotalAllocatedBytes()
+    for i = 1 to 20 do
+        let! value = quoteAsync vm i
+        if value <> 2 * i then failwith "stale price"
+    let perQuote = (GC.GetTotalAllocatedBytes() - before) / 20L
+    if perQuote >= setup then failwith "price setup repeated"
+    Console.WriteLine("Setup " + string setup + " bytes, average " +
+                      string perQuote + " bytes per quote")
+
+    let first = TaskCompletionSource<int>()
+    let second = TaskCompletionSource<int>()
+    let mutable calls = 0
+    let delayed = preparePrices (fun _ _ ->
+        calls <- calls + 1
+        if calls = 1 then first.Task else second.Task)
+    if delayed.Start(1, fuel = 7, permissions = readPrices)
+       <> ScriptStatus.Running then failwith "failed to start"
+    let! status = delayed.RunAsync(timeoutMilliseconds = 50)
+    if status <> ScriptStatus.TimedOut || calls <> 1 || first.Task.IsCompleted then
+        failwith "expected pending lookup"
+    let next = quoteAsync delayed 2
+    if calls <> 2 then failwith "failed to restart"
+    first.SetResult(11)
+    do! Task.Yield()
+    if next.IsCompleted then failwith "late result reached next run"
+    second.SetResult(22)
+    let! result = next
+    if result <> 22 then failwith "wrong result after timeout"
+}
 
 #if REJECT
 let mutable saved = 0
@@ -80,5 +153,6 @@ let main _ =
     if GC.GetTotalAllocatedBytes() <> before then failwith "heap grew"
     app.Stop()
     server.Wait()
+    (checkAsync ()).Wait()
     Console.WriteLine("prices passed")
     0
