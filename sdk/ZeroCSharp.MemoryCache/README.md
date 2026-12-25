@@ -22,6 +22,18 @@ the limit are rejected. `Compact` removes expired entries, then evicts by
 priority and least recent use. Use `GetOrCreateAsync` for a task-returning factory.
 Factories can run more than once on a concurrent miss. Change tokens and eviction callbacks are unsupported.
 
-The cache holds references. Allocate keys and values in a scope that stays
-alive while they are cached. Eviction drops references. Reclaim the storage
-by ending the owning scope when all users of the data have finished.
+By default the cache holds references. Keep keys and values alive until the
+cache and all readers have finished with them. Eviction drops references.
+
+For a native HTTP server with string keys and string or null values, use
+the Zero-specific option `new MemoryCacheOptions { CopyStrings = true }`.
+Pass request strings directly to `Set`. Each entry owns an arena with its
+copies. A hit copies the value into the caller's current scope, so eviction
+can free the entry while a response is in progress. Use a request or other
+temporary scope for reads to reclaim these copies. Avoid `Lasting()`.
+Dispose the cache to free all remaining entries.
+
+Inside `Temporary.Open()`, use `cache.CheckedStrings.Get<string>(key)` or
+`cache.CheckedStrings.TryGetValue(key, out string value)`. The property checks
+that string copying is enabled and the clock is `TimeProvider.System`. A
+custom clock or a user-defined key comparison could retain temporary data.

@@ -1037,6 +1037,35 @@ test_c64_target() {
 test_optional_libraries() {
     local before=$passed
     test_package_apps "compression, cache and HTTP packages" optional http optionalfs
+    if [ "$before" != "$passed" ]; then
+        local dir
+        dir=$(fixture optional cache-escape)
+        if run_in "$dir" cache-escape build -c Release -p:DefineConstants=CACHE_ESCAPE ||
+            ! grep -q 'ZERO035.*Program.Escape IL_' "$LOG" ||
+            ! grep -q 'ZERO035.*Program.EscapeLookup IL_' "$LOG" ||
+            ! grep -q 'ZERO036.*Program.UncheckedGet IL_.*CheckedStrings' "$LOG" ||
+            ! grep -q 'ZERO036.*Program.UncheckedLookup IL_.*CheckedStrings' "$LOG" ||
+            ! grep -q 'ZERO036.*Program.UnverifiedCache IL_' "$LOG"; then
+            fail "temporary cache reads" "both escaping reads must be rejected"; return
+        fi
+        pass "temporary cache reads reject escapes"
+        if [ "$HOST_OS" = Darwin ]; then
+            dir=$(fixture optional cache-link)
+            cat > "$dir/Program.cs" <<'EOF'
+using Microsoft.Extensions.Caching.Memory;
+using var cache = new MemoryCache(new MemoryCacheOptions());
+cache.Set("answer", 42);
+return cache.Get<int>("answer") == 42 ? 0 : 1;
+EOF
+            if ! run_in "$dir" cache-link build -c Release -p:ZeroStripSymbols=false ||
+                ! nm "$dir/bin/Release/$TFM/optional" > "$dir/symbols" ||
+                ! grep -q 'MemoryCache__' "$dir/symbols" ||
+                grep -Eq 'StringStorage|BflatLib_Arena__Create|BflatLib_Catch__Recover' "$dir/symbols"; then
+                fail "default cache" "expected unstripped cache code without the string storage runtime"; return
+            fi
+            pass "default cache omits string storage"
+        fi
+    fi
     if [ "$before" != "$passed" ] && [ "$HOST_OS" != Windows ] &&
         command -v python3 >/dev/null && openssl version 2>/dev/null | grep -Eq '^OpenSSL [34]\.'; then
         LOG=$WORK/http-pool-tls.log
@@ -6110,10 +6139,12 @@ test_temporary_cache() {
         sdk/test/fixtures/temporarycache/KeepKey.fsx "$cache" "$dir/other.dll" > "$LOG" 2>&1; then
         fail "$name" "could not modify cache"; return
     fi
-    if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
-        "$dir/new.txt" "$dir/other.dll" > "$LOG" 2>&1 || ! grep -q 'ZERO035: Cannot verify MemoryCache' "$LOG"; then
-        fail "$name" "accepted a cache retaining a key"; return
-    fi
+    for guard in other.dll other.dll.key other.dll.clock; do
+        if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
+            "$dir/new.txt" "$dir/$guard" > "$LOG" 2>&1 || ! grep -q 'ZERO035: Cannot verify MemoryCache' "$LOG"; then
+            fail "$name" "accepted an unsafe cache ($guard)"; return
+        fi
+    done
     if dotnet "$tools/zero-bitcode.dll" temporary-loops "$dir/bin/Debug/$TFM/$project.dll" --diagnose-only \
         "$payload/ref/FSharp.Control.dll" "$payload/ref/BflatLib.dll" "$cache" "$dir/other.dll" > "$LOG" 2>&1 ||
        ! grep -q 'ZERO036: .*MemoryCacheOptions' "$LOG"; then

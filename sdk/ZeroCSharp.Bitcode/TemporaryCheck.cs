@@ -407,7 +407,8 @@ static partial class TemporaryCheck
             address.OpCode.Code is Code.Ldloca or Code.Ldloca_S &&
             region.Contains(address) && address.Next is { } call && region.Contains(call) &&
             !targets.Contains(call) && call.OpCode.Code is Code.Call or Code.Callvirt &&
-            call.Operand is MethodReference m && (IsDictionaryLookup(m) || IsHeaderLookup(m) || SocketOutput(m) || TlsOutput(m) || CacheLookup(m));
+            call.Operand is MethodReference m && (IsDictionaryLookup(m) || IsHeaderLookup(m)
+                || StringCacheRead(m, lookup: true) || SocketOutput(m) || TlsOutput(m) || CacheLookup(m));
 
         // Keep snapshots only at jump targets. Straight-line instructions
         // can reuse the current frame without copying the locals and stack.
@@ -888,6 +889,14 @@ static partial class TemporaryCheck
                                 method.Body.Variables[local].VariableType.MetadataType != MetadataType.String)
                                 throw Unknown(method, op, "TryAuthenticateAsClient with unverified stream or options");
                             Assign(local, Fresh().Read()); // error text belongs to the scope
+                        }
+                        else if (StringCacheRead(lookup, lookup: true))
+                        {
+                            if (contracts == null || !contracts.Value.Contains(CachePackage) ||
+                                lookupOwner.Receiver != TemporaryReceiver.CheckedStringCache ||
+                                method.Body.Variables[local].VariableType.MetadataType != MetadataType.String)
+                                throw Unknown(method, op, "a cache read without CheckedStrings");
+                            Assign(local, Fresh().Read());
                         }
                         else if (CacheLookup(lookup))
                         {
@@ -1380,6 +1389,16 @@ static partial class TemporaryCheck
                         result = streaming;
                     else if (contracts != null && CacheCall(call, inputs, contracts) is { } cached)
                         result = cached;
+                    // Validation does not change ownership of the cache.
+                    else if (CheckedCache(call) && contracts != null && contracts.Value.Contains(CachePackage))
+                        result = inputs[0] with { Receiver = TemporaryReceiver.CheckedStringCache };
+                    else if (StringCacheRead(call, lookup: false))
+                    {
+                        if (contracts == null || !contracts.Value.Contains(CachePackage) ||
+                            inputs[0].Receiver != TemporaryReceiver.CheckedStringCache)
+                            throw Unknown(method, op, "a cache read without CheckedStrings");
+                        result = Fresh().Read();
+                    }
                     else if (BufferedGet(call, false))
                         result = call.Name == "Get" ? Fresh() with { Receiver = TemporaryReceiver.Http } : Fresh();
                     else if (HttpStatus(call)) result = default;

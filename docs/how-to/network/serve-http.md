@@ -346,9 +346,13 @@ request string. Reading it after the request ends can stop a Debug build with th
 Arena.PageProtection: memory was used after Arena.Restore, or the end of a scope, freed it
 ```
 
-For data you also need to delete, consider a [database](../libraries/databases.html).
-A [memory cache](../libraries/cache-values.html#use-a-cache-in-an-http-server) also needs
-copies that outlive the request. Removing an entry doesn't free the value's memory.
+If you see this message in a server, look for something from a request that you stored without
+copying it.
+
+The arena in the example only grows. For data that also gets deleted, use a
+[database](../libraries/databases.html) or the
+[memory cache](../libraries/cache-values.html#use-a-cache-in-an-http-server). For string keys
+and values, set `CopyStrings = true` to let the cache copy them and free its copies on eviction.
 
 The handlers themselves, and the variables they use, must live as long as the server. This is
 automatic if you create them in your main program, as in the examples.
