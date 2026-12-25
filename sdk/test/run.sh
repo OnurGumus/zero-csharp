@@ -1720,6 +1720,26 @@ test_cx16_target() {
             fail "$name" "SmallMathFunctions's output: $(cat "$WORK/cx16.diff")"; return
         fi
     fi
+    # Check a real temporary scope with the 16-bit allocator. Keep the
+    # emulator's disk in this test's own directory.
+    local save
+    save=$(fixture native cx16-save)
+    cp sdk/test/fixtures/temporaryx16/Program.cs "$save/Program.cs"
+    if ! run_in "$save" cx16-save build -p:ZeroTarget=cx16; then
+        fail "$name" "temporary save failed to build"; return
+    fi
+    if bash -c 'source ./env.sh && find_x16_emulator > /dev/null' 2> /dev/null; then
+        mkdir -p "$save/bin/cx16" "$save/cx16"
+        cp env.sh "$save/"
+        cp cx16/run.sh cx16/watch.py cx16/input.py "$save/cx16/"
+        cp "$save/bin/Debug/$TFM/cx16/"{native.prg,NATIVE.BNK} "$save/bin/cx16/"
+        LOG=$save/result
+        if ! (cd "$save" && X16_SDCARD= cx16/run.sh native < /dev/null > "$LOG" 2>&1) ||
+           ! grep -q 'saved' "$LOG" ||
+           [ "$(od -An -tu1 "$save/bin/cx16/round.bin" | tr -d '[:space:]')" != 100 ]; then
+            fail "$name" "temporary save should write byte 100 without heap growth"; return
+        fi
+    fi
     # Cleaning takes the bank file with it.
     if ! run_in "$math" cx16-clean clean -p:ZeroTarget=cx16; then fail "$name" "dotnet clean failed"; return; fi
     if [ -e "$out/native.prg" ] || [ -e "$out/NATIVE.BNK" ]; then fail "$name" "dotnet clean left the program behind"; return; fi
@@ -6587,11 +6607,11 @@ test_temporary_streams() {
                 -p:Optimize="$opt" -p:DefineConstants=OUTPUT; then
                 fail "$name" "$lang accepted unsafe stream output with Optimize=$opt"; return
             fi
-            for guard in Writer Encoding Copy Source Return; do
+            for guard in Writer Encoding Copy Source Return Open; do
                 case "$guard" in
                     Writer|Encoding) expect="ZERO036: .*[Bb]ad$guard .*StreamWriter.ctor" ;;
                     Copy|Source) expect="ZERO036: .*[Bb]ad$guard .*Stream.CopyTo" ;;
-                    Return) expect='ZERO035: .*[Bb]adReturn .*after disposal' ;;
+                    Return|Open) expect="ZERO035: .*[Bb]ad$guard .*after disposal" ;;
                 esac
                 if ! grep -q "$expect" "$LOG"; then
                     fail "$name" "$lang expected $expect with Optimize=$opt"; return
@@ -6633,6 +6653,10 @@ test_temporary_streams() {
             fail "$name" "generated contracts for $altered"; return
         fi
     done
+    if dotnet "$tool" temporary-contracts "$copy/TryOpen.dll" "$copy/new.txt" > "$LOG" 2>&1 ||
+       ! grep -q 'Cannot verify FileStream.TryOpen' "$LOG"; then
+        fail "$name" "accepted a TryOpen that retains its path"; return
+    fi
     if dotnet "$tool" temporary-contracts "$copy/StreamWriter-Flush.dll" "$copy/new.txt" > "$LOG" 2>&1 ||
        ! grep -q 'Cannot verify dispatch of System.Void System.IO.TextWriter::Flush' "$LOG"; then
         fail "$name" "missed altered dispatch for StreamWriter.Flush"; return

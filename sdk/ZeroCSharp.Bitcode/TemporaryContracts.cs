@@ -142,6 +142,7 @@ static partial class TemporaryCheck
                 m.Parameters.All(PlainArgument))
                 Verify(m, m.Parameters.Select(p => CollectionScalar(p.ParameterType)
                     ? default : new Value(TemporaryOrigin.Alias, p.Name)).ToArray(), factory: TemporaryReceiver.Stream);
+        VerifyTryOpen(module, signatures);
         var text = module.GetType("System.IO.TextReader");
         var concrete = module.GetType(ReaderType);
         foreach (var m in concrete.Methods.Where(m => m.IsPublic && m.HasThis && m.IsConstructor))

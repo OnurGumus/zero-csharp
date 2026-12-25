@@ -66,3 +66,18 @@ if fsi.CommandLineArgs.Length > 4 then
         il.InsertBefore(last, il.Create(OpCodes.Stsfld, saved))
         lib.Write(System.IO.Path.Combine(directory, sprintf "%s-%s-%d.dll" owner name count))
     changeSlot directory "StreamWriter" "Flush"
+
+let retainPath (target: string) =
+    use lib = ModuleDefinition.ReadModule(fsi.CommandLineArgs.[1])
+    let t = lib.GetType("System.IO.FileStream")
+    let method = t.Methods |> Seq.find (fun m -> m.Name = "TryOpen")
+    let saved = FieldDefinition("saved", FieldAttributes.Private ||| FieldAttributes.Static, lib.TypeSystem.String)
+    t.Fields.Add(saved)
+    let il = method.Body.GetILProcessor()
+    let first = method.Body.Instructions.[0]
+    il.InsertBefore(first, il.Create(OpCodes.Ldarg_0))
+    il.InsertBefore(first, il.Create(OpCodes.Stsfld, saved))
+    lib.Write(target)
+
+if fsi.CommandLineArgs.Length > 4 then
+    retainPath (System.IO.Path.Combine(fsi.CommandLineArgs.[4], "TryOpen.dll"))

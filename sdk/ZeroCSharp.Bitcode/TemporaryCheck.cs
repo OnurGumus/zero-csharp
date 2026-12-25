@@ -502,6 +502,7 @@ static partial class TemporaryCheck
                                 $"'{source.Source}' may be used after disposal. Use it before closing the scope.");
                         if (method.Body.Instructions.Any(i => Local(i) == local &&
                             (i.OpCode.Code is Code.Ldloca or Code.Ldloca_S) && !LookupOutput(i) && !IsTrySendOut(i) &&
+                            !StreamOutputs(i, region, targets) &&
                             !ProcessAddress(i, region, targets) && !TensorAddress(i, region, targets) &&
                             BigIntegerRead(i, region, targets) == null && JsonRead(i, region, targets, contracts) == null &&
                             EventProperty(i, region, targets, contracts) == null &&
@@ -668,6 +669,16 @@ static partial class TemporaryCheck
                         if (mayBorrow) frame.EndDictionaryLoans();
                         stack.Add(default); // success
                         Follow(op.Next.Next, frame);
+                        continue;
+                    }
+                    if (contracts != null && StreamOutputs(op, region, targets) && contracts.Value.Contains(TryOpenStream))
+                    {
+                        Pop(); Pop(); Pop(); // access, mode, path
+                        Assign(local, Fresh() with { Receiver = TemporaryReceiver.Stream });
+                        Assign(Local(op.Next), default);
+                        if (mayBorrow) frame.EndDictionaryLoans();
+                        stack.Add(default);
+                        Follow(op.Next.Next.Next.Next, frame);
                         continue;
                     }
                     if (contracts != null && PipeCreation(op, region, targets) is { } pipe &&

@@ -16,6 +16,43 @@ static partial class TemporaryCheck
     const string ReadBytes = "System.ReadOnlySpan`1<System.Byte>";
     const string WriteBytes = "System.Span`1<System.Byte>";
 
+    const string TryOpenStream = "System.Boolean System.IO.FileStream::TryOpen(System.String,System.IO.FileMode,System.IO.FileAccess,System.IO.FileStream&,FileError&,System.Int32)";
+    const string OpenStreamCtor = "System.Void System.IO.FileStream::.ctor(System.String,System.IO.FileMode,System.IO.FileAccess,System.Int32,FileError&)";
+
+    // The wrapper stores only null or the new FileStream into the out slot.
+    // Its private constructor is the same leaf as the public constructors.
+    static void VerifyTryOpen(ModuleDefinition module, List<string> signatures)
+    {
+        var method = module.GetType("System.IO.FileStream").Methods.Single(m => m.FullName == TryOpenStream);
+        var il = method.Body.Instructions;
+        if (!method.IsStatic || method.Body.HasExceptionHandlers ||
+            !il.Select(i => i.OpCode.Code).SequenceEqual(new[] {
+                Code.Ldarg_0, Code.Ldarg_1, Code.Ldarg_2, Code.Ldarg_S, Code.Ldarg_S, Code.Newobj,
+                Code.Stloc_0, Code.Ldarg_3, Code.Ldarg_S, Code.Ldind_I4, Code.Brfalse_S, Code.Ldnull,
+                Code.Br_S, Code.Ldloc_0, Code.Stind_Ref, Code.Ldarg_3, Code.Ldind_Ref, Code.Ldnull,
+                Code.Cgt_Un, Code.Ret }) ||
+            il[3].Operand != method.Parameters[5] || il[4].Operand != method.Parameters[4] ||
+            il[5].Operand is not MethodDefinition { FullName: OpenStreamCtor } ||
+            il[8].Operand != method.Parameters[4] || il[10].Operand != il[13] || il[12].Operand != il[14])
+            throw new ToolFailure("temporary-contracts", "Cannot verify FileStream.TryOpen.");
+        signatures.Add(TryOpenStream);
+    }
+
+    // Consume both out locals and a literal buffer size together. No jump
+    // may enter the sequence with a different address on the stack.
+    static bool StreamOutputs(Op op, HashSet<Op> region, HashSet<Op> targets)
+    {
+        static bool Address(Op i, string type) => i.OpCode.Code is Code.Ldloca or Code.Ldloca_S &&
+            i.Operand is VariableDefinition { VariableType: var t } && t.FullName == type && t.Scope.Name == "BflatLib";
+        bool Direct(Op i) => region.Contains(i) && !targets.Contains(i);
+        return region.Contains(op) && Address(op, "System.IO.FileStream") &&
+            Direct(op.Next) && Address(op.Next, "FileError") &&
+            Direct(op.Next.Next) && op.Next.Next.OpCode.Code is >= Code.Ldc_I4_0 and <= Code.Ldc_I4 &&
+            Direct(op.Next.Next.Next) && op.Next.Next.Next is { OpCode.Code: Code.Call,
+                Operand: MethodReference { HasThis: false, FullName: TryOpenStream,
+                    DeclaringType.Scope: AssemblyNameReference { Name: "BflatLib" } } };
+    }
+
     // Consume the complete lowering of u8 and stackalloc byte[n]. Never
     // admit a free-standing field address or pointer into the analysis.
     static bool ByteSpanLiteral(Op op, HashSet<Op> region, HashSet<Op> targets, out Op after)

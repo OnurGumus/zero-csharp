@@ -91,7 +91,24 @@ let roundTrip (text: string) =
     use reader = new StreamReader(output, true)
     reader.ReadToEnd() = text
 
+let firstByte (path: string) =
+    use scope = Temporary.Open()
+    let mutable stream: FileStream = null
+    let mutable error = FileError.None
+    if FileStream.TryOpen(path, FileMode.Open, FileAccess.Read, &stream, &error, 64) then
+        use file = stream
+        file.ReadByte()
+    else -1
+
 #if OUTPUT
+let badOpen (path: string) =
+    use scope = Temporary.Open()
+    let mutable stream: FileStream = null
+    let mutable error = FileError.None
+    FileStream.TryOpen(path, FileMode.Open, FileAccess.Read, &stream, &error, 64)
+    |> ignore
+    stream
+
 let badWriter (outside: Stream) =
     use scope = Temporary.Open()
     use writer = new StreamWriter(outside)
@@ -190,8 +207,10 @@ writeLog target
 addLine target
 printLog target
 if countLines target <> 3 || not (readBack ()) || not (roundTrip text) then exit 9
+if firstByte Name <> 111 || firstByte "missing.tmp" <> -1 then exit 12
 let before = GC.GetTotalAllocatedBytes()
 for i in 1 .. 10 do
+    if firstByte Name <> 111 || firstByte "missing.tmp" <> -1 then exit 13
     if countLines Name <> 3 || inMemory () <> 5 then exit 3
     writeLines target fruit
     writeLog target

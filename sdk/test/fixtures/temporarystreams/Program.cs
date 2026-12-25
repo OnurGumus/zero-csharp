@@ -112,7 +112,23 @@ static class Program
         return reader.ReadToEnd() == text;
     }
 
+    static int FirstByte(string path)
+    {
+        using var scope = Temporary.Open();
+        if (!FileStream.TryOpen(path, FileMode.Open, FileAccess.Read,
+                out var stream, out _, 64)) return -1;
+        using (stream) return stream.ReadByte();
+    }
+
 #if OUTPUT
+    static FileStream? BadOpen(string path)
+    {
+        using var scope = Temporary.Open();
+        FileStream.TryOpen(path, FileMode.Open, FileAccess.Read,
+            out var stream, out _, 64);
+        return stream;
+    }
+
     static void BadWriter(Stream outside)
     {
         using var scope = Temporary.Open();
@@ -239,6 +255,7 @@ static class Program
         return outer.Saved.Length;
 #else
         Edit();
+        if (FirstByte(Name) != 48 || FirstByte("missing.tmp") != -1) return 12;
         if (File.ReadAllText(Name) != "0123--6789") return 1;
         AddRecord("one\n"u8);
         if (File.ReadAllText(Name) != "0123--6789one\n") return 5;
@@ -261,6 +278,7 @@ static class Program
         long before = GC.GetTotalAllocatedBytes();
         for (int i = 0; i < 10; i++)
         {
+            if (FirstByte(Name) != 111 || FirstByte("missing.tmp") != -1) return 13;
             if (CountLines(Name) != 3 || InMemory() != 5) return 3;
             WriteLines(copy, fruit);
             WriteLog(copy);
