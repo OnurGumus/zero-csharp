@@ -632,7 +632,10 @@ test_exception_examples() {
             fi
             exe=$(exe "$dir/bin/$cfg/$TFM/$project")
             # The message names the whole path of the missing file.
-            (cd "$dir" && "$exe") 2>&1 | sed "s|'[^']*[/\\\\]b\\.txt'|'b.txt'|" > "$WORK/$project.out"
+            if ! (cd "$dir" && "$exe") > "$WORK/$project.raw" 2>&1; then
+                fail "$name" "$project $cfg failed: $(tail -c 300 "$WORK/$project.raw")"; return
+            fi
+            sed "s|'[^']*[/\\\\]b\\.txt'|'b.txt'|" "$WORK/$project.raw" > "$WORK/$project.out"
             if ! same_output "$WORK/$project.out" "$dir/expected.txt" "$WORK/$project.diff"; then
                 fail "$name" "$project $cfg printed: $(head -c 300 "$WORK/$project.diff")"; return
             fi

@@ -347,6 +347,12 @@ In these cases it matters where you put the handler:
   handler outside the C function, the jump skips the rest of that C function. It never finishes what it was
   doing. Put the `try` inside your method instead.
 
+- <a id="sequence-cleanup"></a>**A library function that loops over your sequence.** The SDK rewrites the `try` blocks of your program, not those inside
+  its own core libraries. When something throws while `Seq.iter`, `Seq.toList`, `String.Join`, `new List<T>(...)` or a LINQ
+  method walks a sequence, the sequence isn't disposed. A `finally` or `use` inside an F# `seq { }` then never runs, and a
+  file that it opened stays open. Loop over it with `for` or `foreach` in your own code, or open the file outside the
+  sequence with `use`.
+
 <a id="what-the-build-refuses"></a>
 
 ## What the build refuses
@@ -358,7 +364,7 @@ checks library methods too, even those that you don't call.
 | Refused | Write instead |
 |---|---|
 | a condition on a C# `catch`, as in `catch (IOException e) when (...)`. An F# `when` works | test the condition in the handler, and use `throw;` if it is false |
-| `try`, `using` or `lock` in a C# iterator, a method with `yield return`. So is a `foreach` there over a list or an `IEnumerable`, because it contains a hidden `try`. An F# `seq { }` with `finally` or `use` works | loop over an array or with `for`, or return a list |
+| `try`, `using` or `lock` in a C# iterator, a method with `yield return`. So is a `foreach` there over a list or an `IEnumerable`, because it contains a hidden `try`. An F# `seq { }` with `finally` or `use` builds, but [read when it runs](#sequence-cleanup) | loop over an array or with `for`, or return a list |
 | in F#, `try ... with` inside `seq { }`, `[ ... ]` or `[| ... |]` | a function with the `try ... with`, which the expression calls |
 | `stackalloc` inside a `try` or `using` block | allocate the buffer before the block |
 | a method with a `ScratchScope` local and a handler | move one of them to another method |

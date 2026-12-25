@@ -46,7 +46,9 @@ builds. These things still differ:
 | `catch ... when (...)` in C# | [The build refuses it](../errors/recover-from-errors.html#what-the-build-refuses) with `ZERO039` | It works |
 
 So put the `try` inside the body of a parallel loop, and wait with `GetAwaiter().GetResult()` where you catch a certain type
-of exception. Then both builds do the same. In F#, `when` works in both.
+of exception. Then both builds do the same. In F#, `when` works in both. Don't let the condition
+depend on something that a `finally` inside the `try` changes, and don't let it throw: .NET may test it before that `finally`,
+and ignores an exception in it. The native build tests it after the `finally`, and such an exception replaces the first one.
 
 Some native programs [don't run `catch` and `finally` blocks](../errors/without-catch-blocks.html) at all, for example a native
 library. On .NET the same code runs them.

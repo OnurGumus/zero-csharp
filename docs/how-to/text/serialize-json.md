@@ -303,7 +303,7 @@ with a small letter, and reading ignores case.
 when a number is too large. [Catch it](../errors/recover-from-errors.html) for every JSON text that
 comes from outside your program. `Shape` is a class with an array of
 corners, and each corner has two `int` properties, `X` and `Y`. Here the second corner has a string where
-a number should be:
+a number should be. To try it, add both classes and `[JsonSerializable(typeof(Shape))]` on `AppJson`:
 
 ```csharp no-sample
 string json = "{\"Corners\":[{\"X\":1,\"Y\":2},\n {\"X\":\"3\"}]}";

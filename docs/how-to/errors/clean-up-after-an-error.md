@@ -65,6 +65,7 @@ It leaves these to you:
 |---|---|
 | a file or socket opened without `using` | it stays open. Use `using`, or [`Catch.Run`](#what-catch.run-closes), which closes it |
 | a lock that a method of the library took, such as the indexer of a `ConcurrentDictionary` for a missing key | it stays held, and the next thread or fiber that needs it waits forever. Use a method that doesn't throw, such as `TryGetValue`, or `Catch.Run`, which releases it |
+| `use` or `finally` inside an F# `seq { }` | it runs if a `for` loop in your code reads the sequence. In a function such as `Seq.iter` or `Seq.toList` [it doesn't](recover-from-errors.html#sequence-cleanup) |
 | a `SemaphoreSlim` slot | release it in a `finally`, as above |
 | memory taken from an arena of yours | [free it in a `finally`](free-memory-after-an-error.html#memory-you-take-from-an-arena-yourself) |
 | an arena created inside, or `NativeMemory` | destroy or free it in a `finally` |
