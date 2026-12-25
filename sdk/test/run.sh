@@ -685,6 +685,9 @@ test_exception_noalloc() {
 test_exception_interrupt() {
     local name="ordinary catch inside an interrupt" target action dir
     can_build "$name" || return
+    if [ "$HOST_RID" = osx-arm64 ] && ! docker info > /dev/null 2>&1; then
+        skip "$name" "on a Mac the microcontrollers need Docker, which isn't running"; return
+    fi
     dir=$(fixture exception-interrupt)
     action=build
     if command -v qemu-system-arm >/dev/null; then action=run; fi

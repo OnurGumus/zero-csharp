@@ -2402,6 +2402,10 @@
     <_ZeroRecoverySetup Condition="('$(_ZeroExceptions)' == 'true' and '$(ZeroTarget)' != 'pico2' and '$(ZeroTarget)' != 'r4') or ('$(OutputType)' == 'Library' and '$(ZeroNativeLibrary)' != 'true' and '$(ZeroExceptionHandling)' != 'false')">true</_ZeroRecoverySetup>
     <_ZeroHandlerHost>$(DOTNET_HOST_PATH)</_ZeroHandlerHost>
     <_ZeroHandlerHost Condition="'$(_ZeroHandlerHost)' == ''">dotnet</_ZeroHandlerHost>
+    <!-- Pass the assembly path as data. Shells expand $(x) in double
+         quotes, including in the generated F# library's project path. -->
+    <_ZeroCheckInput>&quot;$ZERO_CHECK_INPUT&quot;</_ZeroCheckInput>
+    <_ZeroCheckInput Condition="'$(OS)' == 'Windows_NT'">&quot;%ZERO_CHECK_INPUT%&quot;</_ZeroCheckInput>
     <_ZeroHandlerMethods>&quot;$(_ZeroHandlerHost)&quot; &quot;$(_ZeroBitcodeTool)&quot; exception-methods</_ZeroHandlerMethods>
     <_ZeroHandlerStamp>$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp</_ZeroHandlerStamp>
     <_ZeroHandlerStamp Condition="'$(_ZeroRecoverySetup)' == 'true'">$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).exceptions.stamp</_ZeroHandlerStamp>
@@ -2421,7 +2425,8 @@
   <Target Name="ZeroNativeHandlersCheck" AfterTargets="ZeroCompileRewriteInput"
           Condition="'$(_ZeroExceptions)' == 'true' and '$(ZeroLanguage)' == 'CSharp' and '$(ZeroHandlersCheck)' != 'false' and '$(_ZeroHandlerSummaries)' != ''"
           Inputs="$(_ZeroReflectInput);$(_ZeroHandlerSummaries);$(_ZeroBitcodeTool);$(MSBuildThisFileDirectory)ZeroFSharpNative.cs.txt" Outputs="$(_ZeroHandlerStamp).native">
-    <Exec Condition="'$(_ZeroRecoverySetup)' == 'true'" Command="$(_ZeroHandlerMethods) &quot;$(_ZeroReflectInput)&quot;"
+    <Exec Condition="'$(_ZeroRecoverySetup)' == 'true'" Command="$(_ZeroHandlerMethods) $(_ZeroCheckInput)"
+          EnvironmentVariables="ZERO_CHECK_INPUT=$(_ZeroReflectInput)"
           ConsoleToMSBuild="true" StandardOutputImportance="low">
       <Output TaskParameter="ConsoleOutput" ItemName="_ZeroNativeRecoveryMethods" />
     </Exec>
@@ -2437,7 +2442,8 @@
   <Target Name="ZeroHandlersCheck" AfterTargets="CoreCompile"
           Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroDotnet)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true' and '$(ZeroHandlersCheck)' != 'false' and '$(_ZeroHandlerSummaries)' != ''"
           Inputs="@(IntermediateAssembly);$(_ZeroHandlerSummaries);$(_ZeroBitcodeTool);$(MSBuildThisFileDirectory)ZeroFSharpNative.cs.txt" Outputs="$(_ZeroHandlerStamp)">
-    <Exec Condition="'$(_ZeroRecoverySetup)' == 'true'" Command="$(_ZeroHandlerMethods) &quot;@(IntermediateAssembly->'%(FullPath)')&quot;"
+    <Exec Condition="'$(_ZeroRecoverySetup)' == 'true'" Command="$(_ZeroHandlerMethods) $(_ZeroCheckInput)"
+          EnvironmentVariables="@(IntermediateAssembly->'ZERO_CHECK_INPUT=%(FullPath)')"
           ConsoleToMSBuild="true" StandardOutputImportance="low">
       <Output TaskParameter="ConsoleOutput" ItemName="_ZeroRecoveryMethods" />
     </Exec>
@@ -2484,7 +2490,8 @@
     <WriteLinesToFile File="$(_ZeroThreadCaptureRsp)" Lines="@(_ZeroThreadCaptureReference->'&quot;%(Identity)&quot;')" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <!-- A warning the build can do without, as ZERO027: if the tool fails
          (IL it doesn't follow), the build goes on, saying so quietly. -->
-    <Exec Command="&quot;$(_ZeroThreadCaptureDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; thread-capture &quot;@(IntermediateAssembly->'%(FullPath)')&quot; &quot;@$(_ZeroThreadCaptureRsp)&quot;"
+    <Exec Command="&quot;$(_ZeroThreadCaptureDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; thread-capture $(_ZeroCheckInput) &quot;@$(_ZeroThreadCaptureRsp)&quot;"
+          EnvironmentVariables="@(IntermediateAssembly->'ZERO_CHECK_INPUT=%(FullPath)')"
           ConsoleToMSBuild="true" StandardOutputImportance="low" StandardErrorImportance="low" IgnoreExitCode="true">
       <Output TaskParameter="ConsoleOutput" ItemName="_ZeroThreadCaptureLines" />
       <Output TaskParameter="ExitCode" PropertyName="_ZeroThreadCaptureExit" />
@@ -2512,7 +2519,8 @@
       <_ZeroScopeDotnet Condition="'$(_ZeroScopeDotnet)' == ''">dotnet</_ZeroScopeDotnet>
     </PropertyGroup>
     <!-- As ZERO028: if the tool fails, the build goes on. -->
-    <Exec Command="&quot;$(_ZeroScopeDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; boxed-scopes &quot;@(IntermediateAssembly->'%(FullPath)')&quot;"
+    <Exec Command="&quot;$(_ZeroScopeDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; boxed-scopes $(_ZeroCheckInput)"
+          EnvironmentVariables="@(IntermediateAssembly->'ZERO_CHECK_INPUT=%(FullPath)')"
           ConsoleToMSBuild="true" StandardOutputImportance="low" StandardErrorImportance="low" IgnoreExitCode="true">
       <Output TaskParameter="ConsoleOutput" ItemName="_ZeroScopeLines" />
       <Output TaskParameter="ExitCode" PropertyName="_ZeroScopeExit" />
