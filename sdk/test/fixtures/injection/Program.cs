@@ -1155,6 +1155,25 @@ static partial class Program
     }
 
 #if ZERO && !ZERO_DOTNET
+    static T Recover<T>(Func<T> open)
+    {
+        T saved = default;
+        try
+        {
+            saved = open();
+            throw new InvalidOperationException();
+        }
+        catch (InvalidOperationException) { return saved; }
+    }
+
+    static bool GenericScopes(ServiceProvider provider)
+    {
+        using var scope = Recover(() => provider.CreateScope());
+        using var boxed = (IServiceScope)Recover(() => BoxObject(provider));
+        return scope.ServiceProvider != null && boxed.ServiceProvider != null &&
+            Recover(() => 42) == 42;
+    }
+
     static object BoxObject(ServiceProvider provider) => provider.CreateScope();
     static IDisposable BoxDisposable(ServiceProvider provider) => provider.CreateScope();
     static IServiceScope BoxInterface(ServiceProvider provider) => provider.CreateScope();
@@ -1844,6 +1863,7 @@ static partial class Program
         {
             for (int i = 0; i < 2; i++)
             {
+                if (!GenericScopes(provider)) return 7;
                 if (!BoxedScopes(provider, i == 0)) return 6;
                 if (!SeparateRollbacks(provider)) return 5;
                 if (!LocalCallbacks(provider)) return 4;

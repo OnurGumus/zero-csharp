@@ -1,7 +1,10 @@
 #if SCOPE_CAPTURE || SCOPE_SAVE || SCOPE_IDENTITY || SCOPE_FORWARD
 #define CALLBACK
 #endif
-#if SCOPE_OUT || SCOPE_REF || SCOPE_FIELD || SCOPE_STATIC || SCOPE_ALIAS || SCOPE_HOLDER || CALLBACK
+#if BOX_OUT || BOX_FIELD || SCOPE_ARRAY || BOX_ARRAY
+#define INDIRECT
+#endif
+#if SCOPE_OUT || SCOPE_REF || SCOPE_FIELD || SCOPE_STATIC || SCOPE_ALIAS || SCOPE_HOLDER || CALLBACK || INDIRECT
 using System;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -9,6 +12,9 @@ using Microsoft.Extensions.DependencyInjection;
 sealed class Indirect
 {
     ServiceScope _field;
+    object _boxed;
+    static void OpenBox(ServiceProvider provider, out object result)
+        => result = provider.CreateScope();
     static ServiceScope s_field;
     static Func<IServiceProvider> s_read;
     static void Save(Func<IServiceProvider> read) => s_read = read;
@@ -31,6 +37,12 @@ sealed class Indirect
         Holder holder = default;
 #elif SCOPE_CAPTURE || SCOPE_IDENTITY
         Func<IServiceProvider> read = null;
+#elif BOX_OUT
+        object result = null;
+#elif SCOPE_ARRAY
+        var scopes = new ServiceScope[1];
+#elif BOX_ARRAY
+        var scopes = new object[1];
 #elif SCOPE_OUT || SCOPE_REF
         ServiceScope local = default;
 #endif
@@ -38,6 +50,12 @@ sealed class Indirect
         {
 #if SCOPE_OUT
             Open(provider, out local);
+#elif BOX_OUT
+            OpenBox(provider, out result);
+#elif BOX_FIELD
+            _boxed = provider.CreateScope();
+#elif SCOPE_ARRAY || BOX_ARRAY
+            scopes[0] = provider.CreateScope();
 #elif SCOPE_HOLDER
             holder = Wrapped(provider);
 #elif CALLBACK
@@ -67,6 +85,14 @@ sealed class Indirect
         {
 #if SCOPE_FIELD
             _ = _field.ServiceProvider;
+#elif BOX_OUT
+            _ = ((IServiceScope)result).ServiceProvider;
+#elif BOX_FIELD
+            _ = ((IServiceScope)_boxed).ServiceProvider;
+#elif SCOPE_ARRAY
+            _ = scopes[0].ServiceProvider;
+#elif BOX_ARRAY
+            _ = ((IServiceScope)scopes[0]).ServiceProvider;
 #elif SCOPE_STATIC
             _ = s_field.ServiceProvider;
 #elif SCOPE_ALIAS

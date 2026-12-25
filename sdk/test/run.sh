@@ -1153,7 +1153,7 @@ test_injection() {
     fi
     dir=$(fixture injection injection-lifetime)
     for kind in SCOPE_OUT SCOPE_REF SCOPE_FIELD SCOPE_STATIC SCOPE_ALIAS SCOPE_HOLDER SCOPE_CAPTURE \
-                SCOPE_SAVE SCOPE_IDENTITY SCOPE_FORWARD; do
+                SCOPE_SAVE SCOPE_IDENTITY SCOPE_FORWARD SCOPE_ARRAY BOX_ARRAY BOX_OUT BOX_FIELD; do
         if run_in "$dir" "injection-$kind" build -p:Case="$kind" ||
            ! grep -q 'ZERO039.*Indirect.*Recover.*ServiceScope' "$LOG"; then
             fail "$name" "missing service scope lifetime diagnostic ($kind)"; return

@@ -72,9 +72,12 @@ For dependency injection, assign the result of `CreateScope()` directly
 to a `ServiceScope` local if a handler needs it. The SDK keeps that scope
 alive through the handler. It also checks locals typed as `IServiceScope`,
 `IDisposable` or `object` for a boxed scope, even when a factory returned
-it. Prefer `ServiceScope` to avoid the allocation described by ZERO040.
-Writing the scope to a field or through `ref` or `out` inside the
-protected block can hide its lifetime and gets ZERO039.
+it. A generic local also keeps the scope alive when its type parameter
+is `ServiceScope`. Prefer `ServiceScope` to avoid the allocation described
+by ZERO040. Storing a scope in an array or field or writing it through
+`ref` or `out` inside the protected block can hide its lifetime. The SDK
+reports ZERO039 for these writes, including destinations such as an
+`object` field or an `out object` argument that could hold a boxed scope.
 Use the local directly instead of a `ref` alias. A struct wrapping the
 scope or a delegate capturing it can also hide the scope from the
 handler. Keep those values inside the protected block. A helper that

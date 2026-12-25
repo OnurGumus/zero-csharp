@@ -312,18 +312,25 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         // The same local can hold a boxed scope or an unrelated object.
         // Only check at runtime for stores that reach a handler or exit,
         // and only when the program uses dependency injection.
-        bool MayBoxScope(TypeReference type) => Runtime.serviceScope != null &&
-            (ServiceScopeInterface(type) || type.FullName is "System.Object" or "System.IDisposable" or "System.ValueType");
+        bool MayHoldService(TypeReference type) => Runtime.serviceScope != null &&
+            (ServiceScopeInterface(type) || type.FullName is "System.Object" or "System.IDisposable" or "System.ValueType" ||
+                type is GenericParameter p && !AllowsRefStruct(p));
+
+        static bool AllowsRefStruct(GenericParameter p) =>
+            ((System.Reflection.GenericParameterAttributes)p.Attributes &
+                System.Reflection.GenericParameterAttributes.AllowByRefLike) != 0;
 
         MethodReference RetainMethod(FieldDefinition field)
         {
             var type = originalTypes[field];
             if (ObjectScope(type)) return Runtime.retainScope;
-            string name = ServiceScope(type) ? "RetainForHandler" : "RetainBoxedForHandler";
-            var retain = Runtime.serviceScope?.Methods.SingleOrDefault(m => m.Name == name && m.IsStatic);
+            var retain = Runtime.serviceScope?.Methods.SingleOrDefault(m =>
+                m.Name == "RetainForHandler" && m.IsStatic && m.HasGenericParameters);
             if (retain == null)
                 throw Unsupported("retaining a service scope with this version of ZeroCSharp.DependencyInjection");
-            return module.ImportReference(retain);
+            var call = new GenericInstanceMethod(module.ImportReference(retain));
+            call.GenericArguments.Add(type);
+            return call;
         }
 
         static bool AllocatorOverride(TypeReference type) =>
@@ -334,12 +341,12 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         // the protected method. ServiceScope fits in ordinary structs too.
         // Check nested fields as well as closed type arguments.
         // BflatLib's Temporary.Scope has its own cleanup protocol.
-        static bool ContainsScope(TypeReference type, TypeReference? owner = null, IMethodSignature? call = null)
+        bool ContainsScope(TypeReference type, TypeReference? owner = null, IMethodSignature? call = null)
         {
             HashSet<TypeReference>? seen = null;
-            return Check(type, signature: true);
+            return Check(type, signature: true, direct: true);
 
-            bool Check(TypeReference field, bool signature)
+            bool Check(TypeReference field, bool signature, bool direct = false)
             {
                 if (field is ByReferenceType byref) field = byref.ElementType;
                 if (ObjectScope(field) || AllocatorOverride(field) ||
@@ -355,10 +362,12 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                         return ContainsScope(host.GenericArguments[p.Position]);
                     if (p.Type == GenericParameterType.Method && call is GenericInstanceMethod method)
                         return ContainsScope(method.GenericArguments[p.Position]);
-                    // Open parameters can carry scopes only with allows ref struct.
-                    return ((System.Reflection.GenericParameterAttributes)p.Attributes &
-                        System.Reflection.GenericParameterAttributes.AllowByRefLike) != 0;
+                    // Ordinary type parameters can also be ServiceScope.
+                    return AllowsRefStruct(p) || direct && MayHoldService(p);
                 }
+                // An object argument in e.g. List<object>.Enumerator
+                // does not make the enumerator itself a boxed scope.
+                if (direct && MayHoldService(field)) return true;
                 if (!field.IsValueType || field.IsPrimitive) return false;
                 // A field can name its enclosing type as a generic argument.
                 seen ??= [];
@@ -381,9 +390,27 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
 
         // A helper can set an out/ref argument and then throw before
         // control returns to the caller. A check after the call is too late.
-        static bool ScopeByReference(IMethodSignature call) =>
+        bool ScopeByReference(IMethodSignature call) =>
             call.Parameters.Any(p => p.ParameterType is ByReferenceType byref &&
                 ContainsScope(byref.ElementType, (call as MethodReference)?.DeclaringType, call));
+
+        // stelem.ref and stind.ref have no type operand. Check the value
+        // being written without treating every reference array as a scope.
+        bool StoresScopeReference(Op store)
+        {
+            var value = store.Previous;
+            while (value?.OpCode.Code is Code.Nop or Code.Dup) value = value.Previous;
+            return value?.OpCode.Code switch
+            {
+                Code.Box => ContainsScope((TypeReference)value.Operand),
+                Code.Call or Code.Callvirt when value.Operand is MethodReference call =>
+                    ContainsScope(call.ReturnType, call.DeclaringType, call),
+                Code.Ldloc or Code.Ldarg => ContainsScope(originalTypes[slots[value.Operand]]),
+                Code.Ldfld or Code.Ldsfld when value.Operand is FieldReference field =>
+                    ContainsScope(field.FieldType, field.DeclaringType),
+                _ => false
+            };
+        }
 
         // The local lives in the original method. A try may assign it
         // for an enclosing handler to read or dispose. Count only marks
@@ -392,7 +419,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         {
             var v = store.Operand;
             var type = originalTypes[slots[v]];
-            bool service = ServiceScope(type) || MayBoxScope(type);
+            bool service = ServiceScope(type) || MayHoldService(type);
             if (!service && !ContainsScope(type)) return 0;
             // A ref local can already point at the destination when the
             // try starts. Reads via that alias never name the stored slot.
@@ -637,7 +664,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     switch (op.OpCode.Code)
                     {
                         case Code.Stfld or Code.Stsfld when state == null && op.Operand is FieldReference target &&
-                            ContainsScope(target.FieldType, target.DeclaringType) && !owner.HoistedScopeLocal(op, target):
+                            owner.ContainsScope(target.FieldType, target.DeclaringType) && !owner.HoistedScopeLocal(op, target):
                             throw owner.Unsupported("storing ServiceScope, Arena.ObjectScope or an allocator override in a field " +
                                 "inside a protected block. Keep the scope in a local variable");
                         // A struct instance call can write through its implicit ref this.
@@ -645,13 +672,16 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                             op.Operand is MethodReference { HasThis: true, DeclaringType.IsValueType: true } receiver &&
                             !ObjectScope(receiver.DeclaringType) && !AllocatorOverride(receiver.DeclaringType) &&
                             !ServiceScope(receiver.DeclaringType) &&
-                            ContainsScope(receiver.DeclaringType):
+                            owner.ContainsScope(receiver.DeclaringType):
                             throw owner.Unsupported("calling a method by reference on a struct containing " +
                                 "Arena.ObjectScope, ServiceScope or an allocator override inside a protected block. " +
                                 "Keep the scope in a separate local variable");
                         case Code.Call or Code.Callvirt or Code.Calli or Code.Newobj
-                            when state == null && ScopeByReference((IMethodSignature)op.Operand):
-                        case Code.Stobj or Code.Cpobj when state == null && ContainsScope((TypeReference)op.Operand):
+                            when state == null && owner.ScopeByReference((IMethodSignature)op.Operand):
+                        case Code.Stelem_Any or Code.Stobj or Code.Cpobj when state == null &&
+                            owner.ContainsScope((TypeReference)op.Operand):
+                        case Code.Stelem_Ref or Code.Stind_Ref when state == null &&
+                            owner.StoresScopeReference(op):
                             throw owner.Unsupported("passing or assigning ServiceScope, an allocator override or Arena.ObjectScope by reference " +
                                 "inside a protected block. Return the scope by value instead");
                         case Code.Localloc when state == null:
@@ -688,15 +718,10 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                             int levels = state == null ? owner.ScopeDepth(op) : 0;
                             if (levels > 0)
                             {
-                                var retain = owner.RetainMethod(field);
-                                if (retain.Parameters[0].ParameterType is ByReferenceType)
-                                {
-                                    Address();
-                                    Emit(Op.Create(Ldflda, owner.Bind(field)));
-                                }
-                                else Emit(Op.Create(Ldloc, value));
+                                Address();
+                                Emit(Op.Create(Ldflda, owner.Bind(field)));
                                 Emit(Op.Create(Ldc_I4, levels));
-                                Emit(Op.Create(Call, retain));
+                                Emit(Op.Create(Call, owner.RetainMethod(field)));
                             }
                             break;
                         default:

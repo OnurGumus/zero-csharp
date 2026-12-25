@@ -23,6 +23,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 namespace Microsoft.Extensions.DependencyInjection
@@ -65,13 +66,24 @@ namespace Microsoft.Extensions.DependencyInjection
         }
 
         /// <summary>Used by the native compiler for a local that outlives its try.</summary>
-        public static void RetainForHandler(ref ServiceScope scope, int levels) =>
-            Catch.RetainScope(scope._ticket, levels);
-
-        /// <summary>Also handles factories and copies that hide the scope's static type.</summary>
-        public static void RetainBoxedForHandler(object? value, int levels)
+        public static void RetainForHandler<T>(ref T value, int levels)
         {
-            if (value is ServiceScope scope) Catch.RetainScope(scope._ticket, levels);
+            // Do not box an arbitrary T each time a generic local is written.
+            // SAFETY: each reinterpretation is guarded by the exact type or
+            // by a reference type that can hold a boxed ServiceScope.
+            if (typeof(T) == typeof(ServiceScope))
+                Catch.RetainScope(Unsafe.As<T, ServiceScope>(ref value)._ticket, levels);
+            else if (typeof(T) == typeof(ServiceScope?))
+            {
+                if (Unsafe.As<T, ServiceScope?>(ref value) is ServiceScope scope)
+                    Catch.RetainScope(scope._ticket, levels);
+            }
+            else if (typeof(T) == typeof(object) || typeof(T) == typeof(IServiceScope) ||
+                typeof(T) == typeof(IDisposable) || typeof(T) == typeof(ValueType))
+            {
+                if (Unsafe.As<T, object>(ref value) is ServiceScope scope)
+                    Catch.RetainScope(scope._ticket, levels);
+            }
         }
 
         public IServiceProvider ServiceProvider =>
