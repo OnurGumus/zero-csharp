@@ -170,10 +170,8 @@ replacement, as in .NET: `?` for a character that ASCII doesn't have, and `U+FFF
 
 To get an error instead, create the encoding with
 `new UTF8Encoding(false, throwOnInvalidBytes: true)`. It throws a `DecoderFallbackException` for
-invalid bytes, and an `EncoderFallbackException` for half of a surrogate pair. In zero mode a
-`catch` block doesn't run, so call it inside
-[`Catch.Run`](../how-to/errors/recover-from-errors.html), which returns the exception to you. Its
-`BytesUnknown` or `CharUnknown` says what was wrong, and `Index` says where.
+invalid bytes, and an `EncoderFallbackException` for half of a surrogate pair. The
+exception's `BytesUnknown` or `CharUnknown` says what was wrong, and `Index` says where.
 
 UTF-32 can be strict in the same way.
 

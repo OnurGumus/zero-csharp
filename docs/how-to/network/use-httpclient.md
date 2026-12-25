@@ -75,7 +75,7 @@ A request can fail in two different ways, and you have to handle both:
 - **The answer is an error.** The server replies with a status such as 404 (not found). There is an answer, but not
   the one you wanted.
 
-In a native Zero program a `catch` block never runs. So the package has a method that .NET doesn't have, `TrySend`. It returns
+The package has a method that .NET doesn't have, `TrySend`. It handles both without an exception: it returns
 `false` if there is no answer, and puts the reason into `error`. In this example, `url` is the address as a string:
 
 <!-- sample: sdk/test/fixtures/http/Program.cs http -->
@@ -128,19 +128,21 @@ The async methods throw an exception of the type `HttpRequestException` if there
 
 <div class="lang-text" data-lang="csharp">
 
-`Catch.RunAsync` runs your async code and returns the exception, or `null` if there was none:
+Put the `await` in a `try` block:
 
 ```csharp no-sample
-Exception error = await Catch.RunAsync(async () =>
+try
 {
     string page = await client.GetStringAsync(url);
     Console.WriteLine(page);
-});
-if (error is HttpRequestException problem)
-    Console.WriteLine($"failed: {problem.Message}");
-else if (error != null)
-    throw error;    // not a network problem: don't hide it
+}
+catch (HttpRequestException e)
+{
+    Console.WriteLine($"failed: {e.Message}");
+}
 ```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
 
 </div>
 
@@ -353,13 +355,15 @@ signal after half a second:
 
 ```csharp no-sample
 using var stop = new CancellationTokenSource(500);
-Exception error = await Catch.RunAsync(async () =>
+try
 {
     string page = await client.GetStringAsync(url, stop.Token);
     Console.WriteLine(page);
-});
-if (error is OperationCanceledException)
+}
+catch (OperationCanceledException)
+{
     Console.WriteLine("too slow");
+}
 ```
 
 </div>
@@ -495,11 +499,10 @@ Three rules keep this safe:
   run. If one of them used the same arena, the first call to end would free memory that the other still needs, and the
   program would crash. Give each thread, and each task or fiber that sends requests, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 - **Nothing made in the scope may be used after it.** A number can leave, and a string only as a copy.
-- **An exception must not leave the scope.** `GetString` throws if there is no answer, and what the scope created then stays
-  in the arena. `TrySend` doesn't throw. For a call that can throw,
-  write a method with a [`Catch.Run`](../errors/recover-from-errors.html) and
-  call it inside the scope. It must be a method of its own: C# makes the object for a lambda's variables at the start of the
-  method, and here that would be before the scope opens. `ReadName` below shows it.
+- **Handle an exception inside the scope.** `GetString` throws if there is no answer. Put the
+  [`try`](../errors/recover-from-errors.html) inside the scope, and the exception is freed with everything else. An exception
+  that leaves the scope stays in memory. In F#, `arena { }` then also keeps what the scope created. It has no `try ... with`
+  of its own, so call a function that has one. `ReadName` below shows it.
 
 ### Read JSON again and again
 
@@ -518,18 +521,20 @@ static void PrintName(Arena work, HttpClient client, int id)
 
 static string ReadName(HttpClient client, int id)
 {
-    string name = null;
-    Catch.Run(() =>   // the answer may not be the JSON we expect
+    try
     {
         using var request = new HttpRequestMessage(HttpMethod.Get,
             $"http://127.0.0.1:5080/items/{id}");
         if (!client.TrySend(request, out var reply, out _)
             || !reply.IsSuccessStatusCode)
-            return;
+            return null;
         using var item = JsonDocument.Parse(reply.Content.ReadAsString());
-        name = item.RootElement.GetProperty("name").GetString();
-    });
-    return name;
+        return item.RootElement.GetProperty("name").GetString();
+    }
+    catch (Exception)   // the answer isn't the JSON we expect
+    {
+        return null;
+    }
 }
 ```
 
@@ -537,7 +542,7 @@ static string ReadName(HttpClient client, int id)
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
 let readName (client: HttpClient) (id: int) =
-    let work () =
+    try
         let url = "http://127.0.0.1:5080/items/" + id.ToString()
         use request = new HttpRequestMessage(HttpMethod.Get, url)
         match client.TrySend(request) with
@@ -545,9 +550,7 @@ let readName (client: HttpClient) (id: int) =
             use item = JsonDocument.Parse(reply.Content.ReadAsString())
             item.RootElement.GetProperty("name").GetString()
         | _ -> null
-    match Catch.result work with
-    | Ok name -> name
-    | Error _ -> null   // the answer wasn't the JSON we expect
+    with _ -> null   // the answer isn't the JSON we expect
 
 [<Safety "the name is printed here, and nobody keeps it">]
 let printName (work: Arena) (client: HttpClient) (id: int) =
@@ -558,8 +561,7 @@ let printName (work: Arena) (client: HttpClient) (id: int) =
     }   // the request, the answer and the document are freed here
 ```
 
-`JsonDocument.Parse` and `GetProperty` throw if the answer is wrong. The `Catch.Run` in `ReadName` handles that, inside the
-scope. Create the client and the arena once, before your loop:
+`JsonDocument.Parse` and `GetProperty` throw if the answer is wrong. `ReadName` catches that inside the scope. Create the client and the arena once, before your loop:
 
 ```csharp no-sample
 var client = new HttpClient();

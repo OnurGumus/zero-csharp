@@ -210,9 +210,9 @@ returning it, nothing stays.
   other async methods still run in the meantime.
 - **Both tasks must be done before the scope closes.** `WhenAll` makes sure of that, even if one of
   them fails.
-- **If a task can fail, catch the error inside the scope**, with
-  `Catch.Run(() => Task.WhenAll(news, weather).Wait())`. An exception that leaves the scope leaves the
-  scope's objects in the arena.
+- **If a task can fail, catch the error inside the scope**, with `try` and `catch` around
+  `Task.WhenAll(news, weather).Wait()`. Then the exception is freed with the rest.
+  [Wait inside an object scope](async-memory.html#wait-inside-an-object-scope) shows it in F# too.
 - **Calls that use the same arena must run one after another.** If two calls overlap, the first to end
   frees memory that the other still needs, and the program crashes. Give each task, fiber or thread
   that calls the function [an arena of its own](async-memory.html#wait-inside-an-object-scope).
@@ -239,11 +239,7 @@ Most of the rest of .NET's task API is here too:
 
 ## Handle an error in a task
 
-In .NET you put `try` and `catch` around the `await`. In [zero
-mode](../../concepts/glossary.html#zero-mode) a `catch` block never runs: an exception ends the
-program with its message. Use `Catch.RunAsync` instead. It runs an async function, waits for it,
-and returns the exception as an ordinary value. If nothing was thrown, it returns `null`.
-
+Put `try` and `catch` around the `await`, as in .NET. In F#, use `try ... with` inside `task { }`.
 Here `Fetch` waits a moment and then fails, as a lost connection would:
 
 ```csharp no-sample
@@ -251,11 +247,15 @@ using System;
 using System.IO;
 using System.Threading.Tasks;
 
-var error = await Catch.RunAsync(() => Fetch());
-if (error == null)
+try
+{
+    await Fetch();
     Console.WriteLine("fetched");
-else
+}
+catch (IOException error)
+{
     Console.WriteLine($"failed: {error.Message}");
+}
 
 static async Task Fetch()
 {
@@ -278,38 +278,42 @@ let fetch () : Task =
 
 let main =
     task {
-        let! (error: exn) = Catch.RunAsync(fun () -> fetch ())
-        if isNull error then printfn "fetched"
-        else printfn "failed: %s" error.Message
+        try
+            do! fetch ()
+            printfn "fetched"
+        with :? IOException as error ->
+            printfn "failed: %s" error.Message
     }
 
 main.Wait()
 ```
 
-It prints `failed: no reply`, and the program goes on.
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
+
+It prints `failed: no reply`, and the program goes on. The `catch` handles only an `IOException`.
+Other exceptions pass it and move on to the caller. A `finally` block and `using` work around an
+`await` too.
 
 <div class="leak-note">
 
 ⚠️ **This leaks if it runs again and again.** The task and the exception stay in memory. Run it in a
 function with an [object scope](#free-what-the-tasks-leave-behind), and use the error's message
-inside. In C#, keep the function you pass in a `static readonly` field, because the compiler
-[keeps such a lambda](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope)
-for the whole program.
+inside.
 
 </div>
 
 An exception travels as it does in .NET. When an async method throws, its task becomes
 **faulted**, which means that it holds the exception instead of a result. Awaiting that task
 throws the exception again, and so do `Wait()` and `.Result`. So the exception moves up from
-caller to caller until a `Catch.RunAsync` or a
-[`Catch.Run`](../../concepts/glossary.html#catch.run) receives it. If there is none, the program
-ends:
+caller to caller until a `catch` handles it. If there is none, the program ends:
 
 ```text
 Unhandled exception: no reply
 ```
 
-`Catch.Run` does the same job for a function without `await` in it.
+If you prefer the exception as a value, `await Catch.RunAsync(...)` runs an async function and
+returns its exception, or `null`
+([Return an exception as a value](../errors/recover-from-errors.html#return-an-exception-as-a-value)).
 
 If a task fails and your code never awaits it, the error would be easy to miss. .NET says nothing
 in that case. Here the program reports it on standard error when `Main` returns or
@@ -419,8 +423,6 @@ work with `Fiber.Spawn` instead, and give its result through a `TaskCompletionSo
 | After an `await`, a method continues on a thread pool thread | It continues on the same thread, when the async methods ahead of it have reached their next wait |
 | `Task.Run(work)` runs `work` on the thread pool | It runs `work` on a new fiber on this thread |
 | `.Result` and `Wait()` can hang the program | They let the other fibers run |
-| `catch` around an `await` receives the exception | `Catch.RunAsync` receives it |
-| `catch (OperationCanceledException)` | [Await with `SuppressThrowing`](cancel-work-and-set-timeouts.html#cancel) and look at `IsCanceled` |
 | A faulted task that nothing awaits is ignored | It is reported when the program ends |
 | `ContinueWith`, `SynchronizationContext` | Not there. `ConfigureAwait(false)` compiles and changes nothing, because there is no context to return to |
 | An `async` method can use `yield return` | Not there. `await foreach` over an `IAsyncEnumerable<T>` works |

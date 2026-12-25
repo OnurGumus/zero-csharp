@@ -5,160 +5,121 @@ index: 2
 
 # Clean up after an error
 
-When code opens a connection or takes a lock, it should release it even
-if the operation fails. Native SDK builds [run ordinary handlers](recover-from-errors.html#use-ordinary-handlers)
-by default. Use `using` for a disposable resource and `finally` for cleanup
-that should run on every exit.
+When code opens a connection or takes a lock, it must release it even if the work in between fails. As in
+.NET, `using` and `finally` do that: they run whether the code worked or threw. This page shows both, and what
+to do when cleanup should run only after a failure.
 
-With `ZeroExceptionHandling=false` or a direct bflat build, a throw jumps
-to [`Catch.Run`](recover-from-errors.html) and skips intervening disposals.
-The rest of this page covers cleanup in that mode.
+In a native library, and in the other builds [where handlers don't run](without-catch-blocks.html), a throw
+skips `using` and `finally`. That page shows what to do there.
 
-## Open before, use inside, close after
+## Release what you took
 
-`Catch.Run` returns whether the code inside worked or failed. So the simplest rule is: open
-something before `Catch.Run`, use it inside, and close it after.
+Use `using` for an object with a `Dispose`, such as a file or a connection. Use `finally` for everything else.
 
-This server method handles one connection that way. It sends back every message it receives. A
-message that starts with `!` counts as a bad request and makes it throw:
+The example is a semaphore: a counter that lets only a limited number of tasks work at once. `Wait` takes a
+slot and `Release` gives it back. If the work threw between the two and nobody gave the slot back, every `Wait`
+would block forever in the end.
 
-<!-- sample: samples/Network.cs serve-catch -->
+<!-- sample: sdk/test/fixtures/cserrors/Program.cs slot -->
 ```csharp
-// The same with a Catch.Run of its own, which every fiber that should
-// survive a throw needs: a throw while serving (here, for a message
-// that starts with '!') ends this connection, not the program.
-static bool ServeGuarded(TcpClient client)
+static void WithSlot(SemaphoreSlim slots, Action work)
 {
-    Exception? error = Catch.Run(ref client, static (ref TcpClient c) =>
-    {
-        Span<byte> buffer = stackalloc byte[512];
-        using NetworkStream stream = c.GetStream();
-        int n;
-        while ((n = stream.Read(buffer)) > 0)
-        {
-            if (buffer[0] == (byte)'!')
-                throw new IOException("a bad request");
-            stream.Write(buffer.Slice(0, n));
-        }
-    });
-    client.Dispose(); // runs either way: Catch.Run always returns
-    return error == null;
+    slots.Wait();
+    try { work(); }
+    finally { slots.Release(); }
 }
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Catches.fs serve-catch -->
+<!-- sample: sdk/test/fixtures/fserrors/Program.fs slot -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Every fiber that should survive a throw needs a Catch of its own: a throw
-// while serving (here, for a message that starts with '!') ends this
-// connection, not the program.
-let serveGuarded (client: TcpClient) =
-    let served =
-        Catch.result (fun () ->
-            use stream = client.GetStream()
-            let buffer: byte[] = Array.zeroCreate 512
-            let mutable n = stream.Read(Span<byte>(buffer))
-            while n > 0 do
-                if buffer[0] = byte '!' then
-                    raise (IOException("a bad request"))
-                stream.Write(ReadOnlySpan<byte>(buffer, 0, n))
-                n <- stream.Read(Span<byte>(buffer)))
-    client.Dispose() // runs either way: Catch.result always returns
-    Result.isOk served
+let withSlot (slots: SemaphoreSlim) (work: unit -> unit) =
+    slots.Wait()
+    try
+        work ()
+    finally
+        slots.Release() |> ignore
 ```
 
-<div class="leak-note">
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](without-catch-blocks.html).
 
-⚠️ **This leaks if it runs again and again.** After a bad request, the exception stays in memory, and in F# also the buffer and the function of every connection. In a server that runs for a long time, open an [object scope](#free-the-memory-of-each-call) around the call. A connection waits for data, so it needs an arena of its own: create it for the connection, and destroy it after the scope. In C#, also keep the `static` lambda in a `static readonly` field. Otherwise it is made in the first connection's scope, and the program [crashes](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope) when a later connection uses it.
+`Wait` stands before the `try`. If it were inside and threw, `finally` would give back a slot that was never
+taken.
 
-</div>
+After a failure, `finally` runs first, and then the exception goes on to the caller's `catch`. `WithSlot` itself
+makes no objects.
 
-The connection, `client`, comes from outside. After a bad request, `Catch.Run` returns the
-exception, `client.Dispose()` runs on the next line, and the method returns false. The server can
-go on with its other connections.
+## What is released for you
 
-<div class="lang-text" data-lang="csharp">
-
-The lambda is `static` and gets `client` through a `ref` parameter. That is only to save memory: a
-lambda that uses a variable from outside makes an object for it. A plain
-`Catch.Run(() => { ... })` that uses `client` directly works the same.
-[Call Catch.Run without making objects](free-memory-after-an-error.html#call-catch.run-without-making-objects)
-explains this form.
-
-</div>
-
-The comment mentions [fibers](../../concepts/glossary.html#fiber). A fiber is a lightweight
-thread, and a server usually gives each connection its own. A throw is only caught by a
-`Catch.Run` in the same fiber, so each connection needs its own call.
-
-## What Catch.Run cleans up for you
-
-Sometimes something is opened deep inside the callback, where the code after `Catch.Run` can't
-reach it. After a throw, `Catch.Run` takes care of these:
-
-| The throw left behind | After `Catch.Run` returns |
+| The throw left behind | What happens to it |
 |---|---|
-| a file or socket opened inside, still open | it is closed |
-| a `lock`, a `Lock` or a `Monitor` lock taken inside | it is released |
-| cleanup registered with [`Catch.Defer`](#register-cleanup-with-catch.defer) | it has run, the newest first |
+| what a `using` holds | it is disposed |
+| a `lock` in your code | it is released |
+| an [object scope](../../concepts/glossary.html#object-scope) or a [temporary scope](../../concepts/glossary.html#temporary-scope) opened with `using` | it closes and frees its memory. The exception is copied out first |
 | [scratch memory](../../concepts/glossary.html#scratch-memory), the short-lived memory of an `Arena.Scratch` call | it is freed |
-| an [object scope](../../concepts/glossary.html#object-scope) opened inside with `AllocateObjectsHere` | it has ended, so new objects go where they went before |
-| with [debug checks](../../concepts/glossary.html#debug-checks-and-page-protection) on, the mark that says a thread is using an arena or collection | it is removed, so another thread can use them |
 
 It leaves these to you:
 
 | The throw left behind | What to do |
 |---|---|
-| a `SemaphoreSlim` slot | register its release with [`Catch.Defer`](#register-cleanup-with-catch.defer), or take it before `Catch.Run` |
-| any other object with a `Dispose` that matters | dispose it after `Catch.Run`, or register that with `Catch.Defer` |
-| memory the callback took from an arena of yours | [free it after `Catch.Run`](free-memory-after-an-error.html#memory-you-take-from-an-arena-yourself) |
-| an arena created inside, or `NativeMemory` | create and free it around `Catch.Run`; otherwise nothing can free it anymore |
-| what an object scope opened inside with `OpenObjectScope` made | it stays in the arena, see [below](#an-error-that-leaves-an-object-scope) |
+| a file or socket opened without `using` | it stays open. Use `using`, or [`Catch.Run`](#what-catch.run-closes), which closes it |
+| a lock that a method of the library took, such as the indexer of a `ConcurrentDictionary` for a missing key | it stays held, and the next thread or fiber that needs it waits forever. Use a method that doesn't throw, such as `TryGetValue`, or `Catch.Run`, which releases it |
+| a `SemaphoreSlim` slot | release it in a `finally`, as above |
+| memory taken from an arena of yours | [free it in a `finally`](free-memory-after-an-error.html#memory-you-take-from-an-arena-yourself) |
+| an arena created inside, or `NativeMemory` | destroy or free it in a `finally` |
 | objects made with `new` | they stay in memory, as always in zero mode; in a loop that matters ([Free memory after an error](free-memory-after-an-error.html)) |
 
-### An error that leaves an object scope
+<a id="registering-cleanup-on-failure"></a>
+<a id="undo-only-after-a-failure"></a>
 
-`OpenObjectScope` frees what the code made when the scope ends. A throw jumps over that end if the
-scope was opened inside the callback:
+## Undo something only after a failure
 
-```text
-Catch.Run( open scope -> make objects -> throw )    the objects stay in the arena
-open scope -> Catch.Run( make objects -> throw )    the end of the scope frees them
+Sometimes the cleanup is right only when the work failed. A half-written file should go, and a complete one
+should stay. Do the undo in a `catch` and pass the exception on:
+
+```csharp no-sample
+static void Save(string path, Action<Stream> write)
+{
+    // Outside the try: if this fails, there is nothing to undo.
+    var file = new FileStream(path, FileMode.Create);
+    try
+    {
+        using (file)
+            write(file);
+    }
+    catch
+    {
+        File.Delete(path);   // half written: remove it
+        throw;               // the caller still gets the exception
+    }
+}
 ```
 
-In a server, every failed request would then leave a little more behind. In a small test, one
-exception with its message took 80 bytes each time. `Catch.Run` doesn't free these objects for you,
-because it can't know whether something still points to them. There are two ways to avoid it:
+<div class="fs-alt"></div>
 
-- **Open the scope first, and call `Catch.Run` inside it.** The same test then left nothing. The
-  exception is in the scope's memory too, so use its message before the scope ends.
-  [Recover from errors](recover-from-errors.html#free-the-memory-of-each-try) has a complete example.
-- **Use [`Temporary`](../memory/temporary-scopes.html) in place of the scope.** It frees its memory
-  after a throw too. Only the exception stays, because you still need it. The build must be able to
-  check everything inside, so this works for errors such as an index out of range, but not with a
-  `throw` statement of your own.
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let save (path: string) (write: Stream -> unit) =
+    // Outside the try: if this fails, there is nothing to undo.
+    let stream = new FileStream(path, FileMode.Create)
+    try
+        use file = stream
+        write file
+    with _ ->
+        File.Delete path   // half written: remove it
+        reraise ()         // the caller still gets the exception
+```
 
-<div class="lang-text" data-lang="csharp">
+The file is closed before the handler runs, so it can be deleted on Windows, too.
 
-With SDK 0.27.0 and earlier, a lambda that runs for the first time inside a scope can crash the
-program later. Keep the lambda that you give to `Catch.Run` in a `static readonly` field, so that it
-is made before the scope opens
-([why](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-the-compiler-keeps)).
-
-</div>
-
-<a id="registering-cleanup-on-failure"></a>
+<a id="register-cleanup-with-catch.defer"></a>
 
 ## Register cleanup with Catch.Defer
 
-Sometimes you can't take a thing before `Catch.Run`, because a method deep inside takes it. Then
-tell `Catch.Run` how to give it back, right after taking it. `Catch.Defer` registers a function
-that runs only if something throws later.
-
-The example is a semaphore: a counter that lets only a limited number of tasks work at once.
-`Wait` takes a slot and `Release` gives it back. If the work throws between the two, the slot
-would stay taken, and in the end every `Wait` would block forever.
+A `catch` must stand around the code. When a method deep inside takes something and a method much further out
+decides whether the whole operation worked, that is awkward. `Catch.Defer` registers a function right where the
+thing is taken. It runs only if the operation fails later. The operation is the nearest `Catch.Run` or async
+method, not the nearest `try`:
 
 <!-- sample: samples/Catches.cs defer -->
 ```csharp
@@ -212,6 +173,8 @@ Some details:
   `InvalidOperationException` with the message `Catch.Defer needs a Catch.Run or an async method.`
 - When the callback returns normally, its registered functions are forgotten without running. This
   is also true for a `Catch.Run` inside another one.
+- An ordinary `catch` that handles the exception inside the operation doesn't run them: the operation hasn't
+  failed.
 - After a throw, all of them run, the newest first. If one throws itself, the others still run,
   and you still get the first exception.
 - The function must finish its work before it returns; it can't be an `async` one.
@@ -259,10 +222,36 @@ The scope must also not be the first place where `work` fills a static field
 ([why](../memory/fix-objects-that-outlive-a-scope.html)).
 
 <a id="keeping-something-open"></a>
+<a id="what-exactly-is-closed"></a>
+<a id="what-catch.run-cleans-up-for-you"></a>
+<a id="what-catch.run-closes"></a>
 
-## Keep a file open after a failure
+## What Catch.Run closes
 
-Closing files automatically is wrong for one kind of file: one that is opened inside `Catch.Run`
+`Catch.Run` and async methods do more than a `catch`. When a throw reaches them, they close every file and socket
+that was opened inside and is still open, also those without a `using`. They also release locks that are still held.
+These details matter when you rely on it:
+
+- **What was written may be incomplete.** A `FileStream` collects small writes in a buffer (4096
+  bytes unless you choose another size) before it sends them to the system. After a throw the file
+  is closed but its `Dispose` doesn't run, so what is still in the buffer is lost. Call `Flush`
+  after the parts that must reach the file, or open the file before `Catch.Run`. A `File` handle,
+  from the span versions of `File.OpenRead` and `File.Create`, does write its buffer when it is
+  closed.
+- **An object that is still around finds itself closed.** Its next use throws
+  `ObjectDisposedException`.
+- **A stream the callback returns stays open.** So does one it leaves open when it finishes
+  normally. But if that `Catch.Run` ran inside another one, and the outer one later catches a
+  throw, the outer one closes it.
+- **Another thread may still need it.** A file or socket opened inside is closed even if you gave
+  it to a different thread that isn't finished with it. If you hand one to another thread, call `Catch.Keep` first,
+  or open it on the thread that uses it.
+
+<a id="keep-a-file-open-after-a-failure"></a>
+
+### Keep a file open after a failure
+
+Closing files automatically is wrong for one kind of file: one that is opened inside `Catch.Run` or an async method
 but should live longer. A log file that is opened when the first line is written is an example,
 and so is a connection saved for later use. `Catch.Run` can't know that you want to keep it, so it
 closes it too, and the next use throws `ObjectDisposedException`.
@@ -312,52 +301,33 @@ before `Catch.Keep`, the file is closed.
 
 ## Locks
 
-A `lock` block releases its lock in a hidden `finally` block, and a throw skips that. If the lock
-stayed taken, the next `lock` on it would wait forever. So `Catch.Run` releases every lock that was
-taken inside and not released:
+A `lock` block releases its lock in a hidden `finally`, so a throw can't leave it taken:
 
-<!-- sample: samples/Catches.cs locks -->
-```csharp
-var gate = new System.Threading.Lock();
-e = Catch.Run(() =>
+```csharp no-sample
+try
 {
     lock (gate)
         throw new IOException("while holding the lock");
-});
-// gate is free again: another thread can take it
+}
+catch (IOException)
+{
+    // gate is free again: another thread can take it
+}
 ```
 
-If the same thread already held the lock before `Catch.Run`, it holds it after too: only what was
-taken inside is released.
+If you call `Monitor.Enter` or `Lock.Enter` yourself, put the `Exit` in a `finally`. Don't take a lock inside a
+`Catch.Run` and release it after: `Catch.Run` has already released it then, and the second `Exit` stops the program,
+as it does for any lock that isn't held.
 
-One pattern goes wrong: taking a lock inside the callback and releasing it after `Catch.Run` with
-`Monitor.Exit` or `Lock.Exit`. After a throw the lock is already released, so that `Exit` stops
-the program, as it does for any lock that isn't held. Take the lock before `Catch.Run` instead.
+A `SemaphoreSlim` is never released for you. One thread may take a slot and another give it back, so nobody can
+know whether a missing `Release` was skipped by the throw or is still to come. Async code often uses a
+`SemaphoreSlim` as a lock, and there this matters most. `finally` works across an `await`:
 
-A `SemaphoreSlim` isn't released for you. One thread may take a slot and another give it back, so
-`Catch.Run` can't know whether a missing `Release` was skipped by the throw or is still to come
-from elsewhere. Async code often uses a `SemaphoreSlim` as a lock, and there this matters most.
-Keep `Wait` and `Release` outside and only the work inside, or use `Catch.Defer` as above.
-
-## What exactly is closed
-
-These details matter when a half-written file or a shared connection matters.
-
-- **What was written may be incomplete.** A `FileStream` collects small writes in a buffer (4096
-  bytes unless you choose another size) before it sends them to the system. After a throw the file
-  is closed but its `Dispose` doesn't run, so what is still in the buffer is lost. Call `Flush`
-  after the parts that must reach the file, or open the file before `Catch.Run`. A `File` handle,
-  from the span versions of `File.OpenRead` and `File.Create`, does write its buffer when it is
-  closed.
-- **An object that is still around finds itself closed.** Its next use throws
-  `ObjectDisposedException`.
-- **A stream the callback returns stays open.** So does one it leaves open when it finishes
-  normally. But if that `Catch.Run` ran inside another one, and the outer one later catches a
-  throw, the outer one closes it.
-- **Another thread may still need it.** A file or socket opened inside is closed even if you gave
-  it to a different thread that isn't finished with it. If you hand one to another thread, call `Catch.Keep` first,
-  or open it on the thread that uses it.
-
-On the [.NET target](../platforms/build-for-dotnet.html) (`ZeroTarget=dotnet`), `Catch.Run` is a
-real `try`/`catch`. There `finally` blocks and `using` disposals run after a throw too, before the
-code that follows `Catch.Run`.
+```csharp no-sample
+static async Task Update(SemaphoreSlim gate)
+{
+    await gate.WaitAsync();
+    try { await SendAsync(); }
+    finally { gate.Release(); }
+}
+```

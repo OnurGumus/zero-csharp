@@ -109,47 +109,45 @@ Repeat this until the project builds. [Build errors](#build-errors) below explai
 
 <a id="step-3-handle-errors-without-catch"></a>
 
-## Step 3: replace the catch blocks
+<a id="step-3-replace-the-catch-blocks"></a>
 
-This problem doesn't show up in the build. `try` and `catch` compile, but **a `catch` block never runs** in zero mode, and neither does
-`with` in an ordinary F# `try`. When something throws, the program prints the message and ends.
+## Step 3: check the catch blocks
 
-Search your code for `catch`, or for `with` in F#. For each one, decide which of these it is:
+`try`, `catch`, `finally` and `using` work as on .NET, so most of your error handling stays as it is. Check these:
 
-**An error that you expect**, such as text that isn't a number. Don't throw at all. Use a method that returns the answer, such as
-`int.TryParse`, or return a value that says what went wrong, such as an F# `Result`. This works the same way on .NET.
+- **The SDK must be newer than 0.27.0.** In 0.27.0 and earlier, `catch` blocks compile but never run
+  ([what to write there](../how-to/errors/without-catch-blocks.html#change-existing-try-catch-code)).
+- **ZERO039 in the build.** The build refuses a few forms: a C# `catch` with a `when` condition, a `try` or `using` in
+  an iterator, and `stackalloc` inside a `try`. [What the build
+  refuses](../how-to/errors/recover-from-errors.html#what-the-build-refuses) says how to rewrite each.
+- **A `try` around `Parallel.For`.** A throw that leaves the loop's body ends the program. Put the `try` inside the body
+  ([Threads](what-behaves-differently.html#threads)).
+- **Text of messages.** Some messages are shorter than on .NET. Test the type of an exception, not its text.
+- **Failures in a loop.** The exception and what the failed work made stay in memory. Step 4 is about that.
 
-**An error that you can't prevent**, such as a missing file. Run the code with [`Catch.Run`](../concepts/glossary.html#catch.run). It
-returns the exception, or `null` if there was none. Here `Report` reads a file and may throw:
+This handler, for example, works as it is:
 
-<!-- sample: samples/FirstPort.cs catch-run -->
+<!-- sample: samples/FirstPort.cs try-catch -->
 ```csharp
-Exception? error = Catch.Run(static () =>
-    Console.Write(Report(Missing, 3)));
-if (error is FileNotFoundException)
+try
+{
+    Console.Write(Report(Missing, 3));
+}
+catch (FileNotFoundException)
+{
     Console.WriteLine($"no report: {Missing} isn't there");
-else if (error != null)
-    throw error;   // not the failure we expected: pass it on
+}
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/FirstPort.fs catch-run -->
+<!-- sample: samples/FirstPort.fs try-catch -->
 ```fsharp no-check reason="the first_port SDK test builds and runs this program"
-match Catch.Run(fun () -> Console.Write(report missing 3)) with
-| null -> ()
-| :? FileNotFoundException -> printfn "no report: %s isn't there" missing
-| error -> raise error
+try
+    Console.Write(report missing 3)
+with :? FileNotFoundException ->
+    printfn "no report: %s isn't there" missing
 ```
-
-Handle the exceptions that you expect, and throw the others again, as in the last lines. Otherwise you hide mistakes in the program.
-
-Two more things to look for:
-
-- **Cleanup code is skipped.** A throw goes directly to `Catch.Run`. The `finally` blocks and the ends of `using` on the way don't run.
-  Put cleanup that must happen after `Catch.Run`. You don't have to do this for files and sockets that were opened inside:
-  `Catch.Run` closes them.
-- **Some F# code needs no change.** Inside `task { }`, `backgroundTask { }` and `async { }`, `try` and `with` work.
 
 [Recover from errors](../how-to/errors/recover-from-errors.html) has more examples.
 

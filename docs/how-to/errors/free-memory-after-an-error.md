@@ -11,7 +11,7 @@ removes them. [Zero mode](../../concepts/glossary.html#zero-mode) has no garbage
 `new` makes stays in memory until the program ends, and the program grows with every failure.
 
 This page shows how to free everything a failed attempt made. It builds on
-[`Catch.Run`](recover-from-errors.html), which runs code and returns what it threw.
+[Recover from errors](recover-from-errors.html), which shows how to catch what was thrown.
 
 ## Give each attempt memory you can empty
 
@@ -27,32 +27,37 @@ before the next attempt:
 
 `Connect` always fails here, to show the worst case:
 
-<!-- sample: samples/Catches.cs retry -->
+<!-- sample: sdk/test/fixtures/cserrors/Program.cs retry -->
 ```csharp
 static void Connect(string host)
     => throw new IOException(string.Concat("no answer from ", host));
 
-// Tries up to limit times. What a failed attempt news, the exception
-// and its message included, goes to the arena, and the Reset after the
-// attempt frees it: nothing else ever would.
+// Tries up to limit times. What an attempt makes, the exception and its
+// message included, goes to the arena, and the Reset after the attempt
+// frees it: nothing else ever would.
 static int Retry(Arena attempts, int limit)
 {
     int failed = 0;
     while (failed < limit)
     {
-        Exception? error = Catch.Run(ref attempts, static (ref Arena a) =>
+        try
         {
-            // SAFETY: nothing made in the scope is used after the Reset
+            // SAFETY: nothing made in the block is used after the Reset
             unsafe
             {
-                using (a.AllocateObjectsHere())
+                using (attempts.AllocateObjectsHere())
                     Connect("example.org");
             }
-        });
-        if (error == null)
             break;
-        failed++; // error and its Message are the arena's: use them here
-        unsafe { attempts.Reset(); } // SAFETY: nothing from it is kept
+        }
+        catch (IOException)
+        {
+            failed++; // the exception is the arena's: use it here
+        }
+        finally
+        {
+            unsafe { attempts.Reset(); } // SAFETY: nothing from it is kept
+        }
     }
     return failed;
 }
@@ -60,30 +65,32 @@ static int Retry(Arena attempts, int limit)
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Catches.fs retry -->
+<!-- sample: sdk/test/fixtures/fserrors/Program.fs retry -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
 let connect (host: string) : unit =
     raise (IOException(String.Concat("no answer from ", host)))
 
-// Tries up to limit times. What a failed attempt makes, the exception and
-// its message included, goes to the arena, and the Reset after the attempt
+// Tries up to limit times. What an attempt makes, the exception and its
+// message included, goes to the arena, and the Reset after the attempt
 // frees it: nothing else ever would.
-[<Safety "nothing made in the scope is used after the Reset">]
+[<Safety "nothing made in the block is used after the Reset">]
 let retry (attempts: Arena) limit =
     let mutable failed = 0
     let mutable connected = false
     while not connected && failed < limit do
-        let result =
-            Catch.result (fun () ->
+        try
+            try
                 use _ = attempts.AllocateObjectsHere()
-                connect "example.org")
-        match result with
-        | Ok () -> connected <- true
-        | Error _ ->
-            failed <- failed + 1 // the error is the arena's: use it here
+                connect "example.org"
+                connected <- true
+            with :? IOException ->
+                failed <- failed + 1 // the exception is the arena's
+        finally
             attempts.Reset()
     failed
 ```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](without-catch-blocks.html).
 
 Create the arena once and pass it in:
 
@@ -99,38 +106,22 @@ let attempts = Arena.Create()
 let failed = retry attempts 1000
 ```
 
-<div class="lang-text" data-lang="csharp">
-
-After a first attempt, which makes a few things the program keeps, a thousand more attempts leave
-nothing behind. A test in the repository checks that.
-
-</div>
-
-<div class="lang-text" data-lang="fsharp">
-
-What `connect` makes and the exception are freed this way. The function passed to `Catch.result` is
-itself a small object that stays. The section
-[below](#call-catch.run-without-making-objects) shows how to free that one too.
-
-</div>
+The thousand attempts leave nothing behind. A test in the repository checks that.
 
 These are the parts that matter:
 
 - **`AllocateObjectsHere()`** sends every object that is made in its block to the arena. Without
-  it, `new` uses the ordinary heap, which is never emptied. When a throw skips the end of the
-  block, `Catch.Run` ends it for you.
-- **`Reset()`** empties the arena. It comes after `Catch.Run`, so it runs after a failure too.
-- **Use the exception before `Reset`.** The exception and its message are in the arena as well.
-  Print them, or decide what to do, first.
+  it, `new` uses the ordinary heap, which is never emptied. A throw ends the block on its way to
+  the handler.
+- **`Reset()`** empties the arena. It is in a `finally`, so it runs after a failure too.
+- **Use the exception inside the handler.** The exception and its message are in the arena as well, and are
+  gone after `Reset`.
 
 <div class="lang-text" data-lang="csharp">
 
 Both calls stand in an `unsafe` block, because the compiler can't check that nothing from the arena
 is used after `Reset`. The `// SAFETY:` comments say why it is right here.
 [The memory safety rules](../../concepts/safety-rules.html) explains this use of `unsafe`.
-
-The lambda is `static` and gets the arena as a `ref` parameter, so that the call itself makes no
-object. The section [below](#call-catch.run-without-making-objects) explains this form.
 
 </div>
 
@@ -141,108 +132,94 @@ nothing from the arena is used afterwards.
 
 </div>
 
-### Open the block inside the callback
-
-Put `AllocateObjectsHere()` inside the callback, as above, not around `Catch.Run`. A lambda that
-uses no variable from outside, such as a `static` one, is itself an object. The program makes it
-once, at its first use, and keeps it. If that first use is inside the block, the lambda's object
-goes into the arena and `Reset` frees it, although the program will use it again.
-[Ordinary objects in an arena](../../concepts/memory.html#ordinary-objects-in-an-arena)
-has more about this.
+The shorter `Temporary.Open()` can't be used here: the build refuses a `catch` inside a temporary scope with
+`ZERO036`. A [scope on an arena](recover-from-errors.html#free-the-memory-of-each-try), the other form that these
+pages use, does the same as the block and the `Reset` together.
 
 ### Keep the exception longer
 
 To store the last error, for example to show it later, copy it out of the arena before you empty
-it. `CopyOut` copies an object, and everything it refers to, to wherever new objects go at that
+it. Do it in the handler: `CopyOut` copies an object, and everything it refers to, to wherever new objects go at that
 moment. Here that is a second arena, `report`, which lives longer:
 
 ```csharp no-sample
-Exception kept;
-unsafe
+catch (IOException e)
 {
-    // SAFETY: kept is in report, and error isn't used after the Reset
-    using (report.AllocateObjectsHere())
-        kept = attempts.CopyOut(error);
-    attempts.Reset();
+    unsafe
+    {
+        // SAFETY: report isn't emptied while kept is in use
+        using (report.AllocateObjectsHere())
+            kept = attempts.CopyOut(e);       // still there after the Reset
+    }
 }
-Console.WriteLine(kept.Message); // still there
 ```
 
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-[<Safety "the copy is in report, and error isn't used after the Reset">]
+[<Safety "report isn't emptied while the copy is in use">]
 let keep (attempts: Arena) (report: Arena) (error: exn) =
-    let kept =
-        use _ = report.AllocateObjectsHere()
-        attempts.CopyOut error
-    attempts.Reset()
-    kept
+    use _ = report.AllocateObjectsHere()
+    attempts.CopyOut error                    // still there after the Reset
 ```
+
+Each error you keep takes room in `report`. Before you keep the next one, set `kept` to null and call
+`report.Reset()`.
 
 ## Memory you take from an arena yourself
 
-`Catch.Run` never empties an arena of yours. If the callback takes memory from one directly, as
-`AllocSpan` does below, that memory stays taken after a throw. The answer is the same: `Reset`
-after `Catch.Run`, where it runs in both cases.
+A throw doesn't empty an arena of yours. If the code takes memory from one directly, as
+`AllocSpan` does below, that memory stays taken. The answer is the same: `Reset` in a `finally`.
 
-<!-- sample: samples/Catches.cs arena -->
-```csharp
-// The Reset comes after Catch.Run, so it runs whether the work
-// returned or threw, and frees what either left in the arena.
-Arena work = Arena.Create();
-int failures = 0;
-for (int attempt = 0; attempt < 3; attempt++)
+```csharp no-sample
+try
 {
-    Exception? failure = Catch.Run(ref work, static (ref Arena a) =>
-    {
-        Span<int> numbers;
-        // SAFETY: not used after the Reset below
-        unsafe { numbers = a.AllocSpan<int>(1000); }
-        numbers.Fill(1);
-        throw new IOException("the disk is full");
-    });
-    if (failure != null)
-        failures++; // look at the exception here, before the Reset
+    Span<int> numbers;
+    // SAFETY: not used after the Reset below
+    unsafe { numbers = work.AllocSpan<int>(1000); }
+    numbers.Fill(1);
+    throw new IOException("the disk is full");
+}
+catch (IOException)
+{
+    failures++;
+}
+finally
+{
     unsafe { work.Reset(); } // SAFETY: nothing from the arena is kept
 }
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Catches.fs arena -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// The Reset comes after Catch.result, so it runs whether the work returned
-// or threw, and frees what either left in the arena.
-let work = Arena.Create()
-
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
 [<Safety "nothing from the arena is used after the Reset">]
 let attempt () =
-    let failure: Result<unit, exn> =
-        Catch.result (fun () ->
+    try
+        try
             let numbers = work.AllocSpan<int>(1000)
             numbers.Fill(1)
-            raise (IOException("the disk is full")))
-    let failed = Result.isError failure // look at it here, before the Reset
-    work.Reset()
-    failed
-
-let mutable attemptsFailed = 0
-for _ in 1 .. 3 do
-    if attempt () then attemptsFailed <- attemptsFailed + 1
+            raise (IOException "the disk is full")
+        with :? IOException -> false
+    finally
+        work.Reset()
 ```
+
+The exception itself is an ordinary object here, about 300 bytes that stay on the heap. In a loop, free it as in the
+first example.
 
 Sometimes the arena also holds data you want to keep, so you can't empty it completely. Then open
 a [scope](../../concepts/glossary.html#scope) on it with `OpenScope`. The end of a scope frees only
-what was taken since it was opened. Open the scope before `Catch.Run`, so that its end isn't
-skipped.
+what was taken since it was opened, and with `using` it ends after a throw too.
 
-An arena that is created inside the callback, and `NativeMemory` allocated there, can't be freed
-after a throw, because nothing refers to them anymore. Create and free them outside `Catch.Run`.
+If you create an arena or allocate `NativeMemory` for one attempt, destroy or free it in a `finally` as well.
 
 <a id="state-without-a-closure"></a>
 
 ## Call Catch.Run without making objects
+
+You need this section only if you use [`Catch.Run`](recover-from-errors.html#return-an-exception-as-a-value) in code
+that runs very often. A `try` makes no object by itself. `Catch.Run` is given a function, and that can be one.
 
 <div class="lang-text" data-lang="csharp">
 
@@ -319,7 +296,11 @@ changed.
 <div class="lang-text" data-lang="csharp">
 
 To pass several things in, put them in a struct, as `Counter` is one here.
-[Survive running out of memory](handle-out-of-memory.html) has a complete program that does this.
+
+If you open an `AllocateObjectsHere` block, open it inside the lambda, not around `Catch.Run`. A `static` lambda is
+itself an object, which the program makes at its first use and keeps. Inside the block, it would go into the arena,
+and `Reset` would free it, although the program uses it again
+([more about this](../../concepts/memory.html#ordinary-objects-in-an-arena)).
 
 </div>
 

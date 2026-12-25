@@ -21,7 +21,7 @@ We look at it in three situations, because each one needs a different amount of 
 |---|---|
 | Step 1: the program runs once and ends | nothing |
 | Step 2: it does similar work 1,000 times | the work inside the loop becomes temporary |
-| Step 3: the file is missing | Handle the exception or return it with `Catch.Run` |
+| Step 3: the file is missing | Catch the exception, as on .NET |
 
 ## Run the finished program
 
@@ -368,8 +368,8 @@ If you forget this, a Release build crashes, and a Debug build stops with `a sta
   [copy it out](../how-to/memory/run-dotnet-code-in-an-arena.html#free-the-objects-of-every-round).
 - **Calls that use the same arena must run one after another.** Give each thread, and each task that can wait in the
   middle, [an arena of its own](../how-to/concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
-- **An exception must not leave the scope.** If the work can fail, call `Catch.Run` ([step 3](#step-3-recover-with-catch.run))
-  inside the scope, as below. If it is around the scope, what the failed report made stays in the arena.
+- **Catch exceptions inside the scope.** Then what the failed report made is freed with the scope, and nothing stays
+  behind. [Step 3](#step-3-recover-from-an-error) shows the handler:
 
 ```csharp no-sample
 static void PrintOrExplain(Arena work, string path)
@@ -378,34 +378,32 @@ static void PrintOrExplain(Arena work, string path)
     // SAFETY: only text is printed here, and nothing is kept.
     unsafe { scope = work.OpenObjectScope(); }
     using (scope)
-        TryPrint(path);
-}
-
-static void TryPrint(string path)
-{
-    // Uses path, so the compiler doesn't keep this lambda.
-    Exception error = Catch.Run(() => Console.Write(Report(path, 3)));
-    if (error != null)
-        Console.WriteLine(error.Message);
+    {
+        try
+        {
+            Console.Write(Report(path, 3));
+        }
+        catch (FileNotFoundException e)
+        {
+            Console.WriteLine(e.Message);
+        }
+    }
 }
 ```
 
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let tryPrint (path: string) =
+    try Console.Write(report path 3)
+    with :? FileNotFoundException as e -> Console.WriteLine e.Message
+
 [<Safety "only text is printed here, and nothing is kept">]
 let printOrExplain (work: Arena) (path: string) =
-    arena work {
-        let error = Catch.Run(fun () -> Console.Write(report path 3))
-        if not (isNull error) then
-            Console.WriteLine(error.Message)
-    }
+    arena work { tryPrint path }
 ```
 
 <div class="lang-text" data-lang="csharp">
-
-Don't write this lambda as `static () => ...`, as in step 3. The compiler would make it once and keep it, like the
-lambdas in `Report`.
 
 The first report without a scope must also have **succeeded** before you call `PrintOrExplain`. If the file was missing,
 `Report` stopped at `File.ReadAllText`, before it came to its lambdas, so they don't exist yet. If the file can be
@@ -430,9 +428,11 @@ dotnet run -c Release -- 2000
 In your own program you may not know which loop grows. The build can add a report that lists it.
 [Port a .NET program](port-a-dotnet-program.html#step-5-measure) shows how to read that report.
 
-## Step 3: recover with Catch.Run
+<a id="step-3-recover-with-catch.run"></a>
 
-If the file is missing, `File.ReadAllText` throws `FileNotFoundException`. On .NET you would catch it:
+## Step 3: recover from an error
+
+If the file is missing, `File.ReadAllText` throws `FileNotFoundException`. You catch it as on .NET:
 
 <!-- sample: samples/FirstPort.cs try-catch -->
 ```csharp
@@ -456,16 +456,23 @@ with :? FileNotFoundException ->
     printfn "no report: %s isn't there" missing
 ```
 
-The native SDK runs this handler by default. Try the missing file case
-in either language.
+Run the program with the argument `try` to see it:
 
 ```bash
 dotnet run -- try
 ```
 
-The handler prints a message about the missing file and the program
-returns normally. To get the exception as a value, pass the work to
-`Catch.Run`. It returns the exception on failure and `null` on success.
+```text
+no report: missing.tmp isn't there
+```
+
+**This needs an SDK newer than 0.27.0.** In 0.27.0 and earlier the `catch` block never runs, and the program ends with
+the message of the exception.
+
+### The exception as a value
+
+`Catch.Run` runs a function and returns the exception, or `null` if there was none. It works in every version of the
+SDK:
 
 <!-- sample: samples/FirstPort.cs catch-run -->
 ```csharp
@@ -498,24 +505,8 @@ nothing itself, so an error that you don't look at is lost.
 
 ### Cleanup after an error
 
-The native SDK runs supported `finally` blocks and `using` disposals.
-A direct bflat build or a build with `ZeroExceptionHandling=false` skips
-them on a throw. Cleanup after `Catch.Run` works with either setting.
-
-```csharp no-sample
-Exception? error = Catch.Run(static () => Work());
-CleanUp();          // runs whether Work threw or not
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="an outline: work and cleanUp stand for your own functions"
-let error = Catch.Run(fun () -> work ())
-cleanUp ()          // runs whether work threw or not
-```
-
-You don't have to close files and sockets that were opened inside. `Catch.Run` closes those when it catches an
-error. [Recover from errors](../how-to/errors/recover-from-errors.html) has the details.
+`finally` blocks run and `using` closes its file, as on .NET, whether the work succeeds or throws. In a build [where
+handlers don't run](../how-to/errors/without-catch-blocks.html), put the cleanup after `Catch.Run`.
 
 <div class="lang-text" data-lang="fsharp">
 
@@ -525,7 +516,6 @@ error. [Recover from errors](../how-to/errors/recover-from-errors.html) has the 
   sample uses `Catch.Run` because the same file is also built for .NET, with .NET's own types.
 - For an error that you expect, your own function can return a `Result`. That works in both builds and throws
   nothing.
-- Inside `async { }` and `task { }`, `try/with` works as on .NET, because those builders handle it themselves.
 
 </div>
 
@@ -534,7 +524,7 @@ error. [Recover from errors](../how-to/errors/recover-from-errors.html) has the 
 - A program that does its work once can often be compiled as it is.
 - In a loop that runs for a long time, make the temporary objects inside a scope that opens and closes in every pass.
 - If the build refuses a temporary scope, use an object scope on an arena that you pass in.
-- Use ordinary handlers in the native SDK or return the exception with `Catch.Run`.
+- `try` and `catch` work as on .NET. In a loop, catch the exception inside the scope, so that it is freed too.
 
 You can also build this program for .NET, to compare the results. There the garbage collector removes the strings,
 and the scope changes nothing, so measure memory only in the zero build.

@@ -9,10 +9,10 @@ Networks fail all the time. A computer is switched off, a cable is pulled out, a
 This page shows how to notice these problems and keep your program running. It uses the classes from
 [Use network sockets](use-the-network.html).
 
-One difference from .NET matters here. In a native Zero program an exception ends the whole program,
-unless a `Catch.Run` handles it. A `catch` block never runs. For a server that would be dangerous,
-because one client could end the connections of all others. So this library reports the most common
-network problems **without an exception**, and you check for them.
+An exception that nothing catches ends the whole program. For a server that would be dangerous,
+because one client could end the connections of all others. In a native Zero program each exception
+is also an object that stays in memory. So this library can report the most common network problems
+**without an exception**, and you check for them.
 
 <a id="timeouts"></a>
 
@@ -146,28 +146,36 @@ the number of bytes that were sent before.
 ## Handle a call that throws
 
 Methods without `Try` in their name, such as `Connect`, `AcceptTcpClient`, `Dns.GetHostAddresses`
-and `IPAddress.Parse`, throw when they fail. Put the call in a
-[`Catch.Run`](../errors/recover-from-errors.html). It runs your code and returns the exception, or
-`null` if there was none. It also closes a socket that your code opened and left open:
+and `IPAddress.Parse`, throw when they fail.
+[Catch the exception](../errors/recover-from-errors.html) as in .NET, and close the socket in every
+case. Here nothing listens on `closedPort`:
 
-<!-- sample: samples/Network.cs catch -->
-```csharp
-// Connect throws a SocketException where TryConnect returns false.
-// Catch.Run gets it back, and closes the socket the callback opened
-// and left open.
-Socket? attempt = null;
-Exception? thrown = Catch.Run(() =>
+```csharp no-sample
+var socket = new Socket(AddressFamily.InterNetwork,
+    SocketType.Stream, ProtocolType.Tcp);
+try
 {
-    attempt = new Socket(AddressFamily.InterNetwork,
-        SocketType.Stream, ProtocolType.Tcp);
-    attempt.Connect(new IPEndPoint(IPAddress.Loopback, closedPort));
-});
-// thrown is a SocketException, and attempt.Handle is -1
+    socket.Connect(new IPEndPoint(IPAddress.Loopback, closedPort));
+}
+catch (SocketException e)
+{
+    Console.WriteLine(e.Message);
+}
+finally
+{
+    socket.Dispose();
+}
+```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
+
+```text
+SocketException: connection refused
 ```
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** The exception, the function and the socket stay in memory. `TryConnect` makes no exception. Where you need `Catch.Run`, put it inside an object scope: [Free the memory of each try](../errors/recover-from-errors.html#free-the-memory-of-each-try) shows how.
+⚠️ **This leaks if it runs again and again.** The exception and the socket stay in memory. `TryConnect` makes no exception. Where you need `try`, put it inside an object scope: [Free the memory of each try](../errors/recover-from-errors.html#free-the-memory-of-each-try) shows how.
 
 </div>
 
@@ -177,15 +185,15 @@ Exception? thrown = Catch.Run(() =>
 ## Protect a server from one bad connection
 
 Your own code can throw too, for example when a request makes no sense. In a server with fibers, put
-a `Catch.Run` **inside each connection's fiber**. One `Catch.Run` around `Fiber.Run()` isn't enough.
+a `try` block **inside each connection's fiber**. One `try` around `Fiber.Run()` isn't enough.
 Every fiber has its own stack, the memory where its method calls are kept, and an exception can only
-go to a `Catch.Run` on the same stack:
+go to a `catch` on the same stack:
 
 ```text
- Catch.Run(() => Fiber.Run())         Catch.Run inside each fiber
+ try around Fiber.Run()               try inside each fiber
 
  main stack     fiber's stack         main stack     fiber's stack
- Catch.Run                            Fiber.Run      Catch.Run   <-+
+ try                                  Fiber.Run      try, catch  <-+
  Fiber.Run      Serve                                Serve         |
                 throw  -> nothing                    throw  -------+
                           here: the                  this connection
@@ -194,17 +202,15 @@ go to a `Catch.Run` on the same stack:
 
 This server treats a message that starts with `!` as a mistake:
 
-<!-- sample: samples/Network.cs serve-catch -->
-```csharp
-// The same with a Catch.Run of its own, which every fiber that should
-// survive a throw needs: a throw while serving (here, for a message
-// that starts with '!') ends this connection, not the program.
-static bool ServeGuarded(TcpClient client)
+```csharp no-sample
+// A throw while serving, here for a message that starts with '!',
+// ends this connection and not the program.
+static bool Serve(TcpClient client)
 {
-    Exception? error = Catch.Run(ref client, static (ref TcpClient c) =>
+    Span<byte> buffer = stackalloc byte[512];
+    try
     {
-        Span<byte> buffer = stackalloc byte[512];
-        using NetworkStream stream = c.GetStream();
+        NetworkStream stream = client.GetStream();
         int n;
         while ((n = stream.Read(buffer)) > 0)
         {
@@ -212,46 +218,47 @@ static bool ServeGuarded(TcpClient client)
                 throw new IOException("a bad request");
             stream.Write(buffer.Slice(0, n));
         }
-    });
-    client.Dispose(); // runs either way: Catch.Run always returns
-    return error == null;
+        return true;
+    }
+    catch (Exception)   // a mistake in the code, too
+    {
+        return false;
+    }
+    finally
+    {
+        client.Dispose();   // runs either way
+    }
 }
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Catches.fs serve-catch -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Every fiber that should survive a throw needs a Catch of its own: a throw
-// while serving (here, for a message that starts with '!') ends this
-// connection, not the program.
-let serveGuarded (client: TcpClient) =
-    let served =
-        Catch.result (fun () ->
-            use stream = client.GetStream()
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+// A throw while serving, here for a message that starts with '!', ends this
+// connection and not the program.
+let serve (client: TcpClient) =
+    try
+        try
+            let stream = client.GetStream()
             let buffer: byte[] = Array.zeroCreate 512
             let mutable n = stream.Read(Span<byte>(buffer))
             while n > 0 do
                 if buffer[0] = byte '!' then
                     raise (IOException("a bad request"))
                 stream.Write(ReadOnlySpan<byte>(buffer, 0, n))
-                n <- stream.Read(Span<byte>(buffer)))
-    client.Dispose() // runs either way: Catch.result always returns
-    Result.isOk served
+                n <- stream.Read(Span<byte>(buffer))
+            true
+        with _ -> false   // a mistake in the code, too
+    finally
+        client.Dispose()   // runs either way
 ```
 
 A client that sends `!` sees its connection close. All other clients are still served.
 
-`client.Dispose()` comes after `Catch.Run`, not inside it, because an exception jumps over
-everything that is left in the callback, including the end of a `using`.
-
-<div class="lang-text" data-lang="csharp">
-
-This form of `Catch.Run` takes `client` as a `ref` argument, so that the `static` lambda needs no
-variables from outside. The simpler `Catch.Run(() => Serve(client))` does the same and creates one
-small object.
-
-</div>
+`client.Dispose()` is in the `finally` block, so the connection is closed after an error too.
+<span class="lang-text" data-lang="csharp">`stackalloc` comes before the `try`, because the build
+refuses it inside one.</span> The exception stays in memory, as the other objects of a connection do.
+If many clients can cause one, handle the mistake without a `throw`.
 
 ## Wake up a call that is waiting
 
@@ -262,7 +269,7 @@ system gives the number of the closed socket to a new one.
 
 ## What still ends the program
 
-- an exception outside every `Catch.Run`
+- an exception that nothing catches
 - a mistake that the library can't report as an exception, such as using memory that was already
   freed
 

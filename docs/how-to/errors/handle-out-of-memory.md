@@ -26,23 +26,26 @@ using System.Collections.Generic;
 Arena memory = Arena.Create(1024, "request", maxCapacity: 1024 * 1024);
 
 foreach (int count in new[] { 1000, 10_000_000, 2000 })
+    Serve(memory, count);
+
+static void Serve(Arena memory, int count)
 {
-    var request = new Request { Memory = memory, Count = count };
-    Exception error = Catch.Run(ref request, static (ref Request r) =>
+    try
     {
         // SAFETY: nothing made here is used after the Reset
         unsafe
         {
-            using (r.Memory.AllocateObjectsHere())
-                r.Sum = SumUpTo(r.Count);
+            using (memory.AllocateObjectsHere())
+            {
+                long sum = SumUpTo(count);
+                Console.WriteLine($"{count} numbers: {sum}");
+            }
         }
-    });
-    if (error == null)
-        Console.WriteLine($"{count} numbers: {request.Sum}");
-    else if (error is OutOfMemoryException)
+    }
+    catch (OutOfMemoryException)
+    {
         Console.WriteLine($"{count} numbers: too many");
-    else
-        throw error;
+    }
     unsafe { memory.Reset(); } // SAFETY: nothing from it is kept
 }
 
@@ -56,13 +59,6 @@ static long SumUpTo(int count)
     foreach (int number in numbers)
         sum += number;
     return sum;
-}
-
-struct Request
-{
-    public Arena Memory;
-    public int Count;
-    public long Sum;
 }
 ```
 
@@ -83,14 +79,13 @@ let sumUpTo count =
 
 [<Safety "nothing made in the scope is used after the Reset">]
 let serve (memory: Arena) count =
-    let result =
-        Catch.result (fun () ->
-            use _ = memory.AllocateObjectsHere()
-            sumUpTo count)
-    match result with
-    | Ok sum -> printfn "%d numbers: %d" count sum
-    | Error (:? OutOfMemoryException) -> printfn "%d numbers: too many" count
-    | Error e -> raise e
+    try
+        use _ = memory.AllocateObjectsHere()
+        let sum = sumUpTo count
+        printfn "%d numbers: %d" count sum
+    with :? OutOfMemoryException ->
+        Console.Write count   // printfn would leave an object behind
+        Console.WriteLine " numbers: too many"
     memory.Reset()
 
 // All the objects one request makes go here, up to 1 MB.
@@ -98,6 +93,8 @@ let memory = Arena.Create(1024un, "request", maxCapacity = 1048576un)
 for count in [ 1000; 10_000_000; 2000 ] do
     serve memory count
 ```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](without-catch-blocks.html).
 
 ```text
 1000 numbers: 500500
@@ -112,7 +109,7 @@ during the second request:
  the list grows      | numbers ... |      |    each larger array still fits
  the list grows      | numbers ... |######|    the next array doesn't fit:
                                                `new` throws
- Catch.Run returns   the OutOfMemoryException
+ catch               the OutOfMemoryException arrives
  Reset               |                    |    empty, ready for request 3
 ```
 
@@ -122,38 +119,24 @@ What each part does:
   starts with.
 - **`AllocateObjectsHere()`** sends every object made in its block to the arena, so the list
   counts against the limit.
-- **[`Catch.Run`](recover-from-errors.html)** returns the exception as a value. Without it, the
-  exception ends the program.
+- **The `try` stands around the block.** On the way to the handler, the block ends, so new objects go to the
+  ordinary heap again. Any exception other than `OutOfMemoryException` goes on to the caller.
 - **`Reset()`** empties the arena after every request, whether it worked or not.
 
-<div class="lang-text" data-lang="csharp">
-
-The lambda is `static` and gets the request as a `ref` parameter. That way the call to `Catch.Run`
-makes no object outside the arena. An object there would never be freed, and a server handles many
-requests ([more about this form](free-memory-after-an-error.html#call-catch.run-without-making-objects)).
-
-</div>
-
-<div class="lang-text" data-lang="fsharp">
-
-The function passed to `Catch.result` is itself a small object, made outside the arena for each
-request, and it is never freed. For a server that handles very many requests, make that object in
-an arena too
-([how](free-memory-after-an-error.html#call-catch.run-without-making-objects)).
-
-</div>
+Neither a request that works nor one that is refused leaves an object outside the arena, so the server can handle
+any number of them.
 
 ## Two rules
 
-**Open the block inside the callback.** After a throw, `Catch.Run` sends new objects back to where
-they went before it was called. If `AllocateObjectsHere()` is around `Catch.Run`, that is still the
-full arena, and the first `new` after the failure throws again.
+**Put the `try` around the block, not inside it.** Inside the block, new objects still go to the full arena. If the
+handler stands there and makes an object, that `new` throws again.
 
 **Throw away what the request was building.** Memory can run out in the middle of any method, so a
 half-built object may be in any state. If everything the request makes is in its arena, the
-`Reset` takes care of that. The native SDK runs supported `finally` blocks.
-With handlers disabled, a throw skips them, but `Catch.Run` still
-[releases locks](clean-up-after-an-error.html#locks) taken inside.
+`Reset` takes care of that. `finally` blocks still run, and a `lock` is released.
+
+In a native library, and in the other builds [where handlers don't run](without-catch-blocks.html), use `Catch.Run`
+in place of the `try`, with the block inside its callback.
 
 <a id="what-throws-outofmemoryexception"></a>
 
@@ -167,11 +150,11 @@ With handlers disabled, a throw skips them, but `Catch.Run` still
 | makes an array or string longer than any can be, such as `new byte[int.MaxValue]` or `"x".PadLeft(int.MaxValue)` | always, as .NET does on x64. (.NET 11 on arm64 throws `OverflowException` for the string.) A negative array length throws `OverflowException`, as in .NET. |
 | calls `NativeMemory.Alloc` or `Realloc` | the size is too large to compute, or the system has no memory to give |
 
-If no `Catch.Run` is waiting, each of these ends the program with a message.
+If no handler is waiting, each of these ends the program with a message.
 
 The message of a caught `OutOfMemoryException` is always the one .NET has, "Insufficient memory to
 continue the execution of the program." It doesn't name the arena. All of them are one and the same
-object, made by the first `Catch.Run`, because there may be no memory left to make a new one. So a
+object, made by the first `try` or `Catch.Run`, because there may be no memory left to make a new one. So a
 program that runs out again and again doesn't grow because of it.
 
 <a id="when-running-out-still-ends-the-program"></a>
@@ -187,7 +170,7 @@ program that runs out again and again doesn't grow because of it.
 - **Some memory the program can't go on without.** If there is none for a new
   [fiber's](../../concepts/glossary.html#fiber) stack, for the record of a new thread, for the
   objects of a static constructor, for the table of locked objects, or for the list in which
-  `Catch.Run` notes what it has to clean up, the program ends even inside `Catch.Run`.
+  `Catch.Run` notes what it has to clean up, the program ends even inside a `try`.
 - **On the [.NET target](../platforms/build-for-dotnet.html)** (`ZeroTarget=dotnet`), ordinary
   objects go to .NET's garbage collector and don't count against the limit. Only memory taken from
   the arena directly does.

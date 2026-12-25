@@ -128,17 +128,24 @@ or you canceled. Look at `Error` if you need to know. It is `Success` when the o
 finished.
 
 The other classes behave as in .NET. If you cancel a call on a `Socket`, `TcpListener` or
-`TcpClient`, its task is canceled, and awaiting it throws. Use `Catch.RunAsync`, which runs an async
-function and returns the exception or `null`. Here it sets a time limit for connecting:
+`TcpClient`, its task is canceled, and awaiting it throws an
+`OperationCanceledException`. [Catch it](../errors/recover-from-errors.html) as in .NET. Here it
+sets a time limit for connecting:
 
 ```csharp no-sample
 using var limit = new CancellationTokenSource(200);   // milliseconds
 using var client = new TcpClient();
-Exception? error = await Catch.RunAsync(
-    async () => await client.ConnectAsync(address, 80, limit.Token));
-if (error is OperationCanceledException)
+try
+{
+    await client.ConnectAsync(address, 80, limit.Token);
+}
+catch (OperationCanceledException)
+{
     Console.WriteLine("No answer in time.");
+}
 ```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
 
 <div class="leak-note">
 
@@ -166,11 +173,21 @@ static bool ConnectInTime(IPAddress address, int port)
 {
     using var limit = new CancellationTokenSource(200);   // milliseconds
     using var client = new TcpClient(address.AddressFamily);
-    Exception error = Catch.Run(
-        () => client.ConnectAsync(address, port, limit.Token).AsTask().Wait());
-    if (error is OperationCanceledException)
+    try
+    {
+        client.ConnectAsync(address, port, limit.Token).AsTask()
+            .GetAwaiter().GetResult();
+        return true;
+    }
+    catch (OperationCanceledException)
+    {
         Console.WriteLine("No answer in time.");
-    return error == null;
+        return false;
+    }
+    catch (SocketException)
+    {
+        return false;
+    }
 }
 ```
 
@@ -180,14 +197,15 @@ static bool ConnectInTime(IPAddress address, int port)
 let connectInTime (address: IPAddress) (port: int) =
     use limit = new CancellationTokenSource(200)   // milliseconds
     use client = new TcpClient(address.AddressFamily)
-    let connect () =
-        client.ConnectAsync(address, port, limit.Token).AsTask().Wait()
-    match Catch.result connect with
-    | Ok () -> true
-    | Error (:? OperationCanceledException) ->
+    try
+        client.ConnectAsync(address, port, limit.Token).AsTask()
+            .GetAwaiter().GetResult()
+        true
+    with
+    | :? OperationCanceledException ->
         Console.WriteLine("No answer in time.")
         false
-    | Error _ -> false
+    | :? SocketException -> false
 
 [<Safety "only true or false leaves the scope">]
 let canConnect (work: Arena) (address: IPAddress) (port: int) =
@@ -207,8 +225,7 @@ call. While one call waits, other tasks run, and none of them may use the same a
 no exception, but it has no time limit of its own: it waits until the system gives up, which can
 take a minute or longer.
 
-[Use async and await](../concurrency/use-async-and-await.html) explains tasks, cancellation and
-`Catch.RunAsync`.
+[Use async and await](../concurrency/use-async-and-await.html) explains tasks and cancellation.
 
 ## The async methods
 
@@ -239,7 +256,6 @@ If you close a socket while a call is waiting on it, the call ends:
 |---|---|---|
 | a second `ReceiveAsync` on a socket while one is waiting | ends the program. A socket can have one receive and one send at a time | waits for its turn |
 | an error on a `NetworkStream` | `ReadAsync` returns 0 and sets `Error` | throws an `IOException` |
-| an error on a `Socket` | the task fails. Use `Catch.RunAsync` around the `await` | the same, with `try`/`catch` |
 | a canceled `Dns.GetHostAddressesAsync` | the task is canceled at once. The lookup itself goes on in the background until it ends | |
 
 ## What it costs

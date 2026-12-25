@@ -375,7 +375,9 @@ Both programs print `5`.
 
 **An error in the library ends the whole program that called it.** An unhandled exception, or an index
 outside an array, stops the process, and the caller can't catch it. Check the arguments, and return an
-error code instead of throwing.
+error code instead of throwing. A `catch` block in the library doesn't help, because it never runs there. If you
+call something that can throw, use `Catch.Run`, which returns the exception as a value:
+[Handle errors without catch blocks](../errors/without-catch-blocks.html) shows how.
 
 **Objects that the library makes with `new` are not freed.** There is no garbage collector in the library.
 Memory that each call leaves behind adds up in a program that runs for a long time. For work that needs

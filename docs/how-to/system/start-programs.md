@@ -138,8 +138,8 @@ code, return that, and nothing stays.
 Two calls that run at the same time must not use the same arena, because the first to finish would free the other's memory.
 Give each thread, and each task or fiber that calls the function, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 
-**An exception must not leave the scope**, or the objects stay in the arena. If the program may be missing, put the
-`Catch.Run` [inside the scope](#when-a-program-cant-start).
+**Catch exceptions inside the scope**, so that they are freed with the rest. If the program may be missing, see
+[When a program can't start](#when-a-program-cant-start).
 
 The examples below are parts of such a function. A ⚠️ below an example says so.
 
@@ -328,62 +328,86 @@ begins like this:
 An error occurred trying to start process 'no-such-program' with working directory
 ```
 
-In a native Zero program an exception ends the program, and a `catch` block never runs. Use
-[`Catch.Run`](../errors/recover-from-errors.html) in place of `try`/`catch`. It runs your code and
-returns the exception, or `null` if there was none:
+Catch it to go on without the program:
 
-<!-- sample: samples/Processes.cs missing -->
-```csharp
-Exception? missing = Catch.Run(() => Process.Run("no-such-program-anywhere"));
-Check("a missing program: Win32Exception", missing is Win32Exception);
+```csharp no-sample
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+
+try
+{
+    Process.Run("no-such-program");
+}
+catch (Win32Exception error)
+{
+    Console.WriteLine(error.Message);
+}
 ```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+open System.ComponentModel
+open System.Diagnostics
+
+try
+    Process.Run("no-such-program") |> ignore
+with :? Win32Exception as error ->
+    printfn "%s" error.Message
+```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** The exception and its message stay in memory, about 10 KB. Use `TryRun` below inside [an object scope](#run-a-program-again-and-again).
+⚠️ **This leaks if it runs again and again.** The exception and its message stay in memory, about 10 KB. Use `ExitCodeOf` below, which has [an object scope](#run-a-program-again-and-again).
 
 </div>
 
 Handle the `TimeoutException` of `RunAndCaptureText` in the same way.
 
-To try programs again and again, put the `Catch.Run` in a method of its own, and call that method inside the scope:
+To try programs again and again, catch the exception inside the scope:
 
 ```csharp no-sample
+// The exit code, or -1 if the program couldn't start.
 static int ExitCodeOf(Arena work, string program, string[] args)
 {
     Arena.ObjectScope scope;
     // SAFETY: only a number leaves the block.
     unsafe { scope = work.OpenObjectScope(); }
     using (scope)
-        return TryRun(program, args);
-}
-
-// The exit code, or -1 if the program couldn't start.
-static int TryRun(string program, string[] args)
-{
-    Exception error = Catch.Run(
-        () => Process.Run(program, args), out ProcessExitStatus status);
-    return error == null ? status.ExitCode : -1;
+    {
+        try
+        {
+            return Process.Run(program, args).ExitCode;
+        }
+        catch (Win32Exception)
+        {
+            return -1;
+        }
+    }
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+// The exit code, or -1 if the program couldn't start.
+let tryRun (program: string) (args: string[]) =
+    try
+        Process.Run(program, args).ExitCode
+    with :? Win32Exception -> -1
+
 [<Safety "only a number leaves the block">]
 let exitCodeOf (work: Arena) (program: string) (args: string[]) =
     arena work {
-        match Catch.result (fun () -> Process.Run(program, args)) with
-        | Ok status -> return status.ExitCode
-        | Error _ -> return -1
+        return tryRun program args
     }
 ```
 
 100 calls with a missing program left 0 bytes behind.
-<span class="lang-text" data-lang="csharp">Keep the two methods apart: the lambda uses `program` and `args`, so its object is made at the start of
-the method that has these parameters. In `ExitCodeOf` that would be before the scope opens. A lambda that uses no variable
-from around it is worse: the compiler [keeps it for later calls](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope),
-and if it was made inside a scope, the program crashes.</span>
+<span class="lang-text" data-lang="fsharp">`arena { }` can't contain a `try ... with`, so `tryRun` is a function of its own.</span>
 
 If you give a name without a directory, such as `git`, the system searches for it. On Linux, macOS
 and Android it looks next to your program, then in the current directory, then in each directory of

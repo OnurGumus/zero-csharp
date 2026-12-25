@@ -7,7 +7,7 @@ index: 9
 
 Code that is fine in a .NET library can be a problem in a zero program, for two reasons. There is no
 garbage collector, so an object that your library makes and forgets stays in memory until the program
-ends. And a `catch` block never runs, so an exception from your library ends the program that called it.
+ends. And an exception that your library throws is such an object too.
 
 This page has four habits that avoid these problems. To make the project and the package, start with
 [Create a library](create-a-library.html).
@@ -94,10 +94,10 @@ A function that returns only a number or a struct doesn't need an arena.
 
 ## Return errors instead of throwing them
 
-If your library throws an exception, the program that called it ends, unless the call was made inside
-[`Catch.Run`](../errors/recover-from-errors.html). `Catch.Run` makes the program larger, and it skips the
-`finally` blocks between the `throw` and itself. So for a mistake that callers should expect, return the
-error as a value. The usual .NET form with `Try` and `out` works well:
+An exception that your library throws ends the program, unless the caller
+[catches it](../errors/recover-from-errors.html). The exception stays in memory after that, unless the caller
+frees it. And in a [native library](build-a-native-library.html) a `catch` block never runs. So for a mistake
+that callers should expect, return the error as a value. The usual .NET form with `Try` and `out` works well:
 
 ```csharp no-sample
 public static bool TryRadius(double area, out double radius)

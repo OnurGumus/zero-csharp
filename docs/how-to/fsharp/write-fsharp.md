@@ -190,13 +190,24 @@ saves.
 
 ### Handle an exception or return it
 
-The native SDK supports `try ... with` for simple type tests and runs
-`try ... finally` and `use` cleanup on a raise. See the
-[working example](../errors/recover-from-errors.html#use-ordinary-handlers)
-for the supported syntax and limitations.
+`try ... with`, `try ... finally` and `use` work as you know them, also inside `async { }` and
+`task { }`. In this example `download` copies a file and returns its size:
 
-Use `Catch.result` to get an F# `Result` with the value or the exception.
-In this example `download` copies a file and returns its size.
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let report url path =
+    try
+        printfn "%d bytes" (download url path)
+    with :? IOException as e ->
+        printfn "couldn't: %s" e.Message
+```
+
+Outside `async` and `task`, this needs an SDK newer than 0.27.0. In older ones, [`with` and `finally` never
+run](../errors/without-catch-blocks.html) there.
+
+A `with` can have several cases, `when` guards and a last case for all other exceptions. An
+exception that no case matches goes on to the caller.
+
+`Catch.result` gives you an F# `Result` instead, with the value or the exception:
 
 <!-- sample: sdk/test/fixtures/fscatch/Program.fs result -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
@@ -206,12 +217,10 @@ match Catch.result (fun () -> download url path) with
 | Error e -> raise e
 ```
 
-With native handlers disabled, a raise skips these handlers and disposals.
-`Catch.result` still closes files and sockets left open inside it.
-
-Inside `async { }` and `task { }`, `try ... with` and `try ... finally` work as you know them
-([Catch errors](fsharp-async-and-agents.html#catch-errors)).
-[Recover from errors](../errors/recover-from-errors.html#in-f) has more examples.
+[Catch errors](fsharp-async-and-agents.html#catch-errors) shows an error in an async computation, and
+[Recover from errors](../errors/recover-from-errors.html) has more examples. A
+[native library or a program with GPU kernels](../errors/without-catch-blocks.html) doesn't run handlers. Use
+`Catch.result` there.
 
 ### Some calls need a reason
 

@@ -360,9 +360,8 @@ Check("a name it doesn't know throws", message == "Culture is not supported."
 
 </div>
 
-`Thrown` belongs to the sample. It runs the function in a
-[`Catch.Run`](../../concepts/glossary.html#catch.run), which is how zero mode catches an exception, and
-returns the message.
+`Thrown` belongs to the sample. It runs the function, catches the exception and returns
+its message. In your program, use [`try` and `catch`](../errors/recover-from-errors.html).
 
 The only calendar is the Gregorian one, so countries that use another calendar by default (Saudi
 Arabia, Thailand, Iran) aren't in the list.

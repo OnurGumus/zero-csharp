@@ -188,7 +188,7 @@ scope](../memory/temporary-scopes.html) (`ZERO036`), so this example uses an are
 ### Errors in the call
 
 If the call throws, awaiting its task throws the same exception on your thread, as with any other
-task. [Catch.RunAsync](use-async-and-await.html#errors-in-tasks) receives it. In a function like
+task. [Catch it there](use-async-and-await.html#errors-in-tasks). In a function like
 `PrimesBelow`, [catch it inside the scope](async-memory.html#wait-inside-an-object-scope).
 
 ## What the call may use

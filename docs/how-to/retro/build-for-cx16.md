@@ -169,10 +169,10 @@ Classes, interfaces, lambdas, 32-bit and 64-bit numbers and strings work as usua
 | [Fibers](../../concepts/glossary.html#fiber) and timers | work ([Fibers and timers](tell-time-on-the-x16.html#fibers-and-timers)) |
 | Threads, `Parallel.For` | not there |
 | Sockets | not there: the X16 has no network |
-| Exceptions | end the program. A `catch` block never runs |
+| Exceptions | `try`, `catch` and `finally` [work](../errors/recover-from-errors.html). An exception that nobody catches ends the program |
 
-**Exceptions end the program,** so use the methods that report a failure in their result, such as
-`File.TryReadAllText` or `int.TryParse`.
+**Handlers take space,** and each caught exception stays in memory. So prefer the methods that report a failure in
+their result, such as `File.TryReadAllText` or `int.TryParse`.
 
 **A keyboard has no end of input,** so a program that reads "until the end" would wait forever. A line
 that holds only the left-arrow character key, at the top left of the keyboard, ends the input. It does

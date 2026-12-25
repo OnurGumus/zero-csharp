@@ -124,9 +124,8 @@ date.
 
 ## Find out why a call failed
 
-In a native Zero program, an exception ends the program unless [`Catch.Run`](../errors/recover-from-errors.html)
-waits for it. `Catch.Run` runs your code and returns the exception as a value. If you expect a failure, you can
-avoid the exception: a second version of these calls returns a `FileError`.
+A call that fails throws an exception, and you can [catch it](../errors/recover-from-errors.html). If you expect a
+failure, you can also avoid the exception: a second version of these calls returns a `FileError`.
 
 You choose this version by passing the first path as a **span**, which is a view of text that already exists. That is
 what `AsSpan()` makes. In this example the folder `backup` doesn't exist:

@@ -221,45 +221,45 @@ that opened it, and must not stay open across an `await`.
 arena, the first to finish frees memory that the other still needs, and the program crashes. So make one arena in each
 [thread](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena) and in each task or fiber that calls this function.
 
-If the file may be missing, handle the exception [inside the async function](#if-the-file-cant-be-opened). An exception that
-leaves the scope leaves its objects in the arena.
+If the file may be missing, handle the exception [inside the async function](#if-the-file-cant-be-opened). If an
+exception leaves the scope, some memory stays after each error.
 
 ## If the file can't be opened
 
 The exception comes out where you await the task. It has the same type and message as from the ordinary call.
 
-<div class="lang-text" data-lang="csharp">
-
-In a native Zero program a `catch` block never runs, so use `Catch.RunAsync`. It runs your async code and returns the
-exception, or `null` if there was none:
+Catch it with `try` and `catch`, or `try ... with` in F#, as in .NET:
 
 ```csharp no-sample
-Exception error = await Catch.RunAsync(async () =>
+static async Task Show(string path)
 {
-    string text = await File.ReadAllTextAsync("none.txt");
-    Console.WriteLine(text);
-});
-if (error != null)
-    Console.WriteLine(error.Message);
+    try
+    {
+        string text = await File.ReadAllTextAsync(path);
+        Console.WriteLine(text);
+    }
+    catch (FileNotFoundException error)
+    {
+        Console.WriteLine(error.Message);
+    }
+}
 ```
 
-</div>
+<div class="fs-alt"></div>
 
-<div class="lang-text" data-lang="fsharp">
-
-Inside `task { }` you can use `try ... with` for this, as in .NET:
-
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
 let show (path: string) = task {
     try
         let! (text: string) = File.ReadAllTextAsync(path)
         printfn "%s" text
-    with e -> printfn "%s" e.Message
+    with :? FileNotFoundException as error ->
+        printfn "%s" error.Message
 }
-(show "none.txt").Wait()
 ```
 
-</div>
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
+
+`await Show("none.txt")` in C#, or `do! show "none.txt"` in F#, prints:
 
 ```text
 Could not find file '/home/ann/shop/none.txt'.
@@ -267,7 +267,7 @@ Could not find file '/home/ann/shop/none.txt'.
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** The task, the text and the exception stay in memory. Put this code in an async function that takes the file name, and wait for it [inside an object scope](#free-what-each-call-creates).<span class="lang-text" data-lang="csharp"> Use that parameter in the lambda. A lambda that uses no variable from around it is [kept by the compiler](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope), and making it inside a scope crashes the program.</span>
+⚠️ **This leaks if it runs again and again.** The task, the text and the exception stay in memory. Call the function from an ordinary one, and wait for it [inside an object scope](#free-what-each-call-creates).
 
 </div>
 

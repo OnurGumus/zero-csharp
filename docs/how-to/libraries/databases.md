@@ -445,45 +445,46 @@ directly and nothing else on that thread runs until it is done.
 
 ## When a statement fails
 
-A failed statement throws, for example `no such table: item` when you mistype a name. In a zero
-program a `catch` block never runs, and an exception ends the program with its message. To go on
-after a failure, run the work inside [`Catch.Run`](../../concepts/glossary.html#catch.run), which
-returns the exception as a value, or `null` when nothing went wrong:
+A failed statement throws, for example `no such table: item` when you mistype a name. [Catch the
+exception](../errors/recover-from-errors.html) if your program should go on:
 
 ```csharp no-sample
-Exception error = Catch.Run(() =>
+try
 {
     using var cmd = db.CreateCommand();
     cmd.CommandText = "SELECT name FROM item";
     cmd.ExecuteScalar();
-});
-if (error != null)
-    Console.WriteLine(error.Message);   // no such table: item
+}
+catch (SqliteException e)
+{
+    Console.WriteLine(e.Message);   // no such table: item
+}
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-let error =
-    Catch.Run(fun () ->
-        use cmd = db.CreateCommand()
-        cmd.CommandText <- "SELECT name FROM item"
-        cmd.ExecuteScalar() |> ignore)
-if not (isNull error) then
-    printfn "%s" error.Message // no such table: item
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+try
+    use cmd = db.CreateCommand()
+    cmd.CommandText <- "SELECT name FROM item"
+    cmd.ExecuteScalar() |> ignore
+with :? SqliteException as e ->
+    printfn "%s" e.Message // no such table: item
 ```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** The command, the function and the exception stay, about 650 bytes. Put the
-`Catch.Run` inside an [object scope](#free-what-a-statement-creates), and not around it: an exception that leaves the scope
-also leaves its objects in the arena.
+⚠️ **This leaks if it runs again and again.** The command and the exception stay, about 650 bytes. Put the
+`try` inside an [object scope](#free-what-a-statement-creates), and not around it, so that the exception is freed too.
+In F#, `arena { }` has no `try ... with` of its own. Call a function that has one.
 
 </div>
 
-When `Catch.Run`, or an async method, ends this way, the readers opened inside it are closed and its
-unfinished transactions are rolled back. When the code ends normally, `using` or `use` does this work,
-so you still need it.
+`using` or `use` also does its work when something throws. It rolls back a transaction that you didn't commit, and
+closes a reader. Give each reader a `using` of its own: one on the command doesn't close it, and an open reader blocks
+the next command on the connection.
 
 ## Limits and differences
 

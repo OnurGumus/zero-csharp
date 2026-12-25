@@ -72,9 +72,9 @@ public static class Program
 
         if (args.Length > 0 && args[0] == "try")
         {
-            // Run by hand, `./run.sh FirstPort try`: the .NET way. In zero
-            // mode the catch block never runs; the throw ends the program
-            // with its message.
+            // Run by hand: the .NET way. The SDK makes the catch block run.
+            // In a direct bflat build (`./run.sh FirstPort try`) it never
+            // does; the throw ends the program with its message.
             // docs:try-catch
             try
             {

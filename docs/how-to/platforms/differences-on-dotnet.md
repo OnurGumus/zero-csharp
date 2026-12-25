@@ -35,39 +35,23 @@ forgiving.
 
 ## Errors
 
-This program throws inside `Catch.Run`, and has a `finally` block on the way:
+`try`, `catch`, `finally` and `using` [work as on .NET](../errors/recover-from-errors.html) in a native program that the SDK
+builds. These things still differ:
 
-```csharp no-sample
-using System;
-using System.Runtime;
+| | Native | .NET |
+|---|---|---|
+| An exception leaves the body of a `Parallel.For` | It ends the program, even with a `try` around the loop | A `catch` around the loop gets it |
+| An exception leaves a static constructor | It ends the program | You can catch a `TypeInitializationException` |
+| `Wait()` or `Result` on a task that failed | It throws the exception itself | With `ZeroDotnetTypes=Net`, it throws an `AggregateException` that contains it |
+| `catch ... when (...)` in C# | [The build refuses it](../errors/recover-from-errors.html#what-the-build-refuses) with `ZERO039` | It works |
 
-Exception e = Catch.Run(static () =>
-{
-    try { throw new InvalidOperationException("no"); }
-    finally { Console.WriteLine("finally"); }
-});
-Console.WriteLine(e.Message);
-```
+So put the `try` inside the body of a parallel loop, and wait with `GetAwaiter().GetResult()` where you catch a certain type
+of exception. Then both builds do the same. In F#, `when` works in both.
 
-The native program prints:
+Some native programs [don't run `catch` and `finally` blocks](../errors/without-catch-blocks.html) at all, for example a native
+library. On .NET the same code runs them.
 
-```text
-no
-```
-
-On .NET it prints:
-
-```text
-finally
-no
-```
-
-In zero mode, a throw goes directly to [`Catch.Run`](../../concepts/glossary.html#catch.run). It skips the `catch` and `finally`
-blocks and the end of each `using` on the way. On .NET they all run. So a file that is closed in a `finally` block looks fine on
-.NET, and the block never runs in the native program.
-[Recover from errors](../errors/recover-from-errors.html) shows where to put such code.
-
-A null reference inside `Catch.Run` gives you a `NullReferenceException` in both builds. [UEFI is
+A null reference gives you a `NullReferenceException` in both builds. [UEFI is
 different](../errors/catch-null-references.html#what-differs-by-target): there, nothing notices the null reference, and the
 program goes on with wrong data or crashes. A test on .NET doesn't show you this, so check for null yourself in such a program.
 

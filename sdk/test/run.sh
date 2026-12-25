@@ -619,6 +619,28 @@ test_exception_handling() {
     pass "$name"
 }
 
+# The examples of docs/how-to/errors/ with ordinary handlers print what the
+# pages say, and the ones in a scope leave nothing on the heap.
+test_exception_examples() {
+    local name="docs examples with try/catch/finally" project dir cfg exe
+    can_build "$name" || return
+    for project in cserrors fserrors; do
+        dir=$(fixture "$project")
+        for cfg in Release Debug; do
+            if ! run_in "$dir" "$project-$cfg" build -c "$cfg"; then
+                fail "$name" "$project $cfg did not build"; return
+            fi
+            exe=$(exe "$dir/bin/$cfg/$TFM/$project")
+            # The message names the whole path of the missing file.
+            (cd "$dir" && "$exe") 2>&1 | sed "s|'[^']*[/\\\\]b\\.txt'|'b.txt'|" > "$WORK/$project.out"
+            if ! same_output "$WORK/$project.out" "$dir/expected.txt" "$WORK/$project.diff"; then
+                fail "$name" "$project $cfg printed: $(head -c 300 "$WORK/$project.diff")"; return
+            fi
+        done
+    done
+    pass "$name"
+}
+
 # The guarded loop pass must use the copy with exception handlers.
 test_exception_vector() {
     local name="native array loops with exception handlers" dir target action il
@@ -6182,7 +6204,7 @@ ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async t
     database
     fsharp_wasm
     generic_witness
-    native_hello_runs exception_handling exception_library exception_state exception_noalloc exception_interrupt exception_vector musl musl_archive cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_publish dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
+    native_hello_runs exception_handling exception_examples exception_library exception_state exception_noalloc exception_interrupt exception_vector musl musl_archive cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_publish dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger lldb_properties macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates todo_templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere fsharp_source_generator fsharp_source_generator_library json_context xml_serializer inherited_settings clean_and_rebuild

@@ -9,30 +9,40 @@ Using a null reference is a mistake in the program, and usually the right answer
 some programs have to survive a mistake: an editor that runs code someone has just typed, or a
 server that shouldn't stop for everyone because of one bad request.
 
-On supported targets, the native SDK can catch `NullReferenceException`
-with an [ordinary handler](recover-from-errors.html#use-ordinary-handlers).
-Use `Catch.Run` to receive the exception as a value.
+On most targets, a handler for `NullReferenceException` catches it, as in .NET.
 
-## Wrap the code in `Catch.Run`
+<a id="wrap-the-code-in-catch.run"></a>
 
-`Catch.Run` runs a function. It returns the exception that was thrown inside, or `null` if there was
-none. `NoText()` returns null here, so reading the length of its result fails:
+## Catch it with try
 
-<!-- sample: samples/Faults.cs catch-null -->
+`NoText()` returns null here, so reading the length of its result fails:
+
+<!-- sample: sdk/test/fixtures/cserrors/Program.cs null -->
 ```csharp
-Exception? e = Catch.Run(static () => { s_sink = NoText()!.Length; });
-// e is a NullReferenceException: the fault came back as one
+try
+{
+    Console.WriteLine(NoText()!.Length);
+}
+catch (NullReferenceException)
+{
+    Console.WriteLine("there was no text");
+}
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Faults.fs catch-null -->
+<!-- sample: sdk/test/fixtures/fserrors/Program.fs null -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let length: Result<int, exn> = Catch.result (fun () -> noText().Length)
-// Error (NullReferenceException)
+try
+    printfn "%d" (noText().Length)
+with :? NullReferenceException ->
+    printfn "there was no text"
 ```
 
-The program goes on after this line, and can look at what came back.
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](without-catch-blocks.html).
+
+The program goes on after the handler. To get the exception as a value, use
+[`Catch.Run`](recover-from-errors.html#return-an-exception-as-a-value). It catches the same mistakes.
 
 <a id="bad-indexes-casts-and-overflow"></a>
 
@@ -40,7 +50,7 @@ The program goes on after this line, and can look at what came back.
 
 You get the same type of exception as in .NET:
 
-| The mistake | What `Catch.Run` returns |
+| The mistake | The exception |
 |---|---|
 | using a field, method or element of a null reference | `NullReferenceException` |
 | dividing an integer by zero | `DivideByZeroException` |
@@ -61,10 +71,9 @@ mistakes should free it: [Free memory after an error](free-memory-after-an-error
 
 ## Call `Catch.Run` once, early
 
-On Linux, macOS, Android and Windows, entering the first native protected
-region or calling `Catch.Run` installs a fault handler. To get a diagnostic
-even before reaching a protected region, call `Catch.Run` at startup.
-Here `Name()` returns null.
+On Linux, macOS, Android and Windows, the first `try` or `Catch.Run` that the program enters sets up the protection
+for null references. Before that, a null reference ends the program without any message. Here `Name()` returns
+null, and the program has no `try`:
 
 ```csharp no-sample
 Console.WriteLine("start");
@@ -110,8 +119,7 @@ The mistake happens outside the callback, and still there is a message. The firs
 protection for the whole program, and it stays. So one early call helps even a program that doesn't
 want to catch anything.
 
-Don't put the whole program inside the callback instead. `Catch.Run` prints nothing, so a mistake
-would end the program silently unless you look at what it returns.
+A program that enters a `try` early doesn't need this call.
 
 <a id="what-an-argument-exception-says"></a>
 
@@ -120,18 +128,21 @@ would end the program silently unless you look at what it returns.
 An `ArgumentException` says which argument was wrong. As in .NET, `ParamName` holds the name, and
 an `ArgumentOutOfRangeException` also has the value, in `ActualValue`:
 
-<!-- sample: samples/Catches.cs param-name -->
-```csharp
-e = Catch.Run(() =>
-    ArgumentOutOfRangeException.ThrowIfNegative(Opaque(-3)));
-if (e is ArgumentOutOfRangeException range)
-    badArgument = $"{range.ParamName} was {range.ActualValue}";
-// badArgument is "Opaque(-3) was -3", as on .NET
+```csharp no-sample
+try
+{
+    ArgumentOutOfRangeException.ThrowIfNegative(Opaque(-3));
+}
+catch (ArgumentOutOfRangeException e)
+{
+    string bad = $"{e.ParamName} was {e.ActualValue}";
+    Console.WriteLine(bad); // Opaque(-3) was -3
+}
 ```
 
 `ThrowIfNegative` and the similar methods, such as `ThrowIfNull`, use the argument exactly as it is
-written in the call as the name. That is why the name here is `Opaque(-3)`. (`Opaque` is a helper of
-the sample. It returns its argument.)
+written in the call as the name. That is why the name here is `Opaque(-3)`. (`Opaque` is a helper that
+returns its argument.)
 
 The library's own methods name their parameter as .NET's do. `"abc".IndexOf('a', 5)` throws an
 exception whose `ParamName` is `startIndex`.
@@ -140,21 +151,19 @@ exception whose `ParamName` is `startIndex`.
 
 | Target | A null reference | An integer division by zero |
 |---|---|---|
-| Linux, macOS, Android, Windows on x64 | caught after the fault handler is installed | caught after the fault handler is installed |
-| the same on arm64 | caught after the fault handler is installed | always throws |
+| Linux, macOS, Android, Windows on x64 | caught once the protection is set up | caught once the protection is set up |
+| the same on arm64 | caught once the protection is set up | always throws |
 | WebAssembly, DOS, the C64, microcontrollers | always throws | always throws |
 | UEFI | **not caught**: reads whatever is at address 0 | arm64: always throws; x64: **not caught** |
 
-- **"Always throws"** means you don't have to call `Catch.Run` early. The compiled code tests for the
+- **"The protection"** is the fault handler that the first `try` or `Catch.Run` sets up.
+- **"Always throws"** means that nothing has to be set up. The compiled code tests for the
   mistake itself and throws an ordinary exception.
 - **On UEFI**, the environment a computer runs before its operating system, nothing stops a program
   that reads through a null reference. It gets whatever bytes are there and goes on with them. So
   test for null yourself in code meant for UEFI, and on x64 also for a division by zero.
-- **On WebAssembly**, [`Catch.Run`](../web/build-for-webassembly.html#exceptions) needs SDK 0.26.0 or
-  later. An error raised by the WebAssembly engine itself, called a trap, still ends the call.
-
-Catching null references and divisions this way needs SDK 0.22.0 or later. In 0.21.0 a null
-reference ends the program even inside `Catch.Run`.
+- **On WebAssembly**, an error raised by the WebAssembly engine itself, called a trap, still ends the call.
+  [Exceptions](../web/build-for-webassembly.html#exceptions) says what a browser needs.
 
 ## What it doesn't catch
 
@@ -171,6 +180,9 @@ your library, it still gets them.
 
 ## In a native library
 
+Handlers don't run in a native library, so use [`Catch.Run`](without-catch-blocks.html#call-it-from-a-native-library)
+there. It catches a null reference as well.
+
 A [native library](../libraries/build-a-native-library.html) is a file that another program loads.
 It removes its protection again when it is unloaded, so a program can load and unload it as often as
 it likes.
@@ -182,8 +194,8 @@ them in the reverse of the order in which they first called `Catch.Run`. On Wind
 
 Neither .NET's compiled code nor the code here tests a reference for null before each use. It just
 reads, and at address 0 the processor refuses. This is called a fault. In .NET, the runtime
-receives the fault and turns it into the exception. In a zero program, the first native protected region or
-`Catch.Run` installs a function that does this job, called a fault handler.
+receives the fault and turns it into the exception. In a zero program, the first `try` or `Catch.Run`
+installs a function that does this job, called a fault handler.
 
 It treats a fault as a null reference in two cases:
 

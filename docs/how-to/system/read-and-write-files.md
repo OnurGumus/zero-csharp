@@ -213,40 +213,41 @@ A call that fails throws the same exception as in .NET:
 
 The message contains the full path, for example `Could not find file '/home/ann/shop/settings.txt'.`
 
-**A `catch` block doesn't help here.** In a native Zero program a `catch` block never runs, and an exception ends
-the program. `Catch.Run` takes its place: it runs your code and gives you the exception as a value, or `null` if
-there was none. In F#, `Catch.result` returns `Ok` or `Error`. This example reads its settings, and uses a default
-if there is no file yet:
+Catch the ones you expect. This example reads its settings, and uses a default if there is no file yet. Any other
+problem isn't hidden: its exception passes the `catch` and ends the program.
 
 ```csharp no-sample
 using System;
 using System.IO;
 
-Exception error = Catch.Run(
-    () => File.ReadAllText("settings.txt"), out string settings);
-if (error is FileNotFoundException)
+string settings;
+try
+{
+    settings = File.ReadAllText("settings.txt");
+}
+catch (FileNotFoundException)
+{
     settings = "volume=5";      // no file yet: use the default
-else if (error != null)
-    throw error;                // another problem: don't hide it
+}
 Console.WriteLine(settings);
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
 open System
 open System.IO
 
 let settings =
-    match Catch.result (fun () -> File.ReadAllText("settings.txt")) with
-    | Ok text -> text
-    | Error (:? FileNotFoundException) -> "volume=5" // no file yet
-    | Error e -> raise e // another problem: don't hide it
+    try File.ReadAllText("settings.txt")
+    with :? FileNotFoundException -> "volume=5" // no file yet
 Console.WriteLine(settings)
 ```
 
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
+
 Without a file, this prints `volume=5`. [Recover from errors](../errors/recover-from-errors.html) says more about
-`Catch.Run`.
+exceptions.
 
 `File.Exists` before the read is shorter, but another program can delete the file between the two calls. Handle
 the exception if that can happen.
@@ -413,7 +414,7 @@ arena](../memory/run-dotnet-code-in-an-arena.html) shows how.
 The caller makes the arena once and passes it in. Calls that use the same arena must run one after another. Give each
 thread, and each task or fiber that can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 
-An exception must not leave the scope, or the objects stay in the arena. If the file may be missing, use
+An exception should not leave the scope, because some memory then stays after each error. If the file may be missing, use
 `TryReadAllText`, as `MessageLength` [above](#get-true-or-false-instead-of-an-exception) does. It never throws, and it frees
 everything too.
 

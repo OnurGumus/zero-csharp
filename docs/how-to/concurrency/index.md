@@ -97,10 +97,10 @@ If you are porting .NET code, look up what each part becomes:
 | `lock`, `Monitor.Enter`, `Monitor.TryEnter`, `System.Threading.Lock` | [The same](protect-shared-data.html#lock-shared-data), between threads and between fibers. There is no `Monitor.Wait` or `Pulse`. |
 | `SemaphoreSlim` | [The same API](protect-shared-data.html#guard-state-across-an-await), but only for tasks and fibers on one thread. |
 | `System.Threading.Channels` | [Bounded and unbounded channels](use-channels.html), on one thread. |
-| `CancellationToken` | [The same](cancel-work-and-set-timeouts.html), but a `catch` block never sees the cancellation. |
+| `CancellationToken` | [The same](cancel-work-and-set-timeouts.html). |
 | Timers, `PeriodicTimer`, `TimeProvider` | [The same classes](use-timers.html). They fire on this thread, while it waits. |
 | `[ThreadStatic]`, `AsyncLocal<T>` | [Both are there](keep-a-value-per-request.html). |
-| An exception in an iteration of a parallel loop becomes an `AggregateException` | It ends the program, whichever thread it is on. A [`Catch.Run`](../../concepts/glossary.html#catch.run) inside the iteration catches it. |
+| An exception in an iteration of a parallel loop becomes an `AggregateException` | It ends the program, whichever thread it is on. A `try` with a `catch` inside the iteration handles it. |
 
 ## Check that a call really waits without blocking
 

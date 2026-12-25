@@ -146,9 +146,9 @@ nothing. The same works for `Serialize`.
 - The number can leave the function as it is. To return one string, copy it out of the scope:
   `return scope.CopyOut(order.Customer);`. For a whole object, see
   [Keep a result with `CopyOut`](../memory/run-dotnet-code-in-an-arena.html#keep-a-result-with-copyout).
-- If the text may be wrong, call `Catch.Run` inside the scope, as
-  [`TryGreet`](serialize-json.html#catch-the-error-and-free-the-objects) does. If an exception leaves the scope, the
-  scope's objects stay in the arena.
+- If the text may be wrong, put the `try` inside the scope, as
+  [`TryGreet`](serialize-json.html#catch-the-error-and-free-the-objects) does. The exception is then freed too. If it leaves
+  the scope, it stays in memory.
 - Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
   can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 - A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check
@@ -232,17 +232,23 @@ reader is on the end tag of that element.
 ## When the XML doesn't fit
 
 `Deserialize` throws `InvalidOperationException`, which says where the problem is. Its `InnerException` says
-what the problem is. In [zero mode](../../concepts/glossary.html#zero-mode), an exception ends the program
-unless you run the code with [`Catch.Run`](../errors/recover-from-errors.html). It takes the place of
-`try`/`catch` and gives you the exception as a value:
+what the problem is. [Catch it](../errors/recover-from-errors.html) for every
+document that comes from outside your program:
 
-<!-- sample: samples/XmlSerialization.cs errors -->
-```csharp
-Exception? error = Catch.Run(() => serializer.Deserialize(new StringReader(
-    "<order xmlns='urn:shop'>\n  <Total>cheap</Total>\n</order>")));
-Console.WriteLine(error?.Message);
-Console.WriteLine(error?.InnerException?.Message);
+```csharp no-sample
+try
+{
+    serializer.Deserialize(new StringReader(
+        "<order xmlns='urn:shop'>\n  <Total>cheap</Total>\n</order>"));
+}
+catch (InvalidOperationException e)
+{
+    Console.WriteLine(e.Message);
+    Console.WriteLine(e.InnerException?.Message);
+}
 ```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
 
 ```text
 There is an error in XML document (3, 3).
@@ -251,7 +257,7 @@ The input string 'cheap' was not in a correct format.
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** The lambda, the reader, and the exceptions with their messages are new each time. Run `Catch.Run` [in a function that frees them](serialize-json.html#catch-the-error-and-free-the-objects), and use the messages there.
+⚠️ **This leaks if it runs again and again.** The reader, and the exceptions with their messages, are new each time. Read [in a function that frees them](serialize-json.html#catch-the-error-and-free-the-objects), and use the messages there.
 
 </div>
 

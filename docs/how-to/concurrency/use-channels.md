@@ -205,9 +205,9 @@ can't grow without limit.
 | `Reader.Completion` | A task that is done after the last value has been read. |
 
 After the last value, a single `ReadAsync` fails with a `ChannelClosedException`, and so does a
-write after `Complete`. A read or write that was already waiting fails in the same way. In zero
-mode an [exception ends the program](use-async-and-await.html#errors-in-tasks) unless a
-`Catch.RunAsync` receives it:
+write after `Complete`. A read or write that was already waiting fails in the same way. You can
+[catch the exception](use-async-and-await.html#errors-in-tasks). If nothing does, it ends the
+program:
 
 ```text
 Unhandled exception: The channel has been closed.

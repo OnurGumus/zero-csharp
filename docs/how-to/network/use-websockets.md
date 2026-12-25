@@ -103,32 +103,35 @@ app.MapGet("/ws", async ctx =>
     if (!ctx.WebSockets.IsWebSocketRequest) return Results.BadRequest();
     using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
     Arena arena = Arena.Create(16 * 1024);
-    // SAFETY: Reply lets nothing out of the arena, not even an exception.
-    var cleanup = Catch.Defer(() => { unsafe { arena.Destroy(); } });
-    var input = new byte[1024];   // one more than the longest message
-    var output = new byte[1024];
-    int length = 0;   // the bytes of this message so far
-    while (true)
+    try
     {
-        var part = await socket.ReceiveAsync(input.AsMemory(length));
-        if (part.MessageType == WebSocketMessageType.Close) break;
-        length += part.Count;
-        if (length == input.Length)
+        var input = new byte[1024];   // one more than the longest message
+        var output = new byte[1024];
+        int length = 0;   // the bytes of this message so far
+        while (true)
         {
-            await socket.CloseAsync(
-                WebSocketCloseStatus.MessageTooBig, "Too long.");
-            break;
+            var part = await socket.ReceiveAsync(input.AsMemory(length));
+            if (part.MessageType == WebSocketMessageType.Close) break;
+            length += part.Count;
+            if (length == input.Length)
+            {
+                await socket.CloseAsync(
+                    WebSocketCloseStatus.MessageTooBig, "Too long.");
+                break;
+            }
+            if (!part.EndOfMessage) continue;
+            int count = Reply(arena, input.AsMemory(0, length), output);
+            length = 0;
+            await socket.SendAsync(output.AsMemory(0, count),
+                WebSocketMessageType.Text, true);
         }
-        if (!part.EndOfMessage) continue;
-        int count = Reply(arena, input.AsMemory(0, length), output);
-        length = 0;
-        await socket.SendAsync(output.AsMemory(0, count),
-            WebSocketMessageType.Text, true);
+        return Results.Ok();
     }
-    cleanup.Cancel();   // from here on, we destroy the arena ourselves
-    // SAFETY: as above.
-    unsafe { arena.Destroy(); }
-    return Results.Ok();
+    finally
+    {
+        // SAFETY: Reply lets nothing out of the arena, not even an exception.
+        unsafe { arena.Destroy(); }
+    }
 });
 
 static int Reply(Arena arena, ReadOnlyMemory<byte> input, byte[] output)
@@ -142,14 +145,16 @@ static int Reply(Arena arena, ReadOnlyMemory<byte> input, byte[] output)
 
 static int Greet(ReadOnlyMemory<byte> input, byte[] output)
 {
-    int count = 0;
-    Exception error = Catch.Run(() =>   // the message may not be valid
+    try
     {
         using var order = JsonDocument.Parse(input);
         string name = order.RootElement.GetProperty("name").GetString();
-        count = Encoding.UTF8.GetBytes($"Hello, {name}!", output);
-    });
-    return error == null ? count : Encoding.UTF8.GetBytes("Not valid.", output);
+        return Encoding.UTF8.GetBytes($"Hello, {name}!", output);
+    }
+    catch (Exception)   // the message isn't the JSON we expect
+    {
+        return Encoding.UTF8.GetBytes("Not valid.", output);
+    }
 }
 ```
 
@@ -157,14 +162,12 @@ static int Greet(ReadOnlyMemory<byte> input, byte[] output)
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
 let greet (input: ReadOnlyMemory<byte>) (output: byte[]) =
-    let work () =
+    try
         use order = JsonDocument.Parse(input)
         let name = order.RootElement.GetProperty("name").GetString()
         let text = "Hello, " + name + "!"
         Encoding.UTF8.GetBytes(text.AsSpan(), Span<byte>(output))
-    match Catch.result work with   // the message may not be valid
-    | Ok count -> count
-    | Error _ ->
+    with _ ->   // the message isn't the JSON we expect
         Encoding.UTF8.GetBytes("Not valid.".AsSpan(), Span<byte>(output))
 
 [<Safety "only bytes in output and a number leave the scope">]
@@ -176,30 +179,30 @@ let reply (workspace: Arena) (input: ReadOnlyMemory<byte>) (output: byte[]) =
 [<Safety "reply lets nothing out of the arena, not even an exception">]
 let talk (socket: WebSocket) =
     let workspace = Arena.Create(16un * 1024un)
-    let cleanup = Catch.Defer(fun () -> workspace.Destroy())
-    // One byte more than the longest message.
-    let input: byte[] = Array.zeroCreate 1024
-    let output: byte[] = Array.zeroCreate 1024
-    let mutable length = 0   // the bytes of this message so far
-    let mutable reading = true
-    while reading do
-        let part = socket.ReceiveAsync(input.AsMemory(length)).Result
-        length <- length + part.Count
-        if part.MessageType = WebSocketMessageType.Close then
-            reading <- false
-        elif length = input.Length then
-            socket.CloseAsync(WebSocketCloseStatus.MessageTooBig,
-                              "Too long.").Wait()
-            reading <- false
-        elif part.EndOfMessage then
-            let message = ReadOnlyMemory<byte>(input, 0, length)
-            let count = reply workspace message output
-            length <- 0
-            socket.SendAsync(ReadOnlyMemory<byte>(output, 0, count),
-                             WebSocketMessageType.Text, true)
-                .GetAwaiter().GetResult()
-    cleanup.Cancel() |> ignore   // from here on, we destroy it ourselves
-    workspace.Destroy()
+    try
+        // One byte more than the longest message.
+        let input: byte[] = Array.zeroCreate 1024
+        let output: byte[] = Array.zeroCreate 1024
+        let mutable length = 0   // the bytes of this message so far
+        let mutable reading = true
+        while reading do
+            let part = socket.ReceiveAsync(input.AsMemory(length)).Result
+            length <- length + part.Count
+            if part.MessageType = WebSocketMessageType.Close then
+                reading <- false
+            elif length = input.Length then
+                socket.CloseAsync(WebSocketCloseStatus.MessageTooBig,
+                                  "Too long.").Wait()
+                reading <- false
+            elif part.EndOfMessage then
+                let message = ReadOnlyMemory<byte>(input, 0, length)
+                let count = reply workspace message output
+                length <- 0
+                socket.SendAsync(ReadOnlyMemory<byte>(output, 0, count),
+                                 WebSocketMessageType.Text, true)
+                    .GetAwaiter().GetResult()
+    finally
+        workspace.Destroy()
 
 app.MapGet("/ws", fun (ctx: HttpContext) ->
     if not ctx.WebSockets.IsWebSocketRequest then Results.BadRequest()
@@ -210,17 +213,19 @@ app.MapGet("/ws", fun (ctx: HttpContext) ->
 |> ignore
 ```
 
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
+
 You also need `System.Text` and `System.Text.Json`. In our test, 6,000 messages on one connection, half of them not valid JSON, left
-less than 100 bytes, and 2,000 connections left nothing.
+less than 100 bytes. So did 1,600 connections, half of them cut off by the client.
 
 - **Each connection has its own arena.** Two connections run at the same time, and can't share one.
 - **The scope is in a function without `await`**, because a scope can't stay open across one. `Reply` puts the answer in `output`,
   which is outside the arena.
-- **`Catch.Run` is inside the scope.** `Parse` and `GetProperty` throw if the message is wrong. The exception is then freed with
+- **The `try` in `Greet` is inside the scope.** `Parse` and `GetProperty` throw if the message is wrong. The exception is then freed with
   everything else, and never leaves the arena.
 - **The arena is destroyed on both ways out.** The server doesn't free an arena that you create.
-  [`Catch.Defer`](../errors/clean-up-after-an-error.html#register-cleanup-with-catch.defer) destroys it if something throws,
-  for example because the client is gone. It does nothing when the handler ends normally, so the last lines do it then.
+  The [`finally` block](../errors/recover-from-errors.html) destroys it when the handler ends, and also if something throws,
+  for example because the client is gone.
 - **`length` counts the bytes of a message** until its last part is there. Even a message that fits in the buffer can arrive in parts.
 
 ## Send while you wait for a message

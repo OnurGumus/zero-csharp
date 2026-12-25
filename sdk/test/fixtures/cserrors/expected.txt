@@ -1,0 +1,17 @@
+copied a.txt
+skipped b.txt: Could not find file 'b.txt'.
+copied c.txt
+42 is 42
+forty: The input string 'forty' was not in a correct format.
+import: bad text
+import.tmp is there: False
+failed: Could not find file 'b.txt'.
+there was no text
+free slots: 1
+copied a.txt
+skipped b.txt: Could not find file 'b.txt'.
+copied c.txt
+files left 0
+missing left 0
+failed 3 times
+retries left 0

@@ -217,10 +217,10 @@ shows both.
 
 ### Catch.Run
 
-What you use in place of `try` and `catch`. In a zero program a `catch` block never runs, and an
-exception ends the program with a message. `Catch.Run` runs a function for you and returns the
-exception it threw, so that you can look at it and go on.
-[Recover from errors](../how-to/errors/recover-from-errors.html) shows how.
+A function that runs your code and returns the exception it threw, or `null` if there was none. Use it when you want
+an error as a value, and in the few builds where `catch` blocks don't run, such as a native library.
+[Return an exception as a value](../how-to/errors/recover-from-errors.html#return-an-exception-as-a-value) shows how, and
+[When catch blocks don't run](../how-to/errors/without-catch-blocks.html) lists those builds.
 
 ### fiber
 
@@ -252,8 +252,8 @@ The form of a program inside an ordinary .NET `.dll` file. It isn't code for a p
 
 ### ZeroTarget=dotnet
 
-A setting that builds your project as an ordinary .NET program, with .NET's garbage collector and
-working `catch` blocks. The library's own types, such as `Arena`, work there too. Use it to debug
+A setting that builds your project as an ordinary .NET program, with .NET's garbage collector
+and .NET's own exception handling. The library's own types, such as `Arena`, work there too. Use it to debug
 and test with .NET's tools, or to share code between a zero program and a .NET one.
 [Build for .NET](../how-to/platforms/build-for-dotnet.html) explains it.
 

@@ -304,8 +304,8 @@ waiting in `Main`.
 timer. The handler can use a value that is ready, but it can't wait for one that is still being
 made.
 
-**Throwing in a handler.** An exception can be caught only by a `Catch.Run` inside the handler
-itself. Without one, it ends the program.
+**Throwing in a handler.** An exception can be caught only by a `try` with a `catch` inside the
+handler itself. Without one, it ends the program.
 
 ## Interrupts from other hardware
 

@@ -27,23 +27,16 @@ For a program that keeps running, open a [temporary scope](glossary.html#tempora
 the work you repeat. It is a block, and the objects made inside it are freed together when the
 block ends. [Memory without a GC](memory.html) explains this and the other ways.
 
-### Native exception handlers
+<a id="native-exception-handlers"></a>
 
-Native SDK executables and their Zero libraries [run ordinary handlers](../how-to/errors/recover-from-errors.html#use-ordinary-handlers)
-by default. Unsupported handlers produce a build error. With
-`ZeroExceptionHandling=false` or a direct bflat build, a throw skips
-`catch`, `finally` and ordinary `using` cleanup.
+### Some exception handlers are refused
 
-To go on after an error, put the code that can fail in a lambda and give it to `Catch.Run`. It
-runs the lambda and returns the exception, or `null` when nothing was thrown:
+`try`, `catch`, `finally` and `using` work as in .NET. The build refuses a few forms with
+[ZERO039](../how-to/errors/recover-from-errors.html#what-the-build-refuses): a C# `catch` with a `when` condition, a
+`try` in an iterator, and `stackalloc` inside a `try`.
 
-```csharp no-sample
-Exception? error = Catch.Run(() => LoadSettings("app.json"));
-if (error != null)
-    Console.WriteLine("using the defaults: " + error.Message);
-```
-
-[Recover from errors](../how-to/errors/recover-from-errors.html) shows this in both languages.
+In a native library, in a program with GPU kernels, and with SDK 0.27.0 or earlier, `catch` and `finally` don't run at all.
+[When catch blocks don't run](../how-to/errors/without-catch-blocks.html) shows what to write there.
 
 ### A type can't describe itself
 
@@ -107,14 +100,15 @@ objects, and neither does a struct that implements `IEquatable<T>`.
 
 | In .NET you write | What happens here | Write instead |
 |---|---|---|
-| `try`/`catch` | The SDK runs supported handlers by default | [`Catch.Run`](../how-to/errors/recover-from-errors.html), or return the error as a value ([unions](what-works.html#unions)) |
-| `finally` and `using`, when an exception passes through them | They run on a throw in SDK builds with native handlers enabled | [Recover from errors](../how-to/errors/recover-from-errors.html) says how to clean up |
-| Code that catches a `NullReferenceException` | On Linux, macOS, Windows and Android, the first native protected region or `Catch.Run` installs the fault handler. On UEFI it isn't caught. The other targets always throw it | On UEFI, test for `null` yourself ([what differs by target](../how-to/errors/catch-null-references.html#what-differs-by-target)) |
-| Code that catches a `DivideByZeroException` | The same as the row above on x64. On arm64 it is always thrown, and `Catch.Run` gets it | The same page |
-| Code that catches an exception for a misused library type, such as an arena restored in the wrong order | The library stops the program, and `Catch.Run` can't get past it | Correct the code: this is a bug in it ([Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)) |
+| `try`/`catch` | The same ([Recover from errors](../how-to/errors/recover-from-errors.html)) | |
+| `catch (...) when (...)` in C#, or a `try` in an iterator | The build refuses it with ZERO039 | [What to write instead](../how-to/errors/recover-from-errors.html#what-the-build-refuses) |
+| `finally` and `using`, when an exception passes through them | The same | [Clean up after an error](../how-to/errors/clean-up-after-an-error.html) says what is released for you |
+| Code that catches a `NullReferenceException` | On Linux, macOS, Windows and Android, it works once the program has entered a `try` or called `Catch.Run`. On UEFI it isn't caught. The other targets always throw it | On UEFI, test for `null` yourself ([what differs by target](../how-to/errors/catch-null-references.html#what-differs-by-target)) |
+| Code that catches a `DivideByZeroException` | The same as the row above on x64. On arm64 it is always thrown | The same page |
+| Code that catches an exception for a misused library type, such as an arena restored in the wrong order | The library stops the program, and no handler can prevent it | Correct the code: this is a bug in it ([Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)) |
 
 An error that isn't your program's fault, such as a missing file, is an ordinary exception as in
-.NET, so `Catch.Run` returns it.
+.NET, and you can catch it.
 
 ### Text, numbers and dates
 

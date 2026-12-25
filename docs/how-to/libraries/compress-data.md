@@ -133,8 +133,8 @@ simpler, but the SDK can't check these streams in it and stops with `ZERO036`.
 Calls that use the same arena must run one after another. Give each thread, and each task or fiber that can wait in the
 middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 
-If compressing can fail and the program should go on, put the [`Catch.Run`](../errors/recover-from-errors.html) inside the
-scope. An exception that leaves the scope also leaves its objects in the arena.
+If compressing can fail and the program should go on, [catch the exception](../errors/recover-from-errors.html) inside
+the scope, so that it's freed too. In F#, `arena { }` has no `try ... with` of its own. Call a function that has one.
 
 ## Unpack it again
 
@@ -363,8 +363,7 @@ There are no methods that pack or unpack a whole folder at once. `ZipFile.Create
 
 ## When something goes wrong
 
-These problems throw an exception. In a native Zero program a `catch` block never runs, so use
-[`Catch.Run`](../errors/recover-from-errors.html) to handle them.
+These problems throw an exception. [Catch it](../errors/recover-from-errors.html) if your program should go on.
 
 | Message | What it means |
 |---|---|

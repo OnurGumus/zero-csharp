@@ -54,15 +54,14 @@ on them. If you type `abc`, or nothing, the first result is `false` and the numb
 | `12a` | throws `FormatException` | returns `false`, sets 0 |
 | `2147483648`, one more than an `int` can hold | throws `OverflowException` | returns `false`, sets 0 |
 
-In zero mode an exception ends the program with a message, for example:
+An exception that nothing catches ends the program with a message, for example:
 
 ```text
 Unhandled exception: The input string '12a' was not in a correct format.
 ```
 
-A `try`/`catch` block doesn't stop that. The library has [`Catch.Run`](../../concepts/glossary.html#catch.run)
-for it, which runs a function and gives you the exception as a value (see
-[Recover from errors](../errors/recover-from-errors.html)). For input, `TryParse` is simpler. Use
+You can [catch it](../errors/recover-from-errors.html) with `try` and `catch`, as in .NET. For input,
+`TryParse` is simpler, and it makes no exception object. Use
 `Parse` for text you know is right, such as a constant in your own program.
 
 `TryParse` itself throws only when you ask for a style that .NET doesn't allow, such as
