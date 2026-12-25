@@ -18,6 +18,8 @@ static partial class TemporaryCheck
     const string GenericTable = TensorClass + "`1<!!0>";
     const string GenericRead = "System.Numerics.Tensors.ReadOnlyTensorSpan`1<!!0>";
     const string AsShape = $"System.ReadOnlySpan`1<!0> {Shape}::op_Implicit(!0[])";
+    const string Destination = $"{TensorView}& modreq(System.Runtime.InteropServices.InAttribute)";
+    const string Broadcast = $"({ReadView}&,{ReadView}&,{TensorView}&)";
     const string Filter = $"System.Numerics.Tensors.TensorSpan`1<!!0>& modreq(System.Runtime.InteropServices.InAttribute) {TensorClass}::FilteredUpdate<System.Single>(System.Numerics.Tensors.TensorSpan`1<!!0>&,{ReadMask}&,!!0)";
 
     // Cecil's FullName omits assembly identities, including the element
@@ -95,6 +97,19 @@ static partial class TemporaryCheck
         string? second = View(next);
         if (second is ReadView or ReadMask) next = next.Next;
         if (!Direct(next)) return null;
+        // Broadcast two local float views into a caller-owned destination.
+        // The inputs are scoped. Only floats are written, and the returned
+        // reference to the destination must be discarded immediately.
+        if (View(first) == ReadView && second == ReadView &&
+            next.OpCode.Code is Code.Ldarga or Code.Ldarga_S &&
+            next.Operand is ParameterDefinition { ParameterType: { FullName: TensorView } dest } &&
+            TensorCoreType(dest) && Direct(next.Next) &&
+            next.Next is { OpCode.Code: Code.Call, Operand: MethodReference write } &&
+            TensorSignature(write) && write.FullName is
+                $"{Destination} {TensorClass}::Add{Broadcast}" or
+                $"{Destination} {TensorClass}::Multiply{Broadcast}" &&
+            Direct(next.Next.Next) && next.Next.Next.OpCode.Code == Code.Pop)
+            return next.Next;
         bool load = next.OpCode.Code is Code.Ldloc or Code.Ldloc_S or Code.Ldarg or Code.Ldarg_S or
             >= Code.Ldarg_0 and <= Code.Ldloc_3;
         bool shape = load && Direct(next.Next) && next.Next.OpCode.Code == Code.Call &&

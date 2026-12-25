@@ -5,6 +5,24 @@ using System.Numerics.Tensors;
 
 static class Program
 {
+    // docs:fill
+    static void FillInputs(TensorSpan<float> a, TensorSpan<float> b, int n)
+    {
+        using var scope = Temporary.Open();
+        float[] x = new float[n], y = new float[n];
+        for (int i = 0; i < n; i++)
+        {
+            x[i] = i % 5 - 2;
+            y[i] = i % 3 - 1;
+        }
+        nint[] down = { n, 1 }, across = { 1, n };
+        ReadOnlyTensorSpan<float> column = Tensor.Create(x, down);
+        ReadOnlyTensorSpan<float> row = Tensor.Create(y, across);
+        Tensor.Add(column, row, a);
+        Tensor.Multiply(column, row, b);
+    }
+    // docs:end
+
     // docs:show
     static void ShowTable(float[] values)
     {
@@ -180,9 +198,17 @@ static class Program
         var y = Tensor.Create(new float[] { 1, 0, 0, 1, 2, 2 }, [3, 2]);
         float[] values = { -2, -0.5f, 0, 0.5f, 2, -1 };
         var h = Tensor.Create(values, [2, 3]);
+        float[] sums = new float[9], products = new float[9];
+        var left = Tensor.Create(sums, [3, 3]);
+        var right = Tensor.Create(products, [3, 3]);
         long before = 0;
         for (int i = 0; i < 3; i++)
         {
+            FillInputs(left.AsTensorSpan(), right.AsTensorSpan(), 3);
+            for (int r = 0; r < 3; r++)
+                for (int c = 0; c < 3; c++)
+                    if (sums[r * 3 + c] != r + c - 3 ||
+                        products[r * 3 + c] != (r - 2) * (c - 1)) return 9;
             stock[1] = 2;
             stock[4] = 5;
             values[0] = -2;

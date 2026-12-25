@@ -1153,6 +1153,7 @@ static partial class TemporaryCheck
                     stack.Add(Fresh() with { Receiver = TemporaryReceiver.BoxedScalar });
                     break;
                 case Code.Ldlen: Pop(); stack.Add(default); break;
+                case Code.Conv_R4 when !library:
                 case Code.Conv_I: case Code.Conv_I4: case Code.Conv_I8:
                 case Code.Conv_U1: case Code.Conv_U: case Code.Conv_U4: case Code.Conv_U8:
                 // F# isNull emits box on a reference type. Keep its lifetime.
