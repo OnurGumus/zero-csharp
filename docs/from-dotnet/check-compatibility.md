@@ -171,10 +171,12 @@ Then go through the other sections:
 | Compiler warnings | The warnings of the same build. This section appears only if there are some. | Read them as in any build. |
 | Dependencies to verify separately | The projects, packages, assemblies and frameworks that your project refers to. | See above. |
 | Possible reflection | A call whose name belongs to reflection, such as `GetProperties` or `Activator.CreateInstance`. | Look at the line. The checker compares only names, so it can be a method of your own, or a call of [`Zero.Reflection`](../how-to/libraries/use-reflection.html), which is fine. Otherwise write the code out, or [generate it during the build](../how-to/libraries/generate-code-at-build-time.html). |
-| Exception handling differences | A C# handler that the native build refuses: a `when` condition, a `try` in an iterator, or `stackalloc` inside a `try`. | Test the condition inside the handler, build a list in place of the iterator, or allocate before the `try`. All other handlers work. |
+| Exception handling differences | Code that the native build refuses with [ZERO039](../how-to/errors/recover-from-errors.html#what-the-build-refuses). In C#: a `when` condition, or a `try` or `using` in an iterator. In F#: `try ... with` inside `seq { }`, a list or an array. In both: `stackalloc` inside a `try` or after a `using` or `use`. | Test the condition inside the handler, build a list in place of the iterator, move the F# handler to a function, or allocate before the `try`. |
 | Possible allocations in loops | An object, array or collection (in F# also a list or record) that is created inside a loop. | Nothing yet. When the program runs in zero mode, [measure it](../how-to/memory/find-heap-allocations.html). If the memory grows, use a [temporary scope](port-a-dotnet-program.html#step-4-stop-the-leaks-where-they-matter) inside the loop. |
 
-In F#, `try ... with` and `try ... finally` work in zero mode, also with a `when`, so the checker doesn't report them.
+All other handlers work in zero mode, in F# also with a `when`, so the checker doesn't report them. A native library and a
+program with GPU kernels are different: [handlers never run there](../how-to/errors/without-catch-blocks.html), so the checker
+reports every one.
 
 <details class="lesson">
 <summary>All the names that count as reflection</summary>
