@@ -1614,6 +1614,15 @@ static class SocketNative
     // the socket was closed while a fiber waited (Close cancels its waiters).
     static SocketError Wait(int fd, short events, long deadline)
     {
+#if ZERO_TEST_HOOKS
+        if (SocketTestHooks.HoldConnect && events == POLLOUT)
+        {
+            // An idle listener never becomes readable. Fail promptly if
+            // Connect dropped the deadline instead of hanging the test.
+            if (deadline == 0) return SocketError.InvalidArgument;
+            events = POLLIN;
+        }
+#endif
         unsafe
         {
             // SAFETY: the C calls get memory on this stack (or from calloc), of
@@ -1822,6 +1831,9 @@ static class SocketNative
     // written, then ask ConnectResult), or why it failed.
     internal static SocketError ConnectStart(int fd, IPEndPoint endpoint)
     {
+#if ZERO_TEST_HOOKS
+        if (SocketTestHooks.HoldConnect) return SocketError.InProgress;
+#endif
         unsafe
         {
             // SAFETY: the address is on this stack, of the size connect is told.

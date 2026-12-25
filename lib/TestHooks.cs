@@ -33,6 +33,9 @@ public static class SocketTestHooks
     // whether it's in dual mode: a Close from another thread can come now.
     public static delegate*<void> OtherFamily;
 
+    // Simulate an in-progress connect using an idle listening socket.
+    public static bool HoldConnect;
+
     // Keep the resolver pending even if the system answers immediately.
     public static bool HoldLookup;
 
