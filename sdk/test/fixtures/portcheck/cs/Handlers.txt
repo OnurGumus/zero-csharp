@@ -1,0 +1,16 @@
+foreach (int n in Numbers()) Read(n);
+static IEnumerable<int> Numbers()
+{
+    try { yield return 1; }
+    finally { Console.WriteLine("done"); }
+}
+static void Read(int size)
+{
+    Span<byte> before = stackalloc byte[4];
+    try
+    {
+        Span<byte> inside = stackalloc byte[4];
+        Console.WriteLine(before.Length + inside.Length + size);
+    }
+    catch (FormatException) { Console.WriteLine("no"); }
+}

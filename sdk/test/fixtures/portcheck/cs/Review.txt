@@ -1,7 +1,7 @@
 for (int i = 0; i < 10; i++)
 {
     try { Console.WriteLine(new int[i].Length); }
-    catch (Exception) { Console.WriteLine("failed"); }
+    catch (Exception) when (i > 5) { Console.WriteLine("failed"); }
 }
 Console.WriteLine(typeof(int).GetProperties());
 Console.WriteLine(Environment.WorkingSet);

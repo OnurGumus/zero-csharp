@@ -6929,6 +6929,7 @@ test_port_check() {
     if ! run_in "$(fixture fstoplevel port-sdk)" port-sdk msbuild -getProperty:ZeroSdkVersion; then
         fail "$name" "could not resolve the SDK"; return
     fi
+    # Program.cs has handlers that the native build runs: none is reported.
     if ! run_in "$dir" port-cs zero check cs/App.csproj; then fail "$name" "clean C# failed"; return; fi
     if ! grep -q "1 source file checked with ZeroCSharp.Sdk/$VERSION" "$LOG"; then fail "$name" "wrong files or SDK"; return; fi
     code=0; run_in "$dir" port-unknown zero check cs/App.csproj --framework net8.0 || code=$?
@@ -6940,16 +6941,22 @@ test_port_check() {
     mv "$dir/cs/Review.txt" "$dir/cs/Program.cs"
     code=0; run_in "$dir" port-cs-review zero check cs/App.csproj || code=$?
     if [ "$code" != 1 ]; then fail "$name" "C# findings exited with $code"; return; fi
-    for pattern in "Missing names or APIs (2)" "Program.cs(7," "CS0117" "Possible reflection (1)" "Exception handling differences (1)" "Possible allocations in loops (1)"; do
+    for pattern in "Missing names or APIs (2)" "Program.cs(7," "CS0117" "Possible reflection (1)" "Exception handling differences (1)" "Program.cs(4," "Possible allocations in loops (1)"; do
         if ! grep -Fq "$pattern" "$LOG"; then fail "$name" "C# report missing $pattern"; return; fi
     done
+    mv "$dir/cs/Handlers.txt" "$dir/cs/Program.cs"
+    code=0; run_in "$dir" port-cs-handlers zero check cs/App.csproj || code=$?
+    if [ "$code" != 1 ] || ! grep -Fq "Exception handling differences (2)" "$LOG" ||
+        ! grep -Fq "Program.cs(4," "$LOG" || ! grep -Fq "Program.cs(12," "$LOG"; then
+        fail "$name" "expected an iterator and a stackalloc in a handler"; return
+    fi
     code=0; run_in "$dir" port-multi zero check fs/App.fsproj || code=$?
     if [ "$code" != 2 ] || ! grep -q -- "--framework" "$LOG"; then fail "$name" "framework choice missing"; return; fi
     if ! run_in "$dir" port-fs zero check fs/App.fsproj --framework net10.0; then fail "$name" "clean F# failed"; return; fi
     code=0; run_in "$dir" port-fs-review zero check fs/App.fsproj --framework net11.0 || code=$?
     if [ "$code" != 1 ]; then fail "$name" "F# findings exited with $code"; return; fi
     for pattern in "3 source files" "Review.fs(4," "FS0741" "ProjectReference" "Possible reflection (1)" \
-        "Exception handling differences (6)" "Review.fs(7," "Review.fs(8," "Review.fs(13," "Review.fs(14," "Review.fs(19," \
+        "Exception handling differences (0)" \
         "Possible allocations in loops (1)"; do
         if ! grep -Fq "$pattern" "$LOG"; then fail "$name" "F# report missing $pattern"; return; fi
     done
