@@ -254,6 +254,9 @@ way to switch between them. Timers and channels need fibers as well.
 errors](../errors/recover-from-errors.html) explains them. They also handle an index outside an
 array and the use of a null reference.
 
+This needs an SDK newer than 0.27.0, the version in the project files above. With 0.27.0, [`catch` and `finally` never
+run](../errors/without-catch-blocks.html), so use `Catch.Run` instead.
+
 They can't catch an error that comes from the JavaScript side, or a WebAssembly **trap**, which
 is an error such as an illegal memory access that stops the module.
 

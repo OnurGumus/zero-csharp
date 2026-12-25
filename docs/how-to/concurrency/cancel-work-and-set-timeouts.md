@@ -56,7 +56,18 @@ let main =
 main.Wait()
 ```
 
+<div class="lang-text" data-lang="csharp">
+
 The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+A handler directly inside `task { }` or `async { }`, as here, works in SDK 0.27.0 too. Any other handler needs a newer
+SDK. In 0.27.0, [`with` and `finally` never run](../errors/without-catch-blocks.html) there.
+
+</div>
 
 After about 20 milliseconds it prints `canceled`.
 

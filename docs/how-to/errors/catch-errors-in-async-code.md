@@ -62,7 +62,18 @@ task {
 }
 ```
 
+<div class="lang-text" data-lang="csharp">
+
 The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](without-catch-blocks.html).
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+A handler directly inside `task { }` or `async { }`, as here, works in SDK 0.27.0 too. Any other handler needs a newer
+SDK. In 0.27.0, [`with` and `finally` never run](without-catch-blocks.html) there.
+
+</div>
 
 `finally` and `using` work across an `await` too, also when the method is canceled.
 
