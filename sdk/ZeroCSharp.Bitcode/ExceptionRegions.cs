@@ -282,20 +282,58 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             }
         }
 
-        // fsc emits a filter even for "with :? T -> ...". Only fold this
-        // pure type test. User filters execute before unwinding on .NET.
+        // fsc emits a filter even for "with :? T -> ...", "with :? T as e -> ..."
+        // and "with :? T -> ... | e -> ...". Fold a filter that only tests
+        // the type: it has no effect that could run too late. Other filters
+        // execute before unwinding on .NET.
         void TypeFilter(ExceptionHandler h)
         {
-            var ops = source.Instructions.Skip(Index(h.FilterStart))
-                .TakeWhile(i => i != h.HandlerStart).Where(i => i.OpCode != Nop).ToArray();
-            if (!pass.allowTypeFilter || !ops.Select(i => i.OpCode).SequenceEqual(new[] { Castclass, Stloc, Ldloc, Isinst,
-                    Stloc, Ldloc, Brfalse, Ldc_I4, Br, Ldc_I4, Endfilter }) ||
-                ((TypeReference)ops[0].Operand).FullName != "System.Exception" ||
-                ops[1].Operand != ops[2].Operand || ops[4].Operand != ops[5].Operand ||
-                ops[6].Operand != ops[9] || ops[8].Operand != ops[10] ||
-                (int)ops[7].Operand != 1 || (int)ops[9].Operand != 0)
+            if (!pass.allowTypeFilter || AcceptedType(h) is not { } type)
                 throw Unsupported("exception filters with conditions");
-            h.CatchType = (TypeReference)ops[3].Operand;
+            h.CatchType = type;
+        }
+
+        // The one type a filter accepts, or null if it does anything else.
+        // A null on the stack or in a local is the exception itself. A type
+        // is the result of testing for it.
+        TypeReference? AcceptedType(ExceptionHandler h)
+        {
+            var stack = new Stack<object?>([null]);
+            var locals = new Dictionary<object, object?>();
+            TypeReference? any = null, accepted = null;
+            Op? miss = null;
+            for (Op? op = h.FilterStart, next; op != h.HandlerStart; op = next)
+            {
+                if (op == null) return null;
+                next = op.Next;
+                switch (op.OpCode.Code)
+                {
+                    case Code.Nop: break;
+                    case Code.Castclass when ((TypeReference)op.Operand).FullName == "System.Exception" &&
+                        stack.TryPeek(out var thrown) && thrown == null: any = (TypeReference)op.Operand; break;
+                    case Code.Stloc when stack.TryPop(out var stored): locals[op.Operand] = stored; break;
+                    case Code.Ldloc when locals.TryGetValue(op.Operand, out var loaded): stack.Push(loaded); break;
+                    case Code.Isinst when stack.TryPop(out var tested) && tested == null:
+                        stack.Push(op.Operand); break;
+                    case Code.Ldc_I4: stack.Push(op.Operand); break;
+                    case Code.Br when Index((Op)op.Operand) > Index(op): next = (Op)op.Operand; break;
+                    // Follow the match first, then the other path.
+                    case Code.Brfalse when miss == null && accepted == null && Index((Op)op.Operand) > Index(op) &&
+                        stack.TryPop(out var test) && test is TypeReference type && stack.Count == 0:
+                        accepted = type;
+                        miss = (Op)op.Operand;
+                        break;
+                    case Code.Endfilter when stack.TryPop(out var result) && result is int answer && stack.Count == 0:
+                        if (miss == null)
+                            return answer == 0 ? accepted : answer == 1 ? any : null;
+                        if (answer != 1) return null;
+                        next = miss;
+                        miss = null;
+                        break;
+                    default: return null;
+                }
+            }
+            return null;
         }
 
         static bool ObjectScope(TypeReference? type) =>
