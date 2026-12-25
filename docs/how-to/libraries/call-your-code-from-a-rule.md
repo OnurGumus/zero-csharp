@@ -423,16 +423,17 @@ The next call can use the handler once that task finishes.
 
 <!-- sample: sdk/test/fixtures/temporaryscript/Program.cs timed-price -->
 ```csharp
-static ScriptEngine PrepareTimed(Temporary.AsyncHandler prices)
+static Func<int, CancellationToken, Task<int>> TimedLookup(
+    Temporary.AsyncHandler prices)
 {
     var busy = Task.FromResult(-1);
     var pending = busy;
-    return PreparePrices((id, token) =>
+    return (id, token) =>
     {
         if (!pending.IsCompleted) return busy;
         pending = prices.RunAsync(id, token).AsTask();
         return pending;
-    });
+    };
 }
 ```
 
@@ -440,19 +441,19 @@ static ScriptEngine PrepareTimed(Temporary.AsyncHandler prices)
 
 <!-- sample: sdk/test/fixtures/temporaryscript/Program.fs timed-price -->
 ```fsharp no-check reason="the temporary_script SDK test builds and runs it"
-let prepareTimed (prices: Temporary.AsyncHandler) =
+let timedLookup (prices: Temporary.AsyncHandler) =
     let busy = Task.FromResult(-1)
     let mutable pending = busy
-    preparePrices (fun id token ->
+    fun id token ->
         if not pending.IsCompleted then busy
         else
             pending <- prices.RunAsync(id, token).AsTask()
-            pending)
+            pending
 ```
 
-Create `prices` as above. In C#, use `var vm = PrepareTimed(prices);` and
-`await QuoteAsync(vm, 21)`. In F#, use `let vm = prepareTimed prices` and
-`let! price = quoteAsync vm 21`.
+Create `prices` as above. In C#, use `var vm = PreparePrices(TimedLookup(prices));`
+and `await QuoteAsync(vm, 21)`. In F#, use `let vm = preparePrices (timedLookup prices)`
+and `let! price = quoteAsync vm 21`.
 
 If the deadline expires during `Temporary.Delay`, `RunAsync` returns
 `TimedOut` and the delay keeps running. A second rule run during that wait

@@ -97,14 +97,14 @@ let joinedQuote (vm: ScriptEngine) (item: int) =
 // docs:end
 
 // docs:timed-price
-let prepareTimed (prices: Temporary.AsyncHandler) =
+let timedLookup (prices: Temporary.AsyncHandler) =
     let busy = Task.FromResult(-1)
     let mutable pending = busy
-    preparePrices (fun id token ->
+    fun id token ->
         if not pending.IsCompleted then busy
         else
             pending <- prices.RunAsync(id, token).AsTask()
-            pending)
+            pending
 // docs:end
 
 let checkJoined () =
@@ -137,22 +137,32 @@ let gatedPrice (id: int) = task {
 }
 
 let checkTimed () =
-    let fast = prepareTimed (Temporary.AsyncHandler(fun id -> loadPrice id))
+    let fastPrices = Temporary.AsyncHandler(fun id -> loadPrice id)
+    let fast = preparePrices (timedLookup fastPrices)
     if (quoteAsync fast 21).Result <> 42 || (quoteAsync fast 22).Result <> 44 then
         failwith "timed price"
 
     let prices = Temporary.AsyncHandler(fun id -> gatedPrice id)
-    let vm = prepareTimed prices
+    let lookup = timedLookup prices
+    let mutable last : Task<int> = null
+    let vm = preparePrices (fun id token ->
+        last <- lookup id token
+        last)
     vm.Start(21, fuel = 7, permissions = readPrices) |> ignore
     if vm.RunAsync(timeoutMilliseconds = 50, maxAsyncCalls = 1).Result
        <> ScriptStatus.TimedOut || prices.Outstanding <> 1 ||
        prices.LiveCapacity = 0un || prices.Completed <> 0L then
         failwith "pending price lost"
+    let firstPending = last
+    if isNull firstPending || firstPending.IsCompleted then
+        failwith "lookup ended before gate release"
     if (quoteAsync vm 22).Result <> -1 || vm.Status <> ScriptStatus.Completed ||
        prices.Outstanding <> 1 then
         failwith "busy price"
     gate.SetResult(10)
     Fiber.Run()
+    if not firstPending.IsCanceled then
+        failwith "timed-out lookup was not canceled"
     if prices.Completed <> 1L || prices.Outstanding <> 0 ||
        prices.LiveCapacity <> 0un || vm.Value <> -1 then
         failwith "late price"

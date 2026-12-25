@@ -103,16 +103,17 @@ static class Program
     // docs:end
 
     // docs:timed-price
-    static ScriptEngine PrepareTimed(Temporary.AsyncHandler prices)
+    static Func<int, CancellationToken, Task<int>> TimedLookup(
+        Temporary.AsyncHandler prices)
     {
         var busy = Task.FromResult(-1);
         var pending = busy;
-        return PreparePrices((id, token) =>
+        return (id, token) =>
         {
             if (!pending.IsCompleted) return busy;
             pending = prices.RunAsync(id, token).AsTask();
             return pending;
-        });
+        };
     }
     // docs:end
 
@@ -150,22 +151,30 @@ static class Program
 
     static void CheckTimed()
     {
-        var fast = PrepareTimed(new Temporary.AsyncHandler(LoadPrice));
+        var fastPrices = new Temporary.AsyncHandler(LoadPrice);
+        var fast = PreparePrices(TimedLookup(fastPrices));
         if (QuoteAsync(fast, 21).Result != 42 || QuoteAsync(fast, 22).Result != 44)
             throw new Exception("timed price");
 
         var prices = new Temporary.AsyncHandler(GatedPrice);
-        var vm = PrepareTimed(prices);
+        var lookup = TimedLookup(prices);
+        Task<int> last = null;
+        var vm = PreparePrices((id, token) => last = lookup(id, token));
         vm.Start(21, fuel: 7, permissions: ReadPrices);
         if (vm.RunAsync(timeoutMilliseconds: 50, maxAsyncCalls: 1).Result
             != ScriptStatus.TimedOut || prices.Outstanding != 1 ||
             prices.LiveCapacity == 0 || prices.Completed != 0)
             throw new Exception("pending price lost");
+        var firstPending = last;
+        if (firstPending == null || firstPending.IsCompleted)
+            throw new Exception("lookup ended before gate release");
         if (QuoteAsync(vm, 22).Result != -1 || vm.Status != ScriptStatus.Completed ||
             prices.Outstanding != 1)
             throw new Exception("busy price");
         Gate.SetResult(10);
         Fiber.Run();
+        if (!firstPending.IsCanceled)
+            throw new Exception("timed-out lookup was not canceled");
         if (prices.Completed != 1 || prices.Outstanding != 0 ||
             prices.LiveCapacity != 0 || vm.Value != -1)
             throw new Exception("late price");
