@@ -276,48 +276,79 @@ created as soon as the answer is sent. This keeps its memory small, but it means
 store a request's strings or objects for later**. A static field, a list, or a background task that
 still uses them would point to memory that is gone.
 
-Numbers are safe, because they are copied. Text needs a copy in memory that lives longer. In this
-example that memory is an [arena](../../concepts/glossary.html#arena), a block that the program
-creates before the server starts and never frees:
+A counter keeps its value because numbers are copied. For text, copy the characters into a
+buffer that lives as long as the server. Opening a `Temporary` scope inside a handler can't make
+a request string live longer.
 
-```csharp no-sample
-int visits = 0;
-var names = new List<string>();
-Arena kept = Arena.Create(4096);
+Suppose you want to show the first 100 names people post. Import `System.Text` and call
+`MapNames(app)` in C# or `mapNames app` in F# once before starting the server.
 
-app.MapPost("/names", ctx =>
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.cs names -->
+```csharp
+static void MapNames(WebApplication app)
 {
-    visits++;
-    string name = ctx.Request.ReadAsString();
-    names.Add(Str.ToArenaString(kept, name));
-    return Results.NoContent();
-});
-app.MapGet("/names", () => visits + ": " + string.Join(", ", names));
+    const int limit = 100, width = 64;
+    var names = new StringBuilder(limit * (width + 2));
+    int count = 0;
+
+    app.MapPost("/names", ctx =>
+    {
+        string name = ctx.Request.ReadAsString();
+        if (name.Length == 0 || name.Length > width)
+            return Results.BadRequest();
+        if (count >= limit) return Results.StatusCode(409);
+
+        if (count > 0) names.Append(", ");
+        names.Append(name);
+        count++;
+        return Results.NoContent();
+    });
+    app.MapGet("/names", () => count + ": " + names.ToString());
+}
 ```
 
-After posting `Ann`, `Bo` and `Cem`, a `GET` returns `3: Ann, Bo, Cem`.
+<div class="fs-alt"></div>
 
-<div class="leak-note">
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.fs names -->
+```fsharp no-check reason="the temporary_http_docs SDK test builds and runs it"
+let mapNames (app: WebApplication) =
+    let limit, width = 100, 64
+    let names = StringBuilder(limit * (width + 2))
+    let mutable count = 0
 
-⚠️ **This list grows for ever.** Every name stays in `kept` until the server ends, and any client can add more. In a real
-server, set a limit, or use a database, as described below.
+    app.MapPost("/names", fun (ctx: HttpContext) ->
+        let name = ctx.Request.ReadAsString()
+        if name.Length = 0 || name.Length > width then Results.BadRequest()
+        elif count >= limit then Results.StatusCode(409)
+        else
+            if count > 0 then names.Append(", ") |> ignore
+            names.Append(name) |> ignore
+            count <- count + 1
+            Results.NoContent())
+    |> ignore
+    app.MapGet("/names", fun () -> string count + ": " + names.ToString())
+    |> ignore
+```
 
-</div>
+Post `Ann`, `Bo` and `Cem` to `/names` and a `GET` returns `3: Ann, Bo, Cem`.
+`Append` copies the characters. Each `GET` makes a new string for that response.
 
-With `names.Add(name)` instead, the program compiles, and the list points to freed memory. A Debug
-build stops at the next use of it:
+Here we chose a limit of 64 UTF-16 code units per name. The buffer has room for 100 names
+and the separators. Empty or longer names get HTTP 400. Once the buffer holds 100 names,
+another valid name gets HTTP 409. Both checks happen before the handler changes the buffer.
+The server's [request body limit](configure-the-http-server.html#settings) separately controls
+how many bytes it accepts before the handler reads the text.
+
+If you use a `List<string>` and call `names.Add(name)`, the list keeps a reference to the
+request string. Reading it after the request ends can stop a Debug build with this message.
 
 ```text
 Arena.PageProtection: memory was used after Arena.Restore, or the end of a scope, freed it
 ```
 
-If you see this message in a server, look for something from a request that you stored without
-copying it.
-
-The arena in the example only grows. For data that also gets deleted, use a
-[database](../libraries/databases.html) or the
-[memory cache](../libraries/cache-values.html#use-a-cache-in-an-http-server). In the cache, too, you
-have to store copies, as with `names` above. It also doesn't free the memory of a value that it removes.
+For data you also need to delete, consider a [database](../libraries/databases.html).
+A [memory cache](../libraries/cache-values.html#use-a-cache-in-an-http-server) also needs
+copies that outlive the request. Removing an entry doesn't free the value's memory.
 
 The handlers themselves, and the variables they use, must live as long as the server. This is
 automatic if you create them in your main program, as in the examples.

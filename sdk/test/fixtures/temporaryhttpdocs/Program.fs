@@ -9,6 +9,56 @@ open System.Text.Json
 open Microsoft.AspNetCore.Builder
 open Microsoft.AspNetCore.Http
 
+// docs:names
+let mapNames (app: WebApplication) =
+    let limit, width = 100, 64
+    let names = StringBuilder(limit * (width + 2))
+    let mutable count = 0
+
+    app.MapPost("/names", fun (ctx: HttpContext) ->
+        let name = ctx.Request.ReadAsString()
+        if name.Length = 0 || name.Length > width then Results.BadRequest()
+        elif count >= limit then Results.StatusCode(409)
+        else
+            if count > 0 then names.Append(", ") |> ignore
+            names.Append(name) |> ignore
+            count <- count + 1
+            Results.NoContent())
+    |> ignore
+    app.MapGet("/names", fun () -> string count + ": " + names.ToString())
+    |> ignore
+// docs:end
+
+let postName (client: HttpClient) (url: string) (name: string) =
+    use scope = Temporary.Open()
+    use request = new HttpRequestMessage(HttpMethod.Post, url)
+    request.Content <- new StringContent(name, Encoding.UTF8, "text/plain")
+    match client.TrySend(request) with
+    | true, reply, _ -> int reply.StatusCode
+    | _ -> 0
+
+let checkNames (client: HttpClient) (url: string) =
+    let longest = String('x', 64)
+    let tooLong = longest + "x"
+    if postName client url "" <> 400 ||
+       postName client url tooLong <> 400 ||
+       postName client url "Ann" <> 204 ||
+       postName client url "Bo" <> 204 ||
+       postName client url "Cem" <> 204 ||
+       client.GetStringAsync(url).Result <> "3: Ann, Bo, Cem" then
+        failwith "name validation or copy"
+    let expected = StringBuilder("100: Ann, Bo, Cem")
+    for _ in 4 .. 100 do
+        expected.Append(", ").Append(longest) |> ignore
+    let full = expected.ToString()
+    let before = GC.GetTotalAllocatedBytes()
+    for _ in 4 .. 100 do
+        if postName client url longest <> 204 then failwith "early limit"
+    for _ in 1 .. 16 do
+        if postName client url "extra" <> 409 then failwith "late limit"
+    if GC.GetTotalAllocatedBytes() <> before then failwith "name storage grew"
+    if client.GetStringAsync(url).Result <> full then failwith "saved names changed"
+
 let app = WebApplication.Create()
 let server =
     let body: byte[] = Array.zeroCreate 32771
@@ -33,6 +83,7 @@ let server =
         if ctx.Request.ReadAsString() = """{"name":"Milk"}""" then Results.Text("""{"id":8}""")
         else Results.Text("wrong body"))
     |> ignore
+    mapNames app
     app.RunAsync(0)
 let page = "http://127.0.0.1:" + string app.Port + "/"
 let client = new HttpClient()
@@ -242,6 +293,7 @@ let check = Temporary.AsyncHandler(fun id -> status id)
 
 [<EntryPoint>]
 let main _ =
+    checkNames client (page + "names")
     let tea, missing = page + "items/7", page + "items/8"
     let invalid, items, tag = page + "invalid", page + "items", page + "tag"
     let refused = "http://127.0.0.1:1/"

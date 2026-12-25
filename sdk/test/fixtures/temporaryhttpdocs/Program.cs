@@ -40,7 +40,64 @@ static class Program
         App.MapPost("/items", ctx => Results.Text(
             ctx.Request.ReadAsString() == "{\"name\":\"Milk\"}" ?
                 "{\"id\":8}" : "wrong body"));
+        MapNames(App);
         return App.RunAsync(0);
+    }
+
+    // docs:names
+    static void MapNames(WebApplication app)
+    {
+        const int limit = 100, width = 64;
+        var names = new StringBuilder(limit * (width + 2));
+        int count = 0;
+
+        app.MapPost("/names", ctx =>
+        {
+            string name = ctx.Request.ReadAsString();
+            if (name.Length == 0 || name.Length > width)
+                return Results.BadRequest();
+            if (count >= limit) return Results.StatusCode(409);
+
+            if (count > 0) names.Append(", ");
+            names.Append(name);
+            count++;
+            return Results.NoContent();
+        });
+        app.MapGet("/names", () => count + ": " + names.ToString());
+    }
+    // docs:end
+
+    static int PostName(HttpClient client, string url, string name)
+    {
+        using var scope = Temporary.Open();
+        using var request = new HttpRequestMessage(HttpMethod.Post, url);
+        request.Content = new StringContent(name, Encoding.UTF8, "text/plain");
+        if (!client.TrySend(request, out var reply, out _)) return 0;
+        return (int)reply.StatusCode;
+    }
+
+    static void CheckNames(HttpClient client, string url)
+    {
+        string longest = new string('x', 64);
+        string tooLong = longest + "x";
+        if (PostName(client, url, "") != 400 ||
+            PostName(client, url, tooLong) != 400 ||
+            PostName(client, url, "Ann") != 204 ||
+            PostName(client, url, "Bo") != 204 ||
+            PostName(client, url, "Cem") != 204 ||
+            client.GetStringAsync(url).Result != "3: Ann, Bo, Cem")
+            throw new Exception("name validation or copy");
+        var expected = new StringBuilder("100: Ann, Bo, Cem");
+        for (int i = 3; i < 100; i++)
+            expected.Append(", ").Append(longest);
+        string full = expected.ToString();
+        long before = GC.GetTotalAllocatedBytes();
+        for (int i = 3; i < 100; i++)
+            if (PostName(client, url, longest) != 204) throw new Exception("early limit");
+        for (int i = 0; i < 16; i++)
+            if (PostName(client, url, "extra") != 409) throw new Exception("late limit");
+        if (GC.GetTotalAllocatedBytes() != before) throw new Exception("name storage grew");
+        if (client.GetStringAsync(url).Result != full) throw new Exception("saved names changed");
     }
 
     // docs:download
@@ -289,6 +346,7 @@ static class Program
 
     static async Task Main()
     {
+        CheckNames(Client, Page + "names");
         string tea = Page + "items/7", missing = Page + "items/8";
         string invalid = Page + "invalid", items = Page + "items";
         string tag = Page + "tag";
