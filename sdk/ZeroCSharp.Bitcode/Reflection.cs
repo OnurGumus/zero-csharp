@@ -70,15 +70,15 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
         using var system = ModuleDefinition.ReadModule(Path.Combine(refs, "System.Private.CoreLib.dll"), options);
         try
         {
+            using var services = library == null ? null : ModuleDefinition.ReadModule(library, options);
             if (!args.Contains("--no-reflection"))
             {
                 var rewriter = new Reflection(program, contract, system);
-                using var services = library == null ? null : ModuleDefinition.ReadModule(library, options);
                 if (services != null) rewriter.RewriteInjection(services);
                 rewriter.Rewrite(args.Contains("--full"));
             }
             if (args.Contains("--exceptions"))
-                ExceptionRegions.Rewrite(program, system, args.Contains("--fsharp"), library != null);
+                ExceptionRegions.Rewrite(program, system, args.Contains("--fsharp"), services);
             if (args.Contains("--fsharp") && !args.Contains("--checked-loops"))
                 FSharpInvocations.Add(program, Path.Combine(refs, "System.Private.CoreLib.dll"));
             CompilerCaches.WriteWithSymbols(program, output);

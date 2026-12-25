@@ -15,6 +15,29 @@ static class Program
         }
     }
 
+    static void LeaveOpen(Arena arena)
+    {
+        // SAFETY: the caller throws before any object can escape.
+        unsafe { _ = arena.AllocateObjectsHere(); }
+    }
+
+    static bool HandOverToParent(Arena arena)
+    {
+        int completed = 0;
+        for (int i = 0; i < 5; i++)
+        {
+            try
+            {
+                try { LeaveOpen(arena); }
+                finally { completed++; }
+                _ = (new int[1])[index];
+            }
+            catch (IndexOutOfRangeException) { }
+        }
+        // ZeroLeakReport also verifies all five records were retired.
+        return completed == 5;
+    }
+
     static void ThrowInScope(Arena arena, bool rewindObjects)
     {
         // SAFETY: the using cleanup promotes the exception before rewinding.
@@ -402,6 +425,79 @@ static class Program
         }
     }
 
+    sealed class WithDetail : Exception
+    {
+        public string Detail;
+        public object[] Links;
+    }
+
+    static bool MixedGraph(Arena arena)
+    {
+        // SAFETY: the exception survives the mark. Its later field must
+        // survive too, including after the reclaimed space is overwritten.
+        unsafe
+        {
+            using (arena.AllocateObjectsHere())
+            {
+                var original = new WithDetail();
+                object[] links = new object[2];
+                original.Links = links;
+                links[0] = original;
+                try
+                {
+                    using (arena.OpenScope())
+                    {
+                        original.Detail = "inside" + index;
+                        links[1] = original.Detail;
+                        throw original;
+                    }
+                }
+                catch (WithDetail caught)
+                {
+                    string replacement = "reused" + index;
+                    return ReferenceEquals(original, caught) && caught.Detail == "inside1"
+                        && ReferenceEquals(links, caught.Links) && ReferenceEquals(links[0], caught)
+                        && ReferenceEquals(links[1], caught.Detail) && replacement == "reused1";
+                }
+            }
+        }
+    }
+
+    static bool RethrowExisting(Arena arena, bool objects)
+    {
+        // SAFETY: the exception and its message both predate the mark.
+        unsafe
+        {
+            using (arena.AllocateObjectsHere())
+            {
+                var original = new FormatException("original" + index);
+                using (Arena.GuardHeapAllocations())
+                {
+                    try
+                    {
+                        if (objects)
+                        {
+                            using (arena.OpenObjectScope())
+                            {
+                                _ = new byte[index];
+                                throw original;
+                            }
+                        }
+                        using (arena.OpenScope())
+                        {
+                            _ = new byte[64000 + index];
+                            throw original;
+                        }
+                    }
+                    catch (FormatException caught)
+                    {
+                        return ReferenceEquals(original, caught) && caught.Message == "original1";
+                    }
+                }
+            }
+        }
+    }
+
     static int Main()
     {
         // The implicit finally is the first recovery point on this thread.
@@ -446,6 +542,9 @@ static class Program
         if (PlainSlot() != 3) return 16;
         if (!CopiedScope(arena, second, false)) return 17;
         if (!CopiedScope(arena, second, true)) return 18;
+        if (!RethrowExisting(arena, false) || !RethrowExisting(arena, true)) return 20;
+        if (!MixedGraph(arena)) return 21;
+        if (!HandOverToParent(arena)) return 22;
         Finish(second);
         Finish(arena);
         Console.WriteLine("PASS");

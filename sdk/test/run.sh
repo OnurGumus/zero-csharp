@@ -685,6 +685,9 @@ test_exception_noalloc() {
 test_exception_interrupt() {
     local name="ordinary catch inside an interrupt" target action dir
     can_build "$name" || return
+    if [ "$HOST_RID" = osx-arm64 ] && ! docker info > /dev/null 2>&1; then
+        skip "$name" "on a Mac the microcontrollers need Docker, which isn't running"; return
+    fi
     dir=$(fixture exception-interrupt)
     action=build
     if command -v qemu-system-arm >/dev/null; then action=run; fi
@@ -749,7 +752,7 @@ test_exception_state() {
     done
     for alias in WRAPPED_SCOPE WRAPPED_CALL; do
         if run_in "$dir" "exception-$alias" build -p:DefineConstants="$alias" ||
-           ! grep -q 'ZERO039.*WrappedScope.*ref struct containing Arena.ObjectScope' "$LOG"; then
+           ! grep -q 'ZERO039.*WrappedScope.*struct containing Arena.ObjectScope' "$LOG"; then
             fail "$name" "missing nested object scope diagnostic ($alias)"; return
         fi
     done
@@ -1151,6 +1154,14 @@ test_injection() {
     if ! grep -q "error ZERO041: Cannot instantiate implementation type 'ShopClock' for service type 'IClock'" "$LOG"; then
         fail "$name" "no ZERO041 for an abstract class"; return
     fi
+    dir=$(fixture injection injection-lifetime)
+    for kind in SCOPE_OUT SCOPE_REF SCOPE_FIELD SCOPE_STATIC SCOPE_ALIAS SCOPE_HOLDER SCOPE_CAPTURE \
+                SCOPE_SAVE SCOPE_IDENTITY SCOPE_FORWARD SCOPE_ARRAY BOX_ARRAY BOX_OUT BOX_FIELD; do
+        if run_in "$dir" "injection-$kind" build -p:Case="$kind" ||
+           ! grep -q 'ZERO039.*Indirect.*Recover.*ServiceScope' "$LOG"; then
+            fail "$name" "missing service scope lifetime diagnostic ($kind)"; return
+        fi
+    done
     dir=$(fixture injectionguide injection-boxed)
     cat >> "$dir/Program.cs" <<'EOF'
 static class Scopes

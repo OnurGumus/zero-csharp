@@ -89,6 +89,9 @@ namespace System.Runtime
             public delegate*<void*, nuint, void*> Allocate;
             public void* Context;
             public nint WaitingFor;
+#if ZERO_SDK && !WASM
+            public CatchFrame* Innermost;
+#endif
             public void* Claims;     // lib/Arena.cs's, under DebugChecks: the claims this thread holds
             public bool NextOnHeap;  // MakeNextOnHeap waits for its object
         }
@@ -191,12 +194,6 @@ namespace System.Runtime
 #else
                 if (!Enabled)
                     Initialize();
-#if ZERO_SDK
-                // A using guard's implicit finally can be this thread's
-                // first recovery point. Initialize its thread-static slot
-                // before activating the guard, even on a new worker.
-                _ = CatchFrames.Innermost;
-#endif
 #endif
                 bool previous = Active;
                 Active = true;
@@ -282,6 +279,29 @@ namespace System.Runtime
             }
             return record;
         }
+
+#if ZERO_SDK && !WASM
+        // A using inside an arena worker can be its first recovery point.
+        // A [ThreadStatic] would allocate a managed object on that worker.
+        internal static CatchFrame* Innermost
+        {
+            get
+            {
+                Setting* record = (Setting*)CurrentSetting();
+                return record == null ? null : record->Innermost;
+            }
+            set
+            {
+                Setting* record = (Setting*)CurrentSetting();
+                if (record == null)
+                {
+                    if (value == null) return;
+                    record = (Setting*)CurrentThreadRecord();
+                }
+                record->Innermost = value;
+            }
+        }
+#endif
 
         internal static nint* ThreadWaitSlot() => &((Setting*)CurrentThreadRecord())->WaitingFor;
 

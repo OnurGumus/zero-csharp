@@ -347,6 +347,16 @@ static class Log
             lock (s_lines) s_lines.Add(string.Concat(line, " "));
     }
 #if ZERO && !ZERO_DOTNET
+    public static bool CheckWork(bool failed)
+    {
+        bool ok = s_lines.Count == (failed ? 4 : 2) && s_lines[0] == "caught " &&
+            (!failed || s_lines[1] == "first " && s_lines[2] == "rollback ") &&
+            s_lines[s_lines.Count - 1] == "close the work ";
+        if (!ok) Flush("wrong retained callback order");
+        s_lines.Clear();
+        return ok;
+    }
+
     public static void CheckRollback()
     {
         if (s_lines.Count != 3 || s_lines[0] != "rollback " ||
@@ -1144,6 +1154,199 @@ static partial class Program
         }
     }
 
+#if ZERO && !ZERO_DOTNET
+    static T Recover<T>(Func<T> open)
+    {
+        T saved = default;
+        try
+        {
+            saved = open();
+            throw new InvalidOperationException();
+        }
+        catch (InvalidOperationException) { return saved; }
+    }
+
+    static bool GenericScopes(ServiceProvider provider)
+    {
+        using var scope = Recover(() => provider.CreateScope());
+        using var boxed = (IServiceScope)Recover(() => BoxObject(provider));
+        return scope.ServiceProvider != null && boxed.ServiceProvider != null &&
+            Recover(() => 42) == 42;
+    }
+
+    static object BoxObject(ServiceProvider provider) => provider.CreateScope();
+    static IDisposable BoxDisposable(ServiceProvider provider) => provider.CreateScope();
+    static IServiceScope BoxInterface(ServiceProvider provider) => provider.CreateScope();
+
+    static bool BoxedScopes(ServiceProvider provider, bool factory)
+    {
+        object saved = null;
+        IDisposable disposable = null;
+        IServiceScope typed = null;
+        object other = null;
+        try
+        {
+            object copy = factory ? BoxObject(provider) : provider.CreateScope();
+            saved = copy;
+            disposable = factory ? BoxDisposable(provider) : provider.CreateScope();
+            typed = factory ? BoxInterface(provider) : provider.CreateScope();
+            other = provider;
+            throw new InvalidOperationException();
+        }
+        catch (InvalidOperationException)
+        {
+            return ((IServiceScope)saved).ServiceProvider != null &&
+                ((IServiceScope)disposable).ServiceProvider != null &&
+                typed.ServiceProvider != null && ReferenceEquals(other, provider);
+        }
+        finally
+        {
+            typed?.Dispose();
+            disposable?.Dispose();
+            ((IDisposable)saved)?.Dispose();
+        }
+    }
+
+    static bool SeparateRollbacks(ServiceProvider provider)
+    {
+        int first = 0, second = 0;
+        var error = Catch.Run(() =>
+        {
+            var a = provider.CreateScope();
+            Catch.Defer(() => first++);
+            var b = provider.CreateScope();
+            Catch.Defer(() => second++);
+            try
+            {
+                try { throw new InvalidOperationException(); }
+                finally { a.Dispose(); }
+            }
+            catch (InvalidOperationException)
+            {
+                _ = b.ServiceProvider;
+                b.Dispose();
+            }
+        });
+        return error == null && first == 1 && second == 0;
+    }
+
+    static ServiceScope BeginWork(ServiceProvider provider)
+    {
+        var scope = provider.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<Shop.Work>();
+        Catch.Defer(work.Rollback);
+        Catch.Defer(() => Log.Add("first"));
+        return scope;
+    }
+
+    static ServiceScope RecoverWork(ServiceProvider provider, bool fail)
+    {
+        ServiceScope scope = default;
+        try
+        {
+            scope = BeginWork(provider);
+            throw new InvalidOperationException("local");
+        }
+        catch
+        {
+            Log.Add("caught");
+            if (fail) throw;
+            return scope;
+        }
+    }
+
+    static bool RetainedWork(ServiceProvider provider)
+    {
+        if (Catch.Run(() => RecoverWork(provider, false), out ServiceScope kept) != null)
+            return false;
+        kept.Dispose();
+        if (!Log.CheckWork(false)) return false;
+        var error = Catch.Run(() => RecoverWork(provider, true));
+        return error?.Message == "local" && Log.CheckWork(true);
+    }
+
+    static IServiceProvider ReadNow(Func<IServiceProvider> read) => read();
+
+    static bool LocalCallbacks(ServiceProvider provider)
+    {
+        try
+        {
+            using var scope = provider.CreateScope();
+            Func<IServiceProvider> read = () => scope.ServiceProvider;
+            return ReferenceEquals(read(), ReadNow(() => scope.ServiceProvider));
+        }
+        catch { return false; }
+    }
+
+    static bool ScopeInHandler(ServiceProvider provider)
+    {
+        ServiceScope scope = default;
+        Shop.Work original = null;
+        try
+        {
+            scope = provider.CreateScope();
+            original = scope.ServiceProvider.GetRequiredService<Shop.Work>();
+            throw new InvalidOperationException("retry");
+        }
+        catch (InvalidOperationException)
+        {
+            var work = scope.ServiceProvider.GetRequiredService<Shop.Work>();
+            if (!ReferenceEquals(original, work)) return false;
+            work.Rollback();
+            return true;
+        }
+        finally
+        {
+            scope.Dispose();
+            Log.Add("finished");
+        }
+    }
+
+    static void Abandon(ServiceProvider provider)
+    {
+        // No using. The caller's recovery point closes this scope.
+        var scope = provider.CreateScope();
+        var tenant = scope.ServiceProvider.GetRequiredService<Shop.Numbered>();
+        throw new InvalidOperationException(tenant.Name);
+    }
+
+    static string RecoverMessage(ServiceProvider provider, Arena child)
+    {
+        // SAFETY: close this scope before constructing the exception.
+        Arena.ObjectScope inner;
+        unsafe { inner = child.AllocateObjectsHere(); }
+        try
+        {
+            inner.Dispose();
+            Abandon(provider);
+            return null;
+        }
+        catch (InvalidOperationException e) { return e.Message; }
+    }
+
+    static bool RecoveryArena()
+    {
+        using var provider = Common().AddScoped<Shop.Numbered>().BuildServiceProvider();
+        var parent = Arena.Create();
+        var child = Arena.Create();
+        string message;
+        // SAFETY: only the comparison result outlives these arenas.
+        unsafe
+        {
+            using (parent.AllocateObjectsHere())
+            {
+                RecoverMessage(provider, child); // warm up the provider and copy helpers
+                using (Arena.GuardHeapAllocations())
+                    message = RecoverMessage(provider, child);
+            }
+            bool copied = message != null && !ReferenceEquals(message, parent.CopyOut(message));
+            child.Destroy();
+            parent.Destroy();
+            return copied;
+        }
+    }
+#endif
+
     // The inner exception is on the heap, and its text in the scope.
     static void HeapInner()
     {
@@ -1654,6 +1857,22 @@ static partial class Program
         NoItems();
         Validation();
         Async();
+#if ZERO && !ZERO_DOTNET
+        if (!RecoveryArena()) return 1;
+        using (var provider = new ServiceCollection().AddScoped<Shop.Work>().BuildServiceProvider())
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                if (!GenericScopes(provider)) return 7;
+                if (!BoxedScopes(provider, i == 0)) return 6;
+                if (!SeparateRollbacks(provider)) return 5;
+                if (!LocalCallbacks(provider)) return 4;
+                if (!RetainedWork(provider)) return 3;
+                if (!ScopeInHandler(provider)) return 2;
+                Log.CheckRollback();
+            }
+        }
+#endif
         Console.WriteLine("injection passed");
         return 0;
     }

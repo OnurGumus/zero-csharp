@@ -10,7 +10,7 @@ using static Mono.Cecil.Cil.OpCodes;
 
 namespace ZeroBitcode;
 
-sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, ModuleDefinition lib, bool fsharp, bool services)
+sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, ModuleDefinition lib, bool fsharp, ModuleDefinition? services)
 {
     internal static ToolFailure Error(string reason) => new("exceptions", "error ZERO039: " + reason);
 
@@ -28,6 +28,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             resolver.AddSearchDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         var options = new ReaderParameters { AssemblyResolver = resolver };
         using var system = ModuleDefinition.ReadModule(corePath, options);
+        var injection = references.FirstOrDefault(Reflection.IsInjectionLibrary);
+        using var services = injection == null ? null : ModuleDefinition.ReadModule(injection, options);
         var outputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string path in references)
         {
@@ -44,7 +46,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             if (library.Assembly.Name.HasPublicKey)
                 throw Error($"cannot rewrite signed library {path}");
             bool fsharp = library.AssemblyReferences.Any(r => r.Name == "FSharp.Core");
-            Rewrite(library, system, fsharp, references.Any(Reflection.IsInjectionLibrary));
+            Rewrite(library, system, fsharp, services);
             CompilerCaches.WriteWithSymbols(library, output);
         }
     }
@@ -87,7 +89,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             !(handlers.Count == 1 && IsAsync(method) && IsBuilderCatch(method, handlers[0]));
     }
 
-    public static void Rewrite(ModuleDefinition program, ModuleDefinition system, bool fsharp, bool services)
+    public static void Rewrite(ModuleDefinition program, ModuleDefinition system, bool fsharp, ModuleDefinition? services)
     {
         // Recovery shares the allocator and scratch snapshots in BflatLib.
         using var lib = ModuleDefinition.ReadModule(Path.Combine(Path.GetDirectoryName(system.FileName)!, "BflatLib.dll"));
@@ -97,7 +99,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
     }
 
     readonly bool allowTypeFilter = fsharp;
-    readonly MethodReference? finish = services ? Helper(module, lib, "Finish") : null;
+    readonly MethodReference? finish = services != null ? Helper(module, lib, "Finish") : null;
+    readonly TypeDefinition? serviceScope = services?.GetType("Microsoft.Extensions.DependencyInjection.ServiceScope");
     readonly MethodReference protect = Helper(module, lib, "Protect");
     readonly MethodReference protectGeneric = Helper(module, lib, "ProtectGeneric");
     readonly MethodReference scopeOrder = Helper(module, lib, "ScopeOrder");
@@ -299,23 +302,56 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         static bool ObjectScope(TypeReference? type) =>
             type is { FullName: "Arena/ObjectScope", Scope.Name: "BflatLib" };
 
+        static bool ServiceScope(TypeReference type) =>
+            type is { FullName: "Microsoft.Extensions.DependencyInjection.ServiceScope",
+                Scope.Name: "ZeroCSharp.DependencyInjection" };
+
+        static bool ServiceScopeInterface(TypeReference type) =>
+            type is { FullName: "Microsoft.Extensions.DependencyInjection.IServiceScope",
+                Scope.Name: "ZeroCSharp.DependencyInjection" };
+
+        // The same local can hold a boxed scope or an unrelated object.
+        // Only check at runtime for stores that reach a handler or exit,
+        // and only when the program uses dependency injection.
+        bool MayHoldService(TypeReference type) => Runtime.serviceScope != null &&
+            (ServiceScopeInterface(type) || type.FullName is "System.Object" or "System.IDisposable" or "System.ValueType" ||
+                type is GenericParameter p && !AllowsRefStruct(p));
+
+        static bool AllowsRefStruct(GenericParameter p) =>
+            ((System.Reflection.GenericParameterAttributes)p.Attributes &
+                System.Reflection.GenericParameterAttributes.AllowByRefLike) != 0;
+
+        MethodReference RetainMethod(FieldDefinition field)
+        {
+            var type = originalTypes[field];
+            if (ObjectScope(type)) return Runtime.retainScope;
+            var retain = Runtime.serviceScope?.Methods.SingleOrDefault(m =>
+                m.Name == "RetainForHandler" && m.IsStatic && m.HasGenericParameters);
+            if (retain == null)
+                throw Unsupported("retaining a service scope with this version of ZeroCSharp.DependencyInjection");
+            var call = new GenericInstanceMethod(module.ImportReference(retain));
+            call.GenericArguments.Add(type);
+            return call;
+        }
+
         static bool AllocatorOverride(TypeReference type) =>
             type is { FullName: "System.Runtime.ObjectAllocator/LastingScope", Scope.Name: "System.Private.CoreLib" }
                 or { FullName: "Arena/HeapGuard", Scope.Name: "BflatLib" };
 
-        // A helper can return a whole ref struct without a single stfld
-        // in the protected method. Only a direct scope slot can be retained
-        // and reactivated. Check nested fields as well as closed type arguments.
+        // A helper can return a whole struct without a single stfld in
+        // the protected method. ServiceScope fits in ordinary structs too.
+        // Check nested fields as well as closed type arguments.
         // BflatLib's Temporary.Scope has its own cleanup protocol.
-        static bool ContainsScope(TypeReference type, TypeReference? owner = null, IMethodSignature? call = null)
+        bool ContainsScope(TypeReference type, TypeReference? owner = null, IMethodSignature? call = null)
         {
             HashSet<TypeReference>? seen = null;
-            return Check(type, signature: true);
+            return Check(type, signature: true, direct: true);
 
-            bool Check(TypeReference field, bool signature)
+            bool Check(TypeReference field, bool signature, bool direct = false)
             {
                 if (field is ByReferenceType byref) field = byref.ElementType;
-                if (ObjectScope(field) || AllocatorOverride(field)) return true;
+                if (ObjectScope(field) || AllocatorOverride(field) ||
+                    ServiceScope(field) || ServiceScopeInterface(field)) return true;
                 if (field is GenericParameter p)
                 {
                     // A field or parameter signature still names !0 or !!0
@@ -327,30 +363,55 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                         return ContainsScope(host.GenericArguments[p.Position]);
                     if (p.Type == GenericParameterType.Method && call is GenericInstanceMethod method)
                         return ContainsScope(method.GenericArguments[p.Position]);
-                    // Open parameters can carry scopes only with allows ref struct.
-                    return ((System.Reflection.GenericParameterAttributes)p.Attributes &
-                        System.Reflection.GenericParameterAttributes.AllowByRefLike) != 0;
+                    // Ordinary type parameters can also be ServiceScope.
+                    return AllowsRefStruct(p) || direct && MayHoldService(p);
                 }
-                if (!field.IsValueType || field.IsPrimitive ||
-                    field.Scope.Name is "BflatLib" or "System.Private.CoreLib") return false;
-                var definition = field.Resolve();
-                if (definition == null || !definition.CustomAttributes.Any(a =>
-                    a.AttributeType.FullName == "System.Runtime.CompilerServices.IsByRefLikeAttribute"))
-                    return false;
+                // An object argument in e.g. List<object>.Enumerator
+                // does not make the enumerator itself a boxed scope.
+                if (direct && MayHoldService(field)) return true;
+                if (!field.IsValueType || field.IsPrimitive) return false;
                 // A field can name its enclosing type as a generic argument.
                 seen ??= [];
                 if (!seen.Add(field)) return false;
-                return field is GenericInstanceType instance &&
-                        instance.GenericArguments.Any(t => Check(t, signature)) ||
-                    definition.Fields.Any(f => !f.IsStatic && Check(f.FieldType, signature: false));
+                if (field is GenericInstanceType instance &&
+                    instance.GenericArguments.Any(t => Check(t, signature))) return true;
+                if (field.Scope.Name is "BflatLib" or "System.Private.CoreLib") return false;
+                var definition = field.Resolve();
+                // Await passes the entire machine by ref. Check its hoisted
+                // locals at their stores, not at the call to the builder.
+                if (definition == null || definition.IsEnum || IsAsyncMachine(definition)) return false;
+                return definition.Fields.Any(f => !f.IsStatic && Check(f.FieldType, signature: false));
             }
         }
 
+        static bool IsAsyncMachine(TypeDefinition type) =>
+            type.Interfaces.Any(i => i.InterfaceType.FullName == "System.Runtime.CompilerServices.IAsyncStateMachine")
+            && type.CustomAttributes.Any(a =>
+                a.AttributeType.FullName == "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
+
         // A helper can set an out/ref argument and then throw before
         // control returns to the caller. A check after the call is too late.
-        static bool ScopeByReference(IMethodSignature call) =>
+        bool ScopeByReference(IMethodSignature call) =>
             call.Parameters.Any(p => p.ParameterType is ByReferenceType byref &&
                 ContainsScope(byref.ElementType, (call as MethodReference)?.DeclaringType, call));
+
+        // stelem.ref and stind.ref have no type operand. Check the value
+        // being written without treating every reference array as a scope.
+        bool StoresScopeReference(Op store)
+        {
+            var value = store.Previous;
+            while (value?.OpCode.Code is Code.Nop or Code.Dup) value = value.Previous;
+            return value?.OpCode.Code switch
+            {
+                Code.Box => ContainsScope((TypeReference)value.Operand),
+                Code.Call or Code.Callvirt when value.Operand is MethodReference call =>
+                    ContainsScope(call.ReturnType, call.DeclaringType, call),
+                Code.Ldloc or Code.Ldarg => ContainsScope(originalTypes[slots[value.Operand]]),
+                Code.Ldfld or Code.Ldsfld when value.Operand is FieldReference field =>
+                    ContainsScope(field.FieldType, field.DeclaringType),
+                _ => false
+            };
+        }
 
         // The local lives in the original method. A try may assign it
         // for an enclosing handler to read or dispose. Count only marks
@@ -359,22 +420,31 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         {
             var v = store.Operand;
             var type = originalTypes[slots[v]];
-            if (!ContainsScope(type)) return 0;
+            bool service = ServiceScope(type) || MayHoldService(type);
+            if (!service && !ContainsScope(type)) return 0;
             // A ref local can already point at the destination when the
             // try starts. Reads via that alias never name the stored slot.
-            if (source.Variables.Any(v => v.VariableType is ByReferenceType alias && ContainsScope(alias)))
-                throw Unsupported("aliasing an allocator override or Arena.ObjectScope by reference " +
+            if (type is ByReferenceType ||
+                source.Variables.Any(v => v.VariableType is ByReferenceType alias && ContainsScope(alias)))
+                throw Unsupported("aliasing ServiceScope, an allocator override or Arena.ObjectScope by reference " +
                     "while assigning a scope inside a protected block. Use the scope local directly");
             int at = Index(store);
             int levels = 0;
             foreach (var region in regions)
             {
                 if (at < region.Begin || at >= region.End || !LiveAfterExit(store, region)) continue;
+                // A service scope owns a cleanup ticket but does not
+                // install an allocator that needs reactivation on failure.
+                if (service)
+                {
+                    levels++;
+                    continue;
+                }
                 if (AllocatorOverride(type))
                     throw Unsupported("keeping an allocator override assigned inside a protected block " +
                         "for use after it. Open Lasting or GuardHeapAllocations before the try");
                 if (!ObjectScope(type))
-                    throw Unsupported("keeping a ref struct containing Arena.ObjectScope or an allocator override " +
+                    throw Unsupported("keeping a struct containing Arena.ObjectScope, ServiceScope or an allocator override " +
                         "across a protected block. Keep the scope in a separate local variable");
                 levels++;
                 if (!region.Retained.Contains(slots[v])) region.Retained.Add(slots[v]);
@@ -417,6 +487,100 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             return 0;
         }
 
+        // Async steps and closures can store a local in a generated
+        // field. A callback inside a using may capture the scope safely
+        // when the handler never needs that field after the block.
+        bool HoistedScopeLocal(Op store, FieldReference target)
+        {
+            if (store.OpCode != Stfld || !ServiceScope(target.FieldType)) return false;
+            var type = target.DeclaringType.Resolve();
+            if (type == null || !type.CustomAttributes.Any(a =>
+                    a.AttributeType.FullName == "System.Runtime.CompilerServices.CompilerGeneratedAttribute"))
+                return false;
+            int at = Index(store);
+            foreach (var region in regions)
+            {
+                if (at < region.Begin || at >= region.End) continue;
+                if (LiveAfterExit(store, region)) return false;
+                if (CaptureEscapes(type, region))
+                    throw Unsupported("a callback that may carry a ServiceScope outside a protected block. " +
+                        "Invoke it directly inside the block or open the scope before the try");
+            }
+            return true;
+        }
+
+        // A catch can read the field indirectly by invoking a delegate
+        // made from this closure. Follow delegate locals as well as the
+        // field itself. An inline callback used inside the try stays local.
+        bool CaptureEscapes(TypeDefinition closure, Region region)
+        {
+            if (IsAsyncMachine(closure)) return false;
+            for (int i = 0; i < source.Instructions.Count; i++)
+            {
+                var op = source.Instructions[i];
+                if (op.OpCode.Code is not (Code.Ldftn or Code.Ldvirtftn) ||
+                    op.Operand is not MethodReference target ||
+                    target.DeclaringType.GetElementType().FullName != closure.FullName) continue;
+                if (i < region.Begin || i >= region.End) return true;
+                if (op.Next?.OpCode != Newobj || !UsedLocally(op.Next.Next)) return true;
+            }
+            return false;
+
+            // A call may store or return the callback. Follow copies into
+            // locals and require a known consumer on every read. Taking
+            // the address of a local also allows the delegate to escape.
+            bool UsedLocally(Op? use)
+            {
+                while (use?.OpCode == Nop) use = use.Next;
+                if (use == null || Index(use) < region.Begin || Index(use) >= region.End) return false;
+                if (use.OpCode == Pop || InvokedHere(use)) return true;
+                if (use.OpCode == Call && use.Operand is MethodReference helper)
+                    return InvokesLastArgument(helper);
+                if (use.OpCode != Stloc || LiveAfterExit(use, region)) return false;
+                foreach (var read in source.Instructions)
+                    if (read.Operand == use.Operand && read.OpCode != Stloc &&
+                        (read.OpCode != Ldloc || !InvokedHere(read.Next))) return false;
+                return true;
+            }
+        }
+
+        static bool InvokedHere(Op? use)
+        {
+            while (use?.OpCode == Nop) use = use.Next;
+            // Catch.Run(Func<T>, out T) takes the result address last.
+            if (use?.OpCode.Code is Code.Ldloca or Code.Ldloca_S or Code.Ldarga or Code.Ldarga_S)
+                return use.Next?.OpCode == Call && use.Next.Operand is MethodReference
+                    { DeclaringType: { FullName: "Catch", Scope.Name: "BflatLib" }, Name: "Run", Parameters.Count: 2 };
+            if (use?.OpCode.Code is not (Code.Call or Code.Callvirt) ||
+                use.Operand is not MethodReference call) return false;
+            return call is { DeclaringType: { FullName: "Catch", Scope.Name: "BflatLib" }, Name: "Run" } ||
+                call is { Name: "Invoke", HasThis: true, Parameters.Count: 0 } &&
+                call.DeclaringType.Resolve()?.BaseType?.FullName == "System.MulticastDelegate";
+        }
+
+        // Accept synchronous wrappers such as Fails(label, action) when
+        // every load of the callback goes straight to an invocation. The
+        // callee may still have the short argument opcodes from Roslyn.
+        static bool InvokesLastArgument(MethodReference helper)
+        {
+            if (helper.Resolve() is not { IsStatic: true, HasBody: true, Parameters.Count: > 0 } target ||
+                target.IsAbstract || target.IsVirtual)
+                return false;
+            var parameter = target.Parameters[^1];
+            foreach (var op in target.Body.Instructions)
+            {
+                if (op.OpCode == Jmp) return false;
+                if (op.OpCode.Code is >= Code.Ldarg_0 and <= Code.Ldarg_3)
+                {
+                    if (op.OpCode.Code - Code.Ldarg_0 != parameter.Index) continue;
+                }
+                else if (op.Operand != parameter) continue;
+                else if (op.OpCode.Code is not (Code.Ldarg or Code.Ldarg_S)) return false;
+                if (!InvokedHere(op.Next)) return false;
+            }
+            return true;
+        }
+
         // A handler can continue at a loop header before the assignment.
         // Follow both normal and exceptional successors until this value
         // is overwritten. A path may even re-enter the same try.
@@ -434,8 +598,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 if (!seen.Add((op, exited))) continue;
                 if (op.Operand == store.Operand)
                 {
-                    if (op.OpCode.Code is Code.Stloc or Code.Starg) continue;
-                    if (op.OpCode.Code is Code.Ldloca or Code.Ldarga && op.Next?.OpCode == Initobj)
+                    if (op.OpCode.Code is Code.Stloc or Code.Starg or Code.Stfld) continue;
+                    if (op.OpCode.Code is Code.Ldloca or Code.Ldarga or Code.Ldflda && op.Next?.OpCode == Initobj)
                         continue;
                     if (exited) return true;
                 }
@@ -535,22 +699,26 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     int start = output.Instructions.Count;
                     switch (op.OpCode.Code)
                     {
-                        case Code.Stfld when state == null && op.Operand is FieldReference target &&
-                            ContainsScope(target.FieldType, target.DeclaringType):
-                            throw owner.Unsupported("storing Arena.ObjectScope or an allocator override in a field " +
+                        case Code.Stfld or Code.Stsfld when state == null && op.Operand is FieldReference target &&
+                            owner.ContainsScope(target.FieldType, target.DeclaringType) && !owner.HoistedScopeLocal(op, target):
+                            throw owner.Unsupported("storing ServiceScope, Arena.ObjectScope or an allocator override in a field " +
                                 "inside a protected block. Keep the scope in a local variable");
                         // A struct instance call can write through its implicit ref this.
                         case Code.Call or Code.Callvirt when state == null &&
-                            op.Operand is MethodReference { HasThis: true } receiver &&
+                            op.Operand is MethodReference { HasThis: true, DeclaringType.IsValueType: true } receiver &&
                             !ObjectScope(receiver.DeclaringType) && !AllocatorOverride(receiver.DeclaringType) &&
-                            ContainsScope(receiver.DeclaringType):
-                            throw owner.Unsupported("calling a method by reference on a ref struct containing " +
-                                "Arena.ObjectScope or an allocator override inside a protected block. " +
+                            !ServiceScope(receiver.DeclaringType) &&
+                            owner.ContainsScope(receiver.DeclaringType):
+                            throw owner.Unsupported("calling a method by reference on a struct containing " +
+                                "Arena.ObjectScope, ServiceScope or an allocator override inside a protected block. " +
                                 "Keep the scope in a separate local variable");
                         case Code.Call or Code.Callvirt or Code.Calli or Code.Newobj
-                            when state == null && ScopeByReference((IMethodSignature)op.Operand):
-                        case Code.Stobj or Code.Cpobj when state == null && ContainsScope((TypeReference)op.Operand):
-                            throw owner.Unsupported("passing or assigning an allocator override or Arena.ObjectScope by reference " +
+                            when state == null && owner.ScopeByReference((IMethodSignature)op.Operand):
+                        case Code.Stelem_Any or Code.Stobj or Code.Cpobj when state == null &&
+                            owner.ContainsScope((TypeReference)op.Operand):
+                        case Code.Stelem_Ref or Code.Stind_Ref when state == null &&
+                            owner.StoresScopeReference(op):
+                            throw owner.Unsupported("passing or assigning ServiceScope, an allocator override or Arena.ObjectScope by reference " +
                                 "inside a protected block. Return the scope by value instead");
                         case Code.Localloc when state == null:
                             // The pointer could outlive the outlined try body.
@@ -610,7 +778,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                                 Address();
                                 Emit(Op.Create(Ldflda, owner.Bind(field)));
                                 Emit(Op.Create(Ldc_I4, levels));
-                                Emit(Op.Create(Call, owner.Runtime.retainScope));
+                                Emit(Op.Create(Call, owner.RetainMethod(field)));
                             }
                             break;
                         default:

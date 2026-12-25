@@ -158,6 +158,24 @@ public partial struct Arena
         }
     }
 
+    struct ScopeError
+    {
+        internal Mark Mark;
+        internal System.Exception Error;
+
+        // As with temporary cleanup, a failed copy must still allow the
+        // caller to dispose the scope and restore its allocator.
+        internal static readonly CatchAction<ScopeError> Copy = static (ref ScopeError state) =>
+        {
+            // SAFETY: the scope is live until the generated Dispose.
+            unsafe
+            {
+                var source = new Arena { _state = (State*)state.Mark.Owner };
+                state.Error = source.CopyOutError(state.Error, state.Mark);
+            }
+        };
+    }
+
     internal static System.Exception PreserveError(Mark mark, AllocatorSetting parent, System.Exception error)
     {
         if (mark.Owner == null) return error;
@@ -166,8 +184,10 @@ public partial struct Arena
         // Allocating in the same arena would lose the copy on Restore too.
         unsafe
         {
+            if (((State*)mark.Owner)->Used == mark.Used) return error;
+            var state = new ScopeError { Mark = mark, Error = error };
             SetAllocator(parent.Context == mark.Owner ? default : parent);
-            error = Catch.PromoteTemporary(new Arena { _state = (State*)mark.Owner }, error);
+            error = Catch.Run(ref state, ScopeError.Copy) ?? state.Error;
             SetAllocator(current);
         }
         return error;

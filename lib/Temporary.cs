@@ -366,7 +366,7 @@ public static partial class Catch
         {
             cleanup = *(TemporaryCleanup*)value;
             borrowed = cleanup.Mark.Owner != null;
-            inner = mark->Inner;
+            inner = mark->Kind == System.Runtime.CatchKind.Cleanup;
         }
         if (error != null)
         {
@@ -377,7 +377,7 @@ public static partial class Catch
             unsafe { same = borrowed && cleanup.Parent.Context == cleanup.Mark.Owner; }
             // Rounds nest, but a dependency injection scope can outlive the
             // one it was opened in. Only the allocator from before the mark
-            // is sure then: the current one, except under an inner mark.
+            // is sure then: the current one, except in a factory cleanup.
             if (!cleanup.Scope)
                 Arena.SetAllocator(same ? default : cleanup.Parent);
             else if (inner)
@@ -386,8 +386,8 @@ public static partial class Catch
                 unsafe { error = s_promoteFromScope(cleanup.Memory, error); } // SAFETY: set by ClosesScope
             else
                 error = PromoteTemporary(cleanup.Memory, error);
-            // Public Catch.Run already restored its entry allocator.
-            // An inner mark still has the abandoned factory's allocator.
+            // Public Run and native regions restored the entry allocator.
+            // A factory cleanup may still have a nested temporary allocator.
             // Leave each parent active as its child is reclaimed.
             if (!inner || same || cleanup.Scope)
                 Arena.SetAllocator(inner && !cleanup.Scope ? cleanup.Parent : current);

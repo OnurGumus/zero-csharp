@@ -932,6 +932,9 @@ public static partial class Catch
         public bool CloseLater;              // a Catch.Run took it while Busy: the last of them closes it
         public bool Taken;                   // a Catch.Run took it (CloseAll), as opposed to its owner closing it (Claim)
         public bool Deferred;                // a callback owned by this invocation only
+#if ZERO_SDK
+        public bool RegionOwned;             // scopes and callbacks follow the immediate parent
+#endif
     }
 
     /// <summary>What a File or Socket keeps of its record, from Opened.</summary>
@@ -959,7 +962,14 @@ public static partial class Catch
             if (failed)
             {
 #if !ZERO_DOTNET
-                // Run has put its allocator back, an inner mark's owner not yet.
+                // A public Run restored its allocator before calling us.
+                // RunInner closes the other marks before their owners return.
+#if ZERO_SDK
+                // Restore before any service cleanup can promote the error.
+                // Scopes closed during the try updated this snapshot.
+                if (mark->Kind == CatchKind.Region && !CatchFrames.InInterrupt)
+                    mark->Allocator.Restore();
+#endif
                 if (mark->Kind == CatchKind.Cleanup)
                     mark->Home.Use();
                 // Release locks before the scope containing them closes.
@@ -1269,10 +1279,15 @@ public static partial class Catch
             handle->Wake = wake;
             handle->Taken = false;
             handle->Deferred = deferred;
+#if ZERO_SDK
+            // An object scope has a Close function just like a file.
+            // Remember which list the caller selected even after a move.
+            handle->RegionOwned = innerFrame != null;
+#endif
             handle->CloseLater = false;
             handle->Value = value;
             Lock();
-            Link(frame, handle);
+            Link((OpenHandle**)&frame->Handles, handle);
             Ticket ticket = new Ticket { Handle = handle, Uses = handle->Uses };
             Unlock();
             return ticket;
@@ -1281,21 +1296,22 @@ public static partial class Catch
 
     // The caller holds the handle lock and both pointers are live.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    static unsafe void Link(CatchFrame* frame, OpenHandle* handle)
+    static unsafe void Link(OpenHandle** place, OpenHandle* handle)
     {
         unsafe
         {
-            handle->Link = (OpenHandle**)&frame->Handles;
-            handle->Next = (OpenHandle*)frame->Handles;
+            handle->Link = place;
+            handle->Next = *place;
             if (handle->Next != null)
                 handle->Next->Link = &handle->Next;
-            frame->Handles = handle;
+            *place = handle;
         }
     }
 
 #if ZERO_SDK
     // A scope assigned in a try can belong to an enclosing finally.
-    // Move only this ticket. Scopes in abandoned callees still unwind.
+    // Move its ticket and the callbacks registered under it. Other
+    // scopes in abandoned callees still unwind on their original mark.
     internal static void RetainScope(Ticket ticket, int levels)
     {
         unsafe
@@ -1306,17 +1322,40 @@ public static partial class Catch
             if (handle == null) return;
             CatchFrame* frame = CatchFrames.Innermost;
             Lock();
-            bool found = false;
+            OpenHandle* first = null;
             while (levels-- > 0 && frame != null && frame->Kind == CatchKind.Region)
             {
-                for (var item = (OpenHandle*)frame->Handles; item != null; item = item->Next)
-                    if (item == handle) { found = true; break; }
+                var start = (OpenHandle*)frame->Handles;
+                for (var item = start; item != null; item = item->Next)
+                {
+                    if (item == handle)
+                    {
+                        first = IsScope(item) ? start : item;
+                        break;
+                    }
+                    // Defer belongs to the nearest older service scope.
+                    if (IsScope(item)) start = item->Next;
+                }
                 frame = frame->Outer;
             }
-            if (found && handle->Uses == ticket.Uses)
+            if (first != null && handle->Uses == ticket.Uses)
             {
+                // Insert newest first, leaving unrelated tickets in place.
+                // A callback requires an enclosing Run or async step.
+                var place = frame == null ? null : (OpenHandle**)&frame->Handles;
+                for (var item = first; item != handle;)
+                {
+                    var next = item->Next;
+                    if (item->Deferred && place != null)
+                    {
+                        Unlink(item);
+                        Link(place, item);
+                        place = &item->Next;
+                    }
+                    item = next;
+                }
                 Unlink(handle);
-                if (frame != null) Link(frame, handle);
+                if (place != null) Link(place, handle);
             }
             Unlock();
         }
@@ -1659,7 +1698,11 @@ public static partial class Catch
                 while (opened != null)
                 {
                     OpenHandle* next = opened->Next;
+#if ZERO_SDK
+                    bool file = outer != files && !opened->RegionOwned;
+#else
                     bool file = outer != files && opened->Close != null && !opened->Deferred;
+#endif
                     OpenHandle** link = file ? filePlace : place;
                     opened->Link = link;
                     if (link == null)
@@ -1768,7 +1811,11 @@ public static partial class Catch
                     OpenHandle* next = null;
                     var item = (OpenHandle*)mark->Handles;
                     for (; item != null && item != ticket.Handle; item = item->Next)
-                        if (item->Deferred && next == null) next = item;
+                    {
+                        // A newer scope owns the callbacks above its ticket.
+                        if (IsScope(item)) next = null;
+                        else if (item->Deferred && next == null) next = item;
+                    }
                     if (item == null || item->Uses != ticket.Uses || next == null)
                     {
                         Unlock();
