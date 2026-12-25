@@ -5,10 +5,12 @@ index: 3
 
 # Catch errors in async code, fibers and threads
 
-[`Catch.Run`](recover-from-errors.html) runs code and returns what it threw. It only sees a throw
-that happens while that code runs, on the same thread. So it needs some care when work goes on
-elsewhere: in an async method that waits, in a fiber, on another thread, or in an interrupt
-handler. This page takes them one by one.
+A [`try`](recover-from-errors.html) catches what is thrown while its block runs, on the same thread. So it
+needs some care when work goes on elsewhere: in an async method that waits, in a fiber, on another
+thread, or in an interrupt handler. This page takes them one by one.
+
+In a native library, and in the other builds [where handlers don't run](without-catch-blocks.html), use
+`Catch.Run` where this page uses `try`, and `Catch.RunAsync` around an `await`.
 
 <a id="async-code"></a>
 
@@ -36,8 +38,57 @@ let failLate (message: string) : Task =
     }
 ```
 
-To call it and get the exception back, use `Catch.RunAsync` and await it. It is needed because an
-`await` can't stand inside a `Catch.Run` callback:
+Await it inside a `try`, as in .NET. The handler also catches what is thrown after the wait:
+
+```csharp no-sample
+try
+{
+    await FailLate("late");
+}
+catch (IOException e)
+{
+    Console.WriteLine($"failed: {e.Message}");
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+task {
+    try
+        do! failLate "late"
+    with :? IOException as e ->
+        printfn "failed: %s" e.Message
+}
+```
+
+<div class="lang-text" data-lang="csharp">
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](without-catch-blocks.html).
+
+</div>
+
+<div class="lang-text" data-lang="fsharp">
+
+A handler directly inside `task { }` or `async { }`, as here, works in SDK 0.27.0 too. Any other handler needs a newer
+SDK. In 0.27.0, [`with` and `finally` never run](without-catch-blocks.html) there.
+
+</div>
+
+`finally` and `using` work across an `await` too, also when the method is canceled.
+
+The tasks and exception stay in memory, about 640 bytes per call in C#.
+For repeated calls, [use a temporary async handler](#free-what-a-failed-task-leaves)
+so the work can finish before its memory is freed.
+
+You don't need a `try` around every call. As in .NET, a throw in an async method doesn't
+end the program at once: the method's task is marked as failed and holds the exception. (.NET calls
+such a task *faulted*.) The exception is thrown again where the task is awaited, or where `Wait()`
+or `.Result` is called. So it goes from each async method to the one that awaits it, until it
+reaches a handler. If there is none, it ends the program in `Main`.
+
+To get the exception as a value, as [`Catch.Run`](recover-from-errors.html#return-an-exception-as-a-value)
+does, await `Catch.RunAsync`:
 
 <!-- sample: samples/Tasks.cs run-async -->
 ```csharp
@@ -55,23 +106,13 @@ let! (error: exn) = Catch.RunAsync(fun () -> failLate "late")
 
 `error` is `null` if the method finished without a throw.
 
-For a program that retries, each call leaves tasks and a failed call also leaves an
-exception. If all you need is a success flag,
-[free both before the next try](#free-what-a-failed-task-leaves).
-
-You don't need `Catch.RunAsync` around every call. As in .NET, a throw in an async method doesn't
-end the program at once: the method's task is marked as failed and holds the exception. (.NET calls
-such a task *faulted*.) The exception is thrown again where the task is awaited, or where `Wait()`
-or `.Result` is called. So it goes from each async method to the one that awaits it, until it
-reaches a `Catch.RunAsync` or `Catch.Run`. If there is none, it ends the program in `Main`.
-
 ### What a failed task tells you
 
 - `Task.Exception` is the exception itself. In .NET it is an `AggregateException` that contains
   it.
 - `Task.WhenAll` fails with the exception of the first task that failed.
-- An `OperationCanceledException` marks the task as canceled, not as failed. `Catch.RunAsync`
-  returns this exception like any other.
+- An `OperationCanceledException` marks the task as canceled, not as failed. You catch it like any
+  other exception.
 - An `async void` method that throws ends the program, as in .NET. Nothing can await it.
 
 <a id="a-faulted-task-nothing-looked-at"></a>
@@ -94,8 +135,6 @@ failure really doesn't matter, await the task with `ConfigureAwaitOptions.Suppre
 waits but doesn't throw.
 
 A server that never ends never prints this line. There it is up to you to look at the tasks.
-
-<a id="free-what-a-failed-task-leaves"></a>
 
 ### Free what a failed task leaves
 
@@ -175,16 +214,13 @@ After warm-up, 100 rounds of all three calls left the heap the same size.
 
 ### When you need the exception message
 
-The SDK cannot check a call to `Exception.Message` because a subclass can override
-it. For the original `FailLate` example, use an
-[object scope](../../concepts/glossary.html#object-scope) to print the message.
-Start the task and wait with `Wait()` in an ordinary function. Once the task
-ends, the scope can close.
+The checker refuses `Exception.Message` because a subclass can override it.
+To print the message and free the failed task and its exception, use an
+[object scope](../../concepts/glossary.html#object-scope) does that, but it must close before the next
+`await`. So start the task in a method that isn't async, and wait for it there with `GetAwaiter().GetResult()`. When
+that returns or throws, the task has ended, and the scope can close:
 
 ```csharp no-sample
-static Exception? Attempt(string message)
-    => Catch.Run(() => FailLate(message).Wait());
-
 static bool TryOnce(Arena own, string message)
 {
     Arena.ObjectScope scope;
@@ -192,10 +228,16 @@ static bool TryOnce(Arena own, string message)
     unsafe { scope = own.OpenObjectScope(); }
     using (scope)
     {
-        Exception? error = Attempt(message);
-        if (error != null)
-            Console.WriteLine($"failed: {error.Message}");
-        return error == null;
+        try
+        {
+            FailLate(message).GetAwaiter().GetResult();
+            return true;
+        }
+        catch (IOException e)
+        {
+            Console.WriteLine($"failed: {e.Message}");
+            return false;
+        }
     }   // the tasks and the exception are freed here
 }
 ```
@@ -203,20 +245,23 @@ static bool TryOnce(Arena own, string message)
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let attempt (message: string) =
+    try
+        (failLate message).GetAwaiter().GetResult()
+        true
+    with :? IOException as e ->
+        printfn "failed: %s" e.Message
+        false
+
 [<Safety "the task has ended, and only a bool leaves the scope">]
 let tryOnce (own: Arena) (message: string) =
-    arena own {
-        match Catch.result (fun () -> (failLate message).Wait()) with
-        | Ok () -> return true
-        | Error e ->
-            printfn "failed: %s" e.Message
-            return false
-    }   // the tasks and the exception are freed here
+    arena own { return attempt message }
 ```
 
-Without the object scope, `Attempt(message)` leaves about 540 bytes per call in
-C# and the F# version leaves about 960 bytes (Debug build on a Mac). With the
-scope, a call leaves nothing behind.
+In F# the `try` is in a function of its own, because an `arena` block can't contain `try ... with`.
+
+Without the scope, a call that fails leaves about 470 bytes in C# (Debug build on a Mac). With it, nothing
+stays behind.
 
 `own` is an [arena](../../concepts/glossary.html#arena) that the caller makes once, before its loop.
 While `TryOnce` waits, other tasks and fibers run. **None of them may use the same arena**, or one frees
@@ -227,18 +272,17 @@ what another still needs, and the program crashes. Give each task or fiber that 
 
 ### Files and cleanup in an async method
 
-After a throw, `Catch.Run` closes the files and sockets that were opened inside it. An async method
-does the same with those it opened itself, even when it waited between opening the file and the
-throw, and also when it is canceled.
+Open files and connections with `using`, and release other things in a `finally`. Both work across an
+`await`, as in other code.
+
+An async method also does what [`Catch.Run` does](clean-up-after-an-error.html#what-catch.run-closes): when
+it fails or is canceled, it closes the files and sockets it opened itself and left open without a `using`.
 
 - If the method returns normally, the files stay open for the caller.
 - A file the caller opened stays the caller's to close.
 - To keep a file open after a failure, call
-  [`Catch.Keep`](clean-up-after-an-error.html#keep-a-file-open-after-a-failure), as in other code.
-- The native SDK runs supported C# `finally` blocks and `using` disposals
-  across `await`. With handlers disabled, a throw skips that cleanup.
-- A stream closed by `Catch.Run` without disposal loses buffered data.
-  Call `Flush` where that matters.
+  [`Catch.Keep`](clean-up-after-an-error.html#keep-a-file-open-after-a-failure).
+- A file closed this way loses what was still in its buffer. `using` writes it out.
 
 [`Catch.Defer`](clean-up-after-an-error.html#register-cleanup-with-catch.defer) registers a
 function that runs after a throw. Registered in an async method, it stays registered while the
@@ -247,20 +291,13 @@ method waits. It runs if the method fails or is canceled, and is forgotten if th
 One case is different. The function you pass to `Catch.RunAsync` may itself not be async, and just
 return the task of another method. What it registered then stays until that task finishes.
 
-<div class="lang-text" data-lang="fsharp">
-
-Inside `task { }` and `async { }` you can also use `try ... with` and `try ... finally`, which work
-as in .NET. [F# async, tasks and agents](../fsharp/fsharp-async-and-agents.html) shows both.
-
-</div>
-
 <a id="each-fiber-and-each-thread-has-its-own"></a>
 
 ## Fibers and threads
 
 A [fiber](../concurrency/use-fibers.html) is a lightweight thread. Several fibers take turns on one
-real thread, and `Fiber.Run()` runs them until all are finished. A throw only reaches a `Catch.Run`
-in the same fiber. A `Catch.Run` around `Fiber.Run()` doesn't catch what a fiber throws. So put
+real thread, and `Fiber.Run()` runs them until all are finished. A throw only reaches a handler
+in the same fiber. A `try` around `Fiber.Run()` doesn't catch what a fiber throws. So put
 one inside each fiber that should be able to fail:
 
 ```csharp no-sample
@@ -269,9 +306,14 @@ using System.IO;
 
 Fiber.Spawn("first", static name =>
 {
-    Exception error = Catch.Run(() => Work(name));
-    if (error != null)
-        Console.WriteLine($"{name}: {error.Message}");
+    try
+    {
+        Work(name);
+    }
+    catch (IOException e)
+    {
+        Console.WriteLine($"{name}: {e.Message}");
+    }
 });
 Fiber.Spawn("second", static name => Console.WriteLine($"{name}: done"));
 Fiber.Run();
@@ -288,9 +330,8 @@ open System.IO
 let work (name: string) : unit = raise (IOException "no answer")
 
 Fiber.Spawn("first", fun name ->
-    match Catch.result (fun () -> work name) with
-    | Ok () -> ()
-    | Error e -> printfn "%s: %s" name e.Message)
+    try work name
+    with :? IOException as e -> printfn "%s: %s" name e.Message)
 |> ignore
 Fiber.Spawn("second", fun name -> printfn "%s: done" name) |> ignore
 Fiber.Run()
@@ -302,16 +343,16 @@ second: done
 ```
 
 The first fiber fails, and the second one still runs. A fiber may also wait inside its
-`Catch.Run`, for example for data from a socket. A throw after the wait is still caught.
+`try`, for example for data from a socket. A throw after the wait is still caught.
 
 The same rule holds for everything that runs separately from the code that started it:
 
-| Where the code runs | Where to put `Catch.Run` |
+| Where the code runs | Where to put the `try` |
 |---|---|
 | a timer's callback | inside the callback, because it runs in a fiber |
-| the body of `Parallel.For` | inside the body, because it runs on several threads. A throw that leaves the body ends the program, even with a `Catch.Run` around the loop: the other threads would be left working for a loop that is gone. |
+| the body of `Parallel.For` | inside the body, because it runs on several threads. A throw that leaves the body ends the program, even with a `try` around the loop: the other threads would be left working for a loop that is gone. |
 
-Be careful with a file or socket that two threads use. If it was opened inside a `Catch.Run`, a
+Be careful with a file or socket that two threads use. If it was opened inside a `Catch.Run` or an async method, a
 throw there closes it, although the other thread still needs it. Open it on the thread that
 uses it, or call [`Catch.Keep`](clean-up-after-an-error.html#keep-a-file-open-after-a-failure)
 before you hand it over.
@@ -319,15 +360,11 @@ before you hand it over.
 ## Interrupt handlers
 
 On a microcontroller, an interrupt handler is a method the hardware starts in the middle of
-whatever the program is doing. Catch a failure inside the interrupt itself.
-On Pico 2 and Uno R4, the native SDK supports ordinary `try`/`catch` there,
-including bounds failures and `throw null`. `Catch.Run` also works inside
-the interrupt. A handler around the interrupted code cannot catch it.
+whatever the program is doing. Catch a failure inside the handler itself: a `try` around the
+interrupted code can't.
 
-A handler can start while the program is in the middle of making an object, so it must not make
-objects itself. A lambda is an object too. So make the callback before you turn interrupts on, and
-keep it in a static field. This Pico 2 program adds up three numbers, one at each tick of a timer,
-and counts the ticks that found no number:
+This Pico 2 program adds up three numbers, one at each tick of a timer, and counts the ticks that found
+no number:
 
 ```csharp no-sample
 using System;
@@ -340,15 +377,17 @@ static class Program
     static readonly int[] s_samples = [10, 20, 30];
     static int s_next, s_total, s_errors;
 
-    // Made before interrupts start: a handler must not make objects.
-    static readonly Action AddSample =
-        () => s_total += s_samples[s_next++];
-
     [UnmanagedCallersOnly]
     static void OnTick()
     {
-        if (Catch.Run(AddSample) != null)
+        try
+        {
+            s_total += s_samples[s_next++];
+        }
+        catch (IndexOutOfRangeException)
+        {
             s_errors++; // the index was past the end
+        }
     }
 
     static void Main()
@@ -367,13 +406,8 @@ static class Program
 total 60, 2 errors
 ```
 
-From the fourth tick on, the index is past the end of the array. `Catch.Run` returns the exception,
-and the program goes on.
-
-The build shows two ZERO027 warnings for the line with `Catch.Run`: one says that it allocates, the
-other that it may wait for a lock. `Catch.Run` does these things only if its callback opens a file
-or socket or takes a lock, so don't do that in a handler. The callback above does neither.
-[Check interrupt and signal handlers](check-interrupt-handlers.html) explains the warning.
+From the fourth tick on, the index is past the end of the array. The `catch` counts it, and the program
+goes on.
 
 More rules for handlers:
 
@@ -382,15 +416,20 @@ More rules for handlers:
   the handlers of both processor cores share it. Its message is only the name of the exception
   type. A bad register number gives `ArgumentOutOfRangeException` without a parameter name, for
   example. Outside a handler the messages are the usual ones.
-- **`throw new ...` still allocates**, so don't write it in a handler.
-- **Keep `AllocateObjectsHere` blocks, heap guards and scratch memory out of handlers.** The
-  `Catch.Run` of a handler doesn't restore these settings, because the other core may be using
-  them.
+- **`throw new ...` allocates**, so don't write it in a handler. The interrupt can come while the program
+  is in the middle of making an object, so a handler must not make objects itself. A lambda that uses
+  a variable from outside is an object too.
+- **`Catch.Run` works as well**, with a callback made before the interrupts start and kept in a static
+  field. The build warns about it with ZERO027, because it allocates or waits for a lock if its callback
+  opens a file or takes a lock.
+  [Check interrupt and signal handlers](check-interrupt-handlers.html) explains the warning.
+- **Keep `AllocateObjectsHere` blocks, heap guards and scratch memory out of handlers.** A throw
+  in a handler doesn't restore these settings, because the other core may be using them.
 - **A `Lazy<T>` can fail too.** If its factory can fail one of these checks, read its `Value`
-  inside the handler's `Catch.Run`.
+  inside the handler's `try`.
 
 The sample [InterruptCatches](https://github.com/OnurGumus/zero-csharp/blob/master/samples/InterruptCatches.cs)
-does this for a timer and for an interrupt line.
+shows the `Catch.Run` form for a timer and for an interrupt line.
 
 ## How it works
 

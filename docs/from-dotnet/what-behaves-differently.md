@@ -13,7 +13,7 @@ The first two sections affect almost every program. Read those, and use the rest
 
 | What you see | Section |
 |---|---|
-| The program stops at an exception that you catch | [Exceptions](#exceptions) |
+| The build stops with ZERO039, or the program stops at an exception that you catch | [Exceptions](#exceptions) |
 | `finally` or `Dispose` didn't run | [Exceptions](#exceptions) |
 | Memory grows while the program runs | [Memory](#memory) |
 | `leak:` or `growth:` lines appear | [Memory](#memory) |
@@ -27,14 +27,16 @@ The first two sections affect almost every program. Read those, and use the rest
 
 ## Exceptions
 
-The native SDK supports [ordinary handlers](../how-to/errors/recover-from-errors.html#use-ordinary-handlers)
-in C# and F# by default. It reports ZERO039 for unsupported handlers.
+`try`, `catch`, `finally` and `using` [work as on .NET](../how-to/errors/recover-from-errors.html). These are the
+differences:
 
-With `ZeroExceptionHandling=false` or a direct bflat build, a throw skips
-intervening handlers, including `finally` and `using` disposals. A throw
-outside `Catch.Run` then ends the program. To recover in this mode, use
-[`Catch.Run`](first-port.html#step-3-recover-with-catch.run) and
-[put cleanup after it](../how-to/errors/recover-from-errors.html#nothing-runs-on-the-way-back).
+- **A few forms are refused** with ZERO039, such as a `when` condition on a C# `catch`
+  ([the list](../how-to/errors/recover-from-errors.html#what-the-build-refuses)).
+- **Some exceptions still end the program**, for example one that leaves a static constructor
+  ([What can't be caught](../how-to/errors/recover-from-errors.html#what-cant-be-caught)).
+- **Many messages are shorter.** Test the type of an exception, not its text.
+- **In some builds, `catch` and `finally` don't run:** native libraries, and SDK 0.27.0 and earlier
+  ([When catch blocks don't run](../how-to/errors/without-catch-blocks.html)).
 
 ## Memory
 
@@ -188,8 +190,8 @@ Commander X16 or the microcontrollers. In both worlds, don't save a hash code in
 
 ## Threads
 
-**An exception that escapes a `Parallel.For` iteration stops the program.** An outer
-`Catch.Run` can't catch it. Call `Catch.Run` inside the iteration so the worker can
+**An exception that escapes a `Parallel.For` iteration stops the program.** Neither a `try` around the loop
+nor an outer `Catch.Run` can catch it. Call `Catch.Run` inside the iteration so the worker can
 handle the error before it returns.
 
 For example, you can count how many files won't open. Give each attempt its own

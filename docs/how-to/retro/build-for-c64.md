@@ -182,8 +182,8 @@ Reading and printing text differ from a PC in a few ways:
 
 ## When a program stops with an error
 
-A failed cast, an index out of range or an exception that no
-[`Catch.Run`](../../concepts/glossary.html#catch.run) catches ends the program with a message on the
+A failed cast, an index out of range or another exception that
+[no `catch` block handles](../errors/recover-from-errors.html) ends the program with a message on the
 screen. The exit code is 134, but only an emulator can see it.
 
 After the message comes the place where it happened, as a list of addresses in memory:

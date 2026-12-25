@@ -282,45 +282,56 @@ that opened it, and must not stay open across an `await`.
 arena, the first to finish frees memory that the other still needs, and the program crashes. So make one arena in each
 [thread](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena) and in each task or fiber that calls this function.
 
-If the file may be missing, handle the exception [inside the async function](#if-the-file-cant-be-opened). An exception that
-leaves the scope leaves its objects in the arena.
+If the file may be missing, handle the exception [inside the async function](#if-the-file-cant-be-opened). If an
+exception leaves the scope, some memory stays after each error.
 
 ## If the file can't be opened
 
 The exception comes out where you await the task. It has the same type and message as from the ordinary call.
 
-<div class="lang-text" data-lang="csharp">
-
-In a native Zero program a `catch` block never runs, so use `Catch.RunAsync`. It runs your async code and returns the
-exception, or `null` if there was none:
+Catch it with `try` and `catch`, or `try ... with` in F#, as in .NET:
 
 ```csharp no-sample
-Exception error = await Catch.RunAsync(async () =>
+static async Task Show(string path)
 {
-    string text = await File.ReadAllTextAsync("none.txt");
-    Console.WriteLine(text);
-});
-if (error != null)
-    Console.WriteLine(error.Message);
+    try
+    {
+        string text = await File.ReadAllTextAsync(path);
+        Console.WriteLine(text);
+    }
+    catch (FileNotFoundException error)
+    {
+        Console.WriteLine(error.Message);
+    }
+}
 ```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let show (path: string) = task {
+    try
+        let! (text: string) = File.ReadAllTextAsync(path)
+        printfn "%s" text
+    with :? FileNotFoundException as error ->
+        printfn "%s" error.Message
+}
+```
+
+<div class="lang-text" data-lang="csharp">
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
 
 </div>
 
 <div class="lang-text" data-lang="fsharp">
 
-Inside `task { }` you can use `try ... with` for this, as in .NET:
-
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-let show (path: string) = task {
-    try
-        let! (text: string) = File.ReadAllTextAsync(path)
-        printfn "%s" text
-    with e -> printfn "%s" e.Message
-}
-(show "none.txt").Wait()
-```
+A handler directly inside `task { }` or `async { }`, as here, works in SDK 0.27.0 too. Any other handler needs a newer
+SDK. In 0.27.0, [`with` and `finally` never run](../errors/without-catch-blocks.html) there.
 
 </div>
+
+`await Show("none.txt")` in C#, or `do! show "none.txt"` in F#, prints:
 
 ```text
 Could not find file '/home/ann/shop/none.txt'.

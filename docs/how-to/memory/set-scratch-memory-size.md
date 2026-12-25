@@ -70,9 +70,9 @@ let twice =
 Arena.Scratch(twice)
 ```
 
-The second request goes over the limit and throws an `OutOfMemoryException`. If you called the function
-through [`Catch.Run`](../errors/handle-out-of-memory.html), you get the exception back from it.
-Otherwise the program ends with this message:
+The second request goes over the limit and throws an `OutOfMemoryException`. You can
+[catch it](../errors/handle-out-of-memory.html) around the call of `Arena.Scratch`. If nothing catches
+it, the program ends with this message:
 
 ```text
 Arena "scratch":
@@ -204,7 +204,7 @@ If you don't need the buffer to be in a certain place, prefer `ScratchOnStack`. 
 
 With `ScratchOnStack` and with your own buffer, the size is fixed. This includes every `Arena.Scratch` call
 that your function makes, because those calls use the same buffer. A function that needs more throws an
-`OutOfMemoryException`. If no `Catch.Run` is waiting for it, the program ends with:
+`OutOfMemoryException`. If nothing catches it, the program ends with:
 
 ```text
 Arena "scratch buffer":

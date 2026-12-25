@@ -634,7 +634,6 @@ These behave a little differently:
 | `Sin`, `Log`, `CosPi` and most other functions | Give what `MathF` gives for a single number | Can differ in the last digits |
 | `ExpM1`, `Exp2M1`, `Exp10M1` | Calculated in `double` | `Exp(x) - 1`, which loses digits near 0 |
 | The type's name in `ToString` | Only for simple types such as `Single`. Others show `T` | For every type |
-| An error, such as shapes that don't fit | The same exception and message. It ends the program unless [`Catch.Run`](../../concepts/glossary.html#catch.run) catches it | An exception |
 
 ## In the zero-csharp repository
 

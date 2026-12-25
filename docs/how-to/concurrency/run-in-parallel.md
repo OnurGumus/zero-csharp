@@ -184,9 +184,9 @@ then, so both may change `total` without `Interlocked`, and `total` ends at 4,95
 
 Put a [cancellation token](cancel-work-and-set-timeouts.html) into the options: `new
 ParallelOptions { CancellationToken = token }`. When the token is canceled, the loop starts no new
-steps, waits for the steps that are running, and then throws an `OperationCanceledException`. An
-exception ends the program in [zero mode](../../concepts/glossary.html#zero-mode), so put the loop
-inside a [`Catch.Run`](../../concepts/glossary.html#catch.run) if you want to go on after it.
+steps, waits for the steps that are running, and then throws an `OperationCanceledException`. It is
+thrown on the thread that called the loop, so put `try` and `catch` around the loop to go on after
+it.
 
 ### Pass data in instead of capturing it
 
@@ -246,8 +246,8 @@ it accepts and when it is worth it.
 ## Mistakes to avoid
 
 - **An exception in one step ends the whole program**, whichever thread it is on. .NET would
-  collect such exceptions in an `AggregateException`. A `Catch.Run` around the loop doesn't help.
-  Put a `Catch.Run` inside the function that may fail.
+  collect such exceptions in an `AggregateException`. A `try` around the loop doesn't help. Put the
+  [`try` and `catch`](../errors/recover-from-errors.html) inside the function that may fail.
 - **Don't add to one `List<T>`, `Dict` or other collection from several threads.** Items get lost
   or worse. Use an array with a place for each step, or [protect the
   collection](protect-shared-data.html).

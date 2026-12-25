@@ -611,6 +611,36 @@ test_exception_handling() {
         ! grep -q 'ZERO039.*StackBuffer.*stackalloc' "$LOG"; then
         fail "$name" "stackalloc in an outlined try needs a diagnostic"; return
     fi
+    dir=$(fixture fsexceptions exceptions-sequence)
+    if run_in "$dir" exceptions-sequence build -p:DefineConstants=SEQUENCE ||
+        ! grep -q 'ZERO039.*try/with in a sequence' "$LOG"; then
+        fail "$name" "a handler that a sequence would ignore needs a diagnostic"; return
+    fi
+    pass "$name"
+}
+
+# The examples of docs/how-to/errors/ with ordinary handlers print what the
+# pages say, and the ones in a scope leave nothing on the heap.
+test_exception_examples() {
+    local name="docs examples with try/catch/finally" project dir cfg exe
+    can_build "$name" || return
+    for project in cserrors fserrors; do
+        dir=$(fixture "$project")
+        for cfg in Release Debug; do
+            if ! run_in "$dir" "$project-$cfg" build -c "$cfg"; then
+                fail "$name" "$project $cfg did not build"; return
+            fi
+            exe=$(exe "$dir/bin/$cfg/$TFM/$project")
+            # The message names the whole path of the missing file.
+            if ! (cd "$dir" && "$exe") > "$WORK/$project.raw" 2>&1; then
+                fail "$name" "$project $cfg failed: $(tail -c 300 "$WORK/$project.raw")"; return
+            fi
+            sed "s|'[^']*[/\\\\]b\\.txt'|'b.txt'|" "$WORK/$project.raw" > "$WORK/$project.out"
+            if ! same_output "$WORK/$project.out" "$dir/expected.txt" "$WORK/$project.diff"; then
+                fail "$name" "$project $cfg printed: $(head -c 300 "$WORK/$project.diff")"; return
+            fi
+        done
+    done
     pass "$name"
 }
 
@@ -1706,7 +1736,7 @@ test_web_tutorial() {
 # RAM, so it comes with its code in banks (NATIVE.BNK, named after the project)
 # and with cx16/math.c from the package. Where x16emu is, it runs.
 test_cx16_target() {
-    local name="cx16 target" dir math out
+    local name="cx16 target" dir math out group
     can_build "$name" || return
     case "$HOST_RID" in
         linux-x64|win-x64) ;;
@@ -1770,6 +1800,13 @@ test_cx16_target() {
             fail "$name" "SmallMathFunctions's output: $(cat "$WORK/cx16.diff")"; return
         fi
     fi
+    # Handlers and using need the runtime's saved stack position.
+    for group in HANDLERS_ONLY CATCH_API_ONLY; do
+        dir=$(fixture csexceptions "cx16-$group")
+        if ! run_in "$dir" "cx16-$group" build -c Release -p:ZeroTarget=cx16 -p:DefineConstants="$group"; then
+            fail "$name" "exception handling ($group) did not build"; return
+        fi
+    done
     # Cleaning takes the bank file with it.
     if ! run_in "$math" cx16-clean clean -p:ZeroTarget=cx16; then fail "$name" "dotnet clean failed"; return; fi
     if [ -e "$out/native.prg" ] || [ -e "$out/NATIVE.BNK" ]; then fail "$name" "dotnet clean left the program behind"; return; fi
@@ -8029,7 +8066,7 @@ ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async t
     database
     fsharp_wasm
     generic_witness
-    native_hello_runs exception_handling exception_library exception_state exception_noalloc exception_interrupt exception_vector musl musl_archive cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_publish dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
+    native_hello_runs exception_handling exception_examples exception_library exception_state exception_noalloc exception_interrupt exception_vector musl musl_archive cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_publish dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger lldb_properties macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates todo_templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere fsharp_source_generator fsharp_source_generator_library json_context xml_serializer inherited_settings clean_and_rebuild
@@ -8781,27 +8818,39 @@ test_port_check() {
     if ! run_in "$(fixture fstoplevel port-sdk)" port-sdk msbuild -getProperty:ZeroSdkVersion; then
         fail "$name" "could not resolve the SDK"; return
     fi
+    # Program.cs has handlers that the native build runs: none is reported.
     if ! run_in "$dir" port-cs zero check cs/App.csproj; then fail "$name" "clean C# failed"; return; fi
     if ! grep -q "1 source file checked with ZeroCSharp.Sdk/$VERSION" "$LOG"; then fail "$name" "wrong files or SDK"; return; fi
     code=0; run_in "$dir" port-unknown zero check cs/App.csproj --framework net8.0 || code=$?
     if [ "$code" != 2 ] || ! grep -q "Unknown framework" "$LOG"; then fail "$name" "accepted a nonexistent target"; return; fi
     mv "$dir/cs/Program.cs" "$dir/cs/Original.txt"
-    sed 's/>Exe</>library</' "$dir/cs/App.csproj" > "$dir/cs/Library.csproj"
+    sed 's/>Exe</>library</; s|</OutputType>|&<NativeLib>Shared</NativeLib>|' "$dir/cs/App.csproj" > "$dir/cs/Library.csproj"
     echo 'public class Library { }' > "$dir/cs/Program.cs"
     if ! run_in "$dir" port-library zero check cs/Library.csproj; then fail "$name" "lowercase library failed"; return; fi
     mv "$dir/cs/Review.txt" "$dir/cs/Program.cs"
     code=0; run_in "$dir" port-cs-review zero check cs/App.csproj || code=$?
     if [ "$code" != 1 ]; then fail "$name" "C# findings exited with $code"; return; fi
-    for pattern in "Missing names or APIs (2)" "Program.cs(7," "CS0117" "Possible reflection (1)" "Exception handling differences (1)" "Possible allocations in loops (1)"; do
+    for pattern in "Missing names or APIs (2)" "Program.cs(7," "CS0117" "Possible reflection (1)" "Exception handling differences (1)" "Program.cs(4," "Possible allocations in loops (1)"; do
         if ! grep -Fq "$pattern" "$LOG"; then fail "$name" "C# report missing $pattern"; return; fi
     done
+    mv "$dir/cs/Handlers.txt" "$dir/cs/Program.cs"
+    code=0; run_in "$dir" port-cs-handlers zero check cs/App.csproj || code=$?
+    if [ "$code" != 1 ] || ! grep -Fq "Exception handling differences (9)" "$LOG" || ! grep -Fq "Program.cs(41," "$LOG" ||
+        ! grep -Fq "Program.cs(4," "$LOG" || ! grep -Fq "Program.cs(12," "$LOG"; then
+        fail "$name" "expected four iterators and five stackallocs"; return
+    fi
+    # Where handlers don't run, every one is reported, and nothing else.
+    code=0; run_in "$dir" port-cs-off zero check cs/Library.csproj || code=$?
+    if [ "$code" != 1 ] || ! grep -Fq "Exception handling differences (4)" "$LOG" || ! grep -Fq "doesn't run catch" "$LOG"; then
+        fail "$name" "expected every handler of a native library"; return
+    fi
     code=0; run_in "$dir" port-multi zero check fs/App.fsproj || code=$?
     if [ "$code" != 2 ] || ! grep -q -- "--framework" "$LOG"; then fail "$name" "framework choice missing"; return; fi
     if ! run_in "$dir" port-fs zero check fs/App.fsproj --framework net10.0; then fail "$name" "clean F# failed"; return; fi
     code=0; run_in "$dir" port-fs-review zero check fs/App.fsproj --framework net11.0 || code=$?
     if [ "$code" != 1 ]; then fail "$name" "F# findings exited with $code"; return; fi
     for pattern in "3 source files" "Review.fs(4," "FS0741" "ProjectReference" "Possible reflection (1)" \
-        "Exception handling differences (6)" "Review.fs(7," "Review.fs(8," "Review.fs(13," "Review.fs(14," "Review.fs(19," \
+        "Exception handling differences (6)" "Review.fs(26," "Review.fs(31," "Review.fs(51," "Review.fs(75," "Review.fs(84," "Review.fs(87," \
         "Possible allocations in loops (1)"; do
         if ! grep -Fq "$pattern" "$LOG"; then fail "$name" "F# report missing $pattern"; return; fi
     done

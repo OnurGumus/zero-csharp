@@ -46,11 +46,18 @@ Fiber.Run();
 
 static void Serve(TcpClient client)
 {
-    Exception? error = Catch.Run(ref client,
-        static (ref TcpClient c) => Echo(c));
-    client.Dispose();
-    if (error != null)
-        Console.WriteLine($"A connection failed: {error.Message}");
+    try
+    {
+        Echo(client);
+    }
+    catch (Exception e)
+    {
+        Console.WriteLine($"A connection failed: {e.Message}");
+    }
+    finally
+    {
+        client.Dispose();
+    }
 }
 
 static void Echo(TcpClient client)
@@ -62,6 +69,8 @@ static void Echo(TcpClient client)
         stream.Write(buffer[..n]);
 }
 ```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
 
 `IPAddress.Loopback` is 127.0.0.1, the address of your own computer. Other machines can't connect to
 it. Use `IPAddress.Any` to accept connections from everywhere.
@@ -94,21 +103,19 @@ A native Zero program has no garbage collector, and this server runs for a long 
 buffer with `new byte[512]`, every client would leave 512 bytes behind for good. `stackalloc` takes the bytes
 from the fiber's own stack, and they are free again when `Echo` returns.
 
-For the same reason `Catch.Run` gets the client as a value of its own, with `ref client`. With the shorter
-`Catch.Run(() => Echo(client))`, the lambda has to remember `client`, and C# makes a new object for that
-each time.
-
 The objects that describe a connection, such as the `TcpClient`, still stay in memory: about 200 bytes for
-each client, measured on a Mac with SDK 0.27.0. That is 200 MB after a million clients. For a server that
+each client, measured on a Mac. That is 200 MB after a million clients. A connection
+that fails leaves about 300 more for the exception. For a server that
 takes that many, use the [HTTP server package](serve-http.html), which frees what a request creates.
 
-### Why the server uses Catch.Run
+<a id="why-the-server-uses-catch.run"></a>
 
-In a native Zero program an exception that nothing handles ends the whole program, with all its
-connections. A `catch` block doesn't help, because it never runs.
-[`Catch.Run`](../errors/recover-from-errors.html) takes its place: it runs your code and returns the
-exception, or `null`. With one `Catch.Run` in each connection's fiber, a mistake in one connection
-ends only that connection.
+### Why the server catches exceptions
+
+An exception that nothing catches ends the whole program, with all its connections. With one `try`
+block in each connection's fiber, a mistake in one connection ends only that connection. The
+`finally` block closes the client in every case.
+[Recover from errors](../errors/recover-from-errors.html) explains both.
 
 `TryAcceptTcpClient` returns `false` instead of throwing, for example when the system has no room
 for another connection. [Handle network errors](handle-network-errors.html) shows both in more

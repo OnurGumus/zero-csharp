@@ -39,7 +39,7 @@ type on targets that require alignment.
 
 Not there yet: `%A` (the compiler refuses it without reflection), `asin`/`acos`/`atan`/`sinh`/`cosh`/`tanh` (`Math.Asin` and the rest are there), `dict` and `Map`'s `IDictionary` view.
 
-Inside `async` and `task`, `try ... with` works through `Catch.Run`. For synchronous code, the SDK's experimental [`ZeroExceptionHandling`](../docs/how-to/errors/recover-from-errors.md#use-ordinary-handlers) option enables simple typed handlers and `try ... finally` by default in native executables and their Zero libraries. `Catch.result` returns an error as a value with either setting.
+`try ... with` and `try ... finally` work, with typed cases, `when` and `Failure`, in executables built with the SDK and in the Zero libraries they use ([Recover from errors](../docs/how-to/errors/recover-from-errors.md)). A program built with bflat directly skips them on a throw, except inside `async` and `task`, whose builders use `Catch.Run`. `Catch.result` returns an error as a value everywhere.
 
 ## Arbitrary-precision integers
 

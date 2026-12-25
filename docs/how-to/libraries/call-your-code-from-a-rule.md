@@ -593,8 +593,9 @@ The engine limits the rule. It doesn't limit your functions:
   stays.
 - **A timeout ends the waiting, and not the work.** An async function that ignores its `CancellationToken` goes on
   in the background.
-- **Your functions must not throw in a zero program.** In .NET, an exception from a function reaches your code. In
-  a zero program it ends the program. If an async function's task fails, the status is `HostError`.
+- **An exception from your function reaches your code**, as in .NET. [Catch it](../errors/recover-from-errors.html)
+  around `Run`. The engine can run the next rule after that. If an async function's task fails, the status is
+  `HostError`.
 - **Keep everything alive while the engine uses it.** In a zero program, don't make the host, the fields or their
   functions inside a [scope](../../concepts/glossary.html#object-scope) that ends before the engine is finished.
   The same is true for async work that was cut off by a timeout.

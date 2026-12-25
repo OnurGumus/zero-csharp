@@ -165,7 +165,7 @@ string lastId = "";
 TimeSpan pause = TimeSpan.FromSeconds(1);
 for (int attempt = 0; attempt < 3; attempt++)
 {
-    Exception error = await Catch.RunAsync(async () =>
+    try
     {
         using var request = new HttpRequestMessage(
             HttpMethod.Get, "http://127.0.0.1:5080/countdown");
@@ -184,8 +184,12 @@ for (int attempt = 0; attempt < 3; attempt++)
             if (parser.ReconnectionInterval >= TimeSpan.Zero)
                 pause = parser.ReconnectionInterval;
         }
-    });
-    Console.WriteLine(error == null ? "ended" : error.Message);
+        Console.WriteLine("ended");
+    }
+    catch (Exception e)   // whatever went wrong, connect again
+    {
+        Console.WriteLine(e.Message);
+    }
     if (pause > TimeSpan.FromMinutes(1))
         pause = TimeSpan.FromMinutes(1);   // the longest wait we accept
     await Task.Delay(pause);
@@ -194,54 +198,49 @@ for (int attempt = 0; attempt < 3; attempt++)
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
 open System
 open System.Net.Http
 open System.Net.ServerSentEvents
 open System.Threading.Tasks
 
-let client = new HttpClient()
-let lastId = ref ""
-let pause = ref (TimeSpan.FromSeconds(1.0))
+let follow (client: HttpClient) =
+    let mutable lastId = ""
+    let mutable pause = TimeSpan.FromSeconds(1.0)
+    for attempt in 1 .. 3 do
+        try
+            use request =
+                new HttpRequestMessage(
+                    HttpMethod.Get, "http://127.0.0.1:5080/countdown")
+            if lastId <> "" then
+                request.Headers.Add("Last-Event-ID", lastId)
+            use reply =
+                client.Send(request, HttpCompletionOption.ResponseHeadersRead)
+            reply.EnsureSuccessStatusCode() |> ignore
+            use stream = reply.Content.ReadAsStream()
+            let parser = SseParser.Create(stream)
+            for item in parser.Enumerate() do
+                Console.WriteLine(item.Data)
+                if not (isNull item.EventId) then
+                    lastId <- item.EventId
+                if parser.ReconnectionInterval >= TimeSpan.Zero then
+                    pause <- parser.ReconnectionInterval
+            printfn "ended"
+        with e -> printfn "%s" e.Message   // connect again all the same
+        if pause > TimeSpan.FromMinutes(1.0) then
+            pause <- TimeSpan.FromMinutes(1.0)   // the longest wait we accept
+        Task.Delay(pause).Wait()
 
-// Reads one connection until it ends. Prints the reason if it fails.
-let listen () =
-    let work () =
-        use request =
-            new HttpRequestMessage(
-                HttpMethod.Get, "http://127.0.0.1:5080/countdown")
-        if lastId.Value <> "" then
-            request.Headers.Add("Last-Event-ID", lastId.Value)
-        use reply =
-            client.Send(request, HttpCompletionOption.ResponseHeadersRead)
-        reply.EnsureSuccessStatusCode() |> ignore
-        use stream = reply.Content.ReadAsStream()
-        let parser = SseParser.Create(stream)
-        for item in parser.Enumerate() do
-            Console.WriteLine(item.Data)
-            if not (isNull item.EventId) then
-                lastId.Value <- item.EventId
-            if parser.ReconnectionInterval >= TimeSpan.Zero then
-                pause.Value <- parser.ReconnectionInterval
-    match Catch.result work with
-    | Ok () -> printfn "ended"
-    | Error e -> printfn "%s" e.Message
-
-for attempt in 1 .. 3 do
-    listen ()
-    if pause.Value > TimeSpan.FromMinutes(1.0) then
-        pause.Value <- TimeSpan.FromMinutes(1.0)   // the longest wait we accept
-    Task.Delay(pause.Value).Wait()
+follow (new HttpClient())
 ```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
 
 This short example keeps the event strings and request objects in native
 Zero. For repeated connections, [use one temporary scope per connection
 and one per event](#give-each-connection-its-own-scope) when you can
 start over. To resume from an ID after a failure, [copy the ID before
 freeing the event](#reconnect-without-leaking).
-
-`Catch.RunAsync` in C# and `Catch.result` in F# give you the exception if the connection fails, so the loop can go on. In a native
-Zero program a `catch` block never runs.
 
 - `item.EventId` is `null` if the event has no ID. The program then keeps the ID from before. An empty ID is something else: with
   it, the server says that you should forget the old one.

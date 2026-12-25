@@ -432,8 +432,8 @@ Indonesian, Vietnamese and Malay. You can also ask for a language without a coun
 `zh-Hans`. `CultureInfo.GetCultures` lists all of them.
 
 An unknown name throws `CultureNotFoundException`. That includes names .NET knows, such as
-`sw-KE` for Swahili in Kenya. If the name comes from a user, handle the exception with
-[`Catch.Run`](../../concepts/glossary.html#catch.run) when you look up the culture.
+`sw-KE` for Swahili in Kenya. If the name comes from a user, [catch the exception](../errors/recover-from-errors.html)
+when you look up the culture.
 
 `GetCultureInfo("de-DE")` returns the same read-only object on later calls.
 `new CultureInfo("de-DE")` makes a separate writable object each time. Keep that object

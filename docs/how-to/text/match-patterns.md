@@ -489,8 +489,8 @@ refused when you create the `Regex`.
 
 ## When a pattern is wrong
 
-`Regex.Create` throws an exception when it can't use the pattern. If you don't catch it with
-[`Catch.Run`](../../concepts/glossary.html#catch.run), the program ends with the message.
+`Regex.Create` throws an exception when it can't use the pattern. If you don't
+[catch it](../errors/recover-from-errors.html), the program ends with the message.
 
 | Problem | Exception | Message, for example |
 |---|---|---|

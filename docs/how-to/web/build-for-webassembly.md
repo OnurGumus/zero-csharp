@@ -231,7 +231,7 @@ sections below it explain the ones that can surprise you:
 |---|---|
 | Threads | one |
 | Waiting in async code | only for tasks that are already finished; no fibers, timers or channels |
-| Catching an exception | with `Catch.Run`, from SDK 0.26.0 on |
+| Catching an exception | works, except for errors from JavaScript and WebAssembly traps |
 | Files | only in the folders that the runtime allows; none in a page |
 | Network | `HttpClient` on pages; no sockets |
 | Starting other programs | no |
@@ -250,19 +250,19 @@ way to switch between them. Timers and channels need fibers as well.
 
 ### Exceptions
 
-A `catch` block never runs in a zero-mode program, on any target. You recover from an exception
-with [`Catch.Run`](../errors/recover-from-errors.html), which runs a function and gives you
-what it threw. On WebAssembly this works from SDK 0.26.0 on. In SDK 0.25.0, a `throw` ends the
-program.
+`try`, `catch`, `finally` and `using` work as in a native program. [Recover from
+errors](../errors/recover-from-errors.html) explains them. They also handle an index outside an
+array and the use of a null reference.
 
-A `throw` goes straight back to the nearest `Catch.Run`. The `finally` blocks and `using`
-statements in between don't run. `Catch.Run` can't catch an error that comes from the
-JavaScript side, or a WebAssembly **trap**, which is an error such as an illegal memory access
-that stops the module.
+This needs an SDK newer than 0.27.0, the version in the project files above. With 0.27.0, [`catch` and `finally` never
+run](../errors/without-catch-blocks.html), so use `Catch.Run` instead.
 
-It uses WebAssembly's own exception handling (`try_table`). Current browsers have that, but an
-older version of Node may need the option `--experimental-wasm-exnref`. A program that never
-uses `Catch.Run` doesn't contain any of it.
+They can't catch an error that comes from the JavaScript side, or a WebAssembly **trap**, which
+is an error such as an illegal memory access that stops the module.
+
+This uses WebAssembly's own exception handling (`try_table`). Current browsers have that, but an
+older version of Node may need the option `--experimental-wasm-exnref`. A program that only
+prints a text doesn't contain any of it.
 
 ### Network and other programs
 

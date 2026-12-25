@@ -82,9 +82,8 @@ a `Stream` to `XmlWriter.Create`. The writer then uses UTF-8, unless `settings.E
 else, and puts a byte order mark at the start. You can also pass a `TextWriter`.
 
 The writer also checks your calls. A second outermost element, an attribute after the content of its
-element, a name that isn't allowed, or a character that XML can't hold throws an exception. In
-[zero mode](../../concepts/glossary.html#zero-mode), that ends the program unless you run the code with
-[`Catch.Run`](../errors/recover-from-errors.html).
+element, a name that isn't allowed, or a character that XML can't hold throws an exception. That
+ends the program unless you [catch it](../errors/recover-from-errors.html).
 
 ### Free what the writer made
 

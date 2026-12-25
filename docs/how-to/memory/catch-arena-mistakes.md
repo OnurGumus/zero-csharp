@@ -127,8 +127,8 @@ stop in a debugger on the exact line.
 Two messages have no arena line: `collection used after its arena was reset or restored`, and a
 list index that is out of range.
 
-The program then ends with a non-zero exit code. You can't catch this error with
-[`Catch.Run`](../errors/recover-from-errors.html), the way you would catch an exception. After
+The program then ends with a non-zero exit code. A `catch` block can't
+[handle this error](../errors/recover-from-errors.html), because it isn't an exception. After
 such a mistake the program's memory can't be trusted, so there is nothing safe to go on with.
 
 ### Find your message

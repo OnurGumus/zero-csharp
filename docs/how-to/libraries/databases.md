@@ -464,10 +464,9 @@ directly and nothing else on that thread runs until it is done.
 
 ## When a statement fails
 
-A failed statement throws, for example `no such table: item` when you mistype a name. In a zero
-program a `catch` block never runs, and an exception ends the program with its message. To go on
-after a failure, run the work inside [`Catch.Run`](../../concepts/glossary.html#catch.run), which
-returns the exception as a value, or `null` when nothing went wrong.
+A failed statement throws, for example `no such table: item` when you mistype a name. With an SDK
+newer than 0.27.0, you can [catch the exception](../errors/recover-from-errors.html)
+outside a temporary scope and read its message.
 
 For a yes or no result, call `Catch.Run` inside the scope. The helper creates the
 callback after the scope opens, so the scope frees both the callback and any error.

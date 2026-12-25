@@ -90,15 +90,11 @@ left and closes the file:
 So use `using` in C# and `use` in F#, as in the example above. If the stream is never disposed, the
 bytes in the buffer are lost. `Flush` writes the buffer out without closing the file.
 
-There are two situations where `using` doesn't help, because the program never gets to the end of
-the block:
+An exception doesn't change that. When it leaves the block, `using` still writes out the buffer and
+closes the file, also if nothing catches the exception and the program ends.
 
-- **The program ends early**, with `Environment.Exit` or because of an exception that nothing
-  handles.
-- **An exception goes to a `Catch.Run`.** In a native Zero program a `catch` block never runs.
-  [`Catch.Run`](../errors/recover-from-errors.html) takes its place: it runs your code and returns
-  the exception, or `null`. After an exception it closes the files that were opened inside it, but
-  it doesn't write out their buffers.
+**`Environment.Exit` is different.** It ends the program at once, and the program never gets to the
+end of the block. What is still in the buffer is lost, so dispose or flush the stream first.
 
 <a id="files"></a>
 
@@ -118,9 +114,9 @@ The second argument of `FileStream` says what to do if the file exists, or doesn
 `File.OpenRead(path)` and `File.Create(path)` are short forms that also return a `FileStream`.
 
 When opening fails, the constructor throws, for example with `Could not find file
-'/home/ann/missing.txt'.` That ends a native Zero program unless a `Catch.Run` waits for it. If a
-missing file is something you expect, use `TryOpen`. It returns `false` and gives the reason as a
-`FileError`:
+'/home/ann/missing.txt'.` You can [catch that exception](../errors/recover-from-errors.html). If a
+missing file is something you expect, `TryOpen` is simpler. It returns `false` and gives the reason
+as a `FileError`:
 
 <!-- sample: samples/Streams.cs modes -->
 ```csharp
@@ -602,7 +598,7 @@ because the inner block ends first. If you forget it, the file loses the bytes t
 **Calls that use the same arena must run one after another.** Give each thread, and each task or fiber that can wait in the
 middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 
-**An exception must not leave the scope**, or the objects stay in the arena. If the file may be missing, open it with
+**An exception should not leave the scope**, because some memory then stays after each error. If the file may be missing, open it with
 [`TryOpen`](#files).
 
 To add only a line of text, you need no stream at all. [`File.TryAppendAllText`](read-and-write-files.html#write-again-and-again)
@@ -612,7 +608,6 @@ creates nothing.
 
 | .NET | Here |
 |---|---|
-| a `catch` block handles a file that won't open | use [`TryOpen`](#files), or [`Catch.Run`](../errors/recover-from-errors.html) |
 | `new StreamReader("file.txt")` | open the file first: `new StreamReader(File.OpenRead("file.txt"))` |
 | `StreamReader` reads any encoding | it reads UTF-8 only |
 | an `Append` stream can `Seek` back and overwrite what it has just written | its writes always go to the end of the file |

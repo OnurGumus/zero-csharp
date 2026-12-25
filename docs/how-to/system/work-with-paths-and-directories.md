@@ -280,9 +280,8 @@ SDK can't check these calls. See
 
 ## When something goes wrong
 
-The methods that take a string throw, as in .NET. In a native Zero program a throw ends the program,
-unless [`Catch.Run`](../errors/recover-from-errors.html) waits for it. `Catch.Run` is this
-library's replacement for `try`/`catch`: it runs your code and returns the exception, or `null`.
+The methods that take a string throw, as in .NET. [Catch the exception](../errors/recover-from-errors.html)
+if your program should go on. If nothing catches it, the program ends.
 
 | Mistake | Exception |
 |---|---|

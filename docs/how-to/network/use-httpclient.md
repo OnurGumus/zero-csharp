@@ -111,8 +111,7 @@ let showReply (client: HttpClient) (url: string) =
 | The server returned an error | The status number, such as `404` |
 | There was no answer | The reason, such as `SocketException: connection refused` |
 
-The scope closes on all three paths. In a native program a C# `catch` block
-never runs. `TrySend` handles a failed connection without a `catch` or an `await`.
+The scope closes on all three paths. `TrySend` handles a failed connection without a `catch` or an `await`.
 It is specific to Zero.
 
 ### With await
@@ -194,7 +193,7 @@ compiler allocate a continuation on every pass. The SDK warns about that with
 throw an `HttpRequestException` for a 404. All three can throw if the connection
 fails. An exception from the handler reaches the caller when it awaits the
 result. Handle it [outside the handler](../errors/recover-from-errors.html)
-with `Catch.RunAsync` in C# or `try ... with` in an F# task. For frequent
+with `try` and `catch` in C# or `try ... with` in an F# task. For frequent
 connection failures, the synchronous `TrySend` example above also frees the
 error text with each request.
 
@@ -443,8 +442,7 @@ With SDK 0.27.0, or for operations the checker still refuses, use an
 [object scope in an arena](../memory/run-dotnet-code-in-an-arena.html).
 Keep the client outside, give each concurrent worker its own arena and
 close the scope before an `await`. Nothing in the arena may be used after
-the scope closes. Handle exceptions inside an object scope with
-[`Catch.Run`](../errors/recover-from-errors.html).
+the scope closes. An object scope can contain a [`try` with a handler](../errors/recover-from-errors.html#free-the-memory-of-each-try).
 
 For a [download with a timeout on each read](download-large-files.html#keep-the-last-good-copy-and-recover-from-errors),
 keep the stream alive for the whole file and free the objects made by each

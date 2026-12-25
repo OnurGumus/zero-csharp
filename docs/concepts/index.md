@@ -9,9 +9,11 @@ These pages explain how zero mode works and how it differs from .NET. The
 [how-to guides](../how-to/index.html) solve one task each. These pages give you the background,
 so that you know why the guides do what they do.
 
-## The three things to know first
+<a id="the-three-things-to-know-first"></a>
 
-If you know .NET, most of your knowledge is still right. Three things are different:
+## The two things to know first
+
+If you know .NET, most of your knowledge is still right. Two things are different:
 
 1. **Your program runs without .NET.** While you build, the compiler turns your code into a
    program for the processor of the machine. The user doesn't have to install anything. This is
@@ -20,12 +22,11 @@ If you know .NET, most of your knowledge is still right. Three things are differ
    the program ends, unless you create it in a place that you free yourself. For a short program
    that doesn't matter. For a long one, [Memory without a GC](memory.html) helps you choose the
    right place.
-3. **`catch` blocks don't run.** An exception ends the program with a message. When you want to go
-   on after a failure, run the code inside
-   [`Catch.Run`](../how-to/errors/recover-from-errors.html), which returns the exception to you.
+`try`, `catch` and `finally` work as you know them, from the first SDK after 0.27.0. In 0.27.0 and earlier,
+[`catch` blocks don't run](../how-to/errors/without-catch-blocks.html).
 
 **If you read only one page, read [Memory without a GC](memory.html).** If you prefer to learn by
-writing a program, the [quiz tutorial](../tutorial/index.html) uses all three in a small game.
+writing a program, the [quiz tutorial](../tutorial/index.html) uses both in a small game.
 
 ## Start here
 

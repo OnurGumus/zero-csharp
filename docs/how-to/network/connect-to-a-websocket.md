@@ -238,8 +238,8 @@ socket. If you want to connect again, create a new `ClientWebSocket`.
 
 ## When the connection fails
 
-In a native Zero program a `catch` block never runs. Use
-[`Catch.RunAsync`](../errors/catch-errors-in-async-code.html) in C#, or `try ... with` inside `task { }` in F#. These are the most
+An `await` throws if the connection fails. Put it in a `try` block, with `catch` in C# or `with` in F#, as
+[Catch errors in async code](../errors/catch-errors-in-async-code.html) shows. These are the most
 common messages:
 
 | Message | What it means |

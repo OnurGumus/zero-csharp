@@ -127,9 +127,9 @@ Each connection uses new keys. If somebody records your traffic today and steals
 later, they still can't read the recording.
 
 There is also `AuthenticateAsClient(host)`, as in .NET. It throws an `AuthenticationException`
-instead of returning `false`. In a native Zero program an exception ends the program unless a
-[`Catch.Run`](../errors/recover-from-errors.html) handles it, so `TryAuthenticateAsClient` is the
-better choice when you don't control the server.
+instead of returning `false`. [Catch it](../errors/recover-from-errors.html) if your program should
+go on. `TryAuthenticateAsClient` is simpler when you don't control the server, and makes no
+exception.
 
 <a id="choosing-what-to-trust"></a>
 

@@ -200,9 +200,9 @@ The function takes one `int` and returns a `Task<int>`. Inside it, SDK 0.27.0 ac
 - `+`, `-`, `*` and comparisons of numbers. `/` and `%` are refused;
 - waiting with `await Task.Yield()`, or for the task of a `static readonly TaskCompletionSource<int>`. That
   is an object with which another part of the program can send one number to the waiting function;
-- throwing an `InvalidOperationException`. Most other exception types are refused. The build also accepts `try` with
-  `catch`, but [a `catch` block never runs](../errors/recover-from-errors.html) in a native program. Handle the
-  exception where you call the handler;
+- throwing an `InvalidOperationException`. Most other exception types are refused. The build
+  also accepts a `try` with `catch`, but in 0.27.0 [the `catch` never runs](../errors/without-catch-blocks.html). In
+  newer SDKs you can catch the exception inside the function, or around `await count.RunAsync(...)`;
 - [starting child functions](#wait-for-every-child) and waiting for them.
 
 The function must be a static method, and you must pass it by its name, as above. A lambda is refused with

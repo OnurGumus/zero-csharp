@@ -128,17 +128,24 @@ or you canceled. Look at `Error` if you need to know. It is `Success` when the o
 finished.
 
 The other classes behave as in .NET. If you cancel a call on a `Socket`, `TcpListener` or
-`TcpClient`, its task is canceled, and awaiting it throws. Use `Catch.RunAsync`, which runs an async
-function and returns the exception or `null`. Here it sets a time limit for connecting:
+`TcpClient`, its task is canceled, and awaiting it throws an
+`OperationCanceledException`. [Catch it](../errors/recover-from-errors.html) as in .NET. Here it
+sets a time limit for connecting:
 
 ```csharp no-sample
 using var limit = new CancellationTokenSource(200);   // milliseconds
 using var client = new TcpClient();
-Exception? error = await Catch.RunAsync(
-    async () => await client.ConnectAsync(address, 80, limit.Token));
-if (error is OperationCanceledException)
+try
+{
+    await client.ConnectAsync(address, 80, limit.Token);
+}
+catch (OperationCanceledException)
+{
     Console.WriteLine("No answer in time.");
+}
 ```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
 
 ### Connect again and again, with a time limit
 
@@ -229,7 +236,6 @@ If you close a socket while a call is waiting on it, the call ends:
 |---|---|---|
 | a second `ReceiveAsync` on a socket while one is waiting | ends the program. A socket can have one receive and one send at a time | waits for its turn |
 | an error on a `NetworkStream` | `ReadAsync` returns 0 and sets `Error` | throws an `IOException` |
-| an error on a `Socket` | the task fails. Use `Catch.RunAsync` around the `await` | the same, with `try`/`catch` |
 | a canceled `Dns.GetHostAddressesAsync` | the task is canceled at once. The lookup itself goes on in the background until it ends | |
 
 ## What it costs

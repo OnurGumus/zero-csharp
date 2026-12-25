@@ -43,9 +43,10 @@ Hello from zero-mode!
 The code looks like any .NET program, and you use `dotnet build` and `dotnet run` as always.
 [Your first program](../get-started/install-with-dotnet.html) shows how to make a project.
 
-The runtime also did three jobs for you, and in zero mode nobody does them. It freed memory, it
-ran your `catch` blocks, and it answered questions about types while the program ran. This page
-shows what that means for your code, and then what still works as before.
+The runtime also did two jobs for you, and in zero mode nobody does them. It freed memory, and it
+answered questions about types while the program ran. A third job, running your `catch` blocks, is
+done by code that the SDK adds while it builds. This page shows what that means for your code, and
+then what still works as before.
 
 <a id="why-give-up-the-runtime"></a>
 
@@ -54,7 +55,7 @@ shows what that means for your code, and then what still works as before.
 | | .NET | Zero mode |
 |---|---|---|
 | Memory | The garbage collector frees objects nobody uses | An object from `new` stays until the program ends, unless you create it in a [temporary scope](memory.html#a-temporary-scope) or another place that frees it |
-| Errors | `catch` gets the exception | `catch` blocks don't run. An exception ends the program, unless you use [`Catch.Run`](../how-to/errors/recover-from-errors.html) |
+| Errors | `catch` gets the exception | The same, for [almost every form](../how-to/errors/recover-from-errors.html#what-the-build-refuses). SDK 0.27.0 and earlier need [`Catch.Run`](../how-to/errors/without-catch-blocks.html) |
 | Reflection (asking about types while the program runs) | `GetType().Name`, `Activator`, attributes | Only for types you select, with [opt-in reflection](../how-to/libraries/use-reflection.html), or code made while building |
 | Library | All of .NET's library | The common `System` types, and a library of its own for the rest |
 | Size | A program that brings its own runtime is megabytes | The program above is 12 KB on Linux x64. The smallest one is about 6 KB |
@@ -99,51 +100,71 @@ new objects, one line, `using var scope = Temporary.Open();`, frees them at the 
 
 [Memory without a GC](memory.html) shows the ways and helps you choose.
 
-## catch blocks don't run
+<a id="catch-blocks-dont-run"></a>
 
-In .NET, a `throw` leaves the current method and every method that called it, until it finds a
-matching `catch`. On the way it runs each `finally` block and closes each `using`. The runtime does
-that work, so in zero mode it doesn't happen. A `throw` prints the exception's message and ends the
-program. So does a wrong cast, or an index outside an array. `try`, `catch` and `finally` still
-compile, but the code in a `catch` block never runs.
+## Errors work as in .NET
 
-Many failures are normal, though, such as a file that isn't there. To go on after one, put the code
-in `Catch.Run`. It runs a function and gives you the exception as a return value, or `null` if
-everything went well. In F#, `Catch.result` gives you a `Result`:
+An error such as a missing file throws an exception, and you catch it with `try` and `catch`. On the way to
+the handler, `finally` blocks run and `using` closes what it holds:
 
-<!-- sample: samples/Catches.cs copy -->
+<!-- sample: sdk/test/fixtures/cserrors/Program.cs copy -->
 ```csharp
-// Copies a file. A failure is one to report and go on from.
-static Exception? Copy(string from, string to) => Catch.Run(() =>
+string[] names = ["a.txt", "b.txt", "c.txt"];
+foreach (string name in names)
+{
+    try
+    {
+        Copy(name, name + ".bak");
+        Console.WriteLine($"copied {name}");
+    }
+    catch (IOException e)
+    {
+        Console.WriteLine($"skipped {name}: {e.Message}");
+    }
+}
+
+static void Copy(string from, string to)
 {
     using var source = new FileStream(from, FileMode.Open, FileAccess.Read);
     using var target = new FileStream(to, FileMode.Create);
     source.CopyTo(target);
-});
+}
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Catches.fs copy -->
+<!-- sample: sdk/test/fixtures/fserrors/Program.fs copy -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Copies a file. A failure is one to report and go on from.
 let copy (from: string) (``to``: string) =
-    Catch.result (fun () ->
-        use source = new FileStream(from, FileMode.Open, FileAccess.Read)
-        use target = new FileStream(``to``, FileMode.Create)
-        source.CopyTo(target))
+    use source = new FileStream(from, FileMode.Open, FileAccess.Read)
+    use target = new FileStream(``to``, FileMode.Create)
+    source.CopyTo(target)
+
+for name in [ "a.txt"; "b.txt"; "c.txt" ] do
+    try
+        copy name (name + ".bak")
+        printfn "copied %s" name
+    with :? IOException as e ->
+        printfn "skipped %s: %s" name e.Message
 ```
+
+A program can also catch its own mistakes, such as an index outside an array. An exception that nobody catches
+prints its message and ends the program.
+
+.NET's runtime does this work with tables that describe every method. A zero program has none, so the SDK rewrites
+each `try` while it builds. Three things follow from that:
+
+- **You need an SDK newer than 0.27.0.** In 0.27.0 and earlier, `catch` blocks compile, but never run.
+- **A few forms are refused**, such as a `when` condition on a C# `catch`. The build says so with
+  [ZERO039](../how-to/errors/recover-from-errors.html#what-the-build-refuses).
+- **In a native library, and in a program with GPU kernels, handlers don't run.** Use
+  [`Catch.Run`](../how-to/errors/without-catch-blocks.html) there.
 
 A copy leaves about 8,500 bytes in memory, mostly the buffers of the two
 files. If you copy files in a loop, [open a temporary scope for each copy](../how-to/errors/recover-from-errors.html#free-the-memory-of-each-try).
 Check the exception inside the scope and return a status.
 
-The code that calls `Copy` then looks at the result. Where .NET code has
-`catch (IOException)`, you test `if (error is IOException)`.
-
-The `using` lines are safe here, because `Catch.Run` itself closes the files that were opened inside
-it. [Recover from errors](../how-to/errors/recover-from-errors.html) has a complete program, and
-says what you have to release yourself.
+[Recover from errors](../how-to/errors/recover-from-errors.html) has the rest.
 
 <a id="no-reflection"></a>
 

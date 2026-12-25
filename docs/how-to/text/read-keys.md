@@ -77,7 +77,7 @@ This is different on .NET. There, `ReadKey` and `KeyAvailable` throw an `Invalid
 as the input isn't a keyboard.
 
 When that input ends, `ReadKey` has no key to return. It throws `InvalidOperationException`, which
-ends the program with the message `Console.ReadKey: the end of input`.
+ends the program, unless you catch it, with the message `Console.ReadKey: the end of input`.
 
 ## What each target can report
 

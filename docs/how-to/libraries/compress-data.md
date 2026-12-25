@@ -379,8 +379,7 @@ There are no methods that pack or unpack a whole folder at once. `ZipFile.Create
 
 ## When something goes wrong
 
-These problems throw an exception. In a native Zero program a `catch` block never runs, so use
-[`Catch.Run`](../errors/recover-from-errors.html) to handle them.
+These problems throw an exception. [Catch it](../errors/recover-from-errors.html) if your program should go on.
 
 | Message | What it means |
 |---|---|

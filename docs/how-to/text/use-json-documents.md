@@ -208,18 +208,17 @@ memory that the other still needs, and the program crashes. So give each thread
 [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena), and don't wait for
 anything, such as the network, while the scope is open.
 
-**An exception must not leave the scope.** `Parse` and `GetProperty` throw on bad input, and what the scope created
-then stays in the arena. If your program should go on after bad JSON, put the
-[`Catch.Run`](../errors/recover-from-errors.html) inside the scope and not around it.
+**Handle an exception inside the scope.** `Parse` and `GetProperty` throw on bad input. If your program should go on after
+bad JSON, put the [`try`](../errors/recover-from-errors.html) inside the scope and not around it. The exception is then
+freed too. In F#, `arena { }` has no `try ... with` of its own. Call a function that has one.
 
 The other examples on this page are only parts of such a function. A ⚠️ below an example says so.
 
 ### When a value may be missing
 
 `GetProperty` throws `KeyNotFoundException` if the object doesn't have the property, and `GetInt32`
-throws `FormatException` if the number doesn't fit. In [zero mode](../../concepts/glossary.html#zero-mode)
-an exception ends the program, unless you run the code in a
-[`Catch.Run`](../errors/recover-from-errors.html). For JSON from outside, use the calls that begin with
+throws `FormatException` if the number doesn't fit. You can
+[catch them](../errors/recover-from-errors.html). For JSON from outside, it's simpler to use the calls that begin with
 `Try`. They return false instead:
 
 <!-- sample: samples/JsonDocuments.cs try -->
@@ -708,7 +707,7 @@ converts only to the type you gave it, here `int`. .NET does the same.
 ## When the text isn't JSON
 
 Both `Parse` methods throw a `JsonException`, whose message says what is wrong and where. The JSON
-reader does the same: see [an example with `Catch.Run`](read-and-write-json.html#text-that-isnt-json).
+reader does the same: see [an example that catches it](read-and-write-json.html#text-that-isnt-json).
 
 ## Differences from .NET
 

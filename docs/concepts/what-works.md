@@ -244,7 +244,7 @@ Check("through another interface", circle is INamed && square is INamed);
 ```
 
 When a cast such as `(Circle)x` fails, it throws `InvalidCastException`, which
-[`Catch.Run`](../how-to/errors/recover-from-errors.html) returns to you. An array of strings can
+you can [catch](../how-to/errors/recover-from-errors.html). An array of strings can
 be used as an array of objects, as in .NET, and storing into it checks the type of the element.
 
 **Passing a `List<string>` as an `IEnumerable<object>`** works too. C# allows this because every

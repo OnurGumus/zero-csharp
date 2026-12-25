@@ -47,11 +47,20 @@ for i in 0 .. copies - 1 do
     length <- length + copy.Length
 ```
 
-### A catch block doesn't run
+<a id="a-catch-block-doesnt-run"></a>
 
-In native zero mode, `try` and `catch` compile, but an exception normally stops the program.
-To keep going when a file is missing, put the read inside `Catch.Run`. It returns the exception
-on failure and `null` on success.
+### Errors work, with a few exceptions
+
+`try`, `catch`, `finally` and `using` do what they do on .NET. The build refuses a few forms, such as a `when`
+condition on a C# `catch`, and [says what to change](../how-to/errors/recover-from-errors.html#what-the-build-refuses).
+
+**This needs an SDK newer than 0.27.0.** In 0.27.0 and earlier, `try` and `catch` compile, but a `throw` prints the
+message and ends the program. There, use [`Catch.Run`](../how-to/errors/without-catch-blocks.html).
+
+The exception and what the failed work made stay in memory, like all objects. In a loop,
+[free them in a scope](../how-to/errors/recover-from-errors.html#free-the-memory-of-each-try).
+
+#### Retry a file read without keeping each exception
 
 Open a temporary scope **before** calling `Catch.Run`. That way, even if the read fails, control
 returns to code that can close the scope. This example needs a build newer than SDK 0.27.0

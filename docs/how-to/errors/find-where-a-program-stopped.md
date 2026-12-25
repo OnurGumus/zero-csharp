@@ -119,23 +119,28 @@ When a program [catches an exception](recover-from-errors.html) and goes on, not
 log the place yourself. `Exception.StackTrace` holds the same line of numbers:
 
 ```csharp no-sample
-Exception error = Catch.Run(() => Load("orders.txt"));
-if (error != null)
+try
 {
-    Console.WriteLine(error.Message);
-    Console.WriteLine(error.StackTrace);
+    Load("orders.txt");
+}
+catch (IOException e)
+{
+    Console.WriteLine(e.Message);
+    Console.WriteLine(e.StackTrace);
 }
 ```
 
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="the lines of the C# example"
-match Catch.result (fun () -> load "orders.txt") with
-| Ok _ -> ()
-| Error error ->
-    printfn "%s" error.Message
-    printfn "%s" error.StackTrace
+try
+    load "orders.txt"
+with :? IOException as e ->
+    printfn "%s" e.Message
+    printfn "%s" e.StackTrace
 ```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](without-catch-blocks.html).
 
 ```text
 orders.txt is empty
@@ -150,8 +155,7 @@ Some differences from .NET:
 - **`StackTrace` is null** before the exception is thrown, when `StackTraceSupport` is off, and on
   targets that don't print a trace.
 - **Throwing the same exception again replaces the trace** with the new place, as `throw error;` does
-  in .NET. C#'s `throw;`, which keeps the old one, needs a `catch` block that runs, and in zero mode
-  none does.
+  in .NET. C#'s `throw;` keeps the old one.
 - **It holds at most 32 numbers.**
 - **All `OutOfMemoryException`s are one object**, which keeps the trace of its first throw.
 
@@ -178,7 +182,7 @@ To start the program directly, without this naming, set `ZeroTraceNames` to `fal
 | WebAssembly, DOS, UEFI, the microcontrollers | only the message |
 | the Commodore 64 | the message and its own form of the line, such as `at $0DE4 $1DD9` |
 
-A null reference is a special case. Until the program has called `Catch.Run` once, it ends the program
+A null reference is a special case. Until the program has entered a `try` or called `Catch.Run` once, it ends the program
 with no message at all. [Call `Catch.Run` once, early](catch-null-references.html#call-catch.run-once-early)
 shows the fix.
 

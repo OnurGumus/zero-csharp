@@ -33,22 +33,28 @@ DateTime notAfter = leaf.NotAfter;   // local time; ToUniversalTime() for UTC
 compares the name with those in the certificate, including IP addresses and wildcards.
 `*.example.com` stands for one part only: it covers `www.example.com`, but not `a.b.example.com`.
 
-If the data isn't a valid certificate, loading it throws a `CryptographicException`. In a native
-Zero program an exception ends the program unless a
-[`Catch.Run`](../errors/recover-from-errors.html) handles it. `Catch.Run` returns the exception, or
-`null`:
+If the data isn't a valid certificate, loading it throws a `CryptographicException`. Catch it if your
+program should go on:
 
-<!-- sample: samples/CryptoErrors.cs bad-certificate -->
-```csharp
+```csharp no-sample
 // Bytes that aren't a certificate throw CryptographicException.
 byte[] garbage = { 0x30, 0x82, 0x01, 0x00, 0x02, 0x01 };
-Exception? error = Catch.Run(() => new X509Certificate2(garbage));
+try
+{
+    using var broken = new X509Certificate2(garbage);
+    Console.WriteLine(broken.Subject);
+}
+catch (CryptographicException e)
+{
+    Console.WriteLine(e.Message);
+}
 ```
+
+The handler needs an SDK newer than 0.27.0.
 
 If you load many certificates, put each attempt in a
 [temporary scope](../memory/temporary-scopes.html). Open the scope before
-calling `Catch.Run` so it also reclaims the exception on failure. These
-examples need a native SDK build newer than 0.27.0. Import `System`,
+calling `Catch.Run` so it also reclaims the exception on failure. Import `System`,
 `System.Security.Cryptography` and `System.Security.Cryptography.X509Certificates`.
 
 <!-- sample: sdk/test/fixtures/temporarycertificates/Program.cs read -->

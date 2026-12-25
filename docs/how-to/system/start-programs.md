@@ -394,9 +394,9 @@ begins like this:
 An error occurred trying to start process 'no-such-program' with working directory
 ```
 
-In a native Zero program an exception ends the program, and a `catch` block never runs. Use
-[`Catch.Run`](../errors/recover-from-errors.html) in place of `try`/`catch`. It runs your code and
-returns the exception, or `null` if there was none:
+If you need the message, [catch the exception](../errors/recover-from-errors.html)
+outside the temporary scope. If you only need to know whether the program
+started, call `Catch.Run` inside the scope and check the result before it closes.
 
 This function **runs** the program without arguments. It returns `false` if
 the call throws. A child that starts and exits with a nonzero code still counts

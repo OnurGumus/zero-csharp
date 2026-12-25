@@ -73,8 +73,8 @@ There are two simple ways to avoid this, and the quiz tutorial teaches both:
 - Mark the work inside the loop as temporary, with a [temporary scope](../how-to/memory/temporary-scopes.html).
   Its memory is then used again in the next pass.
 
-Two other things work differently from .NET: a `catch` block doesn't run, and most of reflection is missing.
-[Zero mode](../concepts/zero-mode.html) explains all three, with what to use instead.
+One other thing works differently from .NET: most of reflection is missing.
+[Zero mode](../concepts/zero-mode.html) explains both, with what to use instead.
 
 ## Where a program can run
 

@@ -317,7 +317,7 @@ The arena still belongs to you, and you free it when you don't need it any more.
   can let other fibers run while the calling fiber keeps its own arena.
 - **Use one arena for each worker.** If several threads or fibers do such work, each needs its own.
 
-If the code throws and a `Catch.Run` outside the scope catches it, you can still use the exception. It is copied before the memory is
+If the code throws and a `catch` outside the scope handles it, you can still use the exception. It is copied before the memory is
 freed.
 
 ## Use other objects
@@ -329,7 +329,7 @@ To [handle malformed JSON](../network/use-httpclient.html#read-json), you can ca
 returned exception in the scope. The callback can now
 [open and copy files](../errors/recover-from-errors.html#free-the-memory-of-each-try)
 with `using` or `use`. The checker follows `finally` blocks on normal exits.
-A native throw skips those blocks. An unknown callback or one with a
+For native exceptions, see [cleanup after an error](../errors/clean-up-after-an-error.html). An unknown callback or one with a
 `catch` or filter is still refused.
 
 For a `JsonException`, you can read the [line and byte position](../text/read-and-write-json.html#when-the-text-isnt-json)
@@ -440,7 +440,7 @@ refuses `Exception.Message` because a subclass can override it.
 | LINQ; F# lists and their functions; `list.Sort()`; `HashSet` | an [object scope](temporary-scopes.html#use-an-object-scope-instead). In C#, first read what that section says about lambdas |
 | `sprintf` and `arena.Sprintf` in F# | [`String.Format` with numbered holes](../text/format-text.html#get-the-text-as-a-string) |
 | `printfn` in F# | [`Console.Write`](temporary-scopes.html#process-text-inside-a-scope) with one value at a time |
-| `try` with `catch`, or `try ... with` in F#, inside the scope. A `try` with only `finally` is accepted | `Catch.Run` with a checked `Action`, or around the function that has the scope |
+| `try` with `catch`, or `try ... with` in F#, inside the scope. A `try` with only `finally` is accepted | a handler around the call that opens the scope, or `Catch.Run` with a checked `Action` inside it |
 | `await` | a [temporary async handler](temporary-async.html) |
 | `Task.Run`, an unpaired `Fiber.Spawn` | pass the task a number after closing the scope, or [wait for the fibers](../concurrency/use-channels.html#free-the-pipeline) |
 

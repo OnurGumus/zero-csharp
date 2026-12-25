@@ -216,9 +216,9 @@ nothing. The same works for `Serialize`.
 - The number can leave the function as it is. To return one string, copy it out of the scope:
   `return scope.CopyOut(order.Customer);`. For a whole object, see
   [Keep a result with `CopyOut`](../memory/run-dotnet-code-in-an-arena.html#keep-a-result-with-copyout).
-- If the text may be wrong, call `Catch.Run` inside the scope, as
-  [`TryGreet`](serialize-json.html#catch-the-error-and-free-the-objects) does. If an exception leaves the scope, the
-  scope's objects stay in the arena.
+- If the text may be wrong, put the `try` inside the scope, as
+  [`TryGreet`](serialize-json.html#catch-the-error-and-free-the-objects) does. The exception is then freed too. If it leaves
+  the scope, it stays in memory.
 - Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
   can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 
@@ -311,8 +311,8 @@ reader is on the end tag of that element.
 ## When the XML doesn't fit
 
 `Deserialize` throws `InvalidOperationException`, which says where the problem is. Its `InnerException` says
-what the problem is. In [zero mode](../../concepts/glossary.html#zero-mode), an exception ends the program
-unless you run the code with [`Catch.Run`](../errors/recover-from-errors.html).
+what the problem is. To read the message, [catch the exception](../errors/recover-from-errors.html)
+outside a temporary scope.
 
 To accept or reject each message in a batch, create the callback inside a temporary
 scope. The helper returns the exception to `CanReadOrder`, which tests it before the
@@ -345,19 +345,26 @@ bool ok = CanReadOrder(
 Here `ok` is `false`. The next call can read another order. This checks whether
 deserialization succeeded, so [unknown elements](#reading-is-tolerant) are still accepted.
 
-For a one-off diagnosis, you can print both messages with the serializer from the
-first example. This allocates a reader, a callback and exceptions. For repeated
-diagnostics use an [explicit object scope](#reuse-a-serializer-from-outside-the-scope)
-and print the messages inside it. The temporary scope checker refuses `Exception.Message`
-because a subclass can override it.
+For a one-off diagnosis, print both messages with the serializer from the
+first example. For repeated diagnostics use an
+[explicit object scope](#reuse-a-serializer-from-outside-the-scope)
+and print the messages inside it. The temporary scope checker refuses
+`Exception.Message` because a subclass can override it.
 
-<!-- sample: samples/XmlSerialization.cs errors -->
-```csharp
-Exception? error = Catch.Run(() => serializer.Deserialize(new StringReader(
-    "<order xmlns='urn:shop'>\n  <Total>cheap</Total>\n</order>")));
-Console.WriteLine(error?.Message);
-Console.WriteLine(error?.InnerException?.Message);
+```csharp no-sample
+try
+{
+    serializer.Deserialize(new StringReader(
+        "<order xmlns='urn:shop'>\n  <Total>cheap</Total>\n</order>"));
+}
+catch (InvalidOperationException e)
+{
+    Console.WriteLine(e.Message);
+    Console.WriteLine(e.InnerException?.Message);
+}
 ```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
 
 ```text
 There is an error in XML document (3, 3).
