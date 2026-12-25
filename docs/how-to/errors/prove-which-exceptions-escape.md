@@ -5,9 +5,8 @@ index: 16
 
 # Prove which exceptions can escape
 
-In a native Zero program, an exception that nobody handles stops the whole program, and
-[`catch` blocks don't run](recover-from-errors.html). So it helps to know that a method never throws, for
-any input. You mark the method, and DotNetProve searches for an input that makes it throw.
+An exception that [nobody handles](recover-from-errors.html) stops the whole program. So it helps to know that a
+method never throws, for any input. You mark the method, and DotNetProve searches for an input that makes it throw.
 
 | Mark | Claim |
 |---|---|

@@ -59,8 +59,8 @@ In a native program nothing collects garbage, so you decide when memory is freed
 
 ## [Errors and checks](errors/index.html)
 
-- [Recover from errors](errors/recover-from-errors.html). A `catch` block doesn't run in a native
-  program, so read this before you write error handling.
+- [Recover from errors](errors/recover-from-errors.html). Catch an exception with `try` and `catch`,
+  clean up after it, and go on.
 - [Debug a program](errors/debug-a-program.html): stop on a line, or find where a program
   crashed.
 - [Let the build check your code](errors/check-at-build-time.html): what the `ZERO` warnings

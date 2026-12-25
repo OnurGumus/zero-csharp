@@ -41,7 +41,10 @@ namespace Microsoft.FSharp.Core
         let Failure message = Exception(message)
 
         [<CompiledName("FailurePattern")>]
-        let (|Failure|_|) (error: exn) = Some error.Message
+        let (|Failure|_|) (error: exn) =
+            // Only what failwith raises: not the types derived from Exception.
+            let failure = Type.GetTypeFromHandle((# "ldtoken !0" type(exn) : RuntimeTypeHandle #))
+            if error.GetType().Equals(failure) then Some error.Message else None
 
         [<CompiledName("KeyValuePattern")>]
         let (|KeyValue|) (keyValuePair: KeyValuePair<'T, 'U>) = (keyValuePair.Key, keyValuePair.Value)

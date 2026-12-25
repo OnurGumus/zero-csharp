@@ -10,7 +10,7 @@ using static Mono.Cecil.Cil.OpCodes;
 
 namespace ZeroBitcode;
 
-sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, ModuleDefinition lib, bool fsharp, ModuleDefinition? services)
+sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, ModuleDefinition lib, ModuleDefinition? services)
 {
     internal static ToolFailure Error(string reason) => new("exceptions", "error ZERO039: " + reason);
 
@@ -45,7 +45,9 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             }
             if (library.Assembly.Name.HasPublicKey)
                 throw Error($"cannot rewrite signed library {path}");
-            bool fsharp = library.AssemblyReferences.Any(r => r.Name == "FSharp.Core");
+            // A C# library can refer to FSharp.Core too. Only fsc writes this.
+            bool fsharp = library.Assembly.CustomAttributes.Any(a =>
+                a.AttributeType.FullName == "Microsoft.FSharp.Core.FSharpInterfaceDataVersionAttribute");
             Rewrite(library, system, fsharp, services);
             CompilerCaches.WriteWithSymbols(library, output);
         }
@@ -54,7 +56,17 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
     static IEnumerable<MethodDefinition> ProtectedMethods(ModuleDefinition program) =>
         program.GetTypes().SelectMany(t => t.Methods).Where(NeedsRewrite);
 
-    internal static bool NeedsRewrite(ModuleDefinition program) => ProtectedMethods(program).Any();
+    internal static bool NeedsRewrite(ModuleDefinition program) =>
+        ProtectedMethods(program).Any() || SequenceHandler(program) != null;
+
+    // fsc passes the handler of a try/with in seq { }, [ ] or [| |] to this
+    // function, and the one here ignores it: the sequence has no recovery.
+    static MethodDefinition? SequenceHandler(ModuleDefinition program) =>
+        program.GetMemberReferences().Any(m => m.Name == "EnumerateTryWith")
+            ? program.GetTypes().SelectMany(t => t.Methods).FirstOrDefault(m => m.HasBody && m.Body.Instructions.Any(i =>
+                i.Operand is MethodReference { Name: "EnumerateTryWith", DeclaringType: var type } &&
+                type.FullName == "Microsoft.FSharp.Core.CompilerServices.RuntimeHelpers" && type.Scope.Name == "FSharp.Core"))
+            : null;
 
     // ZERO027 sees the original IL. Report each generated recovery call's
     // owning MethodDef row and first try offset in that same assembly.
@@ -91,14 +103,19 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
 
     public static void Rewrite(ModuleDefinition program, ModuleDefinition system, bool fsharp, ModuleDefinition? services)
     {
+        if (SequenceHandler(program) is { } sequence)
+            throw Error($"{sequence.FullName}: ZeroExceptionHandling does not support try/with in a sequence, list or array expression. " +
+                "Put it in a function that the expression calls.");
         // Recovery shares the allocator and scratch snapshots in BflatLib.
         using var lib = ModuleDefinition.ReadModule(Path.Combine(Path.GetDirectoryName(system.FileName)!, "BflatLib.dll"));
-        var pass = new ExceptionRegions(program, system, lib, fsharp, services);
+        var pass = new ExceptionRegions(program, system, lib, services);
         foreach (var method in ProtectedMethods(program).ToArray())
+        {
+            if (fsharp) LowerFilters(method, system);
             new RewriteMethod(pass, method).Run();
+        }
     }
 
-    readonly bool allowTypeFilter = fsharp;
     readonly MethodReference? finish = services != null ? Helper(module, lib, "Finish") : null;
     readonly TypeDefinition? serviceScope = services?.GetType("Microsoft.Extensions.DependencyInjection.ServiceScope");
     readonly MethodReference protect = Helper(module, lib, "Protect");
@@ -119,6 +136,119 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         if (helper == null)
             throw Error($"BflatLib lacks ExceptionRegion.{name}. Use the runtime packaged with this SDK.");
         return module.ImportReference(helper);
+    }
+
+    // fsc makes a filter only of a pattern or condition without side effects,
+    // so nobody can tell when it runs. (--generatefilterblocks makes one of
+    // any handler.) Turn it into a catch. A filter that only tests the type
+    // becomes the type of the catch. Any other one runs at the start of the
+    // handler, and the exception goes on if the filter doesn't accept it:
+    //
+    //     stloc error; ldloc error; filter; brtrue accepted; rethrow
+    //     accepted: ldloc error; handler
+    static void LowerFilters(MethodDefinition method, ModuleDefinition core)
+    {
+        var body = method.Body;
+        if (body.ExceptionHandlers.All(h => h.HandlerType != ExceptionHandlerType.Filter)) return;
+        body.SimplifyMacros();
+        foreach (var h in body.ExceptionHandlers.Where(h => h.HandlerType == ExceptionHandlerType.Filter).ToArray())
+        {
+            var indexes = body.Instructions.Select((op, index) => (op, index)).ToDictionary(p => p.op, p => p.index);
+            var type = AcceptedType(h, indexes);
+            if (type == null)
+            {
+                var filter = body.Instructions.Skip(indexes[h.FilterStart])
+                    .TakeWhile(op => op != h.HandlerStart).ToArray();
+                // Going on from here would skip a later catch of the same try.
+                bool hasSibling = body.ExceptionHandlers.Any(other => other != h &&
+                    other.TryStart == h.TryStart && other.TryEnd == h.TryEnd);
+                if (hasSibling || filter.Any(HasEffect)) continue; // refused below
+                type = method.Module.ImportReference(core.GetType("System.Exception"));
+                var error = new VariableDefinition(type);
+                body.Variables.Add(error);
+                var il = body.GetILProcessor();
+                var start = il.Create(Stloc, error);
+                il.InsertBefore(h.FilterStart, start);
+                il.InsertBefore(h.FilterStart, il.Create(Ldloc, error));
+                foreach (var other in body.ExceptionHandlers)
+                {
+                    if (other.TryEnd == h.FilterStart) other.TryEnd = start;
+                    if (other.HandlerEnd == h.FilterStart) other.HandlerEnd = start;
+                }
+                var accepted = il.Create(Ldloc, error);
+                il.InsertBefore(h.HandlerStart, accepted);
+                foreach (var end in filter.Where(op => op.OpCode.Code == Code.Endfilter))
+                {
+                    end.OpCode = Brtrue;
+                    end.Operand = accepted;
+                    il.InsertAfter(end, il.Create(OpCodes.Rethrow));
+                }
+                h.HandlerStart = start;
+            }
+            h.HandlerType = ExceptionHandlerType.Catch;
+            h.CatchType = type;
+            h.FilterStart = null;
+        }
+    }
+
+    // Reading a value of a module or a field of an F# exception is a call
+    // of a property that only loads a field. Any other property may do more.
+    static bool HasEffect(Op op) => op.OpCode.Code switch
+    {
+        Code.Call or Code.Callvirt => op.Operand is not MethodReference call || !OnlyLoads(call.Resolve()),
+        Code.Stfld or Code.Stsfld or Code.Stobj or Code.Initobj or Code.Cpobj or Code.Newobj or Code.Newarr or
+            Code.Calli or Code.Throw or Code.Localloc or Code.Cpblk or Code.Initblk => true,
+        var code => code is >= Code.Stind_Ref and <= Code.Stind_R8 or >= Code.Stelem_I and <= Code.Stelem_Ref or Code.Stelem_Any
+    };
+
+    static bool OnlyLoads(MethodDefinition? method) =>
+        method is { IsGetter: true, HasBody: true, IsVirtual: false } && method.Body.Instructions.All(op => op.OpCode.Code is
+            Code.Nop or Code.Ldarg_0 or Code.Ldfld or Code.Ldsfld or Code.Ret);
+
+    // The one type a filter accepts, or null if it does anything else.
+    // A null on the stack or in a local is the exception itself. A type
+    // is the result of testing for it.
+    static TypeReference? AcceptedType(ExceptionHandler h, Dictionary<Op, int> indexes)
+    {
+        var stack = new Stack<object?>([null]);
+        var locals = new Dictionary<object, object?>();
+        TypeReference? any = null, accepted = null;
+        Op? miss = null;
+        Dictionary<object, object?> missLocals = [];
+        for (Op? op = h.FilterStart, next; op != h.HandlerStart; op = next)
+        {
+            if (op == null) return null;
+            next = op.Next;
+            switch (op.OpCode.Code)
+            {
+                case Code.Nop: break;
+                case Code.Castclass when ((TypeReference)op.Operand).FullName == "System.Exception" &&
+                    stack.TryPeek(out var thrown) && thrown == null: any = (TypeReference)op.Operand; break;
+                case Code.Stloc when stack.TryPop(out var stored): locals[op.Operand] = stored; break;
+                case Code.Ldloc when locals.TryGetValue(op.Operand, out var loaded): stack.Push(loaded); break;
+                case Code.Isinst when stack.TryPop(out var tested) && tested == null:
+                    stack.Push(op.Operand); break;
+                case Code.Ldc_I4: stack.Push(op.Operand); break;
+                case Code.Br when indexes[(Op)op.Operand] > indexes[op]: next = (Op)op.Operand; break;
+                // Follow the match first, then the other path.
+                case Code.Brfalse when miss == null && accepted == null && indexes[(Op)op.Operand] > indexes[op] &&
+                    stack.TryPop(out var test) && test is TypeReference type && stack.Count == 0:
+                    accepted = type;
+                    miss = (Op)op.Operand;
+                    missLocals = new(locals);
+                    break;
+                case Code.Endfilter when stack.TryPop(out var result) && result is int answer && stack.Count == 0:
+                    if (miss == null)
+                        return answer == 0 ? accepted : answer == 1 ? any : null;
+                    if (answer != 1) return null;
+                    next = miss;
+                    locals = missLocals;
+                    miss = null;
+                    break;
+                default: return null;
+            }
+        }
+        return null;
     }
 
     // Adjacent catches share one try. C# emits try/catch/finally as a
@@ -233,8 +363,10 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             foreach (var v in source.Variables)
                 if (v.VariableType is PinnedType pinned)
                     v.VariableType = pinned.ElementType;
-            if (source.Instructions.Any(i => i.OpCode.Code is Code.Jmp or Code.Tail or Code.Arglist))
-                throw Unsupported("explicit tail calls or variable arguments in a method with handlers");
+            // A tail call, which fsc makes of a last call in Release, can stay:
+            // IL allows none in a protected block, so every region is done.
+            if (source.Instructions.Any(i => i.OpCode.Code is Code.Jmp or Code.Arglist))
+                throw Unsupported("jumps to other methods or variable arguments in a method with handlers");
 
             source.SimplifyMacros();
             foreach (var group in source.ExceptionHandlers.Where(h => h != step).GroupBy(h => (h.TryStart, h.TryEnd)))
@@ -242,9 +374,10 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 var handlers = group.ToArray();
                 foreach (var h in handlers)
                 {
+                    // C# runs a condition before any finally in between.
                     if (h.HandlerType == ExceptionHandlerType.Filter)
-                        TypeFilter(h);
-                    else if (h.HandlerType is not (ExceptionHandlerType.Catch or ExceptionHandlerType.Finally))
+                        throw Unsupported("exception filters with conditions");
+                    if (h.HandlerType is not (ExceptionHandlerType.Catch or ExceptionHandlerType.Finally))
                         throw Unsupported("fault handlers");
                 }
                 regions.Add(new(Index(group.Key.TryStart), Index(group.Key.TryEnd), handlers));
@@ -280,22 +413,6 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 outer.Emit(Op.Create(Ldarg, p));
                 outer.Emit(Op.Create(Stfld, Bind(field)));
             }
-        }
-
-        // fsc emits a filter even for "with :? T -> ...". Only fold this
-        // pure type test. User filters execute before unwinding on .NET.
-        void TypeFilter(ExceptionHandler h)
-        {
-            var ops = source.Instructions.Skip(Index(h.FilterStart))
-                .TakeWhile(i => i != h.HandlerStart).Where(i => i.OpCode != Nop).ToArray();
-            if (!pass.allowTypeFilter || !ops.Select(i => i.OpCode).SequenceEqual(new[] { Castclass, Stloc, Ldloc, Isinst,
-                    Stloc, Ldloc, Brfalse, Ldc_I4, Br, Ldc_I4, Endfilter }) ||
-                ((TypeReference)ops[0].Operand).FullName != "System.Exception" ||
-                ops[1].Operand != ops[2].Operand || ops[4].Operand != ops[5].Operand ||
-                ops[6].Operand != ops[9] || ops[8].Operand != ops[10] ||
-                (int)ops[7].Operand != 1 || (int)ops[9].Operand != 0)
-                throw Unsupported("exception filters with conditions");
-            h.CatchType = (TypeReference)ops[3].Operand;
         }
 
         static bool ObjectScope(TypeReference? type) =>

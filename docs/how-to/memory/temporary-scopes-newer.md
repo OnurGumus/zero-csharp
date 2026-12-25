@@ -313,7 +313,7 @@ The arena still belongs to you, and you free it when you don't need it any more.
   function that isn't `async`.
 - **Use one arena for each worker.** If several threads or fibers do such work, each needs its own.
 
-If the code throws and a `Catch.Run` outside the scope catches it, you can still use the exception. It is copied before the memory is
+If the code throws and a `catch` outside the scope handles it, you can still use the exception. It is copied before the memory is
 freed.
 
 ## Use other objects
@@ -346,7 +346,7 @@ freed.
 | `$"{n} dishes"` with a number, `n.ToString()`; `sprintf` in F# | a `StringBuilder` with `Append(n)` |
 | `printfn` in F# | [`Console.Write`](temporary-scopes.html#process-text-inside-a-scope) with one value at a time |
 | Five or more strings joined with `+` in one expression | join up to four, and add the rest in the next line |
-| `try` with `catch`, or `try ... with` in F#, inside the scope. A `try` with only `finally` is accepted | `Catch.Run` around the function that has the scope |
+| `try` with `catch`, or `try ... with` in F#, inside the scope. A `try` with only `finally` is accepted | a `try` with a `catch` around the call of the function that has the scope |
 | `await` | a [temporary async handler](temporary-async.html) |
 | `Task.Run`, `Fiber.Spawn` | close the scope first, and give the other task a number |
 

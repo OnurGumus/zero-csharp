@@ -159,7 +159,8 @@ Answer with `CloseOutputAsync`, and stop reading.
 A native Zero program has no garbage collector, so the objects of each conversation stay in memory until the program ends. If
 you connect every minute, free them. Open an [object scope](../../concepts/glossary.html#object-scope), and everything made
 in it goes into an [arena](../../concepts/glossary.html#arena), a block of memory that is freed when the scope closes. A scope
-can't stay open across an `await`, so this function waits with `Wait()` and `Result`:
+can't stay open across an `await`, so this function waits with
+`GetAwaiter().GetResult()`:
 
 ```csharp no-sample
 static void Ask(Arena work, string url, string text)
@@ -173,12 +174,11 @@ static void Ask(Arena work, string url, string text)
 
 static void Talk(string url, string text)
 {
-    // Both are outside Catch.Run, so they are closed after an error too.
     using var limit = new CancellationTokenSource(5000);   // milliseconds
     using var socket = new ClientWebSocket();
-    Exception error = Catch.Run(() =>
+    try
     {
-        socket.ConnectAsync(url, limit.Token).Wait();
+        socket.ConnectAsync(url, limit.Token).GetAwaiter().GetResult();
         socket.SendAsync(Encoding.UTF8.GetBytes(text),
             WebSocketMessageType.Text, true, limit.Token)
             .GetAwaiter().GetResult();
@@ -188,11 +188,12 @@ static void Talk(string url, string text)
         while (more)   // a reply can arrive in parts
         {
             var part = socket.ReceiveAsync(
-                buffer.AsMemory(count), limit.Token).Result;
+                buffer.AsMemory(count), limit.Token)
+                .GetAwaiter().GetResult();
             if (part.MessageType == WebSocketMessageType.Close)
             {
                 socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure,
-                    null, limit.Token).Wait();
+                    null, limit.Token).GetAwaiter().GetResult();
                 throw new Exception("The server closed the connection.");
             }
             if (part.MessageType != WebSocketMessageType.Text)
@@ -203,12 +204,16 @@ static void Talk(string url, string text)
         }
         Console.WriteLine(Encoding.UTF8.GetString(buffer, 0, count));
         socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye",
-            limit.Token).Wait();
-    });
-    if (error is OperationCanceledException)
+            limit.Token).GetAwaiter().GetResult();
+    }
+    catch (OperationCanceledException)
+    {
         Console.WriteLine("No answer in time.");
-    else if (error != null)
-        Console.WriteLine(error.Message);
+    }
+    catch (Exception e)
+    {
+        Console.WriteLine(e.Message);
+    }
 }
 ```
 
@@ -216,11 +221,10 @@ static void Talk(string url, string text)
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
 let talk (url: string) (text: string) =
-    // Both are outside Catch.result, so they are closed after an error too.
     use limit = new CancellationTokenSource(5000)   // milliseconds
     use socket = new ClientWebSocket()
-    let work () =
-        socket.ConnectAsync(url, limit.Token).Wait()
+    try
+        socket.ConnectAsync(url, limit.Token).GetAwaiter().GetResult()
         let message = Encoding.UTF8.GetBytes(text)
         socket.SendAsync(ReadOnlyMemory<byte>(message),
                          WebSocketMessageType.Text, true, limit.Token)
@@ -231,10 +235,12 @@ let talk (url: string) (text: string) =
         let mutable more = true
         while more do   // a reply can arrive in parts
             let part =
-                socket.ReceiveAsync(buffer.AsMemory(count), limit.Token).Result
+                socket.ReceiveAsync(buffer.AsMemory(count), limit.Token)
+                    .GetAwaiter().GetResult()
             if part.MessageType = WebSocketMessageType.Close then
                 socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure,
-                                        null, limit.Token).Wait()
+                                        null, limit.Token)
+                    .GetAwaiter().GetResult()
                 failwith "The server closed the connection."
             if part.MessageType <> WebSocketMessageType.Text then
                 failwith "Expected a text reply."
@@ -243,12 +249,10 @@ let talk (url: string) (text: string) =
             more <- not part.EndOfMessage
         Console.WriteLine(Encoding.UTF8.GetString(buffer, 0, count))
         socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye",
-                          limit.Token).Wait()
-    match Catch.result work with
-    | Ok () -> ()
-    | Error (:? OperationCanceledException) ->
-        Console.WriteLine("No answer in time.")
-    | Error e -> Console.WriteLine(e.Message)
+                          limit.Token).GetAwaiter().GetResult()
+    with
+    | :? OperationCanceledException -> Console.WriteLine("No answer in time.")
+    | e -> Console.WriteLine(e.Message)
 
 [<Safety "the reply is printed here, and nobody keeps it">]
 let ask (work: Arena) (url: string) (text: string) =
@@ -256,6 +260,8 @@ let ask (work: Arena) (url: string) (text: string) =
         talk url text
     }   // the socket, its tasks and the texts are freed here
 ```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
 
 Make the arena once, before the loop:
 
@@ -282,10 +288,9 @@ A call now leaves nothing in memory. While it waits, other tasks and fibers run,
 the program crashes. Give each one that talks to a server [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 
 `limit` stops the conversation after 5 seconds. Without it, a server that accepts the connection and then sends nothing would
-let your program wait for ever. [`Catch.Run`](../errors/recover-from-errors.html) returns the exception if the time is over,
-the connection fails or the reply is too long, so your program can go on. A throw skips `using`, and `Catch.Run` doesn't close a WebSocket. So `socket` is made
-outside `Catch.Run`, and is closed at the end of `Talk` in every case. `Catch.Run` is in a function of its own, called in the
-scope, so that everything it makes is freed too.
+let your program wait for ever. `Talk` [catches the exception](../errors/recover-from-errors.html) if the time is over,
+the connection fails or the reply is too long, so your program can go on. `using` closes the socket in every case. The `try`
+is in `Talk`, which runs inside the scope, so the exception is freed too.
 
 <a id="subprotocols"></a>
 
@@ -315,8 +320,8 @@ socket. If you want to connect again, create a new `ClientWebSocket`.
 
 ## When the connection fails
 
-In a native Zero program a `catch` block never runs. Use
-[`Catch.RunAsync`](../errors/catch-errors-in-async-code.html) in C#, or `try ... with` inside `task { }` in F#. These are the most
+An `await` throws if the connection fails. Put it in a `try` block, with `catch` in C# or `with` in F#, as
+[Catch errors in async code](../errors/catch-errors-in-async-code.html) shows. These are the most
 common messages:
 
 | Message | What it means |

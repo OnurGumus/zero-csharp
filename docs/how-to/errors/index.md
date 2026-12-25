@@ -8,15 +8,16 @@ index: 7
 These pages help with three things: a program that has to go on after something fails, a program that
 does something wrong, and mistakes that you want to find before the program runs.
 
-If you come from .NET, read [Recover from errors](recover-from-errors.html) first. In a native Zero
-program a `catch` block compiles but never runs, so error handling is written in another way.
+In a native Zero program, `try`, `catch` and `finally` work as in .NET. This needs an SDK newer than 0.27.0.
+Start with [Recover from errors](recover-from-errors.html): it shows what is caught, what the build refuses, and how
+to free the memory of a failed try, which .NET's garbage collector would do for you.
 
 ## Go on after a failure
 
 - [Recover from errors](recover-from-errors.html): report a missing file or a dropped connection, and
   continue. Start here.
 - [Clean up after an error](clean-up-after-an-error.html): close files and connections and release locks
-  when the code between was cut short.
+  after a failure, with `using` and `finally`.
 - [Catch errors in async code](catch-errors-in-async-code.html): do the same in `async` methods, fibers,
   other threads and interrupt handlers.
 - [Free memory after an error](free-memory-after-an-error.html): try again and again without using more
@@ -25,6 +26,9 @@ program a `catch` block compiles but never runs, so error handling is written in
   serve the next.
 - [Catch null references](catch-null-references.html): go on after a mistake in somebody else's code, on
   the targets where that is possible.
+
+- [When catch blocks don't run](without-catch-blocks.html): handle errors with `Catch.Run` in a native
+  library, with an older SDK, or without the SDK.
 
 ## Find out what went wrong
 

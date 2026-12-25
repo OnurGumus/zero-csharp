@@ -336,8 +336,8 @@ other systems.
 
 A program that works with NativeAOT can still fail in zero mode. Test these cases natively:
 
-- **Errors.** `catch` blocks don't run, and a throw skips `finally` blocks ([Replace the catch
-  blocks](port-a-dotnet-program.html#step-3-handle-errors-without-catch)).
+- **Errors.** `catch` and `finally` work, but a few forms are refused, and a throw out of a `Parallel.For` body ends the
+  program ([Check the catch blocks](port-a-dotnet-program.html#step-3-handle-errors-without-catch)).
 - **Memory.** Objects stay until the program ends, unless they are in a scope ([Free memory where it
   matters](port-a-dotnet-program.html#step-4-stop-the-leaks-where-they-matter)).
 - **Some casts.** If the program finds out only while it runs that an object is a `List<string>`, casting it to

@@ -284,7 +284,10 @@ namespace Microsoft.FSharp.Core.CompilerServices
         let EnumerateThenFinally (source: seq<'T>) (compensation: unit -> unit) =
             (FinallyEnumerable(compensation, (fun () -> source)) :> seq<_>)
 
-        // Nothing can be caught in zero mode: the handler never runs.
+        // This library isn't rewritten for handlers, so the handler never
+        // runs. The SDK refuses a program that calls this (ZERO039), so the
+        // call must stay visible.
+        [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
         let EnumerateTryWith (source: seq<'T>) (exceptionFilter: exn -> int) (exceptionHandler: exn -> seq<'T>) : seq<'T> =
             ignore exceptionFilter
             ignore exceptionHandler

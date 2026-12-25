@@ -81,7 +81,7 @@ The words at the top of the columns are explained below the table. Each target's
 | Commander X16 | screen and keyboard | SD card or a drive on the serial bus | no | yes | no; no `Parallel.For` | yes | off |
 | Pico 2, Uno R4, RISC-V in QEMU | through the host (semihosting) | in the host's folder | no | yes | one thread | yes | off |
 | Pico 2, the real board | UART0, or USB | no | no | yes | one thread; the second core has an API of its own | yes | off |
-| .NET | yes | yes | yes | each fiber is a thread, one runs at a time | yes | yes, and `catch` blocks run | on, no page protection |
+| .NET | yes | yes | yes | each fiber is a thread, one runs at a time | yes | yes | on, no page protection |
 
 What the columns mean:
 
@@ -95,7 +95,7 @@ What the columns mean:
   a thread runs to its end when it is created
   ([Run a loop on every processor](../how-to/concurrency/run-in-parallel.html)).
 - **Null reference caught** says what happens when your code uses a null reference inside
-  [`Catch.Run`](glossary.html#catch.run). With "yes" you get a `NullReferenceException`, and the program can go on. **On UEFI nothing
+  a `try` or [`Catch.Run`](glossary.html#catch.run). With "yes" you get a `NullReferenceException`, and the program can go on. **On UEFI nothing
   notices the mistake**, so the program goes on with wrong data or crashes. Test for null yourself there. Dividing a whole number by
   zero is the same, except that UEFI on arm64 does notice it
   ([Catch null references and faults](../how-to/errors/catch-null-references.html#what-differs-by-target)).
@@ -204,9 +204,8 @@ A WebAssembly module runs in a WASI runtime such as wasmtime, like a command
   SIMD kernels written in C instead, behind `PackedSimd.IsSupported`, which is true in this
   build.
 - **One thread, no fibers.**
-- **Catching a throw.** From SDK 0.26.0, [`Catch.Run`](../how-to/web/build-for-webassembly.html#exceptions)
-  can recover from a managed throw. A module that uses it needs a host with standard
-  WebAssembly exception handling (`try_table`).
+- **Catching a throw.** A module with a `try`, `using` or `Catch.Run` needs a host with standard WebAssembly
+  exception handling (`try_table`) ([Exceptions](../how-to/web/build-for-webassembly.html#exceptions)).
 - **Callbacks into C# or F#.** A page can call the module's `UnmanagedCallersOnly` exports
   once its entry point has returned. The module has one
   [shadow stack](glossary.html#shadow-stack), so a C function it calls can't call back into the

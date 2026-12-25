@@ -94,8 +94,22 @@ add several, the first one is on the outside:
 Paths without a route go through middleware too, as `GET /none` in the output shows.
 
 After `next`, the answer may already be on its way to the client. So set headers before you call
-`next`. If the handler throws, the code after `next` doesn't run at all, because in a native Zero
-program an exception jumps directly back to the server.
+`next`.
+
+If the handler throws, the exception passes through your middleware on its way to the server, which answers with
+status 500. Code after `next` is skipped then, as after any other throw. Put what must always happen in a `finally`:
+
+```csharp no-sample
+app.Use(async (ctx, next) =>
+{
+    try { await next(ctx); }
+    finally { Console.WriteLine($"finished {ctx.Request.Path}"); }
+});
+```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
+
+A `catch` there gets the exception too. Use `throw;` at its end if the server should still answer with 500.
 
 ### Answer without calling the handler
 

@@ -47,41 +47,18 @@ for i in 0 .. copies - 1 do
     length <- length + copy.Length
 ```
 
-### A catch block doesn't run
+<a id="a-catch-block-doesnt-run"></a>
 
-`try` and `catch` compile, but when something throws, the program prints the message and stops. To go on
-after an error, run the code with `Catch.Run`. It returns the exception, or `null` if there was none:
+### Errors work, with a few exceptions
 
-```csharp no-sample
-Exception e = Catch.Run(static () =>
-{
-    Console.WriteLine(File.ReadAllText("missing.txt"));
-});
-if (e is FileNotFoundException)
-    Console.WriteLine("no such file");
-else if (e != null)
-    throw e;
-```
+`try`, `catch`, `finally` and `using` do what they do on .NET. The build refuses a few forms, such as a `when`
+condition on a C# `catch`, and [says what to change](../how-to/errors/recover-from-errors.html#what-the-build-refuses).
 
-<div class="fs-alt"></div>
+**This needs an SDK newer than 0.27.0.** In 0.27.0 and earlier, `try` and `catch` compile, but a `throw` prints the
+message and ends the program. There, use [`Catch.Run`](../how-to/errors/without-catch-blocks.html).
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-match Catch.Run(fun () ->
-    Console.WriteLine(File.ReadAllText "missing.txt")) with
-| null -> ()
-| :? FileNotFoundException -> printfn "no such file"
-| error -> raise error
-```
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The text of the file stays in memory, and so does the exception when the file is
-missing. In a loop, free them as in [Free a whole report](first-port.html#free-a-whole-report). <span class="lang-text" data-lang="csharp">Then
-don't write the lambda as `static () => ...`, or without a variable from outside: the compiler makes such a lambda
-only once and keeps it, but the scope frees it, and the next round crashes. Give the function the file name as a
-parameter, and use it in the lambda.</span>
-
-</div>
+The exception and what the failed work made stay in memory, like all objects. In a loop,
+[free them in a scope](../how-to/errors/recover-from-errors.html#free-the-memory-of-each-try).
 
 ### Most of reflection is missing
 

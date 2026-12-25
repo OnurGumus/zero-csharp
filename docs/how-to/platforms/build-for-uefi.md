@@ -151,7 +151,7 @@ stops repeating it, which is about half a second after a single press.
 | Other memory | As much as the machine has |
 | Files | On the disk that the program was started from. There is no `Directory` class |
 | Network and other programs | No sockets, and no [`Process`](../system/start-programs.html) |
-| Null references | Not caught: `Catch.Run` doesn't get them, so test for `null` yourself ([What differs by target](../errors/catch-null-references.html#what-differs-by-target)) |
+| Null references | Not caught: neither a `catch` block nor `Catch.Run` gets them, so test for `null` yourself ([What differs by target](../errors/catch-null-references.html#what-differs-by-target)) |
 | Division by zero | Not caught on x64. On arm64 it always throws |
 | Checks of a Debug build | Off, unless you turn them on ([SDK properties](../../concepts/sdk-properties.html#checks-and-reports)) |
 | Time | Measured with a counter in the processor. On x64 the program compares it with the firmware's clock when it first needs it |
