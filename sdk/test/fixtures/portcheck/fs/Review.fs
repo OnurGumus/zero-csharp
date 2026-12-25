@@ -31,3 +31,12 @@ let recovered (items: seq<int>) = seq {
     try yield! items
     with _ -> yield 0
 }
+
+// These handlers are in ordinary values, so the build accepts them.
+let numbers (texts: string list) = [ for s in texts -> try int s with _ -> 0 ]
+let more (texts: string list) = seq {
+    for s in texts do
+        let n = try int s with _ -> 0
+        yield n
+        yield (try int s with _ -> 1)
+}
