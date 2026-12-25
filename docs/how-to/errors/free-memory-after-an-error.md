@@ -15,14 +15,14 @@ This page shows how to free everything a failed attempt made. It builds on
 
 ## Give each attempt memory you can empty
 
-An [arena](../../concepts/glossary.html#arena) is a block of memory that you can empty in one
-step. The idea is to let every object of one attempt go into an arena, and to empty the arena
-before the next attempt:
+An [arena](../../concepts/glossary.html#arena) is a block of memory that can be freed in one step. The idea is to
+let every object of one attempt go into an arena, and to free them all when the attempt is over. An
+[object scope](../../concepts/glossary.html#object-scope) on the arena does both:
 
 ```text
- attempt 1    arena: | exception | message |          the attempt failed
- Reset        arena: |                     |          empty again
- attempt 2    arena: | exception | message |          the same memory, used again
+ attempt 1        arena: | exception | message |      the attempt failed
+ end of scope     arena: |                     |      empty again
+ attempt 2        arena: | exception | message |      the same memory, used again
 ```
 
 `Connect` always fails here, to show the worst case:
@@ -30,33 +30,33 @@ before the next attempt:
 <!-- sample: sdk/test/fixtures/cserrors/Program.cs retry -->
 ```csharp
 static void Connect(string host)
-    => throw new IOException(string.Concat("no answer from ", host));
+{
+    if (host == "") throw new ArgumentException("no host");
+    throw new IOException(string.Concat("no answer from ", host));
+}
 
 // Tries up to limit times. What an attempt makes, the exception and its
-// message included, goes to the arena, and the Reset after the attempt
-// frees it: nothing else ever would.
-static int Retry(Arena attempts, int limit)
+// message included, goes to the arena, and the end of the scope frees it:
+// nothing else ever would.
+static int Retry(Arena attempts, string host, int limit)
 {
     int failed = 0;
     while (failed < limit)
     {
-        try
+        Arena.ObjectScope scope;
+        // SAFETY: only the number of failures leaves the block.
+        unsafe { scope = attempts.OpenObjectScope(); }
+        using (scope)
         {
-            // SAFETY: nothing made in the block is used after the Reset
-            unsafe
+            try
             {
-                using (attempts.AllocateObjectsHere())
-                    Connect("example.org");
+                Connect(host);
+                break;
             }
-            break;
-        }
-        catch (IOException)
-        {
-            failed++; // the exception is the arena's: use it here
-        }
-        finally
-        {
-            unsafe { attempts.Reset(); } // SAFETY: nothing from it is kept
+            catch (IOException)
+            {
+                failed++; // the exception is the arena's: use it here
+            }
         }
     }
     return failed;
@@ -68,25 +68,23 @@ static int Retry(Arena attempts, int limit)
 <!-- sample: sdk/test/fixtures/fserrors/Program.fs retry -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
 let connect (host: string) : unit =
+    if host = "" then raise (ArgumentException "no host")
     raise (IOException(String.Concat("no answer from ", host)))
 
+let tryConnect host =
+    try
+        connect host
+        true
+    with :? IOException -> false // the exception is the arena's: use it here
+
 // Tries up to limit times. What an attempt makes, the exception and its
-// message included, goes to the arena, and the Reset after the attempt
-// frees it: nothing else ever would.
-[<Safety "nothing made in the block is used after the Reset">]
-let retry (attempts: Arena) limit =
+// message included, goes to the arena, and the end of the scope frees it:
+// nothing else ever would.
+[<Safety "only true or false leaves the scope">]
+let retry (attempts: Arena) host limit =
     let mutable failed = 0
-    let mutable connected = false
-    while not connected && failed < limit do
-        try
-            try
-                use _ = attempts.AllocateObjectsHere()
-                connect "example.org"
-                connected <- true
-            with :? IOException ->
-                failed <- failed + 1 // the exception is the arena's
-        finally
-            attempts.Reset()
+    while failed < limit && not (arena attempts { return tryConnect host }) do
+        failed <- failed + 1
     failed
 ```
 
@@ -96,50 +94,59 @@ Create the arena once and pass it in:
 
 ```csharp no-sample
 Arena attempts = Arena.Create();
-int failed = Retry(attempts, 1000);
+int failed = Retry(attempts, "example.org", 1000);
 ```
 
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="the call of the function above"
 let attempts = Arena.Create()
-let failed = retry attempts 1000
+let failed = retry attempts "example.org" 1000
 ```
 
 The thousand attempts leave nothing behind. A test in the repository checks that.
 
 These are the parts that matter:
 
-- **`AllocateObjectsHere()`** sends every object that is made in its block to the arena. Without
-  it, `new` uses the ordinary heap, which is never emptied. A throw ends the block on its way to
-  the handler.
-- **`Reset()`** empties the arena. It is in a `finally`, so it runs after a failure too.
-- **Use the exception inside the handler.** The exception and its message are in the arena as well, and are
-  gone after `Reset`.
-
 <div class="lang-text" data-lang="csharp">
 
-Both calls stand in an `unsafe` block, because the compiler can't check that nothing from the arena
-is used after `Reset`. The `// SAFETY:` comments say why it is right here.
+- **`OpenObjectScope()`** sends every object that is made in the `using` block to the arena. Without it, `new` uses the
+  ordinary heap, where nothing frees them. The end of the block frees what was made in it, also after a throw.
+- **Use the exception inside the handler.** The exception and its message are in the arena as well, and are gone after the
+  `using` block.
+- **An exception of another type leaves `Retry`.** Here that is the `ArgumentException` for an empty name. The scope
+  copies it out of the arena first, so the caller can use it.
+
+The call stands in an `unsafe` block, because the compiler can't check that nothing from the arena is used after the
+`using` block. The `// SAFETY:` comment says why it is right here.
 [The memory safety rules](../../concepts/safety-rules.html) explains this use of `unsafe`.
 
 </div>
 
 <div class="lang-text" data-lang="fsharp">
 
-`[<Safety "...">]` tells the build why it is right to call `Reset`: the compiler can't check that
-nothing from the arena is used afterwards.
+- **`arena attempts { }`** sends every object that is made in the block to the arena. Without it, new objects go to the
+  ordinary heap, where nothing frees them. The end of the block frees what was made in it.
+- **Use the exception inside the handler.** The exception and its message are in the arena as well, and are gone after the
+  block. That is why the `try` is in a function that the block calls.
+- **An exception of another type leaves `retry`.** Here that is the `ArgumentException` for an empty name. The caller can
+  use it.
+
+`[<Safety "...">]` tells the build why this is right: the compiler can't check that nothing from the arena is used
+after the block.
 
 </div>
 
+**Don't use `AllocateObjectsHere()` and `Reset()` in a `finally` for this.** An exception that no `catch` takes is still
+on its way to the caller when the `finally` runs. The `Reset` would free it, and the caller would read freed memory.
+
 The shorter `Temporary.Open()` can't be used here: the build refuses a `catch` inside a temporary scope with
-`ZERO036`. A [scope on an arena](recover-from-errors.html#free-the-memory-of-each-try), the other form that these
-pages use, does the same as the block and the `Reset` together.
+`ZERO036`.
 
 ### Keep the exception longer
 
-To store the last error, for example to show it later, copy it out of the arena before you empty
-it. Do it in the handler: `CopyOut` copies an object, and everything it refers to, to wherever new objects go at that
+To store the last error, for example to show it later, copy it out of the arena before the scope
+ends. Do it in the handler: `CopyOut` copies an object, and everything it refers to, to wherever new objects go at that
 moment. Here that is a second arena, `report`, which lives longer:
 
 ```csharp no-sample
@@ -149,7 +156,7 @@ catch (IOException e)
     {
         // SAFETY: report isn't emptied while kept is in use
         using (report.AllocateObjectsHere())
-            kept = attempts.CopyOut(e);       // still there after the Reset
+            kept = attempts.CopyOut(e);       // still there after the scope
     }
 }
 ```
@@ -160,7 +167,7 @@ catch (IOException e)
 [<Safety "report isn't emptied while the copy is in use">]
 let keep (attempts: Arena) (report: Arena) (error: exn) =
     use _ = report.AllocateObjectsHere()
-    attempts.CopyOut error                    // still there after the Reset
+    attempts.CopyOut error                    // still there after the scope
 ```
 
 Each error you keep takes room in `report`. Before you keep the next one, set `kept` to null and call

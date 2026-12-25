@@ -124,28 +124,31 @@ printfn "files left %d" (growth (fun () -> tryBackUp work "a.txt" |> ignore))
 
 // docs:retry
 let connect (host: string) : unit =
+    if host = "" then raise (ArgumentException "no host")
     raise (IOException(String.Concat("no answer from ", host)))
 
+let tryConnect host =
+    try
+        connect host
+        true
+    with :? IOException -> false // the exception is the arena's: use it here
+
 // Tries up to limit times. What an attempt makes, the exception and its
-// message included, goes to the arena, and the Reset after the attempt
-// frees it: nothing else ever would.
-[<Safety "nothing made in the block is used after the Reset">]
-let retry (attempts: Arena) limit =
+// message included, goes to the arena, and the end of the scope frees it:
+// nothing else ever would.
+[<Safety "only true or false leaves the scope">]
+let retry (attempts: Arena) host limit =
     let mutable failed = 0
-    let mutable connected = false
-    while not connected && failed < limit do
-        try
-            try
-                use _ = attempts.AllocateObjectsHere()
-                connect "example.org"
-                connected <- true
-            with :? IOException ->
-                failed <- failed + 1 // the exception is the arena's
-        finally
-            attempts.Reset()
+    while failed < limit && not (arena attempts { return tryConnect host }) do
+        failed <- failed + 1
     failed
 // docs:end
 
 let attempts = Arena.Create()
-printfn "failed %d times" (retry attempts 3)
-printfn "retries left %d" (growth (fun () -> retry attempts 3 |> ignore))
+printfn "failed %d times" (retry attempts "example.org" 3)
+printfn "retries left %d" (growth (fun () -> retry attempts "example.org" 3 |> ignore))
+// Another type of exception must outlive the arena's memory.
+try retry attempts "" 3 |> ignore
+with :? ArgumentException as e ->
+    retry attempts "example.org" 3 |> ignore
+    printfn "stopped: %s" e.Message

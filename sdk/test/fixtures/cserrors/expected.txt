@@ -15,3 +15,4 @@ files left 0
 missing left 0
 failed 3 times
 retries left 0
+stopped: no host

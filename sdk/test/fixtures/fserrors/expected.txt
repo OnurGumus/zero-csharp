@@ -19,3 +19,4 @@ copied c.txt
 files left 0
 failed 3 times
 retries left 0
+stopped: no host

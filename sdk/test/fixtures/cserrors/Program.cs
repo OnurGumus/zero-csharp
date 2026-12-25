@@ -151,38 +151,45 @@ static long Growth(Func<bool> work)
 }
 
 Arena attempts = Arena.Create();
-Console.WriteLine($"failed {Retry(attempts, 3)} times");
-Console.WriteLine($"retries left {Growth(() => Retry(attempts, 3) == 3)}");
+Console.WriteLine($"failed {Retry(attempts, "example.org", 3)} times");
+Console.WriteLine($"retries left {Growth(() => Retry(attempts, "example.org", 3) == 3)}");
+// Another type of exception must outlive the arena's memory.
+try { Retry(attempts, "", 3); }
+catch (ArgumentException e)
+{
+    Retry(attempts, "example.org", 3);
+    Console.WriteLine($"stopped: {e.Message}");
+}
 
 // docs:retry
 static void Connect(string host)
-    => throw new IOException(string.Concat("no answer from ", host));
+{
+    if (host == "") throw new ArgumentException("no host");
+    throw new IOException(string.Concat("no answer from ", host));
+}
 
 // Tries up to limit times. What an attempt makes, the exception and its
-// message included, goes to the arena, and the Reset after the attempt
-// frees it: nothing else ever would.
-static int Retry(Arena attempts, int limit)
+// message included, goes to the arena, and the end of the scope frees it:
+// nothing else ever would.
+static int Retry(Arena attempts, string host, int limit)
 {
     int failed = 0;
     while (failed < limit)
     {
-        try
+        Arena.ObjectScope scope;
+        // SAFETY: only the number of failures leaves the block.
+        unsafe { scope = attempts.OpenObjectScope(); }
+        using (scope)
         {
-            // SAFETY: nothing made in the block is used after the Reset
-            unsafe
+            try
             {
-                using (attempts.AllocateObjectsHere())
-                    Connect("example.org");
+                Connect(host);
+                break;
             }
-            break;
-        }
-        catch (IOException)
-        {
-            failed++; // the exception is the arena's: use it here
-        }
-        finally
-        {
-            unsafe { attempts.Reset(); } // SAFETY: nothing from it is kept
+            catch (IOException)
+            {
+                failed++; // the exception is the arena's: use it here
+            }
         }
     }
     return failed;
