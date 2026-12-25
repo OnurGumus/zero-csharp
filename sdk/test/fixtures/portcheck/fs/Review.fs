@@ -40,3 +40,8 @@ let more (texts: string list) = seq {
         yield n
         yield (try int s with _ -> 1)
 }
+
+// The callback is a method of its own, so its buffer isn't inside the try.
+let callback run =
+    try run (fun () -> NativeInterop.NativePtr.stackalloc<byte> 4 |> ignore)
+    with _ -> ()

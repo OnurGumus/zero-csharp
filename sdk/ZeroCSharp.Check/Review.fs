@@ -145,8 +145,14 @@ let fsharp handlersRun defines file source =
         let handledByBuilder = inBodyOf [ "task"; "backgroundTask"; "async" ]
         // A handler in a value that the sequence yields is an ordinary one.
         let handledBySequence = inBodyOf [ "seq" ]
+        // The body of a function that the block makes is outside its try.
         let inTry (inner: range) =
-            path |> List.exists (function
+            path
+            |> List.takeWhile (function
+                | SyntaxNode.SynExpr (SynExpr.Lambda _ | SynExpr.MatchLambda _)
+                | SyntaxNode.SynBinding (SynBinding(headPat = SynPat.LongIdent(argPats = SynArgPats.Pats (_ :: _)))) -> false
+                | _ -> true)
+            |> List.exists (function
                 | SyntaxNode.SynExpr (SynExpr.TryWith(tryExpr = body) | SynExpr.TryFinally(tryExpr = body)) ->
                     Range.rangeContainsRange body.Range inner
                 | _ -> false)

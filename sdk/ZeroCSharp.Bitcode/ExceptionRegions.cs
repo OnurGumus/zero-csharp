@@ -190,15 +190,19 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         }
     }
 
-    // Reading the fields of an F# exception is a call of a property.
+    // Reading a value of a module or a field of an F# exception is a call
+    // of a property that only loads a field. Any other property may do more.
     static bool HasEffect(Op op) => op.OpCode.Code switch
     {
-        Code.Call or Code.Callvirt => op.Operand is not MethodReference { HasThis: true, Parameters.Count: 0 } get ||
-            !get.Name.StartsWith("get_", StringComparison.Ordinal),
+        Code.Call or Code.Callvirt => op.Operand is not MethodReference call || !OnlyLoads(call.Resolve()),
         Code.Stfld or Code.Stsfld or Code.Stobj or Code.Initobj or Code.Cpobj or Code.Newobj or Code.Newarr or
             Code.Calli or Code.Throw or Code.Localloc or Code.Cpblk or Code.Initblk => true,
         var code => code is >= Code.Stind_Ref and <= Code.Stind_R8 or >= Code.Stelem_I and <= Code.Stelem_Ref or Code.Stelem_Any
     };
+
+    static bool OnlyLoads(MethodDefinition? method) =>
+        method is { IsGetter: true, HasBody: true, IsVirtual: false } && method.Body.Instructions.All(op => op.OpCode.Code is
+            Code.Nop or Code.Ldarg_0 or Code.Ldfld or Code.Ldsfld or Code.Ret);
 
     // The one type a filter accepts, or null if it does anything else.
     // A null on the stack or in a local is the exception itself. A type
