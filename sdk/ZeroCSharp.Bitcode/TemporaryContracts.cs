@@ -179,6 +179,7 @@ static partial class TemporaryCheck
         VerifyFileOperations(module, signatures);
         VerifyNetwork(module, signatures);
         VerifyTls(module, signatures);
+        VerifyCertificates(module, signatures);
         VerifyStreamOutput(module, signatures);
         VerifySynchronousWaits(module, signatures);
         VerifyFiberGroup(module, signatures);

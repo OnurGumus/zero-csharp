@@ -19,7 +19,8 @@ internal enum TemporaryReceiver
     WorkArena, StrBuilder, FormatHandler, AppendHandler, BoxedScalar, InvariantCulture, StreamWriter, Process, StringArray, Database, Zip, PeriodicTimer,
     Properties, Constructors, Property, Constructor, ReflectedValue, AsyncHandler, FileInfo,
     HttpValues, HttpIterator, HttpLookup, StreamingReply, StreamingContent, ResponseStream,
-    TcpClient, Socket, Endpoint, NetworkStream, Tls, TlsOptions, ConnectResult, Addresses, IPAddress, MemoryCache, StringKey
+    TcpClient, Socket, Endpoint, NetworkStream, Tls, TlsOptions, ConnectResult, Addresses, IPAddress, MemoryCache, StringKey,
+    Certificate, Chain, ChainPolicy, ExtraStore, ApplicationPolicy, Oid
 }
 
 internal static class TemporaryFlow
@@ -37,6 +38,8 @@ internal static class TemporaryFlow
         required is TemporaryReceiver.Dictionary or TemporaryReceiver.MemoryCache or TemporaryReceiver.StringBuilder or TemporaryReceiver.UriBuilder or
             TemporaryReceiver.AlternateLookup or TemporaryReceiver.Http or
             TemporaryReceiver.Tls or TemporaryReceiver.TlsOptions or
+            TemporaryReceiver.Certificate or TemporaryReceiver.Chain or TemporaryReceiver.ChainPolicy or
+            TemporaryReceiver.ExtraStore or TemporaryReceiver.ApplicationPolicy or TemporaryReceiver.Oid or
             TemporaryReceiver.Stream or TemporaryReceiver.StreamReader or TemporaryReceiver.StreamWriter or
             TemporaryReceiver.Process or TemporaryReceiver.Database or TemporaryReceiver.Zip or TemporaryReceiver.PeriodicTimer or
             TemporaryReceiver.AsyncHandler or TemporaryReceiver.FileInfo or

@@ -192,6 +192,9 @@ static class BclSpecs
             required == TemporaryReceiver.AlternateLookup || required == TemporaryReceiver.Http ||
             required == TemporaryReceiver.Stream || required == TemporaryReceiver.StreamReader ||
             required == TemporaryReceiver.Tls || required == TemporaryReceiver.TlsOptions ||
+            required == TemporaryReceiver.Certificate || required == TemporaryReceiver.Chain ||
+            required == TemporaryReceiver.ChainPolicy || required == TemporaryReceiver.ExtraStore ||
+            required == TemporaryReceiver.ApplicationPolicy || required == TemporaryReceiver.Oid ||
             required == TemporaryReceiver.StreamWriter || required == TemporaryReceiver.Process ||
             required == TemporaryReceiver.Database || required == TemporaryReceiver.Zip ||
             required == TemporaryReceiver.PeriodicTimer || required == TemporaryReceiver.AsyncHandler ||

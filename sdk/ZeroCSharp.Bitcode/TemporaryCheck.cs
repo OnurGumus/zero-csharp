@@ -1107,6 +1107,12 @@ static partial class TemporaryCheck
                         stack.Add(init[0] with { Receiver = TemporaryReceiver.FileInfo });
                         break;
                     }
+                    if (contracts != null && CertificateConstructor(ctor, contracts) is var cert &&
+                        cert != TemporaryReceiver.Unknown)
+                    {
+                        stack.Add(init[0] with { Receiver = cert });
+                        break;
+                    }
                     if (contracts != null && NetworkConstructor(ctor, init, contracts) is var network &&
                         network != TemporaryReceiver.Unknown)
                     {
@@ -1327,6 +1333,8 @@ static partial class TemporaryCheck
                         call.DeclaringType.Scope is AssemblyNameReference { Name: "BflatLib" } && contracts.Value.Contains(DnsLookup))
                         result = ReadOnlyArrayUse(method, op, region, targets)
                             ? Fresh() with { Receiver = TemporaryReceiver.Addresses } : Fresh();
+                    else if (contracts != null && CertificateCall(call, inputs, contracts, Fresh()) is { } certResult)
+                        result = certResult;
                     else if (contracts != null && NetworkCall(call, op.OpCode.Code, inputs, contracts, Fresh()) is { } networkResult)
                         result = networkResult;
                     else if (contracts != null && FileCall(call, inputs, contracts) is { } fileResult)

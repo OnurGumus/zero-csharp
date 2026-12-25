@@ -7,11 +7,10 @@ import subprocess
 import sys
 import tempfile
 
-from tls_certificate import create_certificate
+from tls_certificate import create_certificate, openssl
 
 
 def test(client):
-    create_certificate()
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.load_cert_chain('server.pem', 'server.key')
@@ -55,4 +54,10 @@ if __name__ == '__main__':
     exe = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory() as work:
         os.chdir(work)
-        test(exe)
+        create_certificate()
+        if sys.argv[2:] == ['certificates']:
+            openssl('x509', '-in', 'server.pem', '-outform', 'DER', '-out', 'server.der')
+            env = dict(os.environ, SSL_CERT_FILE=str(Path('root.pem').resolve()))
+            subprocess.run([exe], env=env, timeout=30, check=True)
+        else:
+            test(exe)
