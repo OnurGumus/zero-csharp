@@ -45,3 +45,8 @@ let more (texts: string list) = seq {
 let callback run =
     try run (fun () -> NativeInterop.NativePtr.stackalloc<byte> 4 |> ignore)
     with _ -> ()
+
+let afterUse () =
+    use stream = new System.IO.MemoryStream()
+    let bytes = NativeInterop.NativePtr.stackalloc<byte> 4
+    stream.Length

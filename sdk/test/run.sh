@@ -6951,9 +6951,9 @@ test_port_check() {
     done
     mv "$dir/cs/Handlers.txt" "$dir/cs/Program.cs"
     code=0; run_in "$dir" port-cs-handlers zero check cs/App.csproj || code=$?
-    if [ "$code" != 1 ] || ! grep -Fq "Exception handling differences (8)" "$LOG" ||
+    if [ "$code" != 1 ] || ! grep -Fq "Exception handling differences (9)" "$LOG" || ! grep -Fq "Program.cs(41," "$LOG" ||
         ! grep -Fq "Program.cs(4," "$LOG" || ! grep -Fq "Program.cs(12," "$LOG"; then
-        fail "$name" "expected four iterators and four stackallocs"; return
+        fail "$name" "expected four iterators and five stackallocs"; return
     fi
     # Where handlers don't run, every one is reported, and nothing else.
     code=0; run_in "$dir" port-cs-off zero check cs/Library.csproj || code=$?
@@ -6966,7 +6966,7 @@ test_port_check() {
     code=0; run_in "$dir" port-fs-review zero check fs/App.fsproj --framework net11.0 || code=$?
     if [ "$code" != 1 ]; then fail "$name" "F# findings exited with $code"; return; fi
     for pattern in "3 source files" "Review.fs(4," "FS0741" "ProjectReference" "Possible reflection (1)" \
-        "Exception handling differences (2)" "Review.fs(26," "Review.fs(31," \
+        "Exception handling differences (3)" "Review.fs(26," "Review.fs(31," "Review.fs(51," \
         "Possible allocations in loops (1)"; do
         if ! grep -Fq "$pattern" "$LOG"; then fail "$name" "F# report missing $pattern"; return; fi
     done
