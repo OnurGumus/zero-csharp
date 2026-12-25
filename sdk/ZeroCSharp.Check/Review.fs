@@ -129,6 +129,13 @@ let csharp handlersRun defines file source =
 
 let private checker = lazy (FSharpChecker.Create())
 
+// arena in arena work { }, task in Builders.task { }.
+let rec private builderName = function
+    | SynExpr.Ident name -> name.idText
+    | SynExpr.LongIdent(longDotId = name) -> (List.last name.LongIdent).idText
+    | SynExpr.App(funcExpr = builder) | SynExpr.Paren(expr = builder) -> builderName builder
+    | _ -> ""
+
 let fsharp handlersRun defines file source =
     let options = { FSharpParsingOptions.Default with SourceFiles = [|file|]; ConditionalDefines = defines }
     let parsed = checker.Value.ParseFile(file, SourceText.ofString source, options) |> Async.RunSynchronously
@@ -145,11 +152,8 @@ let fsharp handlersRun defines file source =
         let rec inBodyOf accepts handler path =
             let contains (body: SynExpr) = Range.rangeContainsRange body.Range handler
             match path with
-            | SyntaxNode.SynExpr (SynExpr.ComputationExpr _) ::
-              SyntaxNode.SynExpr (SynExpr.App(funcExpr = SynExpr.Ident id)) :: _ ->
-                accepts id.idText
-            // A builder with arguments, such as arena work { }.
-            | SyntaxNode.SynExpr (SynExpr.ComputationExpr _) :: _ -> accepts ""
+            | SyntaxNode.SynExpr (SynExpr.ComputationExpr _) :: SyntaxNode.SynExpr (SynExpr.App(funcExpr = builder)) :: _ ->
+                accepts (builderName builder)
             | SyntaxNode.SynExpr (SynExpr.ArrayOrListComputed _) :: _ -> accepts "[ ]"
             | SyntaxNode.SynMatchClause (SynMatchClause(resultExpr = body)) :: outer ->
                 contains body && inBodyOf accepts handler outer
@@ -169,9 +173,9 @@ let fsharp handlersRun defines file source =
         let handledByBuilder = inBodyOf (fun name -> List.contains name [ "task"; "backgroundTask"; "async" ])
         // A handler in a value that the sequence yields is an ordinary one.
         let handledBySequence = inBodyOf (fun name -> name = "seq" || name = "[ ]")
-        // These get each block as a function. The others, such as arena, can
-        // be inline, and a list is built in the method itself.
-        let takesFunctions name = List.contains name [ "task"; "backgroundTask"; "async"; "seq" ]
+        // The builders of this SDK that put the block in the method itself.
+        // A builder gets it as a function otherwise. A list is inline too.
+        let takesFunctions name = not (List.contains name [ "arena"; "temporary"; "[ ]" ])
         // fixed only pins, and Temporary.Open() has rules of its own (ZERO036).
         let rec needsNoHandler = function
             | SynExpr.Paren(expr = value) | SynExpr.Typed(expr = value) -> needsNoHandler value
@@ -184,8 +188,8 @@ let fsharp handlersRun defines file source =
             let contains (body: SynExpr) = Range.rangeContainsRange body.Range inner
             let protects (block: SynExpr) outer = not (inBodyOf takesFunctions block.Range outer) || inTry inner outer
             match path with
-            | SyntaxNode.SynExpr (SynExpr.ComputationExpr _) ::
-              SyntaxNode.SynExpr (SynExpr.App(funcExpr = SynExpr.Ident id)) :: _ when takesFunctions id.idText -> false
+            | SyntaxNode.SynExpr (SynExpr.ComputationExpr _) :: SyntaxNode.SynExpr (SynExpr.App(funcExpr = builder)) :: _
+                when takesFunctions (builderName builder) -> false
             | SyntaxNode.SynExpr (SynExpr.Lambda _ | SynExpr.MatchLambda _ | SynExpr.Lazy _) :: _
             | SyntaxNode.SynBinding (SynBinding(headPat = SynPat.LongIdent(argPats = SynArgPats.Pats (_ :: _)))) :: _
             | [] -> false
