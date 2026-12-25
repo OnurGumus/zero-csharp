@@ -13,6 +13,7 @@
 
 #include <cbm.h>
 #include <cx16.h>
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -3057,6 +3058,32 @@ i32 cs_closedir(void *opened)
 // stack. To the optimizer, a function that might reach the switch might call
 // back into any fiber's entry, so its locals stay on the stack, and two
 // fibers waiting inside it each keep their own.
+
+// Catch.Run (zerocore/Runtime/Catch.cs): a throw inside body jumps back
+// here through ZeroCatchJump, and ZeroCatchCall returns as if body had.
+// llvm-mos's setjmp saves the hardware and soft stack pointers and the
+// registers a function must keep. Runtime imports keep their names (no cs_)
+// and take the shadow stack first (see wasm/runtime.c); body gets the
+// caller's.
+//
+// A call into another code bank selects it in RAM_BANK and puts the caller's
+// back after the call. A jump out of body skips that, so do it here. Both
+// functions stay in fixed RAM: the bank changes while they run.
+FIXED_RAM void ZeroCatchCall(void *shadowStack, void **saved, void (*body)(void *, void *), void *argument)
+{
+    jmp_buf buffer;
+    volatile unsigned char bank = RAM_BANK;
+    *saved = buffer;
+    if (setjmp(buffer) == 0)
+        body(shadowStack, argument);
+    RAM_BANK = bank;
+}
+
+FIXED_RAM void ZeroCatchJump(void *shadowStack, void *saved)
+{
+    (void)shadowStack;
+    longjmp(*(jmp_buf *)saved, 1);
+}
 
 i32 cs_getpagesize(void) { return 256; }
 

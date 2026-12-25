@@ -451,6 +451,7 @@ CX16_SAMPLES=(
     SmallFibers
     SmallChannels
     SmallScratch
+    SmallCatches
     SmallNativeSource
 )
 # A microcontroller has no SIMD to benchmark, and Vga is a PC game. Blink is
