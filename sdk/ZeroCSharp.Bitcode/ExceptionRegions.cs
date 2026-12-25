@@ -45,7 +45,9 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             }
             if (library.Assembly.Name.HasPublicKey)
                 throw Error($"cannot rewrite signed library {path}");
-            bool fsharp = library.AssemblyReferences.Any(r => r.Name == "FSharp.Core");
+            // A C# library can refer to FSharp.Core too. Only fsc writes this.
+            bool fsharp = library.Assembly.CustomAttributes.Any(a =>
+                a.AttributeType.FullName == "Microsoft.FSharp.Core.FSharpInterfaceDataVersionAttribute");
             Rewrite(library, system, fsharp, services);
             CompilerCaches.WriteWithSymbols(library, output);
         }
@@ -156,7 +158,10 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             {
                 var filter = body.Instructions.Skip(indexes[h.FilterStart])
                     .TakeWhile(op => op != h.HandlerStart).ToArray();
-                if (filter.Any(HasEffect)) continue; // refused below
+                // Going on from here would skip a later catch of the same try.
+                bool hasSibling = body.ExceptionHandlers.Any(other => other != h &&
+                    other.TryStart == h.TryStart && other.TryEnd == h.TryEnd);
+                if (hasSibling || filter.Any(HasEffect)) continue; // refused below
                 type = method.Module.ImportReference(core.GetType("System.Exception"));
                 var error = new VariableDefinition(type);
                 body.Variables.Add(error);

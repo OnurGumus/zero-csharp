@@ -120,14 +120,15 @@ let fsharp handlersRun defines file source =
         // Only the bodies translated by a computation expression builder
         // get its handlers. Conditions, arguments and local functions are
         // ordinary expressions, even when they appear inside task { }.
-        let rec handledByBuilder handler path =
+        let rec inBodyOf builders handler path =
             let contains (body: SynExpr) = Range.rangeContainsRange body.Range handler
             match path with
             | SyntaxNode.SynExpr (SynExpr.ComputationExpr _) ::
               SyntaxNode.SynExpr (SynExpr.App(funcExpr = SynExpr.Ident id)) :: _ ->
-                id.idText = "task" || id.idText = "backgroundTask" || id.idText = "async"
+                List.contains id.idText builders
+            | SyntaxNode.SynExpr (SynExpr.ArrayOrListComputed _) :: _ -> List.contains "seq" builders
             | SyntaxNode.SynMatchClause (SynMatchClause(resultExpr = body)) :: outer ->
-                contains body && handledByBuilder handler outer
+                contains body && inBodyOf builders handler outer
             | SyntaxNode.SynExpr parent :: outer ->
                 let translated =
                     match parent with
@@ -139,24 +140,20 @@ let fsharp handlersRun defines file source =
                     | SynExpr.For(doBody = body) | SynExpr.ForEach(bodyExpr = body)
                     | SynExpr.TryFinally(tryExpr = body) -> contains body
                     | _ -> false
-                translated && handledByBuilder handler outer
+                translated && inBodyOf builders handler outer
             | _ -> false
+        let handledByBuilder = inBodyOf [ "task"; "backgroundTask"; "async" ]
+        // A handler in a value that the sequence yields is an ordinary one.
+        let handledBySequence = inBodyOf [ "seq" ]
         let inTry (inner: range) =
             path |> List.exists (function
                 | SyntaxNode.SynExpr (SynExpr.TryWith(tryExpr = body) | SynExpr.TryFinally(tryExpr = body)) ->
                     Range.rangeContainsRange body.Range inner
                 | _ -> false)
-        // A sequence that a function inside makes is another one.
-        let rec inSequence = function
-            | SyntaxNode.SynExpr (SynExpr.ComputationExpr _) ::
-              SyntaxNode.SynExpr (SynExpr.App(funcExpr = SynExpr.Ident id)) :: _ -> id.idText = "seq"
-            | SyntaxNode.SynExpr (SynExpr.ArrayOrListComputed _) :: _ -> true
-            | SyntaxNode.SynExpr (SynExpr.Lambda _) :: _ | SyntaxNode.SynBinding _ :: _ | [] -> false
-            | _ :: outer -> inSequence outer
         match node with
         | SyntaxNode.SynExpr expr ->
             match expr with
-            | SynExpr.TryWith _ when handlersRun && inSequence path ->
+            | SynExpr.TryWith _ when handlersRun && handledBySequence expr.Range path ->
                 add expr.Range Exceptions "The native build refuses try/with in a sequence or list expression (ZERO039). Call a function that has it."
             | SynExpr.TryWith _ when not handlersRun && not (handledByBuilder expr.Range path) ->
                 add expr.Range Exceptions "This project doesn't run a synchronous try/with. Use Result or Catch.Run."
