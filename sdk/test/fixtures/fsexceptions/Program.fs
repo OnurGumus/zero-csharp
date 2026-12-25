@@ -47,6 +47,28 @@ let failure work =
     try work (); "none"
     with Failure message -> message
 
+exception Refused of string
+exception Late of days: int * reason: string
+
+let own work =
+    try work (); "none"
+    with Refused reason -> reason
+
+let condition (retry: bool) work =
+    try work (); "none"
+    with e when retry -> e.Message
+
+let typed (last: bool) work =
+    try work (); "none"
+    with :? FormatException as e when not last -> e.Message
+
+let mixed (retry: bool) work =
+    try work (); "none"
+    with
+    | Refused reason -> reason
+    | :? FormatException when retry -> "format"
+    | Late (days, reason) when days > 3 -> reason
+
 // An exception that no case accepts goes on to the next handler, and the
 // finally between the two runs once.
 let passed (inner: (unit -> unit) -> string) (error: exn) =
@@ -73,6 +95,12 @@ let matches () =
     && everything (throw format) = "bad"
     && failure (fun () -> failwith "f") = "f"
     && passed failure argument = "passed"
+    && own (throw (Refused "r")) = "r" && passed own format = "passed"
+    && condition true (throw format) = "bad" && passed (condition false) format = "passed"
+    && typed false (throw format) = "bad" && passed (typed true) format = "passed"
+    && passed (typed false) argument = "passed"
+    && mixed true (throw format) = "format" && mixed false (throw (Late (4, "l"))) = "l"
+    && passed (mixed false) format = "passed" && passed (mixed true) (Late (1, "l")) = "passed"
 
 [<EntryPoint>]
 let main _ =
