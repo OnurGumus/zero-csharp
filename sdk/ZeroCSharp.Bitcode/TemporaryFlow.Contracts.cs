@@ -19,7 +19,7 @@ internal enum TemporaryReceiver
     WorkArena, StrBuilder, FormatHandler, AppendHandler, BoxedScalar, InvariantCulture, StreamWriter, Process, StringArray, Database, Zip, PeriodicTimer,
     Properties, Constructors, Property, Constructor, ReflectedValue, AsyncHandler, FileInfo,
     HttpValues, HttpIterator, HttpLookup, StreamingReply, StreamingContent, ResponseStream,
-    TcpClient, Socket, Endpoint, NetworkStream, ConnectResult, Addresses, IPAddress
+    TcpClient, Socket, Endpoint, NetworkStream, ConnectResult, Addresses, IPAddress, MemoryCache, StringKey
 }
 
 internal static class TemporaryFlow
@@ -34,7 +34,7 @@ internal static class TemporaryFlow
 
     internal static bool CanUse(TemporaryOrigin origin, TemporaryReceiver actual, TemporaryReceiver required) =>
         origin == TemporaryOrigin.Allocation && actual == required &&
-        required is TemporaryReceiver.Dictionary or TemporaryReceiver.StringBuilder or TemporaryReceiver.UriBuilder or
+        required is TemporaryReceiver.Dictionary or TemporaryReceiver.MemoryCache or TemporaryReceiver.StringBuilder or TemporaryReceiver.UriBuilder or
             TemporaryReceiver.AlternateLookup or TemporaryReceiver.Http or
             TemporaryReceiver.Stream or TemporaryReceiver.StreamReader or TemporaryReceiver.StreamWriter or
             TemporaryReceiver.Process or TemporaryReceiver.Database or TemporaryReceiver.Zip or TemporaryReceiver.PeriodicTimer or

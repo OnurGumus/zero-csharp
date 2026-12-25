@@ -111,7 +111,7 @@ done
 # The optional packages need the SDK to compile. Repack it with the
 # fingerprints of the assemblies that will actually ship alongside it.
 optional_refs=()
-for id in ZeroCSharp.Data ZeroCSharp.Data.Sqlite ZeroCSharp.Data.PostgreSql ZeroCSharp.Compression ZeroCSharp.Http; do
+for id in ZeroCSharp.Data ZeroCSharp.Data.Sqlite ZeroCSharp.Data.PostgreSql ZeroCSharp.Compression ZeroCSharp.Http ZeroCSharp.MemoryCache; do
     optional_refs+=("sdk/$id/obj/stage/bin/Release/zero03/$id.dll")
 done
 dotnet "$payload/tools/zero-bitcode/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \

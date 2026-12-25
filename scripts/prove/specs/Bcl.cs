@@ -187,7 +187,7 @@ static class BclSpecs
         var origin = TemporaryFlow.Join(a, b);
         var receiver = TemporaryFlow.JoinReceiver(x, y);
         bool allowed = TemporaryFlow.CanUse(origin, receiver, required);
-        bool known = required == TemporaryReceiver.Dictionary ||
+        bool known = required == TemporaryReceiver.Dictionary || required == TemporaryReceiver.MemoryCache ||
             required == TemporaryReceiver.StringBuilder || required == TemporaryReceiver.UriBuilder ||
             required == TemporaryReceiver.AlternateLookup || required == TemporaryReceiver.Http ||
             required == TemporaryReceiver.Stream || required == TemporaryReceiver.StreamReader ||

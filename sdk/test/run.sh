@@ -6009,6 +6009,57 @@ test_temporary_channels() {
     pass "$name"
 }
 
+test_temporary_cache() {
+    local name="temporary memory cache" lang project dir opt guard
+    local packages=${NUGET_PACKAGES:-$HOME/.nuget/packages}
+    local payload=$packages/zerocsharp.sdk/$VERSION_FOLDER/payload
+    local tools=$payload/tools/zero-bitcode
+    local cache=$packages/zerocsharp.memorycache/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.MemoryCache.dll
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=optional
+        if [ "$lang" = fs ]; then project=optionalfs; fi
+        dir=$(fixture "$project" "cache-$lang")
+        cp "sdk/test/fixtures/temporarycache/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "cache-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 40 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! grep -q 'cache passed' "$LOG"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "cache-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe cache code"; return
+            fi
+            for guard in '035: .*[Bb]adText .*after disposal' '035: .*[Bb]adCache .*after disposal' \
+                '036: .*[Bb]adOuter ' '036: .*[Bb]adMixed ' '036: .*[Bb]adKey ' '036: .*[Bb]adLookup ' '036: .*[Bb]adOptions '; do
+                if ! grep -q "ZERO$guard" "$LOG"; then
+                    fail "$name" "$lang expected ZERO$guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    LOG=$dir/modified.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec \
+        sdk/test/fixtures/temporarycache/KeepKey.fsx "$cache" "$dir/other.dll" > "$LOG" 2>&1; then
+        fail "$name" "could not modify cache"; return
+    fi
+    if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
+        "$dir/new.txt" "$dir/other.dll" > "$LOG" 2>&1 || ! grep -q 'ZERO035: Cannot verify MemoryCache' "$LOG"; then
+        fail "$name" "accepted a cache retaining a key"; return
+    fi
+    if dotnet "$tools/zero-bitcode.dll" temporary-loops "$dir/bin/Debug/$TFM/$project.dll" --diagnose-only \
+        "$payload/ref/FSharp.Control.dll" "$payload/ref/BflatLib.dll" "$cache" "$dir/other.dll" > "$LOG" 2>&1 ||
+       ! grep -q 'ZERO036: .*MemoryCacheOptions' "$LOG"; then
+        fail "$name" "accepted conflicting cache references"; return
+    fi
+    pass "$name"
+}
+
 test_temporary_threads() {
     local name="temporary thread calls" lang project dir opt guard
     local tools=${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode
@@ -7738,7 +7789,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_compression temporary_database temporary_tensors temporary_processes temporary_network temporary_file_operations temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_compression temporary_database temporary_tensors temporary_processes temporary_network temporary_file_operations temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

@@ -26,6 +26,7 @@ static partial class TemporaryCheck
         bool found = false, local = true;
         bool core = false, matches = true;
         bool reflection = false, reflectionMatches = true, fsharp = false, fsharpMatches = true;
+        bool cache = false, cacheMatches = true;
         bool http = false, httpMatches = true;
         bool dataMatches = true, compression = false, compressionMatches = true;
         HashSet<string> providers = new(StringComparer.Ordinal);
@@ -57,6 +58,11 @@ static partial class TemporaryCheck
                     {
                         http = true;
                         httpMatches &= lines.Contains(HttpAssembly + " " + Fingerprint(file));
+                    }
+                    if (string.Equals(name, CachePackage, StringComparison.OrdinalIgnoreCase))
+                    {
+                        cache = true;
+                        cacheMatches &= lines.Contains(CachePackage + " " + Fingerprint(file));
                     }
                     if (string.Equals(name, CompressionPackage, StringComparison.OrdinalIgnoreCase))
                     {
@@ -90,6 +96,7 @@ static partial class TemporaryCheck
             contracts.Add(ReflectionApi);
             if (fsharp && fsharpMatches) contracts.Add(ReflectionUnbox);
         }
+        if (cache && cacheMatches) contracts.Add(CachePackage);
         if (http && httpMatches) contracts.Add(HttpAssembly);
         if (compression && compressionMatches) contracts.Add(CompressionPackage);
         if (dataMatches) contracts.UnionWith(providers);
@@ -200,6 +207,12 @@ static partial class TemporaryCheck
         if (File.Exists(reflection)) VerifyReflectionApi(reflection, signatures);
         var fsharp = Path.Combine(refs, "fsharp", "FSharp.Core.dll");
         if (File.Exists(fsharp)) VerifyReflectionUnbox(fsharp, signatures);
+        if (packages.Length == 6 || packages.Length > 0 &&
+            System.Reflection.AssemblyName.GetAssemblyName(packages[^1]).Name == CachePackage)
+        {
+            CacheContracts(packages[^1], signatures);
+            packages = packages[..^1];
+        }
         if (packages.Length >= 3)
         {
             DatabaseContracts(packages, signatures);

@@ -404,7 +404,7 @@ static partial class TemporaryCheck
             address.OpCode.Code is Code.Ldloca or Code.Ldloca_S &&
             region.Contains(address) && address.Next is { } call && region.Contains(call) &&
             !targets.Contains(call) && call.OpCode.Code is Code.Call or Code.Callvirt &&
-            call.Operand is MethodReference m && (IsDictionaryLookup(m) || IsHeaderLookup(m) || SocketOutput(m));
+            call.Operand is MethodReference m && (IsDictionaryLookup(m) || IsHeaderLookup(m) || SocketOutput(m) || CacheLookup(m));
 
         // Keep snapshots only at jump targets. Straight-line instructions
         // can reuse the current frame without copying the locals and stack.
@@ -576,6 +576,8 @@ static partial class TemporaryCheck
                     var loadedArg = args.ElementAtOrDefault(arg);
                     if (!library && LoadedParameter(method, op)?.ParameterType.FullName == "System.String[]")
                         loadedArg = loadedArg with { Receiver = TemporaryReceiver.StringArray };
+                    if (!library && LoadedParameter(method, op)?.ParameterType.MetadataType == MetadataType.String)
+                        loadedArg = loadedArg with { Receiver = TemporaryReceiver.StringKey };
                     stack.Add(work != null && LoadedParameter(method, op) == work
                         ? new Value(TemporaryOrigin.Outside, null, TemporaryReceiver.WorkArena)
                         : loadedArg);
@@ -596,6 +598,9 @@ static partial class TemporaryCheck
                       DeclaringType.Scope: AssemblyNameReference { Name: "BflatLib" } } && contracts.Value.Contains(NewEndpoint):
                     stack.Add(new Value(TemporaryOrigin.Outside, null, TemporaryReceiver.IPAddress));
                     break;
+                case Code.Ldstr when !library:
+                    stack.Add(new Value(TemporaryOrigin.Outside, null, TemporaryReceiver.StringKey));
+                    break;
                 case Code.Ldtoken when IsCharData(op):
                 case Code.Ldstr: case Code.Ldsfld:
                 case Code.Ldc_I4_M1: case >= Code.Ldc_I4_0 and <= Code.Ldc_R8:
@@ -608,7 +613,10 @@ static partial class TemporaryCheck
                 case Code.Ldloc: case Code.Ldloc_S: case Code.Ldloc_0: case Code.Ldloc_1:
                 case Code.Ldloc_2: case Code.Ldloc_3:
                     CheckRead(op);
-                    stack.Add(frame.Locals[local].Value);
+                    var loaded = frame.Locals[local].Value;
+                    if (!library && method.Body.Variables[local].VariableType.MetadataType == MetadataType.String)
+                        loaded = loaded with { Receiver = TemporaryReceiver.StringKey };
+                    stack.Add(loaded);
                     break;
                 case Code.Stloc: case Code.Stloc_S: case Code.Stloc_0: case Code.Stloc_1:
                 case Code.Stloc_2: case Code.Stloc_3:
@@ -828,6 +836,14 @@ static partial class TemporaryCheck
                                 throw Unknown(method, op, "TryConnect on an unverified socket or endpoint");
                             Assign(local, default);
                         }
+                        else if (CacheLookup(lookup))
+                        {
+                            if (contracts == null || !contracts.Value.Contains(CachePackage) ||
+                                !lookupOwner.Is(TemporaryReceiver.MemoryCache) || key.Receiver != TemporaryReceiver.StringKey ||
+                                method.Body.Variables[local].VariableType.MetadataType != MetadataType.Int32)
+                                throw Unknown(method, op, "lookup on an unverified cache or key");
+                            Assign(local, default);
+                        }
                         else if (IsHeaderLookup(lookup))
                         {
                             if (!lookupOwner.Is(TemporaryReceiver.Http) ||
@@ -933,6 +949,10 @@ static partial class TemporaryCheck
                         throw Unknown(method, op, "an event reader without a local streaming reply");
                     stack.Add(Fresh());
                     break;
+                case Code.Newobj when contracts != null && LocalCache(op, region, targets, contracts):
+                    stack.Add(Fresh() with { Receiver = TemporaryReceiver.MemoryCache });
+                    Follow(op.Next.Next, frame);
+                    continue;
                 case Code.Newobj when op.Operand is MethodReference made && IsHttpValue(made):
                     stack.Add(NewHttpValue(method, op, made, Inputs(made, construct: true)));
                     break;
@@ -1285,6 +1305,8 @@ static partial class TemporaryCheck
                     else if (contracts != null &&
                         StreamingCall(method, op, call, inputs, nested, contracts, Fresh()) is { } streaming)
                         result = streaming;
+                    else if (contracts != null && CacheCall(call, inputs, contracts) is { } cached)
+                        result = cached;
                     else if (BufferedGet(call, false))
                         result = call.Name == "Get" ? Fresh() with { Receiver = TemporaryReceiver.Http } : Fresh();
                     else if (HttpStatus(call)) result = default;
@@ -1388,6 +1410,8 @@ static partial class TemporaryCheck
                     }
                     else
                         throw Unknown(method, op, call.DeclaringType.Name + "." + call.Name);
+                    if (!library && call.ReturnType.MetadataType == MetadataType.String)
+                        result = result with { Receiver = TemporaryReceiver.StringKey };
                     if (call.ReturnType.MetadataType != MetadataType.Void) stack.Add(result);
                     break;
                 case Code.Ret when scope < 0:

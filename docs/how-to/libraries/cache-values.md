@@ -130,13 +130,63 @@ coffee: 550
 There is also `cache.Get<int>("coffee")`. If the key isn't there, it returns 0 for a number and `null` for an object. If 0
 or `null` can also be a real answer, use `TryGetValue`.
 
-<div class="leak-note">
+Each timed `Set` above allocates about 96 bytes for the options and 24 bytes to box
+the number. Removing the entry leaves those objects in memory. If the cache has
+to survive across requests, reuse the options as in the [server below](#use-a-cache-in-an-http-server).
 
-⚠️ **This leaks if it runs again and again.** `Set` with a time makes a new options object each time, of 96 bytes, and one of 24
-bytes for the number. If you store values often, make the options once, as in the
-[server below](#use-a-cache-in-an-http-server). Reading creates nothing.
+## Free a cache after each batch
 
-</div>
+If you only need prices for one order, open a [temporary scope](../memory/temporary-scopes.html)
+and create the cache inside it. For an order of tea, coffee and tea, the code
+below looks up two prices and returns 1200. The next order starts with an empty cache.
+
+This example needs a native SDK build newer than 0.27.0 and the matching
+`ZeroCSharp.MemoryCache` package. Import `System` and `Microsoft.Extensions.Caching.Memory`.
+
+<!-- sample: sdk/test/fixtures/temporarycache/Program.cs batch -->
+```csharp
+static int Total(string[] products)
+{
+    using var scope = Temporary.Open();
+    using var prices = new MemoryCache(new MemoryCacheOptions());
+    int total = 0;
+    foreach (string product in products)
+    {
+        if (!prices.TryGetValue(product, out int price))
+        {
+            price = product.Length * 100;   // a slow lookup in real life
+            prices.Set(product, price, TimeSpan.FromMinutes(10));
+        }
+        total += price;
+    }
+    return total;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarycache/Program.fs batch -->
+```fsharp no-check reason="the temporary_cache SDK test builds and runs it"
+let total (products: string[]) =
+    use scope = Temporary.Open()
+    use prices = new MemoryCache(MemoryCacheOptions())
+    let mutable sum = 0
+    for product in products do
+        let mutable price = 0
+        if not (prices.TryGetValue<int>(product, &price)) then
+            price <- product.Length * 100   // a slow lookup in real life
+            prices.Set(product, price, TimeSpan.FromMinutes(10.0)) |> ignore
+        sum <- sum + price
+    sum
+```
+
+The cache is disposed first. Then the scope reclaims the cache, its entries and
+the options. Only the total leaves the function. The product names belong to the caller.
+
+Use fresh default options and string keys. The checker accepts `Set` and `Get`
+for numbers of type `int` and for strings. Read any cached string before the
+scope ends. For an integer that could be zero, use `TryGetValue` with a local
+variable as above. The checker cannot verify a `GetOrCreate` callback here.
 
 ## Choose how long a value stays
 
@@ -314,8 +364,8 @@ such data use a [database](databases.html).
 Putting a number in the cache creates a small object of about 24 bytes, which also stays. Reading a value
 creates nothing.
 
-The cache itself must live as long as the program part that uses it. Create it at the start of the program, as in the
-examples, and not inside a handler.
+Create a shared cache when the server starts. A [cache for one batch](#free-a-cache-after-each-batch)
+can live inside a handler if the handler finishes using it before the scope ends.
 
 ## What is different from .NET
 
@@ -329,5 +379,5 @@ See also: [Serve an HTTP API](../network/serve-http.html) and [Find memory leaks
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself. The code is in `sdk/ZeroCSharp.MemoryCache/`, and
-`sdk/test/run.sh optional_libraries` tests it. The size checks for the entries are
+`sdk/test/run.sh optional_libraries temporary_cache` tests it. The size checks for the entries are
 [proved](../errors/library-proofs.html#prove-the-optional-libraries-size-checks) with DotNetProve.
