@@ -6009,6 +6009,50 @@ test_temporary_channels() {
     pass "$name"
 }
 
+test_temporary_threads() {
+    local name="temporary thread calls" lang project dir opt guard
+    local tools=${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "threads-$lang")
+        cp "sdk/test/fixtures/temporarythreads/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "threads-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 40 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! grep -q 'threads passed' "$LOG" || grep -qi unobserved "$LOG"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "threads-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe thread calls"; return
+            fi
+            if ! grep -q "ZERO035: .*[Bb]adKeep .*through field 'kept'" "$LOG"; then
+                fail "$name" "$lang kept the worker task with Optimize=$opt"; return
+            fi
+            for guard in Drop Skip Other Store Worker Source Publish; do
+                if ! grep -q "ZERO036: .*[Bb]ad$guard " "$LOG"; then
+                    fail "$name" "$lang expected ZERO036 for $guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    LOG=$dir/modified.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec \
+        sdk/test/fixtures/temporarythreads/SkipWait.fsx "$tools/../../ref/BflatLib.dll" "$dir/other.dll" > "$LOG" 2>&1; then
+        fail "$name" "could not modify Task.Result"; return
+    fi
+    if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$dir/other.dll" "$dir/new.txt" > "$LOG" 2>&1 ||
+       ! grep -q 'Cannot verify thread completion through .*Task' "$LOG"; then
+        fail "$name" "accepted a result that bypasses Wait"; return
+    fi
+    pass "$name"
+}
+
 test_temporary_waits() {
     local name="temporary fiber waits and timeouts" lang project dir opt guard code
     local tools=${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode
@@ -7694,7 +7738,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_compression temporary_database temporary_tensors temporary_processes temporary_network temporary_file_operations temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_compression temporary_database temporary_tensors temporary_processes temporary_network temporary_file_operations temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

@@ -39,7 +39,7 @@ static int CountPrimes(int limit)
     for (int n = 2; n < limit; n++)
     {
         bool prime = true;
-        for (int d = 2; d * d <= n && prime; d++)
+        for (int d = 2; d <= n / d && prime; d++)
             prime = n % d != 0;
         if (prime)
             count++;
@@ -56,9 +56,9 @@ open System.Threading.Tasks
 
 let isPrime n =
     let mutable d = 2
-    while d * d <= n && n % d <> 0 do
+    while d <= n / d && n % d <> 0 do
         d <- d + 1
-    d * d > n
+    d > n / d
 
 let countPrimes limit =
     let mutable count = 0
@@ -120,70 +120,57 @@ stop until it is finished, so the first line appears only after the calculation 
 Each call of `Task.RunOnThread` makes a task and an object for the function. In the program above that
 happens once. In a loop it adds up, because Zero has no garbage collector: about 170 bytes per call.
 
-So make the call in an ordinary function that opens an
-[object scope](../../concepts/glossary.html#object-scope). While it is open, all new objects of your
-thread go into an [arena](../../concepts/glossary.html#arena), a block of memory that
-the caller made before. When it closes, they are freed:
+For repeated calls, open a [temporary scope](../memory/temporary-scopes.html)
+before starting the worker. Read its result inside the scope. The worker
+has finished by then, so Zero can free the task and the function object.
+Only the count leaves the scope.
 
-```csharp no-sample
-static int PrimesBelow(Arena work, int limit)
+Native Zero builds newer than SDK 0.27.0 check this pattern for a worker
+that reads captured integers, does arithmetic and returns an `int`. Use
+the prime counter above and put the following function outside your
+async code.
+
+<!-- sample: sdk/test/fixtures/temporarythreads/Program.cs primes -->
+```csharp
+static int PrimesBelow(int limit)
 {
-    Arena.ObjectScope scope;
-    // SAFETY: the call ends in the block; only a number leaves it.
-    unsafe { scope = work.OpenObjectScope(); }
-    using (scope)
+    using (Temporary.Open())
     {
-        int n = limit;     // for the lambda, see below
-        Task<int> primes = Task.RunOnThread(() => CountPrimes(n));
+        int n = limit;
+        var primes = Task.RunOnThread(() => CountPrimes(n));
         return primes.Result;
-    }   // the task and the lambda are freed here
+    }
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-[<Safety "the call ends in the scope; only a number leaves it">]
-let primesBelow (work: Arena) limit =
-    arena work {
-        let primes = Task.RunOnThread(fun () -> countPrimes limit)
-        return primes.Result
-    }   // the task and the function object are freed here
+<!-- sample: sdk/test/fixtures/temporarythreads/Program.fs primes -->
+```fsharp no-check reason="the temporary_threads SDK test builds and runs it"
+let primesBelow limit =
+    use scope = Temporary.Open()
+    let primes = Task.RunOnThread(fun () -> countPrimes limit)
+    primes.Result
 ```
 
-```csharp no-sample
-Arena work = Arena.Create(16 * 1024);     // once, before any loop
-Console.WriteLine(PrimesBelow(work, 3_000_000));     // 216816
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-let work = Arena.Create(16un * 1024un)     // once, before any loop
-Console.WriteLine(primesBelow work 3_000_000)     // 216816
-```
-
-A hundred calls leave nothing on the heap. Your other async methods and fibers go on while `.Result`
-waits.
+Call `PrimesBelow(3_000_000)` in C# or `primesBelow 3_000_000` in F#.
+Both return `216816`. After the first call starts the worker pool, a
+hundred more calls leave the heap the same size. Other fibers can run
+while `.Result` waits.
 
 <div class="lang-text" data-lang="csharp">
 
-The variable `n` matters. The compiler makes an object for the variables that a lambda uses, at the
-place where they are declared. For the parameter `limit` that is before the scope opens, and the
-object would stay on the heap, 24 bytes per call.
+Keep `int n = limit;` inside the braces. Capturing the parameter directly
+would create the object that holds it before the scope opens.
 
 </div>
 
-- **The scope covers only your own thread.** Objects that the function makes on the other thread go to
-  the heap and stay there. Return a number from it, or give the function
-  [an arena of its own](protect-shared-data.html#give-each-thread-its-own-arena).
-- **Get the result inside the scope.** If the scope closes earlier, the other thread still uses freed
-  memory.
-- **Calls that use the same arena must run one after another**, or the program crashes. For two calls
-  at the same time, use [two arenas](async-memory.html#wait-inside-an-object-scope).
+The SDK checks that you read `.Result` immediately on the task you
+started. Dropping the task, waiting on a different one or branching
+around the wait leaves the worker free to use reclaimed memory.
 
-SDK 0.27.0 doesn't accept `Task.RunOnThread` in a [temporary
-scope](../memory/temporary-scopes.html) (`ZERO036`), so this example uses an arena.
+The scope covers only the calling thread. For a worker that needs its
+own storage, see [Give each thread its own arena](protect-shared-data.html#give-each-thread-its-own-arena).
 
 ### Errors in the call
 
@@ -233,16 +220,45 @@ let! answer = source.Task
 printfn "%d" answer     // 42
 ```
 
-<div class="leak-note">
+The code after the `await` runs on your own thread. Receiving the number
+doesn't mean the worker has returned. It can still be inside `SetResult`.
 
-⚠️ **This leaks if it runs again and again**, about 290 bytes per call. Do it in a function with an
-[object scope](#free-what-a-call-leaves-behind), and wait there for the source's task **and** the task of
-`RunOnThread`. If a C library completes the source, make the source outside the scope: you can't know
-when the library's thread has finished with it.
+### Free the source and the worker together
 
-</div>
+For repeated calls where you start the worker yourself, use the same
+[temporary scope](#free-what-a-call-leaves-behind) for both tasks. First
+wait for the worker to return. Then read the source's result so that
+your thread has taken it out of the inbox.
 
-The code after the `await` runs on your own thread, not on the thread that called `SetResult`.
+<!-- sample: sdk/test/fixtures/temporarythreads/Program.cs answer -->
+```csharp
+static int GetAnswer()
+{
+    using (Temporary.Open())
+    {
+        var source = new ThreadCompletionSource<int>();
+        var worker = Task.RunOnThread(() => source.SetResult(42));
+        worker.Wait();
+        return source.Task.Result;
+    }
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarythreads/Program.fs answer -->
+```fsharp no-check reason="the temporary_threads SDK test builds and runs it"
+let getAnswer () =
+    use scope = Temporary.Open()
+    let source = ThreadCompletionSource<int>()
+    let worker = Task.RunOnThread(fun () -> source.SetResult(42))
+    worker.Wait()
+    source.Task.Result
+```
+
+This checked example sends a constant integer from a single worker.
+If a C library owns the thread, keep the source outside the temporary
+scope until the library guarantees it has finished using the source.
 
 You may know `TaskCompletionSource` from .NET, which does this for any thread. Here it works only
 on the thread that created it. If another thread completes it, the program stops:
@@ -291,3 +307,4 @@ This section is for people working on zero-csharp itself, not for SDK projects.
 
 - `Task.RunOnThread` is in `lib/ThreadTasks.cs` and `ThreadCompletionSource` in
   `lib/ThreadCompletion.cs`. `samples/Tasks.cs` and `samples/Fibers.fs` test both.
+- `sdk/test/run.sh temporary_threads` runs the checked C# and F# examples.

@@ -623,6 +623,12 @@ The SDK refuses `Task.Run` and a lone `Fiber.Spawn` with `ZERO036`. Closing a sc
 that work to finish. A newer build accepts [a group of fibers](../concurrency/use-channels.html#free-the-pipeline)
 with local state and checked workers when `Fiber.Run()` immediately follows the `Spawn` calls.
 
+For a calculation on another system thread, a newer build also accepts
+[`Task.RunOnThread` with an immediate integer result](../concurrency/run-a-blocking-call.html#free-what-a-call-leaves-behind).
+If the worker completes a `ThreadCompletionSource<int>`, [wait for both
+tasks](../concurrency/run-a-blocking-call.html#free-the-source-and-the-worker-together)
+inside the scope.
+
 - If you can wait first, do that, and then call the function with the scope. In C#, the scope must be in a function
   that isn't `async`. If your program uses `await` in its top-level code, that code counts as `async` too.
 - If another task needs the count, close the scope and pass on the number.

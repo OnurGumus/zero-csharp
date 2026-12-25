@@ -414,6 +414,7 @@ static partial class TemporaryCheck
         bool canReopen = scope >= 0 && CanReopen(body[0]);
         var readBeforeWrite = new Dictionary<int, Op>();
         var temporaryWrites = new Dictionary<int, string?>();
+        HashSet<Op>? threadSteps = null;
         bool mayBorrow = body.Any(i => i.Operand is MethodReference { ReturnType.IsByReference: true });
         Value? returned = null;
         while (pending.TryDequeue(out var next))
@@ -942,6 +943,15 @@ static partial class TemporaryCheck
                     // newobj consumes only explicit arguments. The implicit
                     // receiver is fresh even when all arguments came from outside.
                     var init = Inputs(ctor, construct: true);
+                    if (contracts != null && ctor.FullName == NewThreadSource &&
+                        ctor.DeclaringType.Scope is AssemblyNameReference { Name: "BflatLib" } &&
+                        contracts.Value.Contains(NewThreadSource))
+                    {
+                        if (!ThreadSourceSteps(op, region, targets, threadSteps ??= []))
+                            throw Unknown(method, op, "ThreadCompletionSource without a joined worker and result");
+                        stack.Add(init[0]);
+                        break;
+                    }
                     if (contracts != null && ctor.DeclaringType.Scope.Name == "BflatLib" &&
                         ctor.DeclaringType.FullName == StrHandler && contracts.Value.Contains(ctor.FullName))
                     {
@@ -1173,7 +1183,22 @@ static partial class TemporaryCheck
                         Follow(joined.Next, frame);
                         continue;
                     }
-                    if (call.HasThis && call.Name == "Invoke" &&
+                    if (threadSteps?.Contains(op) == true)
+                        result = call.FullName == ReadThreadResult ? default : Fresh();
+                    else if (contracts != null && op.OpCode.Code == Code.Call &&
+                        call is GenericInstanceMethod { HasThis: false, FullName: ThreadFunction,
+                            DeclaringType.Scope: AssemblyNameReference { Name: "BflatLib" } } &&
+                        contracts.Value.Contains(ThreadFunction))
+                    {
+                        if (inputs[0].Function is not { Bound: TemporaryOrigin.Allocation, Target: var worker } ||
+                            !ScalarWorker(worker, depth) || ThreadJoin(op, ReadThreadResult) is not { } threadRead ||
+                            !StraightLine(op, threadRead, region, targets))
+                            throw Unknown(method, op, "Task.RunOnThread without a local numeric worker and immediate Result");
+                        Apply(method, op, inputs[0], [], depth, contracts);
+                        (threadSteps ??= []).Add(threadRead);
+                        result = Fresh();
+                    }
+                    else if (call.HasThis && call.Name == "Invoke" &&
                         (IsDelegate(call.DeclaringType) || IsFSharpFunction(call.DeclaringType)))
                         result = Apply(method, op, inputs[0], inputs[1..], depth, contracts);
                     else if (call.HasThis && call.Name == ".ctor" && inputs.Length == 1 &&

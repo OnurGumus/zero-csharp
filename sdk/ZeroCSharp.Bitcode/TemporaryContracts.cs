@@ -172,6 +172,7 @@ static partial class TemporaryCheck
         VerifySynchronousWaits(module, signatures);
         VerifyFiberGroup(module, signatures);
         VerifyRequestJoin(module, signatures);
+        VerifyThreadJoins(module, signatures);
         VerifyProcesses(module, signatures);
         VerifyCatchAction(module, signatures);
         VerifyJsonReader(module, signatures);
