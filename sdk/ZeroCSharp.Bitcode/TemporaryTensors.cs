@@ -6,6 +6,9 @@ namespace ZeroBitcode;
 
 static partial class TemporaryCheck
 {
+    const string ReadFloats = "System.ReadOnlySpan`1<System.Single>";
+    const string WriteFloats = "System.Span`1<System.Single>";
+    const string Primitives = "System.Numerics.Tensors.TensorPrimitives";
     const string TensorClass = "System.Numerics.Tensors.Tensor";
     const string Table = TensorClass + "`1<System.Single>";
     const string Mask = TensorClass + "`1<System.Boolean>";
@@ -22,16 +25,6 @@ static partial class TemporaryCheck
     const string Broadcast = $"({ReadView}&,{ReadView}&,{TensorView}&)";
     const string Filter = $"System.Numerics.Tensors.TensorSpan`1<!!0>& modreq(System.Runtime.InteropServices.InAttribute) {TensorClass}::FilteredUpdate<System.Single>(System.Numerics.Tensors.TensorSpan`1<!!0>&,{ReadMask}&,!!0)";
 
-    // Cecil's FullName omits assembly identities, including the element
-    // type of a generic tensor. Check all closed arguments as well.
-    static bool TensorCoreType(TypeReference type) =>
-        type.Scope.Name == "System.Private.CoreLib" &&
-        (type is not GenericInstanceType generic || generic.GenericArguments.All(TensorCoreType));
-
-    static bool TensorSignature(MethodReference call) =>
-        TensorCoreType(call.DeclaringType) &&
-        (call is not GenericInstanceMethod generic || generic.GenericArguments.All(TensorCoreType));
-
     // These are core primitives, like DateTime and ReadOnlySpan<byte>.
     // Tensor<T> is sealed. Admit only the numeric overloads below: a
     // general T could run user code or store references through a view.
@@ -39,13 +32,21 @@ static partial class TemporaryCheck
     // the original tensor belongs to the caller.
     static Value? TensorCall(MethodReference call, Value fresh)
     {
-        if (call.DeclaringType.Name is not ("Tensor" or "Tensor`1" or "NIndex" or "NRange" or "ReadOnlySpan`1") ||
-            !TensorSignature(call)) return null;
+        if (call.DeclaringType.Name is not ("Tensor" or "Tensor`1" or "NIndex" or "NRange" or
+            "ReadOnlySpan`1" or "Span`1" or "TensorPrimitives") ||
+            !CoreSignature(call)) return null;
         switch (call.FullName)
         {
+            // These operations consume numeric spans synchronously. Only
+            // SoftMax writes through a span, and it writes floats.
+            case $"System.Void {Primitives}::SoftMax({ReadFloats},{WriteFloats})":
+            case $"System.Single {Primitives}::Max({ReadFloats})":
+            case $"System.Single {Primitives}::CosineSimilarity({ReadFloats},{ReadFloats})":
             case "System.Buffers.NRange System.Buffers.NRange::get_All()":
             case "System.Buffers.NIndex System.Buffers.NIndex::op_Implicit(System.IntPtr)":
                 return default(Value);
+            case $"System.ReadOnlySpan`1<!0> {ReadFloats}::op_Implicit(!0[])":
+            case $"System.Span`1<!0> {WriteFloats}::op_Implicit(!0[])":
             case AsShape:
             case $"System.ReadOnlySpan`1<!0> {Ranges}::op_Implicit(!0[])":
             case $"System.ReadOnlySpan`1<!0> {Tables}::op_Implicit(!0[])":
@@ -71,12 +72,13 @@ static partial class TemporaryCheck
 
     static Value? TensorConstructor(MethodReference ctor, Value fresh)
     {
-        if (ctor.DeclaringType.Name is not ("NIndex" or "NRange" or "ReadOnlySpan`1") ||
-            !TensorSignature(ctor)) return null;
+        if (ctor.DeclaringType.Name is not ("NIndex" or "NRange" or "ReadOnlySpan`1" or "Span`1") ||
+            !CoreSignature(ctor)) return null;
         return ctor.FullName switch
         {
             "System.Void System.Buffers.NIndex::.ctor(System.IntPtr,System.Boolean)" or
                 "System.Void System.Buffers.NRange::.ctor(System.Buffers.NIndex,System.Buffers.NIndex)" => default(Value),
+            $"System.Void {ReadFloats}::.ctor(!0[])" or $"System.Void {WriteFloats}::.ctor(!0[])" or
             $"System.Void {Ranges}::.ctor(!0[])" or $"System.Void {Tables}::.ctor(!0[])" or
                 $"System.Void {Shape}::.ctor(!0[])" => fresh.Read(),
             _ => null
@@ -90,7 +92,7 @@ static partial class TemporaryCheck
         scalar = false;
         bool Direct(Op op) => region.Contains(op) && !targets.Contains(op);
         static string? View(Op op) => op.OpCode.Code is Code.Ldloca or Code.Ldloca_S &&
-            op.Operand is VariableDefinition { VariableType: var t } && TensorCoreType(t)
+            op.Operand is VariableDefinition { VariableType: var t } && CoreType(t)
             ? t.FullName : null;
         if (!region.Contains(first) || View(first) is not (TensorView or ReadView) || !Direct(first.Next)) return null;
         var next = first.Next;
@@ -103,9 +105,9 @@ static partial class TemporaryCheck
         if (View(first) == ReadView && second == ReadView &&
             next.OpCode.Code is Code.Ldarga or Code.Ldarga_S &&
             next.Operand is ParameterDefinition { ParameterType: { FullName: TensorView } dest } &&
-            TensorCoreType(dest) && Direct(next.Next) &&
+            CoreType(dest) && Direct(next.Next) &&
             next.Next is { OpCode.Code: Code.Call, Operand: MethodReference write } &&
-            TensorSignature(write) && write.FullName is
+            CoreSignature(write) && write.FullName is
                 $"{Destination} {TensorClass}::Add{Broadcast}" or
                 $"{Destination} {TensorClass}::Multiply{Broadcast}" &&
             Direct(next.Next.Next) && next.Next.Next.OpCode.Code == Code.Pop)
@@ -113,12 +115,12 @@ static partial class TemporaryCheck
         bool load = next.OpCode.Code is Code.Ldloc or Code.Ldloc_S or Code.Ldarg or Code.Ldarg_S or
             >= Code.Ldarg_0 and <= Code.Ldloc_3;
         bool shape = load && Direct(next.Next) && next.Next.OpCode.Code == Code.Call &&
-            next.Next.Operand is MethodReference { FullName: AsShape } convert && TensorSignature(convert);
+            next.Next.Operand is MethodReference { FullName: AsShape } convert && CoreSignature(convert);
         bool factor = !shape && (load || next.OpCode.Code == Code.Ldc_R4);
         if (shape) next = next.Next.Next;
         else if (factor) next = next.Next;
         if (!Direct(next) || next.OpCode.Code != Code.Call ||
-            next.Operand is not MethodReference call || !TensorSignature(call)) return null;
+            next.Operand is not MethodReference call || !CoreSignature(call)) return null;
         bool single = second == null && !factor && !shape;
         if (View(first) == TensorView)
         {
@@ -145,14 +147,14 @@ static partial class TemporaryCheck
     // Require the same byref local immediately after FilteredUpdate.
     static bool FilteredView(Op read, HashSet<Op> region, HashSet<Op> targets)
     {
-        if (read.Operand is not TypeReference { FullName: TensorView } view || !TensorCoreType(view) ||
+        if (read.Operand is not TypeReference { FullName: TensorView } view || !CoreType(view) ||
             targets.Contains(read) || read.Previous is not { } load || targets.Contains(load) ||
             load.OpCode.Code is not (Code.Ldloc or Code.Ldloc_S or >= Code.Ldloc_0 and <= Code.Ldloc_3) ||
             load.Previous is not { } store || targets.Contains(store) ||
             store.OpCode.Code is not (Code.Stloc or Code.Stloc_S or >= Code.Stloc_0 and <= Code.Stloc_3) ||
             Local(store) != Local(load)) return false;
         return store.Previous is { OpCode.Code: Code.Call, Operand: MethodReference { FullName: Filter } call } op &&
-            region.Contains(op) && TensorSignature(call);
+            region.Contains(op) && CoreSignature(call);
     }
 
     static bool TensorAddress(Op op, HashSet<Op> region, HashSet<Op> targets) =>

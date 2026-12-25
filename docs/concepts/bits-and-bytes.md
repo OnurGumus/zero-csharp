@@ -68,33 +68,31 @@ var oddPrimes = new BitArray(primes).And(odd);
 Check("And", !oddPrimes[2] && oddPrimes[3] && !oddPrimes[9]);
 ```
 
-`foreach` over a `BitArray` gives each value as an `object`, so it allocates once per value. A
-`for` loop and `primes[i]` allocate nothing.
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** It leaves about 2,700 bytes each time: 2,400 for the 100 objects of the `foreach`, and the rest for the three arrays. The next section shows the same work without a leak.
-
-</div>
+In native zero mode this example leaves about 2,700 bytes on the heap each time.
+About 2,400 of those bytes come from `foreach`, which wraps each bit in an object.
+Reading `primes[i]` in a `for` loop avoids those 100 objects.
 
 ### Use one BitArray again and again
 
-A program that counts primes many times doesn't need a new array each time. Make one `BitArray`
-before the loop, pass it to the function, and let `SetAll` fill it again:
+If the limit stays the same, create one `BitArray` before the loop and reuse it.
+`SetAll` resets the bits for the next search. Starting at the square of each prime
+skips multiples already crossed out. Calculate that square in 64 bits so it still
+fits when the prime is larger than 46,340.
 
-```csharp no-sample
-// Pass the same array for every call. Its length is the limit.
+<!-- sample: sdk/test/fixtures/temporaryarrays/Program.cs sieve -->
+```csharp
 static int CountPrimes(BitArray primes)
 {
     primes.SetAll(true);
+    if (primes.Length > 0) primes[0] = false;
+    if (primes.Length > 1) primes[1] = false;
     int count = 0;
     for (int i = 2; i < primes.Length; i++)
     {
-        if (!primes[i])
-            continue;
+        if (!primes[i]) continue;
         count++;
-        for (int j = i + i; j < primes.Length; j += i)
-            primes[j] = false;
+        for (long j = (long)i * i; j < primes.Length; j += i)
+            primes[(int)j] = false;
     }
     return count;
 }
@@ -102,23 +100,52 @@ static int CountPrimes(BitArray primes)
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-// Pass the same array for every call. Its length is the limit.
+<!-- sample: sdk/test/fixtures/temporaryarrays/Program.fs sieve -->
+```fsharp no-check reason="the temporary_arrays SDK test builds and runs it"
 let countPrimes (primes: BitArray) =
     primes.SetAll(true)
+    if primes.Length > 0 then primes[0] <- false
+    if primes.Length > 1 then primes[1] <- false
     let mutable count = 0
     for i in 2 .. primes.Length - 1 do
         if primes[i] then
             count <- count + 1
-            let mutable j = i + i
-            while j < primes.Length do
-                primes[j] <- false
-                j <- j + i
+            let mutable j = int64 i * int64 i
+            while j < int64 primes.Length do
+                primes[int j] <- false
+                j <- j + int64 i
     count
 ```
 
-With `new BitArray(100)` it returns 25, and a call leaves nothing behind. The function changes the
-array, so if two threads count at the same time, give each one an array of its own.
+With `new BitArray(100)` this returns 25. Each call leaves the prime numbers marked
+in the array. If two threads count at the same time, give each one its own array.
+
+### Count primes for a different limit each time
+
+If you only need the count, make the array inside a
+[temporary scope](../how-to/memory/temporary-scopes.html). Use a nonnegative limit.
+This version needs a build newer than SDK 0.27.0.
+
+<!-- sample: sdk/test/fixtures/temporaryarrays/Program.cs bits -->
+```csharp
+static int CountBelow(int limit)
+{
+    using var scope = Temporary.Open();
+    return CountPrimes(new BitArray(limit));
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryarrays/Program.fs bits -->
+```fsharp no-check reason="the temporary_arrays SDK test builds and runs it"
+let countBelow (limit: int) =
+    use scope = Temporary.Open()
+    countPrimes (BitArray(limit))
+```
+
+For a limit of 100 the result is still 25. When the function returns, the scope
+reclaims the `BitArray` and the array of integers that holds its bits.
 
 <a id="binary-formats-hex-and-base64"></a>
 

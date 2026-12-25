@@ -54,7 +54,10 @@ static partial class TemporaryCheck
         var contracts = new Lazy<HashSet<string>>(() => ReadContracts(
             references is { Length: > 0 } ? references : controlFile == null ? [] :
                 [Path.Combine(Path.GetDirectoryName(Path.GetFullPath(controlFile))!, "BflatLib.dll")],
-            module.GetTypeReferences().Any(type => type.Namespace == "System.Numerics.Tensors") || calls.Any(m => IsIntParse(m) || IsHexString(m))));
+            module.GetTypeReferences().Any(type => type.Namespace == "System.Numerics.Tensors" ||
+                type.FullName is "System.Collections.BitArray" or "System.Range" or "System.Index") ||
+            calls.Any(m => IsIntParse(m) || IsHexString(m) || m.Name == "InitializeArray" ||
+                m.DeclaringType.FullName is ReadFloats or WriteFloats)));
         if (File.Exists(output)) File.Delete(output);
         bool inspectLoops = controlFile != null && calls.Any(IsRequest);
         bool registrations = output != null && FSharpInvocations.Needed(module);
@@ -537,8 +540,8 @@ static partial class TemporaryCheck
                     stack.Add(default);
                     Follow(after, frame);
                     continue;
-                case Code.Ldtoken when ByteArrayData(op, region, targets):
-                    // F# duplicates its new byte array for InitializeArray.
+                case Code.Ldtoken when PrimitiveArrayData(op, region, targets, contracts):
+                    // InitializeArray consumes the duplicate, leaving the original array.
                     Pop();
                     Follow(op.Next.Next, frame);
                     continue;
@@ -1079,9 +1082,10 @@ static partial class TemporaryCheck
                         stack.Add(init[0] with { Receiver = TemporaryReceiver.Process });
                         break;
                     }
-                    if (contracts != null && TensorConstructor(ctor, init[0]) is { } shape && contracts.Value.Contains(CheckedCore))
+                    if (contracts != null && (ArrayConstructor(ctor, init[0]) ??
+                        TensorConstructor(ctor, init[0])) is { } constructed && contracts.Value.Contains(CheckedCore))
                     {
-                        stack.Add(shape);
+                        stack.Add(constructed);
                         break;
                     }
                     if (!library && (DateOperation(ctor) || FromCore(ctor.DeclaringType) &&
@@ -1327,8 +1331,9 @@ static partial class TemporaryCheck
                         result = dbResult;
                     else if (contracts != null && ProcessCall(call, inputs, contracts, Fresh()) is { } processResult)
                         result = processResult;
-                    else if (contracts != null && TensorCall(call, Fresh()) is { } tensorResult && contracts.Value.Contains(CheckedCore))
-                        result = tensorResult;
+                    else if (contracts != null && (ArrayCall(call, Fresh()) ??
+                        TensorCall(call, Fresh())) is { } primitive && contracts.Value.Contains(CheckedCore))
+                        result = primitive;
                     else if (!library && !call.HasThis && DateOperation(call))
                         result = default;
                     else if (!library && FromCore(call.DeclaringType) && call.FullName == InvariantGetter)

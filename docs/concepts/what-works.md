@@ -99,11 +99,10 @@ Console.WriteLine(a.ToString());     // Point { X = 1, Y = 2 }
 Console.WriteLine(moved.ToString()); // Point { X = 1, Y = 5 }
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** `ToString` builds a new text each time, which leaves 290 bytes for each of these points. To print a point in a loop, print its fields: `Console.WriteLine($"({a.X}, {a.Y})")` makes no string at all.
-
-</div>
+In native zero mode each `ToString()` here leaves about 290 bytes on the heap.
+If you only need the printed line, write the fields directly.
+`Console.WriteLine($"Point {{ X = {a.X}, Y = {a.Y} }}")` prints the same text for `a`
+without building a string.
 
 Inside `Console.WriteLine($"...")`, write `{a.ToString()}` and not `{a}`. Without `ToString()`, a
 record gives the compile error `CS0315`.
@@ -380,11 +379,40 @@ Check("Index and Range print as written",
 Check("GetOffsetAndLength", middle.GetOffsetAndLength(5) == (1, 3));
 ```
 
-<div class="leak-note">
+The two slices `numbers[1..3]` and `text[6..]` leave 64 bytes together in this example.
+Use a span to read a range. If you need a copy you can change without changing the
+original, make it inside a [temporary scope](../how-to/memory/temporary-scopes.html).
 
-⚠️ **This leaks if it runs again and again.** `numbers[1..3]` makes a new array and `text[6..]` a new string, 64 bytes together. The lines with a span make neither, so use those in a loop.
+Pass the array and text from the example above. After you change the first element
+of the copy, the original still holds 20. Only the Boolean result leaves the scope.
+This needs a build newer than SDK 0.27.0.
 
-</div>
+<!-- sample: sdk/test/fixtures/temporaryarrays/Program.cs copy -->
+```csharp
+static bool CheckCopy(int[] numbers, string text)
+{
+    using var scope = Temporary.Open();
+    int[] copy = numbers[1..3];
+    copy[0] = 0;
+    return numbers[1] == 20 && copy[1] == 30 && text[6..] == "world";
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryarrays/Program.fs copy -->
+```fsharp no-check reason="the temporary_arrays SDK test builds and runs it"
+let checkCopy (numbers: int[]) (text: string) =
+    use scope = Temporary.Open()
+    let part = Range(Index.FromStart(1), Index.FromStart(3))
+    let copy = RuntimeHelpers.GetSubArray(numbers, part)
+    copy[0] <- 0
+    numbers[1] = 20 && copy[1] = 30 && text.Substring(6) = "world"
+```
+
+In F#, import `System.Runtime.CompilerServices` for `RuntimeHelpers`. The Zero F# library
+doesn't provide the usual slice syntax. `GetSubArray` uses the same exclusive end index
+as a C# range. The temporary check supports this operation on arrays of `int`.
 
 `ArenaList<T>`, the library's own list, has no indexer, so `list[^1]` doesn't compile. Write
 `list.AsSpan()[^1]`.

@@ -398,6 +398,10 @@ refuses `Exception.Message` because a subclass can override it.
 - **SQLite and PostgreSQL** can [run a statement per scope](../libraries/databases.html#free-what-a-statement-creates).
   Keep the connection open, create the command inside the scope and return a number.
   Bind readers and transactions with `using` or `use` and keep async calls outside.
+- **Arrays** can [hold a sieve for one count](../../concepts/bits-and-bytes.html#count-primes-for-a-different-limit-each-time)
+  or [copy a range of integers](../../concepts/what-works.html#indices-and-ranges).
+  With `TensorPrimitives`, you can [calculate probabilities](../../concepts/vectors-and-tensors.html#handle-a-different-number-of-scores-each-time)
+  in a temporary array of floats and return the largest one.
 - **Tensors** can [add a row and return a total](../speed/use-tensors.html#free-the-temporaries).
   Keep the input tables across calls. Make the intermediate `float` tensors and views inside the
   scope and return a number. Writing through a view changes the caller's array.

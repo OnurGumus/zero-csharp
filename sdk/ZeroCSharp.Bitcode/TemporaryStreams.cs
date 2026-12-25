@@ -70,15 +70,6 @@ static partial class TemporaryCheck
         return true;
     }
 
-    static bool ByteArrayData(Op op, HashSet<Op> region, HashSet<Op> targets) =>
-        op.Operand is FieldDefinition { IsStatic: true, RVA: > 0 } &&
-        op.Previous is { OpCode.Code: Code.Dup, Previous: { OpCode.Code: Code.Newarr,
-            Operand: TypeReference { MetadataType: MetadataType.Byte } } } &&
-        region.Contains(op.Previous.Previous) && !targets.Contains(op.Previous) && !targets.Contains(op) &&
-        op.Next is { OpCode.Code: Code.Call, Operand: MethodReference method } &&
-        region.Contains(op.Next) && !targets.Contains(op.Next) && FromCore(method.DeclaringType) &&
-        method.FullName == "System.Void System.Runtime.CompilerServices.RuntimeHelpers::InitializeArray(System.Array,System.RuntimeFieldHandle)";
-
     static bool ByteArraySpan(MethodReference ctor) =>
         ctor.Name == ".ctor" && FromCore(ctor.DeclaringType) && ctor.DeclaringType.FullName is ReadBytes or WriteBytes &&
         Takes(ctor, "!0[]");

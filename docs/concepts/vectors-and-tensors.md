@@ -107,11 +107,42 @@ float far = TensorPrimitives.CosineSimilarity(cat, car);
 Check("CosineSimilarity", close > 0.98f && far < 0);
 ```
 
-<div class="leak-note">
+Creating all three arrays on every comparison keeps adding to the native heap.
+If the vectors stay the same, create them once. If you build the two candidates
+for just one comparison, use a [temporary scope](../how-to/memory/temporary-scopes.html)
+and return the comparison result. This needs a build newer than SDK 0.27.0.
 
-⚠️ **This leaks if it runs again and again.** It makes three arrays. Make arrays of numbers once and pass them to the function that compares them. For a few numbers, you can also use `stackalloc`, as [below](#tensor-math-without-new-arrays).
+<!-- sample: sdk/test/fixtures/temporaryarrays/Program.cs similarity -->
+```csharp
+static bool CloserToKitten(float[] cat)
+{
+    using var scope = Temporary.Open();
+    float[] kitten = { 0.8f, 0.2f, 0.5f };
+    float[] car = { -0.1f, 0.9f, -0.3f };
+    float close = TensorPrimitives.CosineSimilarity(cat, kitten);
+    float far = TensorPrimitives.CosineSimilarity(cat, car);
+    return close > far;
+}
+```
 
-</div>
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryarrays/Program.fs similarity -->
+```fsharp no-check reason="the temporary_arrays SDK test builds and runs it"
+let closerToKitten (cat: float32[]) =
+    use scope = Temporary.Open()
+    let kitten = [| 0.8f; 0.2f; 0.5f |]
+    let car = [| -0.1f; 0.9f; -0.3f |]
+    let input = ReadOnlySpan<float32>(cat)
+    let close = TensorPrimitives.CosineSimilarity(
+                    input, ReadOnlySpan<float32>(kitten))
+    let far = TensorPrimitives.CosineSimilarity(
+                  input, ReadOnlySpan<float32>(car))
+    close > far
+```
+
+Pass the array for `cat` above and the result is true. The caller keeps
+`cat`. The scope reclaims `kitten` and `car` after the comparison.
 
 All of .NET's functions for `float` are there. These are some of them:
 
@@ -172,8 +203,38 @@ let highest (scores: float32[]) =
 the scores 1000, 1001 and 1002, the function returns about 0.665. A call leaves nothing behind. If you
 write `new float[3]` instead, every call leaves another array.
 
-For more than a few hundred numbers, use [scratch memory](../how-to/memory/use-scratch-memory.html), because
-the stack is small.
+### Handle a different number of scores each time
+
+For a large batch, keep the result array off the stack. If you only need the highest
+probability, allocate the array inside a temporary scope and return that one number.
+This version takes a nonempty array and needs a build newer than SDK 0.27.0.
+
+<!-- sample: sdk/test/fixtures/temporaryarrays/Program.cs highest -->
+```csharp
+static float Highest(float[] scores)
+{
+    using var scope = Temporary.Open();
+    var p = new float[scores.Length];
+    TensorPrimitives.SoftMax(scores, p);
+    return TensorPrimitives.Max(p);
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryarrays/Program.fs highest -->
+```fsharp no-check reason="the temporary_arrays SDK test builds and runs it"
+let highest (scores: float32[]) =
+    use scope = Temporary.Open()
+    let p = Array.zeroCreate<float32> scores.Length
+    TensorPrimitives.SoftMax(ReadOnlySpan<float32>(scores), Span<float32>(p))
+    TensorPrimitives.Max(ReadOnlySpan<float32>(p))
+```
+
+Here the length comes from the input. With 1,024 equal scores the result is
+1/1,024. The scope frees the probabilities and the caller can use the scores again.
+For other ways to get a buffer for one calculation, see
+[scratch memory](../how-to/memory/use-scratch-memory.html).
 
 ### Which functions are fast
 
@@ -235,11 +296,10 @@ Check("SoftMax", Near(p[0], 0.09003057f) && Near(p[2], 0.66524096f)
     && Near(TensorPrimitives.Sum(p), 1));
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** It makes two arrays, 72 bytes. The function [`Highest`](#tensor-math-without-new-arrays) shows the same call without them.
-
-</div>
+The two arrays in this example take 72 bytes each time you run it. In a loop, reuse
+the scores and choose a result buffer that fits the job. The two versions of
+`Highest` use [stack space for up to 16 scores](#tensor-math-without-new-arrays)
+or [a temporary array for a variable size](#handle-a-different-number-of-scores-each-time).
 
 ## In the zero-csharp repository
 
