@@ -1201,7 +1201,7 @@ public static partial class Catch
             handle->CloseLater = false;
             handle->Value = value;
             Lock();
-            Link(frame, handle);
+            Link((OpenHandle**)&frame->Handles, handle);
             Ticket ticket = new Ticket { Handle = handle, Uses = handle->Uses };
             Unlock();
             return ticket;
@@ -1210,21 +1210,22 @@ public static partial class Catch
 
     // The caller holds the handle lock and both pointers are live.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    static unsafe void Link(CatchFrame* frame, OpenHandle* handle)
+    static unsafe void Link(OpenHandle** place, OpenHandle* handle)
     {
         unsafe
         {
-            handle->Link = (OpenHandle**)&frame->Handles;
-            handle->Next = (OpenHandle*)frame->Handles;
+            handle->Link = place;
+            handle->Next = *place;
             if (handle->Next != null)
                 handle->Next->Link = &handle->Next;
-            frame->Handles = handle;
+            *place = handle;
         }
     }
 
 #if ZERO_SDK
     // A scope assigned in a try can belong to an enclosing finally.
-    // Move only this ticket. Scopes in abandoned callees still unwind.
+    // Move its ticket and the callbacks registered under it. Other
+    // scopes in abandoned callees still unwind on their original mark.
     internal static void RetainScope(Ticket ticket, int levels)
     {
         unsafe
@@ -1235,17 +1236,40 @@ public static partial class Catch
             if (handle == null) return;
             CatchFrame* frame = CatchFrames.Innermost;
             Lock();
-            bool found = false;
+            OpenHandle* first = null;
             while (levels-- > 0 && frame != null && frame->Kind == CatchKind.Region)
             {
-                for (var item = (OpenHandle*)frame->Handles; item != null; item = item->Next)
-                    if (item == handle) { found = true; break; }
+                var start = (OpenHandle*)frame->Handles;
+                for (var item = start; item != null; item = item->Next)
+                {
+                    if (item == handle)
+                    {
+                        first = IsScope(item) ? start : item;
+                        break;
+                    }
+                    // Defer belongs to the nearest older service scope.
+                    if (IsScope(item)) start = item->Next;
+                }
                 frame = frame->Outer;
             }
-            if (found && handle->Uses == ticket.Uses)
+            if (first != null && handle->Uses == ticket.Uses)
             {
+                // Insert newest first, leaving unrelated tickets in place.
+                // A callback requires an enclosing Run or async step.
+                var place = frame == null ? null : (OpenHandle**)&frame->Handles;
+                for (var item = first; item != handle;)
+                {
+                    var next = item->Next;
+                    if (item->Deferred && place != null)
+                    {
+                        Unlink(item);
+                        Link(place, item);
+                        place = &item->Next;
+                    }
+                    item = next;
+                }
                 Unlink(handle);
-                if (frame != null) Link(frame, handle);
+                if (place != null) Link(place, handle);
             }
             Unlock();
         }

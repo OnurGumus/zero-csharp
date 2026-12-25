@@ -347,6 +347,16 @@ static class Log
             lock (s_lines) s_lines.Add(string.Concat(line, " "));
     }
 #if ZERO && !ZERO_DOTNET
+    public static bool CheckWork(bool failed)
+    {
+        bool ok = s_lines.Count == (failed ? 4 : 2) && s_lines[0] == "caught " &&
+            (!failed || s_lines[1] == "first " && s_lines[2] == "rollback ") &&
+            s_lines[s_lines.Count - 1] == "close the work ";
+        if (!ok) Flush("wrong retained callback order");
+        s_lines.Clear();
+        return ok;
+    }
+
     public static void CheckRollback()
     {
         if (s_lines.Count != 3 || s_lines[0] != "rollback " ||
@@ -1145,6 +1155,41 @@ static partial class Program
     }
 
 #if ZERO && !ZERO_DOTNET
+    static ServiceScope BeginWork(ServiceProvider provider)
+    {
+        var scope = provider.CreateScope();
+        var work = scope.ServiceProvider.GetRequiredService<Shop.Work>();
+        Catch.Defer(work.Rollback);
+        Catch.Defer(() => Log.Add("first"));
+        return scope;
+    }
+
+    static ServiceScope RecoverWork(ServiceProvider provider, bool fail)
+    {
+        ServiceScope scope = default;
+        try
+        {
+            scope = BeginWork(provider);
+            throw new InvalidOperationException("local");
+        }
+        catch
+        {
+            Log.Add("caught");
+            if (fail) throw;
+            return scope;
+        }
+    }
+
+    static bool RetainedWork(ServiceProvider provider)
+    {
+        if (Catch.Run(() => RecoverWork(provider, false), out ServiceScope kept) != null)
+            return false;
+        kept.Dispose();
+        if (!Log.CheckWork(false)) return false;
+        var error = Catch.Run(() => RecoverWork(provider, true));
+        return error?.Message == "local" && Log.CheckWork(true);
+    }
+
     static bool ScopeInHandler(ServiceProvider provider)
     {
         ServiceScope scope = default;
@@ -1730,6 +1775,7 @@ static partial class Program
         {
             for (int i = 0; i < 2; i++)
             {
+                if (!RetainedWork(provider)) return 3;
                 if (!ScopeInHandler(provider)) return 2;
                 Log.CheckRollback();
             }
