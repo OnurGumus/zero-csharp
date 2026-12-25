@@ -302,6 +302,10 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             type is { FullName: "Microsoft.Extensions.DependencyInjection.ServiceScope",
                 Scope.Name: "ZeroCSharp.DependencyInjection" };
 
+        static bool ServiceScopeInterface(TypeReference type) =>
+            type is { FullName: "Microsoft.Extensions.DependencyInjection.IServiceScope",
+                Scope.Name: "ZeroCSharp.DependencyInjection" };
+
         MethodReference RetainMethod(FieldDefinition field)
         {
             var type = originalTypes[field];
@@ -328,7 +332,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             bool Check(TypeReference field, bool signature)
             {
                 if (field is ByReferenceType byref) field = byref.ElementType;
-                if (ObjectScope(field) || AllocatorOverride(field) || ServiceScope(field)) return true;
+                if (ObjectScope(field) || AllocatorOverride(field) ||
+                    ServiceScope(field) || ServiceScopeInterface(field)) return true;
                 if (field is GenericParameter p)
                 {
                     // A field or parameter signature still names !0 or !!0
@@ -378,7 +383,12 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             var v = store.Operand;
             var type = originalTypes[slots[v]];
             bool service = ServiceScope(type);
-            if (!ContainsScope(type)) return 0;
+            // Boxing hides the cleanup ticket. Check the interface even
+            // when a factory performed the boxing, and direct conversions
+            // to object or IDisposable at the assignment site.
+            bool boxed = ServiceScopeInterface(type) ||
+                store.Previous is { OpCode.Code: Code.Box, Operand: TypeReference value } && ServiceScope(value);
+            if (!boxed && !ContainsScope(type)) return 0;
             // A ref local can already point at the destination when the
             // try starts. Reads via that alias never name the stored slot.
             if (type is ByReferenceType ||
@@ -390,6 +400,9 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             foreach (var region in regions)
             {
                 if (at < region.Begin || at >= region.End || !LiveAfterExit(store, region)) continue;
+                if (boxed)
+                    throw Unsupported("keeping a boxed ServiceScope across a protected block. " +
+                        "Assign CreateScope() to a ServiceScope local instead");
                 // A service scope owns a cleanup ticket but does not
                 // install an allocator that needs reactivation on failure.
                 if (service)
@@ -627,7 +640,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                                 "inside a protected block. Keep the scope in a local variable");
                         // A struct instance call can write through its implicit ref this.
                         case Code.Call or Code.Callvirt when state == null &&
-                            op.Operand is MethodReference { HasThis: true } receiver &&
+                            op.Operand is MethodReference { HasThis: true, DeclaringType.IsValueType: true } receiver &&
                             !ObjectScope(receiver.DeclaringType) && !AllocatorOverride(receiver.DeclaringType) &&
                             !ServiceScope(receiver.DeclaringType) &&
                             ContainsScope(receiver.DeclaringType):
