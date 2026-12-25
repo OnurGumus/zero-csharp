@@ -64,7 +64,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
     static MethodDefinition? SequenceHandler(ModuleDefinition program) =>
         program.GetMemberReferences().Any(m => m.Name == "EnumerateTryWith")
             ? program.GetTypes().SelectMany(t => t.Methods).FirstOrDefault(m => m.HasBody && m.Body.Instructions.Any(i =>
-                i.Operand is MethodReference { Name: "EnumerateTryWith", DeclaringType.Name: "RuntimeHelpers" }))
+                i.Operand is MethodReference { Name: "EnumerateTryWith", DeclaringType: var type } &&
+                type.FullName == "Microsoft.FSharp.Core.CompilerServices.RuntimeHelpers" && type.Scope.Name == "FSharp.Core"))
             : null;
 
     // ZERO027 sees the original IL. Report each generated recovery call's
