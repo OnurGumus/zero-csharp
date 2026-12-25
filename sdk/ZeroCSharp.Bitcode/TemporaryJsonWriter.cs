@@ -38,6 +38,9 @@ static partial class TemporaryCheck
     {
         var type = module.GetType(Writer);
         VerifyDisposable(type, WriterDispose);
+        var seen = new HashSet<MethodDefinition>();
+        foreach (var helper in type.Methods.Where(WriterHelper))
+            CheckWriterStores(helper, seen);
         verify(module.GetType(Encoder).Methods.Single(m => m.FullName == Relaxed && m.IsStatic), []);
         foreach (var m in module.GetType(WriterOptions).Methods.Where(m =>
                      m.HasThis && m.FullName is SetEncoder or NewLine or Indented))
@@ -138,18 +141,22 @@ static partial class TemporaryCheck
     // only output allowed here is a local ArrayBufferWriter<byte>.
     static Value? WriterLeaf(MethodReference call, Value[] inputs)
     {
-        if (call is MethodDefinition && call.FullName == $"System.Void {Writer}::CheckFinite(System.Boolean)" ||
-            FromCore(call.DeclaringType) && call.FullName == "System.Boolean System.Double::IsFinite(System.Double)")
+        if (call is MethodDefinition helper && WriterHelper(helper) &&
+            (!call.HasThis || inputs[0].Is(TemporaryReceiver.JsonWriter)))
             return default(Value);
-        if (!call.HasThis) return null;
-        if (inputs[0].Is(TemporaryReceiver.ByteBuffer) && FromCore(call.DeclaringType))
+        if (FromCore(call.DeclaringType) && call.FullName == "System.Boolean System.Double::IsFinite(System.Double)")
+            return default(Value);
+        if (call.HasThis && inputs[0].Is(TemporaryReceiver.ByteBuffer) && FromCore(call.DeclaringType))
         {
             if (call.FullName == $"System.Span`1<!0> {BufferInterface}::GetSpan(System.Int32)") return inputs[0].Read();
             if (call.FullName == $"System.Void {BufferInterface}::Advance(System.Int32)") return default(Value);
         }
-        if (call is not MethodDefinition || !inputs[0].Is(TemporaryReceiver.JsonWriter)) return null;
-        return call.FullName switch
-        {
+        return null;
+    }
+
+    static bool WriterHelper(MethodDefinition method) =>
+        method.IsStatic ? method.FullName == $"System.Void {Writer}::CheckFinite(System.Boolean)" :
+        method.FullName is
             $"System.Void {Writer}::WriteByte(System.Byte)" or
             $"System.Void {Writer}::WriteIndent(System.Int32)" or
             $"System.Void {Writer}::Push(System.Boolean)" or
@@ -161,8 +168,63 @@ static partial class TemporaryCheck
             $"System.Void {Writer}::WriteFormatted(System.Double)" or
             $"System.Void {Writer}::WriteStringValue(System.DateTime)" or
             $"System.Void {Writer}::WriteStringValue(System.DateTimeOffset)" or
-            $"System.Void {Writer}::WriteStringValue(System.Guid)" => default(Value),
-            _ => null
+            $"System.Void {Writer}::WriteStringValue(System.Guid)";
+
+    // The flow pass treats these helpers as leaves because formatting
+    // uses stack buffers. Check the entire helper graph at package time.
+    static void CheckWriterStores(MethodDefinition method, HashSet<MethodDefinition> seen)
+    {
+        if (!seen.Add(method)) return;
+        if (!method.HasBody || method.Body.HasExceptionHandlers)
+            throw new ToolFailure("temporary-contracts", $"Cannot inspect {method.FullName}.");
+        foreach (var op in method.Body.Instructions)
+        {
+            bool allowed = op.OpCode.Code switch
+            {
+                Code.Ldsflda => op.Operand is FieldDefinition { IsInitOnly: true, RVA: > 0,
+                    DeclaringType.Name: "<PrivateImplementationDetails>" },
+                Code.Stsfld or Code.Ldsfld or Code.Calli or Code.Ldftn or Code.Ldvirtftn or
+                    Code.Stobj or Code.Cpobj or Code.Cpblk or Code.Initblk or Code.Stind_Ref => false,
+                Code.Initobj => op.Previous.OpCode.Code is Code.Ldloca or Code.Ldloca_S,
+                Code.Stfld => op.Operand is FieldDefinition field && field.DeclaringType == method.DeclaringType &&
+                    (field.FieldType.FullName is "System.Int32" or "System.Boolean" or "System.UInt64" or
+                        "System.Text.Json.JsonTokenType" ||
+                     field.FieldType.FullName == "System.Byte[]" && field.Name is "_buffer" or "_deepKinds"),
+                _ => true
+            };
+            if (!allowed)
+                throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {method.FullName} at {op}");
+            if (op.Operand is not MethodReference call) continue;
+            if (call is MethodDefinition callee && callee.DeclaringType == method.DeclaringType)
+                CheckWriterStores(callee, seen);
+            else if (!WriterFormattingCall(call))
+                throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {method.FullName} at {op}");
+        }
+    }
+
+    static bool WriterFormattingCall(MethodReference call)
+    {
+        if (FromCore(call.DeclaringType))
+            return call.DeclaringType.FullName switch
+            {
+                ReadBytes or CharSpanName or WriteBytes or "System.Span`1<System.Char>" =>
+                    call.Name is ".ctor" or "get_Item" or "get_Length" or "Slice" or "CopyTo" or "Fill" or "op_Implicit",
+                "System.String" => call.Name is "Concat" or "op_Implicit",
+                "System.Char" => call.Name is "IsHighSurrogate" or "IsLowSurrogate" or "IsSurrogate" or "ConvertToUtf32",
+                "System.Int32" => call.Name is "ToString" or "TryFormat",
+                "System.Guid" or "System.DateTime" or "System.DateTimeOffset" or "System.Double" => call.Name == "TryFormat",
+                "System.Globalization.CultureInfo" => call.Name == "get_InvariantCulture",
+                "System.Globalization.NumberFormatInfo" => call.Name == "get_InvariantInfo",
+                "System.InvalidOperationException" or "System.ObjectDisposedException" or "System.ArgumentException" =>
+                    call.Name == ".ctor",
+                _ => false
+            };
+        return call.GetElementMethod() is MethodDefinition && call.DeclaringType.FullName switch
+        {
+            "System.MemoryExtensions" => call.Name == "AsSpan",
+            "System.Text.Json.JsonHelpers" => call.Name is "TokenName" or "HexDigit",
+            Encoder => call.Name is "MustEscape" or "get_Relaxed",
+            _ => false
         };
     }
 }

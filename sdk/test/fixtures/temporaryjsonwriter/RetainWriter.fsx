@@ -3,13 +3,19 @@
 open Mono.Cecil
 open Mono.Cecil.Cil
 
-for name in [ ".ctor"; "SetOptions"; "WriteString"; "Flush"; "Dispose" ] do
+for label in [ ".ctor"; "SetOptions"; "WriteString"; "Flush"; "Dispose"
+               "DateTime"; "DateTimeOffset"; "Guid"; "WriteTrimmedDate"; "WriteQuotedAscii" ] do
+    let name =
+        match label with
+        | "DateTime" | "DateTimeOffset" | "Guid" -> "WriteStringValue"
+        | _ -> label
     use lib = ModuleDefinition.ReadModule(fsi.CommandLineArgs.[1])
     let writer = lib.GetType("System.Text.Json.Utf8JsonWriter")
     let method = writer.Methods |> Seq.find (fun m ->
         m.Name = name &&
         match name with
         | ".ctor" -> m.Parameters.[0].ParameterType.Name = "IBufferWriter`1"
+        | "WriteStringValue" -> m.Parameters.[0].ParameterType.Name = label
         | "WriteString" -> m.Parameters |> Seq.forall (fun p -> p.ParameterType.FullName = "System.String")
         | _ -> true)
     let arg = match name with ".ctor" -> 1 | "WriteString" -> 2 | _ -> 0
@@ -23,4 +29,4 @@ for name in [ ".ctor"; "SetOptions"; "WriteString"; "Flush"; "Dispose" ] do
     let load = [| OpCodes.Ldarg_0; OpCodes.Ldarg_1; OpCodes.Ldarg_2 |]
     il.InsertBefore(first, il.Create(load.[arg]))
     il.InsertBefore(first, il.Create(OpCodes.Stsfld, saved))
-    lib.Write(System.IO.Path.Combine(fsi.CommandLineArgs.[2], name + ".dll"))
+    lib.Write(System.IO.Path.Combine(fsi.CommandLineArgs.[2], label + ".dll"))

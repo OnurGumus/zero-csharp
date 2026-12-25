@@ -5417,7 +5417,7 @@ test_temporary_json_node() {
         JsonNodeset_ItemString JsonNodeGetPath JsonNodeGetValue JsonNodeToJsonStringJsonSerializerOptions \
         JsonArrayget_List JsonArrayAddT JsonArrayInsertInt32 JsonObjectRemoveString \
         JsonValueCreateString JsonValuePrimitiveWriteToUtf8JsonWriter JsonValueOfElementWriteToUtf8JsonWriter \
-        JsonSerializerOptionsset_WriteIndentedBoolean || return
+        JsonSerializerOptionsset_WriteIndentedBoolean Comparer || return
     pass "$name"
 }
 
@@ -5802,7 +5802,7 @@ test_temporary_json_writer() {
         done
     done
     check_temporary_contracts "$name" json-writer temporaryjsonwriter/RetainWriter.fsx \
-        .ctor SetOptions WriteString Flush Dispose || return
+        .ctor SetOptions WriteString Flush Dispose DateTime DateTimeOffset Guid WriteTrimmedDate WriteQuotedAscii || return
     pass "$name"
 }
 

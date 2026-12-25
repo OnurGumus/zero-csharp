@@ -101,6 +101,16 @@ static partial class TemporaryCheck
                 throw new ToolFailure("temporary-contracts", $"Cannot verify {type} dispatch.");
         }
 
+        // Instance is the only shared object these methods may read.
+        // A readonly reference alone does not stop it retaining a key.
+        var comparer = module.GetType(Nodes + ".OrdinalIgnoreCaseComparer");
+        if (!comparer.IsSealed || comparer.HasGenericParameters ||
+            comparer.BaseType.FullName != "System.Object" || !FromCore(comparer.BaseType))
+            throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {comparer.FullName}.");
+        foreach (var field in comparer.Fields)
+            if (!field.IsStatic)
+                throw new ToolFailure("temporary-contracts", $"ZERO035: Shared comparer has state in {field.FullName}.");
+
         // The reader, writer and collection implementations are reviewed
         // leaves. Include lazy expansion of arrays and objects, the parent
         // setters and all virtual conversions and WriteTo implementations.
@@ -169,8 +179,9 @@ static partial class TemporaryCheck
         foreach (var op in m.Body.Instructions)
         {
             if (op.OpCode.Code is Code.Stsfld or Code.Ldsflda ||
-                op.OpCode.Code == Code.Ldsfld && op.Operand is not FieldDefinition
-                    { DeclaringType.FullName: Nodes + ".OrdinalIgnoreCaseComparer", Name: "Instance", IsInitOnly: true })
+                op.OpCode.Code == Code.Ldsfld && (op.Operand is not FieldDefinition
+                    { DeclaringType.FullName: Nodes + ".OrdinalIgnoreCaseComparer", Name: "Instance",
+                      IsStatic: true, IsInitOnly: true } field || field.FieldType != field.DeclaringType))
                 throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {m.FullName} at {op}");
             if (op.Operand is MethodReference call && call.GetElementMethod() is MethodDefinition callee &&
                 (callee.DeclaringType.Namespace == Nodes || callee.DeclaringType.DeclaringType?.Namespace == Nodes ||

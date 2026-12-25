@@ -36,3 +36,22 @@ for owner, name, arg in cases do
     il.InsertBefore(first, il.Create(OpCodes.Ldarg_0))
     il.InsertBefore(first, il.Create(OpCodes.Stsfld, saved))
     lib.Write(System.IO.Path.Combine(fsi.CommandLineArgs.[2], owner + name + arg + ".dll"))
+
+// A readonly singleton can still retain a key through an instance field.
+let retainKey () =
+    use lib = ModuleDefinition.ReadModule(fsi.CommandLineArgs.[1])
+    let comparer = lib.GetType("System.Text.Json.Nodes.OrdinalIgnoreCaseComparer")
+    let instance = comparer.Fields |> Seq.find (fun f -> f.Name = "Instance")
+    let saved = FieldDefinition("saved", FieldAttributes.Assembly, lib.TypeSystem.String)
+    comparer.Fields.Add(saved)
+    let node = lib.GetType("System.Text.Json.Nodes.JsonNode")
+    let getter = node.Methods |> Seq.find (fun m ->
+        m.Name = "get_Item" && m.Parameters.[0].ParameterType.Name = "String")
+    let il = getter.Body.GetILProcessor()
+    let first = getter.Body.Instructions.[0]
+    il.InsertBefore(first, il.Create(OpCodes.Ldsfld, instance))
+    il.InsertBefore(first, il.Create(OpCodes.Ldarg_1))
+    il.InsertBefore(first, il.Create(OpCodes.Stfld, saved))
+    lib.Write(System.IO.Path.Combine(fsi.CommandLineArgs.[2], "Comparer.dll"))
+
+retainKey ()
