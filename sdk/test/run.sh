@@ -6009,6 +6009,46 @@ test_temporary_channels() {
     pass "$name"
 }
 
+test_temporary_script() {
+    local name="temporary ZeroScript price lookups" lang dir opt guard
+    local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
+    can_build "$name" || return
+    for lang in cs fs; do
+        dir=$(fixture temporaryscript "rule-$lang")
+        for opt in true false; do
+            if ! run_in "$dir" "rule-$lang-$opt" build "Rule.${lang}proj" --no-incremental \
+                -p:Optimize="$opt" -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/Debug/$TFM/Rule")") ||
+               ! grep -q 'prices passed' "$LOG"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "rule-$lang-$opt-reject" build "Rule.${lang}proj" -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe calls"; return
+            fi
+            for guard in '035: .*[Bb]adText .*after disposal' '036: .*[Bb]adOutput .*ldsflda' \
+                '036: .*[Bb]adAsync .*ScriptEngine.RunAsync'; do
+                if ! grep -q "ZERO$guard" "$LOG"; then
+                    fail "$name" "$lang expected ZERO$guard with Optimize=$opt"; return
+                fi
+            done
+        done
+        cp "$payload/ref/System.Private.CoreLib.dll" "$dir/other.dll"
+        printf '\0' >> "$dir/other.dll"
+        LOG=$dir/conflict.log
+        if dotnet "$payload/tools/zero-bitcode/zero-bitcode.dll" check-temporary \
+            "$dir/bin/Debug/$TFM/Rule.dll" --references "$payload/ref/BflatLib.dll" \
+            "$payload/ref/System.Private.CoreLib.dll" "$dir/other.dll" > "$LOG" 2>&1 ||
+           ! grep -q 'ZERO036: .*[Pp]rice .*Int32.TryParse with an unverified core' "$LOG"; then
+            fail "$name" "$lang ignored conflicting core libraries"; return
+        fi
+    done
+    pass "$name"
+}
+
 test_temporary_cache() {
     local name="temporary memory cache" lang project dir opt guard
     local packages=${NUGET_PACKAGES:-$HOME/.nuget/packages}
@@ -7789,7 +7829,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_compression temporary_database temporary_tensors temporary_processes temporary_network temporary_file_operations temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_script temporary_compression temporary_database temporary_tensors temporary_processes temporary_network temporary_file_operations temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

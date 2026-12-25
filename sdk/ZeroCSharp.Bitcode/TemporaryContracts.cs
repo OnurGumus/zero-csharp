@@ -7,6 +7,8 @@ namespace ZeroBitcode;
 
 static partial class TemporaryCheck
 {
+    const string CheckedCore = "<checked core>";
+
     // The SDK carries the implementation it verified. A different library
     // must never inherit summaries just because its signatures still match.
     static string Fingerprint(string library)
@@ -18,7 +20,7 @@ static partial class TemporaryCheck
     // Resolve by assembly identity, including renamed DLLs. Check every
     // candidate so argument order cannot hide a conflicting implementation.
     // A caller without a reference list cannot use generated contracts.
-    static HashSet<string> ReadContracts(string[] references, bool tensors)
+    static HashSet<string> ReadContracts(string[] references, bool checkCore)
     {
         string path = Path.Combine(AppContext.BaseDirectory, "temporary-contracts.txt");
         if (!File.Exists(path)) return [];
@@ -38,7 +40,7 @@ static partial class TemporaryCheck
                 if (string.Equals(name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase))
                 {
                     core = true;
-                    if (tensors) matches &= lines.Contains(TensorCore + Fingerprint(file));
+                    if (checkCore) matches &= lines.Contains(CheckedCore + Fingerprint(file));
                     continue;
                 }
                 if (!string.Equals(name, "BflatLib", StringComparison.OrdinalIgnoreCase))
@@ -90,7 +92,7 @@ static partial class TemporaryCheck
         if (!found)
             throw new ToolFailure("temporary-contracts", "Cannot verify temporary contracts without a BflatLib reference.");
         var contracts = new HashSet<string>(lines.Skip(1), StringComparer.Ordinal);
-        if (tensors && core && matches) contracts.Add(TensorCore);
+        if (checkCore && core && matches) contracts.Add(CheckedCore);
         if (reflection && reflectionMatches)
         {
             contracts.Add(ReflectionApi);
@@ -194,14 +196,14 @@ static partial class TemporaryCheck
         VerifyJsonViews(module, signatures, Check);
         VerifyRegex(module, signatures);
         VerifyTextBuilders(module, signatures);
-        // Tensor operations are implemented in zerocore. A replacement
+        // Integer parsing and tensor operations use zerocore. A replacement
         // core with the same public signatures cannot use these summaries.
         var refs = Path.GetDirectoryName(Path.GetFullPath(library))!;
         foreach (var layout in new[] { ".", "../native/llp64", "../native/arm", "../native/wasm",
             "../native/c64", "../native/cx16" })
         {
             var core = Path.Combine(refs, layout, "System.Private.CoreLib.dll");
-            if (File.Exists(core)) signatures.Add(TensorCore + Fingerprint(core));
+            if (File.Exists(core)) signatures.Add(CheckedCore + Fingerprint(core));
         }
         string reflection = Path.Combine(refs, ReflectionApi + ".dll");
         if (File.Exists(reflection)) VerifyReflectionApi(reflection, signatures);

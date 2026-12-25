@@ -54,6 +54,10 @@ static partial class TemporaryCheck
 
     // Zerocore casing reads CultureInfo.TextInfo directly. Even when no
     // characters change, the returned string can alias a temporary input.
+    static bool IsIntParse(MethodReference call) => call is
+        { HasThis: false, DeclaringType.Scope: AssemblyNameReference { Name: "System.Private.CoreLib" },
+            FullName: "System.Boolean System.Int32::TryParse(System.String,System.Int32&)" };
+
     static bool CultureCase(MethodReference call) =>
         call.HasThis && call.Name is "ToUpper" or "ToLower" &&
         call.ReturnType.MetadataType == MetadataType.String &&

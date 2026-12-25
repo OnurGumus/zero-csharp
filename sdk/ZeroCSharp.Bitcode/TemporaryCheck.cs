@@ -48,14 +48,14 @@ static partial class TemporaryCheck
                 resolver.AddSearchDirectory(dir);
         }
         using var module = ModuleDefinition.ReadModule(file, new ReaderParameters { AssemblyResolver = resolver });
+        var calls = module.GetMemberReferences().OfType<MethodReference>();
         // One binding per compilation. Do no reference I/O unless a
         // synchronous scope needs a generated contract.
         var contracts = new Lazy<HashSet<string>>(() => ReadContracts(
             references is { Length: > 0 } ? references : controlFile == null ? [] :
                 [Path.Combine(Path.GetDirectoryName(Path.GetFullPath(controlFile))!, "BflatLib.dll")],
-            module.GetTypeReferences().Any(type => type.Namespace == "System.Numerics.Tensors")));
+            module.GetTypeReferences().Any(type => type.Namespace == "System.Numerics.Tensors") || calls.Any(IsIntParse)));
         if (File.Exists(output)) File.Delete(output);
-        var calls = module.GetMemberReferences().OfType<MethodReference>();
         bool inspectLoops = controlFile != null && calls.Any(IsRequest);
         bool registrations = output != null && FSharpInvocations.Needed(module);
         if (!registrations && !inspectLoops && !calls.Any(NeedsCheck))
@@ -644,6 +644,23 @@ static partial class TemporaryCheck
                         Follow(op.Next.Next, frame);
                         continue;
                     }
+                    // The two-argument parser reads the string synchronously.
+                    // Consume the direct out local with the call so no address
+                    // escapes and only the integer and success flag survive.
+                    if (!library && contracts != null && op.Operand is VariableDefinition
+                        { VariableType.MetadataType: MetadataType.Int32 } && region.Contains(op.Next) &&
+                        !targets.Contains(op.Next) && op.Next is { OpCode.Code: Code.Call,
+                            Operand: MethodReference parse } && IsIntParse(parse))
+                    {
+                        if (!contracts.Value.Contains(CheckedCore))
+                            throw Unknown(method, op, "Int32.TryParse with an unverified core library");
+                        Pop(); // text
+                        Assign(local, default);
+                        if (mayBorrow) frame.EndDictionaryLoans();
+                        stack.Add(default);
+                        Follow(op.Next.Next, frame);
+                        continue;
+                    }
                     if (contracts != null && ChannelReceive(op, region, targets, contracts))
                     {
                         Pop(); // the channel
@@ -695,7 +712,7 @@ static partial class TemporaryCheck
                         break;
                     }
                     if (contracts != null && TensorRead(op, region, targets, out bool scalarResult) is { } tensor &&
-                        contracts.Value.Contains(TensorCore))
+                        contracts.Value.Contains(CheckedCore))
                     {
                         for (var load = op; load != tensor; load = load.Next) CheckRead(load);
                         if (mayBorrow) frame.EndDictionaryLoans();
@@ -922,7 +939,7 @@ static partial class TemporaryCheck
                 // F# reads the view returned by FilteredUpdate even when
                 // the binding is discarded. Keep it local to the round.
                 case Code.Ldobj when contracts != null && FilteredView(op, region, targets) &&
-                    contracts.Value.Contains(TensorCore):
+                    contracts.Value.Contains(CheckedCore):
                     Pop();
                     stack.Add(Fresh().Read());
                     break;
@@ -1029,7 +1046,7 @@ static partial class TemporaryCheck
                         stack.Add(init[0] with { Receiver = TemporaryReceiver.Process });
                         break;
                     }
-                    if (contracts != null && TensorConstructor(ctor, init[0]) is { } shape && contracts.Value.Contains(TensorCore))
+                    if (contracts != null && TensorConstructor(ctor, init[0]) is { } shape && contracts.Value.Contains(CheckedCore))
                     {
                         stack.Add(shape);
                         break;
@@ -1263,7 +1280,7 @@ static partial class TemporaryCheck
                         result = dbResult;
                     else if (contracts != null && ProcessCall(call, inputs, contracts, Fresh()) is { } processResult)
                         result = processResult;
-                    else if (contracts != null && TensorCall(call, Fresh()) is { } tensorResult && contracts.Value.Contains(TensorCore))
+                    else if (contracts != null && TensorCall(call, Fresh()) is { } tensorResult && contracts.Value.Contains(CheckedCore))
                         result = tensorResult;
                     else if (!library && !call.HasThis && DateOperation(call))
                         result = default;

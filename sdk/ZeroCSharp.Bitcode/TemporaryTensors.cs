@@ -6,7 +6,6 @@ namespace ZeroBitcode;
 
 static partial class TemporaryCheck
 {
-    const string TensorCore = "<tensor core>";
     const string TensorClass = "System.Numerics.Tensors.Tensor";
     const string Table = TensorClass + "`1<System.Single>";
     const string Mask = TensorClass + "`1<System.Boolean>";
