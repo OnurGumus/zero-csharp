@@ -778,11 +778,11 @@ public static partial class Catch
         }
     }
 
-    // The matching Monitor.Exit is in an enclosing finally. Keep this
+    // The matching Exit is in an enclosing finally. Keep this
     // acquisition with the catch outside it, leaving other locks alone.
-    internal static void RetainMonitor(int catches)
+    internal static void RetainLock(int catches)
     {
-        // SAFETY: emitted immediately after a successful Monitor.Enter.
+        // SAFETY: emitted only after Monitor or Lock records a successful acquisition.
         // Only the catch regions between that call and its finally count.
         unsafe
         {
@@ -791,7 +791,6 @@ public static partial class Catch
             var held = (HeldLocks*)frame->Locks;
             if (held->Count == 0) return;
             nint entry = *Slot(held, held->Count - 1);
-            if ((entry & 1) == 0) return;
             held->Count--;
             while (catches-- > 0 && frame != null && frame->Kind == CatchKind.Region)
                 frame = LockListing(frame->Outer);

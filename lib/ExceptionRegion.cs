@@ -103,7 +103,7 @@ namespace System.Runtime.CompilerServices
         public static void RestoreScope(ref Arena.ObjectScope scope, ref ulong latest)
             => Arena.RestoreScopeAllocator(ref scope, ref latest);
 
-        public static void RetainMonitor(int catches) => Catch.RetainMonitor(catches);
+        public static void RetainLock(int catches) => Catch.RetainLock(catches);
 
         public static void RetainScope(ref Arena.ObjectScope scope, int levels)
         {

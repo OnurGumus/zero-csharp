@@ -107,6 +107,79 @@ static class Program
         return !Monitor.IsEntered(gate);
     }
 
+    static readonly object s_gate = new();
+
+    static bool StaticMonitorFinally()
+    {
+        try
+        {
+            Monitor.Enter(s_gate);
+            throw new FormatException();
+        }
+        catch (FormatException)
+        {
+            if (!Monitor.IsEntered(s_gate)) return false;
+        }
+        finally { Monitor.Exit(s_gate); }
+        return !Monitor.IsEntered(s_gate);
+    }
+
+    static bool TryMonitorFinally(object gate, bool expected)
+    {
+        var abandoned = new Lock();
+        bool taken = false;
+        try
+        {
+            // On failure the newest entry still belongs to abandoned.
+            abandoned.Enter();
+            taken = Monitor.TryEnter(gate);
+            throw new FormatException();
+        }
+        catch (FormatException)
+        {
+            if (taken != expected || Monitor.IsEntered(gate) != taken ||
+                abandoned.IsHeldByCurrentThread) return false;
+        }
+        finally { if (taken) Monitor.Exit(gate); }
+        return !Monitor.IsEntered(gate);
+    }
+
+    static bool ContendedMonitor()
+    {
+        bool passed = false;
+        lock (s_gate)
+        {
+            Fiber.Spawn(0, _ => passed = TryMonitorFinally(s_gate, false));
+            Fiber.Run();
+        }
+        return passed;
+    }
+
+    sealed class Holder
+    {
+        public readonly Lock Gate = new();
+    }
+
+    static bool LockFinally(Holder owner, Holder other, bool attempt)
+    {
+        bool taken = false;
+        try
+        {
+            if (attempt) taken = owner.Gate.TryEnter(0);
+            else { owner.Gate.Enter(); taken = true; }
+            // Same field on a different instance, with no pending Exit.
+            other.Gate.Enter();
+            throw new FormatException();
+        }
+        catch (FormatException)
+        {
+            if (!taken || !owner.Gate.IsHeldByCurrentThread ||
+                other.Gate.IsHeldByCurrentThread) return false;
+        }
+        finally { if (taken) owner.Gate.Exit(); }
+        return !owner.Gate.IsHeldByCurrentThread;
+    }
+
     static bool ScopedLock(bool rewind)
     {
         Arena arena = Arena.Create(1024);
@@ -242,6 +315,10 @@ static class Program
         if (!LockRecovery()) return 17;
         if (!MonitorFinally(false) || !MonitorFinally(true) ||
             !DirectMonitorFinally(new object())) return 18;
+        if (!StaticMonitorFinally() || !TryMonitorFinally(s_gate, true) ||
+            !ContendedMonitor()) return 20;
+        if (!LockFinally(new Holder(), new Holder(), false) ||
+            !LockFinally(new Holder(), new Holder(), true)) return 21;
         if (!ScopedLock(true) || !ScopedLock(false)) return 19;
         var number = new Box<int>(42);
         if (number.Read(x => x + 1, 0) != 43 || number.Cleanups != 1) return 3;
