@@ -49,15 +49,18 @@ check (rejectsBinary int "0b101\000" && rejectsBinary Checked.int32 "-0B1_01\000
        && int "0B1_01" = 5 && Checked.int "0b11111111111111111111111111111111" = -1)
     "binary integers reject trailing NULs"
 
-// The implicit rethrow in a typed handler must link. Even a matching
-// handler is skipped on the way to Catch.Run in zero mode.
+// An inner matching handler returns normally to Catch.result.
+// Its implicit rethrow still reaches the caller for a different type.
 let typedHandler n =
-    try raise (IOException(string n))
+    try
+        if n < 0 then raise (ArgumentException(string n))
+        raise (IOException(string n))
     with :? IOException -> 0
 
-match Catch.result (fun () -> typedHandler 2) with
-| Error e -> check (e.Message = "2") "typed handler skipped"
-| Ok _ -> check false "typed handler skipped"
+check (Catch.result (fun () -> typedHandler 2) = Ok 0) "typed handler catches before Catch.result"
+check (match Catch.result (fun () -> typedHandler -1) with
+       | Error (:? ArgumentException as e) -> e.Message = "-1"
+       | _ -> false) "typed handler rethrows an unmatched exception"
 
 let mutable kept: FileStream = null
 let halfway: Result<unit, exn> =

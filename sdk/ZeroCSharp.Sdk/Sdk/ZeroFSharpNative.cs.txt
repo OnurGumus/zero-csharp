@@ -2198,6 +2198,10 @@ public class ZeroFSharpNative : Task
     // build time, and the rest usually run before a handler is attached, so
     // they aren't followed here (one only a handler triggers isn't seen).
     public string HandlerSummary { get; set; }
+    public string[] RecoveryMethods { get; set; }
+    public string[] PreviousWarnings { get; set; }
+    private readonly List<string> _handlerWarnings = new List<string>();
+    [Output] public string[] HandlerWarnings => _handlerWarnings.ToArray();
 
     private sealed class HandlerSummaryLine { public string Flags, Allocates, Waits, Indirect; public string[] Members; }
     private static readonly Dictionary<string, Dictionary<string, HandlerSummaryLine>> s_handlerSummaries = new Dictionary<string, Dictionary<string, HandlerSummaryLine>>();
@@ -2375,6 +2379,15 @@ public class ZeroFSharpNative : Task
     {
         Clean = true;
         Dictionary<string, HandlerSummaryLine> summary = ReadHandlerSummaries(HandlerSummary);
+        const string protect = "System.Runtime.CompilerServices.ExceptionRegion::Protect(System.Exception,1b,0f 01)";
+        summary.TryGetValue(protect, out var recovery);
+        var protectedMethods = new Dictionary<int, int>();
+        foreach (string line in RecoveryMethods ?? Array.Empty<string>())
+        {
+            if (!line.StartsWith("protect ", StringComparison.Ordinal)) continue;
+            string[] fields = line.Split(' ');
+            protectedMethods.Add(int.Parse(fields[1]), int.Parse(fields[2]));
+        }
         int methods = _rows[MethodDef];
         _methodOwner = Owners(5, methods);
         var accepted = AcceptedHandlerCalls();
@@ -2427,6 +2440,7 @@ public class ZeroFSharpNative : Task
                 continue;
             }
             int p = FileOffset(rva), end;
+            int header = p;
             if ((_pe[p] & 3) == 2) { end = p + 1 + (_pe[p] >> 2); p++; }
             else { int size = U32(p + 4); p += (U16(p) >> 12) * 4; end = p + size; }
             int code = p;
@@ -2650,17 +2664,38 @@ public class ZeroFSharpNative : Task
                 else if (!Accepted(display) || op == 0x73)
                     Direct(2, display + ", in " + (assembly ?? "another assembly") + ", whose code the check doesn't read");
             }
+            // We inspect source IL before native lowering. Charge the
+            // generated recovery call to the method owning the try so the
+            // ordinary call graph also reports it to [NoAlloc] callers.
+            // Prefer a concrete allocation in the body over a first-use cost.
+            if (protectedMethods.TryGetValue(m, out int start))
+            {
+                if (h.Direct[0] == null && HandlerRules.ReportAllocation(false, true, Accepted("ExceptionRegion.Protect")))
+                {
+                    h.Direct[0] = "ExceptionRegion.Protect on first use: native exception handler setup";
+                    h.Offset[0] = start;
+                }
+                // Accepting initialization never suppresses a known wait.
+                // Interrupt targets use the preinstalled recovery path.
+                if (h.Direct[1] == null && recovery != null && recovery.Flags.Contains("W"))
+                {
+                    h.Direct[1] = "ExceptionRegion.Protect: " + recovery.Waits;
+                    h.Offset[1] = start;
+                }
+            }
         }
         Pdb pdb = null;
         void Warn(int method, int offset, string message)
         {
+            Clean = false;
+            if (PreviousWarnings != null && Array.IndexOf(PreviousWarnings, message) >= 0) return;
+            _handlerWarnings.Add(message);
             if (pdb == null) pdb = Pdb.Read(Path.ChangeExtension(Assembly, ".pdb"));
             if (!pdb.Locate(method, offset, out string file, out int line, out int column, true))
             {
                 file = Assembly;
                 line = column = 0;
             }
-            Clean = false;
             Log.LogWarning(null, "ZERO027", null, file, line, column, 0, 0, message);
         }
         foreach (int[] site in attachments)

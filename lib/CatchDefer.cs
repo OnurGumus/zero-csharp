@@ -106,7 +106,21 @@ public static partial class Catch
 #if ZERO_DOTNET
             ticket = new Deferred(Track(value, &NotCalled, null, deferred: true));
 #else
-            ticket = new Deferred(Track(value, &NotCalled, null, deferred: true, innerFrame: CatchFrames.Innermost));
+            CatchFrame* owner = CatchFrames.Innermost;
+#if ZERO_SDK
+            // Keep rollback with the service scope it can use. An
+            // unrelated local catch must not consume the Run's callbacks.
+            Lock();
+            while (owner->Kind == CatchKind.Region)
+            {
+                var item = (OpenHandle*)owner->Handles;
+                while (item != null && !IsScope(item)) item = item->Next;
+                if (item != null) break;
+                owner = owner->Outer;
+            }
+            Unlock();
+#endif
+            ticket = new Deferred(Track(value, &NotCalled, null, deferred: true, innerFrame: owner));
 #endif
             return true;
         }

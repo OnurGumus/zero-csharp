@@ -11,6 +11,7 @@ public static class Program
 {
     public static int Main()
     {
+        Span<char> output = stackalloc char[2];
         using var stream = new MemoryStream();
         using (var writer = new BinaryWriter(stream, Encoding.UTF8, true))
         {
@@ -31,7 +32,6 @@ public static class Program
         if (!RoundTrip(Encoding.UTF8) || !RoundTrip(Encoding.Unicode) ||
             !RoundTrip(Encoding.BigEndianUnicode) || !RoundTrip(Encoding.UTF32)) return 3;
         var decoder = Encoding.UTF8.GetDecoder();
-        Span<char> output = stackalloc char[2];
         decoder.Convert("abλ"u8, output, false, out int read, out int written, out bool complete);
         if (complete || read != 2 || written != 2) return 4;
         if (decoder.GetChars(new byte[] { 0xf0, 0x9f }, output, false) != 0 ||
@@ -202,6 +202,7 @@ public static class Program
 
     static bool Characters(Encoding encoding)
     {
+        Span<char> pair = stackalloc char[2];
         using var stream = new MemoryStream();
         using (var writer = new BinaryWriter(stream, encoding, true))
         {
@@ -215,7 +216,6 @@ public static class Program
         if (reader.PeekChar() != 'λ' || reader.PeekChar() != 'λ' ||
             stream.Position != 0 || reader.ReadChar() != 'λ' || reader.Read() != 'a')
             return false;
-        Span<char> pair = stackalloc char[2];
         if (reader.Read(pair) != 2 || !pair.SequenceEqual("😀".AsSpan())) return false;
         char[] chars = ['.', '.', '.'];
         if (reader.Read(chars, 1, 1) != 1 || new string(chars) != ".Z." ||

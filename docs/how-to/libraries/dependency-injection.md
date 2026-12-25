@@ -270,10 +270,11 @@ There are eight more rules:
 - **Give the rounds inside such a test an arena of their own.** The container's memory is then in the test's arena. If
   a round opens an object scope on that same arena, a singleton that is created in the round is freed with it, and the
   next round uses freed memory.
-- **Dispose the container yourself after an exception.** When something throws, `using` is skipped, and only the
-  scopes are closed for you. The container stays usable, because a server often builds it once and keeps it. If its
-  singletons must be disposed when the code around it fails, add `Catch.Defer(provider.Dispose);` below the line that
-  builds it ([Register cleanup](../errors/clean-up-after-an-error.html#register-cleanup-with-catch.defer)).
+- **Dispose the container when its work ends.** With [ordinary handlers](../errors/recover-from-errors.html#use-ordinary-handlers),
+  `using` disposes the container even if its body throws. Keep a server's container outside the request handler
+  so that a failed request closes only its scope. If you disable native handlers, register
+  `Catch.Defer(provider.Dispose);` inside the [Catch.Run](../errors/clean-up-after-an-error.html#register-cleanup-with-catch.defer)
+  that owns the container.
 - **Dispose a scope only when nothing uses it anymore.** `Dispose` gives the memory of its objects back at once. If
   other threads or tasks ask the scope for objects, wait for them first.
 - **Put values in an exception, not services.** An exception that leaves a scope keeps its text, and the
@@ -316,8 +317,8 @@ parameter with a default value may be missing.
 |---|---|
 | A class needs something that isn't registered | `Unable to resolve service for type 'IStore' while attempting to activate 'Orders'.` |
 | Two classes need each other | `A circular dependency was detected for the service of type 'A'.` and the chain that leads back |
-| An abstract class or an interface as the class to create | The build stops with `ZERO039`. |
-| `AddScoped<T, U>()` inside a generic method, where the build can't know `U` | The build stops with `ZERO039`. Call it with the real types. |
+| An abstract class or an interface as the class to create | The build stops with `ZERO041`. |
+| `AddScoped<T, U>()` inside a generic method, where the build can't know `U` | The build stops with `ZERO041`. Call it with the real types. |
 | A singleton needs a scoped object | It is created, but lives as long as the singleton. To make it an error, use `BuildServiceProvider(validateScopes: true)`. |
 
 The first two are an `InvalidOperationException`, thrown when you ask for the object. To find them when the
@@ -352,7 +353,7 @@ measured on Linux.
   `GetService<IEnumerable<IRule>>()`, returns an empty list, as in .NET. Inside a library, use
   `GetServices<IRule>()` instead: the build doesn't change the calls in a library.
 - **A generic method or class with `where T : allows ref struct`** can't ask for an `IEnumerable<T>` of its own `T`.
-  The build stops with ZERO039. Remove the constraint: a ref struct can't be a service.
+  The build stops with ZERO041. Remove the constraint: a ref struct can't be a service.
 - **`CreateScope()` returns the struct `ServiceScope`**, and not an `IServiceScope`. Write `var`, as in the examples.
   A variable of type `IServiceScope` works too, but leaves a small object in memory for each scope, and nothing frees
   it. The build of a program or a library warns about that with `ZERO040`. If you write your own

@@ -90,11 +90,10 @@ namespace System.Runtime
 #endif
         }
 
-        internal static string? Format(Exception exception)
+        private static int CopyOffsets(Exception exception, nuint* offsets)
         {
             nint* state = (nint*)Buffer(exception);
             nuint* buffer = (nuint*)state;
-            nuint* offsets = stackalloc nuint[Max];
             int count;
             while (true)
             {
@@ -103,13 +102,36 @@ namespace System.Runtime
                     continue; // a throw on another thread, a few frames long
                 count = (int)(seen & 255) - 1;
                 if (count <= 0)
-                    return null;
+                    return 0;
                 for (int i = 0; i < count; i++)
                     offsets[i] = buffer[i + 1];
                 Interlocked.MemoryBarrier();
                 if (Volatile.Read(ref *state) == seen)
-                    break;
+                    return count;
             }
+        }
+
+#if !WASM
+        // Use the same output as FailFast, including ZERO_TRACE_FILE.
+        // The frames that threw are gone after a finally or a rethrow.
+        internal static bool Write(Exception exception)
+        {
+            nuint* offsets = stackalloc nuint[Max];
+            int count = CopyOffsets(exception, offsets);
+            if (count == 0) return false;
+            byte* start = Platform.ZeroImageStart();
+            for (int i = 0; i < count; i++)
+                offsets[i] += (nuint)start;
+            Environment.WriteFrames((void**)offsets, count, true);
+            return true;
+        }
+#endif
+
+        internal static string? Format(Exception exception)
+        {
+            nuint* offsets = stackalloc nuint[Max];
+            int count = CopyOffsets(exception, offsets);
+            if (count == 0) return null;
             char* line = stackalloc char[2 + Max * 20];
             int length = 0;
             line[length++] = 'a';

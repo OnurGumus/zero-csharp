@@ -2,6 +2,9 @@
   <!-- SDK 0.25.0 predates the temporary scope check and WASM symbols.
        Build the tool before the first check, including server-only builds. -->
   <PropertyGroup>
+    <!-- Only this mixed-version build uses the published 0.25.0 runtime.
+         The generated templates import matching SDK targets and runtime. -->
+    <ZeroExceptionHandling Condition="'$(ZeroSdkVersion)' == '0.25.0' and '$(ZeroExceptionHandling)' == ''">false</ZeroExceptionHandling>
     <_ZeroBitcodeTool>$(TodoRoot)../../sdk/ZeroCSharp.Bitcode/bin/Release/net10.0/zero-bitcode.dll</_ZeroBitcodeTool>
   </PropertyGroup>
   <Target Name="BuildTodoTool" BeforeTargets="ZeroTemporaryCheck;ZeroWasmBuild"

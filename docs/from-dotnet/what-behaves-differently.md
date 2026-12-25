@@ -27,57 +27,14 @@ The first two sections affect almost every program. Read those, and use the rest
 
 ## Exceptions
 
-**A `catch` block never runs.** The program prints the message of the exception and stops:
+The native SDK supports [ordinary handlers](../how-to/errors/recover-from-errors.html#use-ordinary-handlers)
+in C# and F# by default. It reports ZERO039 for unsupported handlers.
 
-```csharp no-sample
-try
-{
-    int.Parse("abc");
-}
-catch (FormatException)
-{
-    Console.WriteLine("caught");      // never printed
-}
-finally
-{
-    Console.WriteLine("finally");     // never printed
-}
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-try
-    failwith "the queue is empty"
-with _ -> printfn "caught"            // never printed
-```
-
-<div class="lang-text" data-lang="csharp">
-
-```text
-Unhandled exception: The input string 'abc' was not in a correct format.
-```
-
-</div>
-
-<div class="lang-text" data-lang="fsharp">
-
-```text
-Unhandled exception: the queue is empty
-```
-
-</div>
-
-Use `Catch.Run` where the program should go on after an error. It runs a function and returns the exception that
-was thrown in it, or `null`. [Your first port](first-port.html#step-3-recover-with-catch.run) changes a
-`try`/`catch` into it.
-
-**A throw skips `finally` and `Dispose`.** This is also true inside `Catch.Run`. The `finally` blocks and the
-`using` statements (`use` in F#) between the throw and `Catch.Run` don't run. Without an exception they run as on
-.NET. Put cleanup that must always happen after the call to `Catch.Run`.
-[Put cleanup after Catch.Run](../how-to/errors/recover-from-errors.html#nothing-runs-on-the-way-back) shows how.
-
-F#'s `async { }` and `task { }` are an exception to both rules: `try/with` directly inside them works.
+With `ZeroExceptionHandling=false` or a direct bflat build, a throw skips
+intervening handlers, including `finally` and `using` disposals. A throw
+outside `Catch.Run` then ends the program. To recover in this mode, use
+[`Catch.Run`](first-port.html#step-3-recover-with-catch.run) and
+[put cleanup after it](../how-to/errors/recover-from-errors.html#nothing-runs-on-the-way-back).
 
 ## Memory
 

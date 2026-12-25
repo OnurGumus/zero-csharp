@@ -27,25 +27,12 @@ For a program that keeps running, open a [temporary scope](glossary.html#tempora
 the work you repeat. It is a block, and the objects made inside it are freed together when the
 block ends. [Memory without a GC](memory.html) explains this and the other ways.
 
-### catch blocks don't run
+### Native exception handlers
 
-`try` and `catch` (in F#, `try` and `with`) compile, but the handler never runs. This program
-ends at the `throw`:
-
-```csharp no-sample
-try
-{
-    throw new InvalidOperationException("boom");
-}
-catch (Exception e)
-{
-    Console.WriteLine("caught " + e.Message);   // never runs
-}
-```
-
-```text
-Unhandled exception: boom
-```
+Native SDK executables and their Zero libraries [run ordinary handlers](../how-to/errors/recover-from-errors.html#use-ordinary-handlers)
+by default. Unsupported handlers produce a build error. With
+`ZeroExceptionHandling=false` or a direct bflat build, a throw skips
+`catch`, `finally` and ordinary `using` cleanup.
 
 To go on after an error, put the code that can fail in a lambda and give it to `Catch.Run`. It
 runs the lambda and returns the exception, or `null` when nothing was thrown:
@@ -120,9 +107,9 @@ objects, and neither does a struct that implements `IEquatable<T>`.
 
 | In .NET you write | What happens here | Write instead |
 |---|---|---|
-| `try`/`catch` | The `catch` block never runs | [`Catch.Run`](../how-to/errors/recover-from-errors.html), or return the error as a value ([unions](what-works.html#unions)) |
-| `finally` and `using`, when an exception passes through them | They are skipped too. They run as usual when nothing is thrown | [Recover from errors](../how-to/errors/recover-from-errors.html) says how to clean up |
-| Code that catches a `NullReferenceException` | On Linux, macOS, Windows and Android, `Catch.Run` gets it, but only after the program's first `Catch.Run` has started. On UEFI it isn't caught. The other targets always throw it | On UEFI, test for `null` yourself ([what differs by target](../how-to/errors/catch-null-references.html#what-differs-by-target)) |
+| `try`/`catch` | The SDK runs supported handlers by default | [`Catch.Run`](../how-to/errors/recover-from-errors.html), or return the error as a value ([unions](what-works.html#unions)) |
+| `finally` and `using`, when an exception passes through them | They run on a throw in SDK builds with native handlers enabled | [Recover from errors](../how-to/errors/recover-from-errors.html) says how to clean up |
+| Code that catches a `NullReferenceException` | On Linux, macOS, Windows and Android, the first native protected region or `Catch.Run` installs the fault handler. On UEFI it isn't caught. The other targets always throw it | On UEFI, test for `null` yourself ([what differs by target](../how-to/errors/catch-null-references.html#what-differs-by-target)) |
 | Code that catches a `DivideByZeroException` | The same as the row above on x64. On arm64 it is always thrown, and `Catch.Run` gets it | The same page |
 | Code that catches an exception for a misused library type, such as an arena restored in the wrong order | The library stops the program, and `Catch.Run` can't get past it | Correct the code: this is a bug in it ([Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)) |
 

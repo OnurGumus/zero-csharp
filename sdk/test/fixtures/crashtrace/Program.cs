@@ -12,8 +12,13 @@ public static class Program
 
     public static int Main()
     {
+#if WITH_FINALLY
+        try { Fail(); }
+        finally { System.Console.WriteLine("cleanup"); }
+#else
         if (s_depth == 0)
             Fail();
+#endif
         return 0;
     }
 }

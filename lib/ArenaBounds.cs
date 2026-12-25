@@ -24,6 +24,11 @@ public partial struct Arena
         return true;
     }
 
+    // A guarded block ends on a page boundary. When align divides
+    // the page size, its last whole alignment unit ends there too.
+    static nuint GuardedBlockSize(nuint padded, nuint align)
+        => padded & ~(align - 1);
+
     static bool TryBlockBytes(nuint size, nuint header, nuint capacity, nuint limit, out nuint bytes)
     {
         bytes = 0;

@@ -55,9 +55,9 @@ public static class Program
     public static int Main()
     {
         // Each thread and fiber that calls Arena.Scratch keeps a scratch
-        // arena of its own: 64 bytes here instead of 2 KB, fixed at that
-        // (Scratch's own record of the arena takes 24 of them on 64-bit
-        // targets, and alignment some more).
+        // arena of its own, capped here at 64 bytes. On 64-bit targets
+        // the scratch record takes 32 bytes. With guard pages the other
+        // 32 must fit a 24-byte allocation in a fresh block.
         // On a C64 the three arenas and the fibers' stacks come out of the
         // heap this program leaves, which has 1.5 KB to spare since build.sh
         // gives it a 512-byte shadow stack (it uses 112); before, a few

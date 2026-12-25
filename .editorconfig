@@ -1,7 +1,7 @@
 # Zero stores runtime records on the stack or in non-moving memory. These
 # files take pointers to them or to generic elements that may hold references.
 # Keep CS8500 active in applications, samples and the rest of the library.
-[lib/{Cancellation,Catch,CatchDefer,Fibers,FileAsync,Monitor,ProcessNative,SocketsAsync,Tasks,ThreadCompletion,ThreadTasks,Threads,Timers}.cs]
+[lib/{Cancellation,Catch,CatchDefer,ExceptionRegion,Fibers,FileAsync,Monitor,ProcessNative,SocketsAsync,Tasks,ThreadCompletion,ThreadTasks,Threads,Timers}.cs]
 dotnet_diagnostic.CS8500.severity = none
 
 [zerocore/Runtime/{Catch,Unsafe}.cs]

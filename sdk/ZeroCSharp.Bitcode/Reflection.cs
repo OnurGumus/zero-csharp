@@ -10,13 +10,19 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
 {
     static ToolFailure Error(string message) => new("reflect", "error ZERO034: " + message);
 
+    internal static bool IsInjectionLibrary(string path) =>
+        Path.GetFileName(path) == InjectionAssembly + ".dll";
+
     public static void Build(string[] args)
     {
+        ToolFailure RewriteError(string message) => args.Contains("--exceptions")
+            ? ExceptionRegions.Error(message) : Error(message);
+
         if (args.Length < 3)
-            throw Error("expected INPUT OUTPUT API [--entry] [--full] [--fsharp] [@REFERENCES]");
+            throw RewriteError("expected INPUT OUTPUT API [--entry] [--full] [--fsharp] [--exceptions] [--no-reflection] [@REFERENCES]");
         string input = args[0], output = args[1];
         if (Path.GetFullPath(input) == Path.GetFullPath(output))
-            throw Error("the output must be separate from the compiler's assembly");
+            throw RewriteError("the output must be separate from the compiler's assembly");
         string dir = Path.GetDirectoryName(Path.GetFullPath(output))!;
         Directory.CreateDirectory(dir);
         using var resolver = new DefaultAssemblyResolver();
@@ -25,45 +31,61 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
         resolver.AddSearchDirectory(Path.Combine(refs, "fsharp"));
         foreach (string option in args.Skip(3))
         {
-            if (option is "--entry" or "--full" or "--fsharp") continue;
-            if (!File.Exists(option)) throw Error($"missing assembly {option}");
+            if (option is "--entry" or "--full" or "--fsharp" or "--exceptions" or "--no-reflection" or "--checked-loops") continue;
+            if (!File.Exists(option)) throw RewriteError($"missing assembly {option}");
             resolver.AddSearchDirectory(Path.GetDirectoryName(Path.GetFullPath(option))!);
         }
 
         var options = new ReaderParameters { AssemblyResolver = resolver };
-        using var program = ModuleDefinition.ReadModule(input, options);
-        // Lines, for the debugger and check-temporary: in the file from
-        // bflat, next to it from fsc.
-        try { program.ReadSymbols(); }
-        catch (SymbolsNotMatchingException) { }
-        catch (SymbolsNotFoundException) { }
+        using var program = CompilerCaches.ReadWithSymbols(input, resolver);
+        if (args.Contains("--exceptions") && !args.Contains("--fsharp"))
+        {
+            // Keep unmodified C# IL byte-for-byte, including the embedded
+            // PDB used for WebAssembly source locations. Desktop builds
+            // can compile the original sources and keep native exports.
+            bool direct = args.Contains("--no-reflection") && !ExceptionRegions.NeedsRewrite(program);
+            if (args.Contains("--entry"))
+            {
+                Files.WriteText(Path.Combine(dir, "entry-mode.txt"), direct ? "source" : "wrapper");
+                if (direct)
+                    Files.WriteText(Path.Combine(dir, "Entry.cs"), "// Compiled directly from source.");
+            }
+            if (direct)
+            {
+                CompilerCaches.CopyWithSymbols(input, output);
+                return;
+            }
+        }
         if (program.Assembly.Name.HasPublicKey)
-            throw Error("signed programs are not supported");
+            throw RewriteError("signed programs are not supported");
         if (args.Contains("--entry") && (program.EntryPoint == null || GuardedLoops.HasNamedExports(program) ||
                                         !GuardedLoops.WriteEntry(program, dir)))
-            throw Error("ZeroReflection and ZeroCSharp.DependencyInjection need a C# program with a standard entry point " +
-                "and no native exports ([UnmanagedCallersOnly(EntryPoint = ...)])");
+            throw RewriteError(args.Contains("--exceptions")
+                ? "expected a C# program with a standard entry point and no native exports"
+                : "ZeroReflection and ZeroCSharp.DependencyInjection need a C# program with a standard entry point " +
+                  "and no native exports ([UnmanagedCallersOnly(EntryPoint = ...)])");
 
+        string? library = args.Skip(3).FirstOrDefault(IsInjectionLibrary);
         using var contract = ModuleDefinition.ReadModule(args[2], options);
         using var system = ModuleDefinition.ReadModule(Path.Combine(refs, "System.Private.CoreLib.dll"), options);
         try
         {
-            var rewriter = new Reflection(program, contract, system);
-            // The package's own reference, if the program has it.
-            string? library = args.Skip(3).FirstOrDefault(a => Path.GetFileName(a) == InjectionAssembly + ".dll");
             using var services = library == null ? null : ModuleDefinition.ReadModule(library, options);
-            if (services != null) rewriter.RewriteInjection(services);
-            rewriter.Rewrite(args.Contains("--full"));
-            if (args.Contains("--fsharp"))
+            if (!args.Contains("--no-reflection"))
+            {
+                var rewriter = new Reflection(program, contract, system);
+                if (services != null) rewriter.RewriteInjection(services);
+                rewriter.Rewrite(args.Contains("--full"));
+            }
+            if (args.Contains("--exceptions"))
+                ExceptionRegions.Rewrite(program, system, args.Contains("--fsharp"), services);
+            if (args.Contains("--fsharp") && !args.Contains("--checked-loops"))
                 FSharpInvocations.Add(program, Path.Combine(refs, "System.Private.CoreLib.dll"));
-            // Cecil takes the size of the symbols' header from this string,
-            // which is shorter in what bflat compiles: it would be cut off.
-            program.RuntimeVersion = "v4.0.30319";
-            program.Write(output, new WriterParameters { WriteSymbols = program.HasSymbols });
+            CompilerCaches.WriteWithSymbols(program, output);
         }
         catch (AssemblyResolutionException e)
         {
-            throw Error($"cannot rewrite {input}: {e.Message}");
+            throw RewriteError($"cannot rewrite {input}: {e.Message}");
         }
     }
 

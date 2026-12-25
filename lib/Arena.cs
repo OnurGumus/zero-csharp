@@ -809,6 +809,11 @@ public partial struct Arena
                 if (!TryPaddedSize(size, align, out nuint needed))
                     return OutOfMemory(state);
 
+                // EndBlock can leave only a small part of maxCapacity.
+                // Count the actual padding for a page-aligned end.
+                if (Guarded(state) && align <= s_guardPage && size != 0)
+                    needed = GuardedBlockSize(needed, align);
+
                 nuint normal = NextNormalSize(state);
                 // Under a limit, a normal block shrinks to what is left, so
                 // the request fails only if it doesn't fit in that.
@@ -1196,6 +1201,14 @@ public partial struct Arena
             System.Runtime.CompilerCache.ScopeOpened();
 #endif
             System.Runtime.ObjectAllocator.Get(out scope.PreviousAllocate, out scope.PreviousContext);
+#if ZERO_SDK
+            scope.Record->State = _state;
+            scope.Record->Parent = new AllocatorSetting
+            {
+                Allocate = scope.PreviousAllocate, Context = scope.PreviousContext
+            };
+            scope.Record->Opened = System.Runtime.ObjectAllocator.Snapshot.Open();
+#endif
             System.Runtime.ObjectAllocator.Set(&AllocateObject, _state);
         }
         return scope;
@@ -1372,6 +1385,11 @@ public partial struct Arena
         internal ScopeRecord* Next;  // on the free list
         internal Catch.Ticket Ticket; // its place on a Catch.Run's list, if any
         internal uint Generation;
+#if ZERO_SDK
+        internal void* State;
+        internal AllocatorSetting Parent;
+        internal ulong Opened;
+#endif
     }
 
     // In a class of its own, so programs without object scopes don't lay out
@@ -1472,7 +1490,14 @@ public partial struct Arena
                         Environment.FailFast("Arena.AllocateObjectsHere: out of memory");
                 }
                 record->Next = null;
+#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+                // The SDK has local handlers and temporary scopes. A
+                // scope must retire on the mark that owns its storage.
+                Catch.EnsureScopeTracker();
+                record->Ticket = Catch.Tracker.s_instance?.TrackScope((nint)record, &Abandoned) ?? default;
+#else
                 record->Ticket = Catch.Opened((nint)record, &Abandoned);
+#endif
 #if !ZERO_DOTNET
                 if (System.Runtime.LeakReport.Enabled && frames > 0)
                     System.Runtime.LeakReport.Add(record, System.Runtime.LeakReport.Scope, 0, null, frames);
@@ -1513,6 +1538,10 @@ public partial struct Arena
                 // SAFETY: as in Take. Off its Catch.Run's list first, so no
                 // throw gives it back too.
                 Catch.Closing(record->Ticket);
+#if ZERO_SDK
+                System.Runtime.ObjectAllocator.Snapshot.Close(record->Opened, &AllocateObject,
+                    record->State, record->Parent.Allocate, record->Parent.Context);
+#endif
                 record->Generation = generation + 1;
 #if !ZERO_DOTNET
                 if (System.Runtime.LeakReport.Enabled)

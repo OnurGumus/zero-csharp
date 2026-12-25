@@ -163,9 +163,13 @@ public static class Program
         return array.Count == 0;
     }
 
-    static IEnumerable<int> Odd(IEnumerable<int> items)
+    static IEnumerable<int> Odd(ImmutableArray<int>.Builder items)
     {
-        foreach (int item in items) if (item % 2 != 0) yield return item;
+        for (int i = 0; i < items.Count; i++)
+        {
+            int item = items[i];
+            if (item % 2 != 0) yield return item;
+        }
     }
 
     static bool Lifetime()

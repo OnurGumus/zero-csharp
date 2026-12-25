@@ -3,7 +3,8 @@ ok   Catch.result: Error with what failwith raised
 ok   Catch.Run: the exception
 ok   Catch.Run: null when nothing is raised
 ok   binary integers reject trailing NULs
-ok   typed handler skipped
+ok   typed handler catches before Catch.result
+ok   typed handler rethrows an unmatched exception
 ok   a file opened with use is closed after a raise
 2 bytes
 ok   missing file reports its full path

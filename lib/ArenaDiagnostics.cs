@@ -164,7 +164,11 @@ public partial struct Arena
 #if ZERO_DOTNET
         return new HeapGuard { Open = true, Before = HeapBytes() };
 #else
-        return new HeapGuard { Open = true, Previous = ObjectAllocator.HeapGuard.Begin() };
+        var guard = new HeapGuard { Open = true, Previous = ObjectAllocator.HeapGuard.Begin() };
+#if ZERO_SDK
+        guard.Opened = ObjectAllocator.Snapshot.Open();
+#endif
+        return guard;
 #endif
     }
 
@@ -176,6 +180,9 @@ public partial struct Arena
         internal long Before;
 #else
         internal bool Previous;
+#if ZERO_SDK
+        internal ulong Opened;
+#endif
 #endif
         /// <summary>End this check, restoring the enclosing guard if any.</summary>
         public void Dispose()
@@ -187,6 +194,9 @@ public partial struct Arena
             if (HeapBytes() != Before)
                 Environment.FailFast("Arena.GuardHeapAllocations: an object was allocated on the heap");
 #else
+#if ZERO_SDK
+            ObjectAllocator.Snapshot.CloseGuard(Opened, Previous);
+#endif
             ObjectAllocator.HeapGuard.Active = Previous;
 #endif
         }

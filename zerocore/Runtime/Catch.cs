@@ -1,9 +1,11 @@
-// The one place a `throw` can come back to: lib/Catch.cs's Catch.Run.
+// Recovery points for lib/Catch.cs's Catch.Run and SDK exception regions.
 //
 // Catch.Run marks a point on the stack and runs its callback. A `throw`
 // anywhere inside, however deep, jumps straight back to that point, as C's
 // longjmp does: nothing between the throw and the mark runs, so neither do the
-// catch and finally blocks or the using disposals of the methods it skips. A
+// catch and finally blocks or the using disposals of the methods it skips.
+// With ZeroExceptionHandling the SDK gives each protected region its own
+// mark, so control returns to the method containing the handler first. A
 // `throw` with no mark on this thread (or fiber) still prints its message and
 // ends the program (RhpThrowEx in RuntimeExports.cs).
 //
@@ -21,8 +23,8 @@
 // pass a shadow stack (see wasm/runtime.c) ZeroCatchCall gets the caller's,
 // to hand to the callback.
 //
-// A program that never calls Catch.Run has none of this in it: `throw`, the
-// runtime's own checks (an index out of range, a failed cast), the static
+// A program that never establishes a recovery point can omit this code.
+// `throw`, runtime checks (an index out of range, a failed cast), the static
 // constructor runner and the fiber scheduler reach it through the pointers
 // below, which the first Run sets. (A direct call would bring
 // the thread-local storage code into every program that has a `throw`,
@@ -36,15 +38,23 @@ using Internal.Runtime;
 
 namespace System.Runtime
 {
-    // One mark, in the frame of the Catch.Run that made it.
+    // Only a public Run owns ordinary resources. A region can handle a
+    // failure, but a cleanup mark (Lazy, collections) can only rethrow it.
+    internal enum CatchKind : byte { Public, Cleanup, Region }
+
+    // One mark, in the frame of the call that made it.
     internal unsafe struct CatchFrame
     {
         public void* Saved;          // what ZeroCatchJump needs to come back
         public CatchFrame* Outer;    // the mark further up the stack, if any
         public Exception? Exception;  // what was thrown, once it was
         public void* Handles;        // lib/Catch.cs's: the files and sockets to close if something is
-        public bool Inner;           // zerocore's own marks only track temporary scopes
         public System.Collections.Generic.CollectionHome Home; // an inner mark's: where objects went when it was made
+#if ZERO_SDK
+        internal ObjectAllocator.Snapshot Allocator;
+#endif
+        internal CatchKind Kind;
+        public bool Inner => Kind != CatchKind.Public;
         public void* Natives;        // native blocks code under this mark holds (TextBuffer's): freed when Run ends
         public void* Locks;          // lib/Catch.cs's: the locks taken under it and not yet left (Lock, Monitor)
         public void* Leaving;        // lib/Catch.cs's: exceptions kept while cleanup under this mark runs
@@ -76,6 +86,12 @@ namespace System.Runtime
         // spares a small machine the thread-local storage code (1.2 KB on a
         // C64).
         private static CatchFrame* t_innermost;
+#elif ZERO_SDK
+        private static CatchFrame* t_innermost
+        {
+            get => ObjectAllocator.Innermost;
+            set => ObjectAllocator.Innermost = value;
+        }
 #else
         [ThreadStatic]
         private static CatchFrame* t_innermost;
@@ -181,10 +197,15 @@ namespace System.Runtime
         {
             frame->Saved = null;
             frame->Handles = null;
-            frame->Inner = true;
+            frame->Kind = CatchKind.Cleanup;
             frame->Home = home;
             // A lib/Catch.cs HeldLocks starts with its Count.
             CatchFrame* outer = t_innermost;
+#if ZERO_SDK
+            // Regions leave locks with the enclosing public mark.
+            while (outer != null && outer->Kind == CatchKind.Region)
+                outer = outer->Outer;
+#endif
             frame->Locks = outer != null ? outer->Locks : null;
             frame->LocksBefore = frame->Locks != null ? *(int*)frame->Locks : 0;
         }
@@ -283,7 +304,7 @@ namespace System.Runtime
             // Explicit throw null needs the same treatment as a null check.
             if (exception == null && InInterrupt)
             {
-                if (!HasPublicMark(frame))
+                if (!HasRecoveryMark(frame))
                     return; // RhpThrowEx has a fixed message for null.
                 exception = InterruptException(RuntimeFailure.NullReference);
             }
@@ -299,6 +320,45 @@ namespace System.Runtime
                     Unsafe.As<Exception, nint>(ref thrown) == s_outOfMemoryException);
             }
 #endif
+            Jump(frame);
+        }
+
+        // Resume the same throw after a finally, an unmatched handler or
+        // C# rethrow. A fresh throw would replace the original trace.
+        internal static void Resume(Exception error)
+        {
+            CatchFrame* frame = t_innermost;
+            if (frame == null)
+            {
+#if !WASM
+                if (ExceptionTrace.Supported)
+                    Environment.FailFastResumed(RuntimeExports.UnhandledMessage(error), error);
+#endif
+#if WASM && INTERRUPTS
+                // A finally or an unmatched handler can resume a reserved
+                // interrupt exception. Do not allocate an error string or
+                // call a virtual getter in the interrupt.
+                if (InInterrupt)
+                {
+                    Environment.WritePendingOutput();
+                    ReadOnlySpan<byte> prefix = "Unhandled exception: "u8;
+                    fixed (byte* text = prefix)
+                        Platform.write(2, text, (nuint)prefix.Length);
+                    Environment.FailFast(Exception.MessageOf(error) ?? "Exception");
+                }
+#endif
+                RuntimeExports.RhpThrowEx(error);
+            }
+            else
+            {
+                frame->Exception = error;
+                Jump(frame);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void Jump(CatchFrame* frame)
+        {
             // Before the jump, while the frames it leaves are still there:
             // an arena in a stackalloc'd buffer keeps its busy word in them.
             if (sizeof(nuint) == 8)
@@ -366,12 +426,12 @@ namespace System.Runtime
         private static class InterruptSupport { internal static bool Enabled; }
 
         // Lazy and collections use internal marks to repair their own
-        // state and rethrow. Without a public mark that rethrow would
-        // allocate the unhandled-exception message in the interrupt.
+        // state and rethrow. Only Catch.Run and user exception regions
+        // can recover from a fault in an interrupt.
         [NoAlloc, NoLock]
-        private static bool HasPublicMark(CatchFrame* frame)
+        private static bool HasRecoveryMark(CatchFrame* frame)
         {
-            while (frame != null && frame->Inner)
+            while (frame != null && frame->Kind == CatchKind.Cleanup)
                 frame = frame->Outer;
             return frame != null;
         }
@@ -442,7 +502,7 @@ namespace System.Runtime
             if (InHandler())
             {
 #if WASM && INTERRUPTS
-                if (InterruptSupport.Enabled && HasPublicMark(t_innermost))
+                if (InterruptSupport.Enabled && HasRecoveryMark(t_innermost))
                     Throw(InterruptException(failure));
 #endif
                 return;

@@ -44,6 +44,18 @@ public partial struct Arena
     }
 
     [Prove, NoAlloc]
+    static bool ArenaGuardedBlock(nuint end, nuint capacity, nuint size, nuint align)
+    {
+        Prove.Assume(ValidAlign(align) && (end & (align - 1)) == 0 && capacity <= end);
+        if (!TryPaddedSize(size, align, out nuint padded))
+            return true;
+        nuint needed = GuardedBlockSize(padded, align);
+        byte* start = (byte*)(end - capacity);
+        return needed >= size && needed - size < align &&
+            (capacity >= needed) == Fits(start, AlignUp(start, align), (byte*)end, size);
+    }
+
+    [Prove, NoAlloc]
     static bool ArenaBlockBytes(nuint size, nuint header, nuint capacity, nuint limit)
     {
         Prove.Assume(limit == 0 || capacity <= limit);

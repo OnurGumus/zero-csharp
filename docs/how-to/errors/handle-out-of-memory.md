@@ -151,8 +151,9 @@ full arena, and the first `new` after the failure throws again.
 
 **Throw away what the request was building.** Memory can run out in the middle of any method, so a
 half-built object may be in any state. If everything the request makes is in its arena, the
-`Reset` takes care of that. As with every throw, `finally` blocks are skipped, but locks taken
-inside [are released](clean-up-after-an-error.html#locks).
+`Reset` takes care of that. The native SDK runs supported `finally` blocks.
+With handlers disabled, a throw skips them, but `Catch.Run` still
+[releases locks](clean-up-after-an-error.html#locks) taken inside.
 
 <a id="what-throws-outofmemoryexception"></a>
 

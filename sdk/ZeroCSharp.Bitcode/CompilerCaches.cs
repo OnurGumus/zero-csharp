@@ -51,30 +51,34 @@ static class CompilerCaches
         {
             string copy = Path.Combine(folder, Path.GetFileName(assembly));
             if (next == null || !Change(assembly, copy, next, resolver))
-            {
-                // (Not File.Copy: ModuleInitializers.Drop says why.)
-                File.WriteAllBytes(copy, File.ReadAllBytes(assembly));
-                // fsc's and csc's debug information is a file beside the assembly.
-                string symbols = Path.ChangeExtension(assembly, ".pdb");
-                if (File.Exists(symbols))
-                    File.WriteAllBytes(Path.ChangeExtension(copy, ".pdb"), File.ReadAllBytes(symbols));
-            }
+                CopyWithSymbols(assembly, copy);
             return copy;
         }).ToArray();
     }
 
-    // False if the assembly has no such code: nothing is written then.
-    static bool Change(string assembly, string output, MethodDefinition next, IAssemblyResolver resolver)
+    public static void CopyWithSymbols(string assembly, string copy)
     {
-        // The debug information (in the assembly itself, from bflat) moves
-        // with the code: a debugger on a board reads it.
-        using var module = ModuleDefinition.ReadModule(assembly, new ReaderParameters
+        // (Not File.Copy: ModuleInitializers.Drop says why.)
+        File.WriteAllBytes(copy, File.ReadAllBytes(assembly));
+        string symbols = Path.ChangeExtension(assembly, ".pdb");
+        if (File.Exists(symbols))
+            File.WriteAllBytes(Path.ChangeExtension(copy, ".pdb"), File.ReadAllBytes(symbols));
+    }
+
+    // bflat embeds debug information. fsc and csc also write sidecar PDBs.
+    public static ModuleDefinition ReadWithSymbols(string assembly, IAssemblyResolver resolver) =>
+        ModuleDefinition.ReadModule(assembly, new ReaderParameters
         {
             AssemblyResolver = resolver,
             ReadSymbols = true,
             SymbolReaderProvider = new DefaultSymbolReaderProvider(throwIfNoSymbol: false),
             ThrowIfSymbolsAreNotMatching = false, // a .pdb of another build
         });
+
+    // False if the assembly has no such code: nothing is written then.
+    static bool Change(string assembly, string output, MethodDefinition next, IAssemblyResolver resolver)
+    {
+        using var module = ReadWithSymbols(assembly, resolver);
         MethodReference? call = null;
         foreach (TypeDefinition type in module.GetTypes())
             foreach (MethodDefinition method in type.Methods)

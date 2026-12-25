@@ -21,7 +21,7 @@ We look at it in three situations, because each one needs a different amount of 
 |---|---|
 | Step 1: the program runs once and ends | nothing |
 | Step 2: it does similar work 1,000 times | the work inside the loop becomes temporary |
-| Step 3: the file is missing | `try`/`catch` becomes `Catch.Run` |
+| Step 3: the file is missing | Handle the exception or return it with `Catch.Run` |
 
 ## Run the finished program
 
@@ -456,26 +456,16 @@ with :? FileNotFoundException ->
     printfn "no report: %s isn't there" missing
 ```
 
-This compiles in zero mode, but the handler never runs. The program contains this version too, so you can try it:
+The native SDK runs this handler by default. Try the missing file case
+in either language.
 
 ```bash
 dotnet run -- try
 ```
 
-The program stops with the message of the exception, followed by the calls that led to it. This is part of the
-output of the C# program. The path and the numbers will be different on your computer:
-
-```text
-Unhandled exception: Could not find file '/w/missing.tmp'.
-   at BflatLib_File__OpenToRead +0x90
-   at BflatLib_File__ReadWhole +0x28
-   at BflatLib_File__ReadAllText +0x1c
-   at FirstPort_FirstPortSample_Program__CountWords +0x30
-   ...
-```
-
-To go on after the error, give the work to `Catch.Run`. It runs your function. If the function throws, `Catch.Run`
-returns the exception, and otherwise it returns `null`:
+The handler prints a message about the missing file and the program
+returns normally. To get the exception as a value, pass the work to
+`Catch.Run`. It returns the exception on failure and `null` on success.
 
 <!-- sample: samples/FirstPort.cs catch-run -->
 ```csharp
@@ -504,11 +494,13 @@ no report: missing.tmp isn't there
 Always look at the result, and throw again what you didn't expect, as the last line does. `Catch.Run` prints
 nothing itself, so an error that you don't look at is lost.
 
-### Cleanup code is skipped
+<a id="cleanup-code-is-skipped"></a>
 
-On .NET, `finally` blocks and `using` statements between the `throw` and the `catch` still run. In zero mode they
-don't: a throw goes directly back to `Catch.Run`. If something must happen in every case, put it after the call to
-`Catch.Run`:
+### Cleanup after an error
+
+The native SDK runs supported `finally` blocks and `using` disposals.
+A direct bflat build or a build with `ZeroExceptionHandling=false` skips
+them on a throw. Cleanup after `Catch.Run` works with either setting.
 
 ```csharp no-sample
 Exception? error = Catch.Run(static () => Work());
@@ -542,7 +534,7 @@ error. [Recover from errors](../how-to/errors/recover-from-errors.html) has the 
 - A program that does its work once can often be compiled as it is.
 - In a loop that runs for a long time, make the temporary objects inside a scope that opens and closes in every pass.
 - If the build refuses a temporary scope, use an object scope on an arena that you pass in.
-- `Catch.Run` takes the place of `try`/`catch`, and cleanup code goes after it.
+- Use ordinary handlers in the native SDK or return the exception with `Catch.Run`.
 
 You can also build this program for .NET, to compare the results. There the garbage collector removes the strings,
 and the scope changes nothing, so measure memory only in the zero build.

@@ -2338,13 +2338,16 @@ build_uefi() {
 # routines as COFF objects. $1: the payload directory.
 build_sdk_payload() {
     local dir=$1 arch
+    # Only SDK programs have generated recovery marks. Use the same
+    # allocator snapshot layout in the reference and every target core.
+    local CORE_FLAGS=("${CORE_FLAGS[@]}" -d ZERO_SDK)
     check_bflat
     build_core "$CORE"
     # The SDK enforces the lifetime check. Keep bin/BflatLib.dll for
     # direct bflat builds separate, with the unsafe signatures intact.
     local LIB="$dir/ref/BflatLib.dll"
     mkdir -p "$dir/ref"
-    build_lib -d ZERO_CHECKED_TEMPORARY
+    build_lib -d ZERO_CHECKED_TEMPORARY -d ZERO_SDK
     cp "$CORE" "$dir/ref/"
     "$BFLAT_DIR/bflat" build-il sdk/ZeroCSharp.Reflection/Reflect.cs -O --stdlib:none \
         -r "$CORE" "${CSHARP_FLAGS[@]}" --target Shared -o "$dir/ref/Zero.Reflection.dll"

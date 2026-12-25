@@ -157,8 +157,10 @@ throw, and also when it is canceled.
 - A file the caller opened stays the caller's to close.
 - To keep a file open after a failure, call
   [`Catch.Keep`](clean-up-after-an-error.html#keep-a-file-open-after-a-failure), as in other code.
-- In a C# async method, `finally` blocks and `using` disposals are skipped here too.
-- What was still in a stream's buffer is lost, so call `Flush` where that matters.
+- The native SDK runs supported C# `finally` blocks and `using` disposals
+  across `await`. With handlers disabled, a throw skips that cleanup.
+- A stream closed by `Catch.Run` without disposal loses buffered data.
+  Call `Flush` where that matters.
 
 [`Catch.Defer`](clean-up-after-an-error.html#register-cleanup-with-catch.defer) registers a
 function that runs after a throw. Registered in an async method, it stays registered while the
@@ -239,8 +241,10 @@ before you hand it over.
 ## Interrupt handlers
 
 On a microcontroller, an interrupt handler is a method the hardware starts in the middle of
-whatever the program is doing. A throw in a handler can only be caught by a `Catch.Run` inside the
-handler. Without one the program ends, even if the interrupted code was itself inside `Catch.Run`.
+whatever the program is doing. Catch a failure inside the interrupt itself.
+On Pico 2 and Uno R4, the native SDK supports ordinary `try`/`catch` there,
+including bounds failures and `throw null`. `Catch.Run` also works inside
+the interrupt. A handler around the interrupted code cannot catch it.
 
 A handler can start while the program is in the middle of making an object, so it must not make
 objects itself. A lambda is an object too. So make the callback before you turn interrupts on, and

@@ -583,6 +583,225 @@ EOF
     pass "$name"
 }
 
+test_exception_handling() {
+    local name="native try/catch/finally" dir project cfg binary out
+    can_build "$name" || return
+    for project in csexceptions fsexceptions; do
+        dir=$(fixture "$project")
+        for cfg in Release Debug; do
+            if ! run_in "$dir" "$project-$cfg" build -c "$cfg"; then
+                fail "$name" "$project $cfg did not build"; return
+            fi
+            binary=$(exe "$dir/bin/$cfg/$TFM/$project")
+            if ! out=$("$binary") || [ "$(echo "$out" | tr -d '\r')" != PASS ]; then
+                fail "$name" "$project $cfg printed '$out'"; return
+            fi
+        done
+    done
+    dir=$(fixture csexceptions exceptions-filter)
+    if run_in "$dir" exceptions-filter build -p:DefineConstants=FILTER ||
+        ! grep -q 'ZERO039.*Filter.*exception filters' "$LOG"; then
+        fail "$name" "conditional filter needs a diagnostic"; return
+    fi
+    if run_in "$dir" exceptions-iterator build -p:DefineConstants=ITERATOR ||
+        ! grep -q 'ZERO039.*iterator state machines' "$LOG"; then
+        fail "$name" "a suspended iterator needs a diagnostic"; return
+    fi
+    if run_in "$dir" exceptions-stack build -p:DefineConstants=STACK_BUFFER ||
+        ! grep -q 'ZERO039.*StackBuffer.*stackalloc' "$LOG"; then
+        fail "$name" "stackalloc in an outlined try needs a diagnostic"; return
+    fi
+    pass "$name"
+}
+
+# The guarded loop pass must use the copy with exception handlers.
+test_exception_vector() {
+    local name="native array loops with exception handlers" dir target action il
+    can_build "$name" || return
+    if ! command -v clang >/dev/null; then skip "$name" "needs clang"; return; fi
+    target=linux-arm64
+    action=build
+    case "$HOST_RID" in
+        linux-*|win-*) target=$HOST_RID; action=run ;;
+    esac
+    dir=$(fixture native exception-vector)
+    sed 's/public static int Main()/public static int Run()/' samples/NBody.cs > "$dir/Program.cs"
+    cat >> "$dir/Program.cs" <<'CS'
+static class Entry
+{
+    public static int Main()
+    {
+        try { throw new FormatException(); }
+        catch (FormatException) { return Program.Run(); }
+        finally { Console.WriteLine("cleanup ran"); }
+    }
+}
+CS
+    il="$dir/obj/Release/$TFM/$target/loops/native.dll"
+    if ! run_in "$dir" exception-vector "$action" -c Release -p:ZeroTarget="$target" ||
+       ! grep -aq zero_simd_ "$il" || ! grep -aq ExceptionRegion "$il" ||
+       { [ "$action" = run ] && ! grep -q 'cleanup ran' "$LOG"; }; then
+        fail "$name" "expected a vectorized loop and a working handler"; return
+    fi
+    # In Debug with explicit optimization, the guarded copy must still
+    # contain bflat's embedded portable PDB (MPDB).
+    il="$dir/obj/Debug/$TFM/$target/loops/native.dll"
+    if ! run_in "$dir" exception-vector-debug build -p:ZeroTarget="$target" -p:ZeroOptimizeFor=Speed ||
+       ! grep -aq zero_simd_ "$il" || ! grep -aq MPDB "$il"; then
+        fail "$name" "missing guarded loop or embedded Debug symbols"; return
+    fi
+    pass "$name"
+}
+
+test_exception_noalloc() {
+    local name="native exception setup under NoAlloc" dir tool methods
+    can_build "$name" || return
+    dir=$(fixture exception-noalloc)
+    # A clean stamp from a build with handlers off must not mask the warning.
+    if ! run_in "$dir" noalloc-off build -p:ZeroExceptionHandling=false -p:WarningsAsErrors=ZERO027 ||
+       run_in "$dir" noalloc-on build -p:WarningsAsErrors=ZERO027 ||
+       ! grep -q 'ZERO027.*Checked.*Work.*exception.*setup' "$LOG"; then
+        fail "$name" "expected a first-use allocation diagnostic"; return
+    fi
+    if ! grep -q 'ZERO027.*WaitChecked.*may wait for a lock.*AcceptedSetup.*ExceptionRegion.Protect' "$LOG"; then
+        fail "$name" "accepted first-use allocation masked a wait"; return
+    fi
+    # Only Work and AcceptedSetup get a recovery point. ScopeOnly has
+    # its own cleanup ticket and the step already has Catch.RunStep.
+    tool=${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode/zero-bitcode.dll
+    if grep -q 'ZERO027.*Step.MoveNext' "$LOG" ||
+       ! methods=$(dotnet "$tool" exception-methods "$dir/obj/Debug/$TFM/Program.dll") ||
+       [ "$(echo "$methods" | grep -c '^protect ')" != 2 ]; then
+        fail "$name" "unexpected recovery setup for a scope or builder catch"; return
+    fi
+    # Only the target assembly sees the handler under #if BFLAT.
+    if run_in "$dir" noalloc-native build -p:DefineConstants=NATIVE_ONLY -p:WarningsAsErrors=ZERO027 ||
+       ! grep -q 'ZERO027.*Checked.*Work.*exception.*setup' "$LOG"; then
+        fail "$name" "missed a target-only handler"; return
+    fi
+    pass "$name"
+}
+
+test_exception_interrupt() {
+    local name="ordinary catch inside an interrupt" target action dir
+    can_build "$name" || return
+    if [ "$HOST_RID" = osx-arm64 ] && ! docker info > /dev/null 2>&1; then
+        skip "$name" "on a Mac the microcontrollers need Docker, which isn't running"; return
+    fi
+    dir=$(fixture exception-interrupt)
+    action=build
+    if command -v qemu-system-arm >/dev/null; then action=run; fi
+    for target in pico2 r4; do
+        if ! run_in "$dir" "exception-$target" "$action" -p:ZeroTarget="$target" -p:AllowUnsafeBlocks=true -p:WarningsAsErrors=ZERO027 ||
+           { [ "$action" = run ] && ! grep -q PASS "$LOG"; }; then
+            fail "$name" "$target $action failed"; return
+        fi
+        if [ "$action" = run ]; then
+            if run_in "$dir" "exception-$target-resume" run --no-build -p:ZeroTarget="$target" -- resume ||
+               ! grep -q 'Unhandled exception: IndexOutOfRangeException' "$LOG"; then
+                fail "$name" "$target lost the interrupt fault after finally"; return
+            fi
+        fi
+    done
+    pass "$name ($action)"
+}
+
+test_exception_state() {
+    local name="generic, temporary and async exception state" dir cfg binary out
+    can_build "$name" || return
+    dir=$(fixture exception-state)
+    for cfg in Release Debug; do
+        if ! run_in "$dir" "exception-state-$cfg" build -c "$cfg"; then
+            fail "$name" "$cfg build failed"; return
+        fi
+        binary=$(exe "$dir/bin/$cfg/$TFM/State")
+        if ! out=$("$binary" 2>&1) || [ "$(echo "$out" | tr -d '\r')" != PASS ]; then
+            fail "$name" "$cfg printed '$out'"; return
+        fi
+    done
+    dir=$(fixture exception-scopes)
+    for cfg in Release Debug; do
+        binary=$(exe "$dir/bin/$cfg/$TFM/Scopes")
+        if ! run_in "$dir" "exception-scopes-$cfg" build -c "$cfg" || ! out=$("$binary" 2>&1) ||
+           [ "$(echo "$out" | tr -d '\r')" != PASS ]; then
+            fail "$name" "WinExe object scope cleanup failed ($cfg): $out"; return
+        fi
+    done
+    local alias
+    for alias in OUT_SCOPE REF_SCOPE REF_ALIAS; do
+        if run_in "$dir" "exception-$alias" build -p:DefineConstants="$alias" ||
+           ! grep -q 'ZERO039.*CopyFromCatch.*Arena.ObjectScope by reference' "$LOG"; then
+            fail "$name" "missing scope alias diagnostic ($alias)"; return
+        fi
+    done
+    for alias in LIVE_LASTING LIVE_GUARD; do
+        if run_in "$dir" "exception-$alias" build -p:DefineConstants="$alias" ||
+           ! grep -q 'ZERO039.*LiveOverride.*allocator override' "$LOG"; then
+            fail "$name" "missing allocator override diagnostic ($alias)"; return
+        fi
+    done
+    if run_in "$dir" exception-field build -p:DefineConstants=FIELD_SCOPE ||
+       ! grep -q 'ZERO039.*FieldScope.*Arena.ObjectScope.*field' "$LOG"; then
+        fail "$name" "missing object scope field diagnostic"; return
+    fi
+    for alias in GENERIC_FIELD NESTED_FIELD GENERIC_REF; do
+        if run_in "$dir" "exception-$alias" build -p:DefineConstants="$alias" ||
+           ! grep -q 'ZERO039.*GenericScope.*Arena.ObjectScope' "$LOG"; then
+            fail "$name" "missing generic scope diagnostic ($alias)"; return
+        fi
+    done
+    for alias in WRAPPED_SCOPE WRAPPED_CALL; do
+        if run_in "$dir" "exception-$alias" build -p:DefineConstants="$alias" ||
+           ! grep -q 'ZERO039.*WrappedScope.*struct containing Arena.ObjectScope' "$LOG"; then
+            fail "$name" "missing nested object scope diagnostic ($alias)"; return
+        fi
+    done
+    dir=$(fixture exception-exports)
+    if ! run_in "$dir" exception-exports run -c Release; then
+        fail "$name" "plain async with a named export failed"; return
+    fi
+    pass "$name"
+}
+
+# The #line directives mark the try helper, its caller, an unchanged
+# method and the nested try/finally in a referenced assembly.
+check_exception_symbols() {
+    local name="source lines after exception rewriting" dwarfdump=$1 dir line
+    dir=$(fixture exception-library wasm-exception-library)
+    if ! run_in "$dir/App" wasm-exception-debug build -p:ZeroTarget=wasm -p:ZeroWasmDebug=true ||
+        ! "$dwarfdump" --debug-line "$dir/App/bin/Debug/$TFM/wasm/App.wasm" > "$dir/lines.txt"; then
+        fail "$name" "could not inspect WebAssembly debug lines"; return
+    fi
+    for line in 60101 60102 60103 60104 60105; do
+        if ! grep -Eq "^0x[[:xdigit:]]+[[:space:]]+$line[[:space:]]" "$dir/lines.txt"; then
+            fail "$name" "missing line $line"; return
+        fi
+    done
+    pass "$name"
+}
+
+test_exception_library() {
+    local name="exception cleanup across assemblies" dir binary mode expected out
+    can_build "$name" || return
+    dir=$(fixture exception-library)
+    binary=$(exe "$dir/App/bin/Release/$TFM/App")
+    # Reuse the same outputs. An opt-out must restore the original IL and
+    # enabling it again must select the rewritten copy.
+    for mode in default false true; do
+        local args=(-c Release)
+        expected=handled
+        if [ "$mode" != default ]; then args+=("-p:ZeroExceptionHandling=$mode"); fi
+        if [ "$mode" = false ]; then expected=escaped; fi
+        if ! run_in "$dir/App" "exception-library-$mode" build "${args[@]}"; then
+            fail "$name" "build failed ($mode)"; return
+        fi
+        if ! out=$("$binary") || [ "$(echo "$out" | tr -d '\r')" != "$expected" ]; then
+            fail "$name" "$mode printed '$out', expected '$expected'"; return
+        fi
+    done
+    pass "$name"
+}
+
 test_native_hello_runs() {
     local name="native hello runs" dir exe out
     can_build "$name" || return
@@ -775,7 +994,7 @@ test_android_target() {
 # the compiler themselves; a Mac runs it in Docker, and Linux arm64 has no
 # llvm-mos, which the build says.
 test_c64_target() {
-    local name="c64 target" dir prg
+    local name="c64 target" dir prg group
     can_build "$name" || return
     dir=$(fixture native c64)
     case "$HOST_RID" in
@@ -803,6 +1022,14 @@ test_c64_target() {
     # cmd.exe's 8191 characters on Windows).
     if ! grep -q -- "--shadow-stack 512 --stack-reserve 768 --fast-multiply" "$dir/obj/Debug/$TFM/c64/link.args"; then fail "$name" "the C64 options didn't reach the link"; return; fi
     if ! grep -q "c64-link .*@\".*link.args\"" "$LOG"; then fail "$name" "the link didn't read link.args"; return; fi
+    # Together the handlers and the Catch.Run integration tests exceed
+    # the machine's RAM. Keep each half small enough to run on the C64.
+    dir=$(fixture csexceptions c64-exceptions)
+    for group in HANDLERS_ONLY CATCH_API_ONLY; do
+        if ! run_in "$dir" "c64-$group" build -c Release -p:ZeroTarget=c64 -p:DefineConstants="$group"; then
+            fail "$name" "exception handling ($group) did not build"; return
+        fi
+    done
     pass "$name"
 }
 
@@ -924,9 +1151,17 @@ test_injection() {
     dir=$(fixture injectionguide injection-errors)
     sed -i.bak 's/sealed class ShopClock/abstract class ShopClock/' "$dir/Program.cs"
     if run_in "$dir" injection-abstract build; then fail "$name" "an abstract class was accepted"; return; fi
-    if ! grep -q "error ZERO039: Cannot instantiate implementation type 'ShopClock' for service type 'IClock'" "$LOG"; then
-        fail "$name" "no ZERO039 for an abstract class"; return
+    if ! grep -q "error ZERO041: Cannot instantiate implementation type 'ShopClock' for service type 'IClock'" "$LOG"; then
+        fail "$name" "no ZERO041 for an abstract class"; return
     fi
+    dir=$(fixture injection injection-lifetime)
+    for kind in SCOPE_OUT SCOPE_REF SCOPE_FIELD SCOPE_STATIC SCOPE_ALIAS SCOPE_HOLDER SCOPE_CAPTURE \
+                SCOPE_SAVE SCOPE_IDENTITY SCOPE_FORWARD SCOPE_ARRAY BOX_ARRAY BOX_OUT BOX_FIELD; do
+        if run_in "$dir" "injection-$kind" build -p:Case="$kind" ||
+           ! grep -q 'ZERO039.*Indirect.*Recover.*ServiceScope' "$LOG"; then
+            fail "$name" "missing service scope lifetime diagnostic ($kind)"; return
+        fi
+    done
     dir=$(fixture injectionguide injection-boxed)
     cat >> "$dir/Program.cs" <<'EOF'
 static class Scopes
@@ -970,8 +1205,8 @@ static class Lists
 }
 EOF
     if run_in "$dir" injection-spans build; then fail "$name" "a list of what may be a span was accepted"; return; fi
-    if ! grep -q "error ZERO039: .*a list of services can't be of T, which 'allows ref struct'" "$LOG"; then
-        fail "$name" "no ZERO039 for a list of what may be a span"; return
+    if ! grep -q "error ZERO041: .*a list of services can't be of T, which 'allows ref struct'" "$LOG"; then
+        fail "$name" "no ZERO041 for a list of what may be a span"; return
     fi
     # The rewritten program keeps its source lines: messages after it name one.
     dir=$(fixture injectionguide injection-lines)
@@ -1331,6 +1566,7 @@ CS
         fail "$name" "the default build didn't strip DWARF"; return
     fi
     check_counter_page "$name" "$page" "$wasm"
+    check_exception_symbols "$dwarfdump"
 }
 
 check_counter_page() {
@@ -2428,8 +2664,10 @@ test_allocation_report() {
             fail "$name" "mode $mode: wrong never-freed totals: '$out'"; return
         fi
         if ! run_in "$dir" allocationreport-saved build -t:ZeroNameTrace -c Release -p:ZeroTrace="$WORK/allocationreport-saved.txt"; then fail "$name" "saved report naming failed"; return; fi
-        for frame in FirstSite SecondSite LastingSite ConcatFirst ConcatSecond; do
-            if ! grep -q "_Program__$frame +0x" "$LOG"; then fail "$name" "missing $frame in named report"; return; fi
+        # LastingSite allocates inside a using block. Its generated try
+        # method must name the site even when the caller is off the trace.
+        for frame in FirstSite SecondSite 'LastingSite_ZeroTry[0-9]+_[0-9]+_' ConcatFirst ConcatSecond; do
+            if ! grep -Eq "_Program__${frame} \+0x" "$LOG"; then fail "$name" "missing $frame in named report"; return; fi
         done
         # Both reach the heap through String.Concat: still two sites.
         if ! awk '/[0-9]+ bytes in [0-9]+ allocations/ { if (a && b) both = 1; a = b = 0 }
@@ -2479,6 +2717,10 @@ test_crash_trace_names() {
     for frame in "${frames[@]}"; do
         if [[ "$out" != *"$frame"* ]]; then fail "$name" "ZeroNameTrace didn't name '${frame% +0x}': '$out'"; return; fi
     done
+    if run_in "$dir" crashtrace-finally run -p:DefineConstants=WITH_FINALLY ||
+       ! grep -q cleanup "$LOG" || [[ "$(grep -m1 '^   at ' "$LOG")" != *"_Program__Fail +0x"* ]]; then
+        fail "$name" "finally lost the throwing frame"; return
+    fi
     if ! run_in "$dir" crashtrace-names-release build -c Release; then fail "$name" "the Release build failed"; return; fi
     if [ -e "$dir/bin/Release/$TFM/crashtrace.map" ]; then fail "$name" "Release wrote a link map"; return; fi
     # A space in the project's path: the map's path goes to the linker
@@ -3146,7 +3388,12 @@ test_json_context() {
     can_build "$name" || return
     dir=$(fixture jsoncontext)
     if ! run_in "$dir" jsoncontext build -v:n; then fail "$name" "dotnet build failed"; return; fi
-    if ! grep -q "bflat arguments:.*JsonContexts.g.cs" "$LOG"; then fail "$name" "bflat didn't get the generated file"; return; fi
+    # The generated code has handlers. bflat compiles it into the IL
+    # input and builds the native entry from the rewritten assembly.
+    if ! grep -q 'build-il @.*reflection/il.args' "$LOG" ||
+       ! grep -q 'JsonContexts.g.cs' "$dir/obj/Debug/$TFM/$HOST_RID/reflection/il.args"; then
+        fail "$name" "bflat didn't get the generated file"; return
+    fi
     expected=$(printf '%s\n%s' '{"name":"line","points":[{"x":0,"y":0},{"x":3,"y":4}],"tags":{"width":2},"layer":null}' \
         'line: 2 points, last (3, 4), layer none')
     exe=$(exe "$dir/bin/Debug/$TFM/jsoncontext")
@@ -3564,9 +3811,10 @@ test_long_command_line() {
     done
     echo "$main Out.Write(n); Out.Line(); return 0; } }" > "$dir/Program.cs"
     if ! run_in "$dir" manyfiles build -v:n; then fail "$name" "dotnet build failed"; return; fi
-    if ! grep -qE 'tools/bflat/bflat(\.exe)?" build @' "$LOG"; then fail "$name" "bflat didn't get a response file"; return; fi
+    if ! grep -qE 'tools/bflat/bflat(\.exe)?" build @.*reflection/direct.args' "$LOG"; then fail "$name" "bflat didn't get a response file"; return; fi
+    # With no handlers bflat builds directly from the original sources.
     # Past cmd.exe's 8191-character limit, or the test proves nothing there.
-    local len; len=$(wc -c < "$dir/obj/Debug/$TFM/zero-native.args" | tr -d ' ')
+    local len; len=$(wc -c < "$dir/obj/Debug/$TFM/$HOST_RID/reflection/direct.args" | tr -d ' ')
     if [ "$len" -le 8191 ]; then fail "$name" "the arguments are only $len characters"; return; fi
     local out; out=$("$(exe "$dir/bin/Debug/$TFM/native")" | tr -d '\r')
     if [ "$out" != 80 ]; then fail "$name" "printed '$out'"; return; fi
@@ -5929,7 +6177,7 @@ ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async t
     database
     fsharp_wasm
     generic_witness
-    native_hello_runs musl musl_archive cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_publish dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
+    native_hello_runs exception_handling exception_library exception_state exception_noalloc exception_interrupt exception_vector musl musl_archive cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_publish dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger lldb_properties macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates todo_templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere fsharp_source_generator fsharp_source_generator_library json_context xml_serializer inherited_settings clean_and_rebuild

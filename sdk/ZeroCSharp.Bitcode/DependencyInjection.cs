@@ -25,7 +25,7 @@ sealed partial class Reflection
     readonly Dictionary<string, MethodDefinition> registrations = new();
     ModuleDefinition injection = null!;
 
-    static ToolFailure InjectionError(string message) => new("inject", "error ZERO039: " + message);
+    static ToolFailure InjectionError(string message) => new("inject", "error ZERO041: " + message);
 
     void RewriteInjection(ModuleDefinition library)
     {

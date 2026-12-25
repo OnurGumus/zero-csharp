@@ -27,12 +27,12 @@ this example one side connects and the other never sends anything:
 // TimedOut. The connection stays open, and the next read goes on.
 var timed = new TcpListener(IPAddress.Loopback, 0);
 timed.Start();
+Span<byte> one = stackalloc byte[1];
 using var silent = new TcpClient();
 silent.Connect(IPAddress.Loopback, ((IPEndPoint)timed.LocalEndpoint).Port);
 using TcpClient other = timed.AcceptTcpClient();
 NetworkStream patient = silent.GetStream();
 patient.ReadTimeout = 50; // milliseconds
-Span<byte> one = stackalloc byte[1];
 int got = patient.Read(one);
 // got is 0, and patient.Error is SocketError.TimedOut
 ```
@@ -203,8 +203,8 @@ static bool ServeGuarded(TcpClient client)
 {
     Exception? error = Catch.Run(ref client, static (ref TcpClient c) =>
     {
-        using NetworkStream stream = c.GetStream();
         Span<byte> buffer = stackalloc byte[512];
+        using NetworkStream stream = c.GetStream();
         int n;
         while ((n = stream.Read(buffer)) > 0)
         {

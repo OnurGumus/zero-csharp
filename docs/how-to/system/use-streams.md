@@ -35,13 +35,13 @@ For 0.27.0, see [how to use an object scope](#object-scope).
 ```csharp
 static void Edit()
 {
+    Span<byte> start = stackalloc byte[6];
     using var scope = Temporary.Open();
     using var file = new FileStream(Name, FileMode.Create);
     file.Write("0123456789"u8);
     file.Position = 4;
     file.Write("--"u8);
     file.Seek(0, SeekOrigin.Begin);
-    Span<byte> start = stackalloc byte[6];
     file.ReadExactly(start);
 }
 ```

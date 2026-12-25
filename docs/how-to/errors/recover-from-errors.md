@@ -5,14 +5,126 @@ index: 1
 
 # Recover from errors
 
-You want a program to report a failure, such as a missing file or a dropped connection, and
-then go on. In ordinary .NET you write `try` and `catch` for that. In
-[zero mode](../../concepts/glossary.html#zero-mode), which means a program built without the
-.NET runtime, `try` and `catch` still compile, but the `catch` block never runs: a `throw` ends
-the program.
+A native program can handle an error where it happens or return it to its
+caller as a value. Native SDK executables use ordinary exception handlers
+by default, including those in referenced Zero projects and packages.
 
-`Catch.Run` takes their place. You give it the code that can fail. It runs that code and gives
-you the exception back as an ordinary value, or `null` if nothing went wrong.
+## Use ordinary handlers
+
+For example, this function returns 42 for `"42"` and −1 for `"bad"`.
+A number too large for an `int` still throws `OverflowException`.
+
+<!-- sample: sdk/test/fixtures/csexceptions/Program.cs parse -->
+```csharp
+static int Parse(string text)
+{
+    try { return int.Parse(text); }
+    catch (FormatException) { return -1; }
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/fsexceptions/Program.fs parse -->
+```fsharp
+let parse (text: string) =
+    try System.Int32.Parse(text)
+    with :? System.FormatException -> -1
+```
+
+A throw reaches the nearest enclosing handler that matches its type,
+including a base type. On the way out, `finally` blocks run from the inside
+out and `using` calls `Dispose`. If cleanup throws, the new exception goes
+to the next handler. In C#, `throw;` preserves the original stack trace.
+
+**Native exception handling is experimental.** The SDK rewrites private
+copies for the native build. A lock taken in a referenced Zero library is
+released before the caller's handler runs. The original project output
+and NuGet cache stay unchanged. A C# async method still hands an uncaught
+error to its task. A checked temporary scope copies an escaping exception
+out before it frees its storage. The SDK does the same for a standard
+`using` or F# `use` of `Arena.OpenObjectScope()` or `Arena.OpenScope()`.
+The `Arena.CopyOut` rules apply to the exception and
+its fields. If you rewind an arena yourself, keep the exception alive too.
+
+Each active `try` takes stack space. The first one links recovery code.
+A `using`, `lock` or `foreach` can introduce a `finally` even if you never
+write `try`. Check the size on small targets.
+
+The SDK reports [ZERO039](zero-messages.html) for unsupported cases such
+as conditional filters, iterators with handlers, and methods that combine
+handlers with `ScratchScope` locals. Allocate a stack
+buffer before entering a `try` or `using` block. A `stackalloc` inside
+the protected body could outlive its stack frame. Inside a protected
+block, have a helper return an `Arena.ObjectScope` by value. Writing
+the scope through `out` or `ref` can leave it untracked if the helper
+throws. Keep the scope in a local variable. The SDK reports ZERO039 for
+by-reference calls and stores to an object scope field. When assigning
+a scope in a protected block, use the local directly. A `ref` alias can
+hide its use in a handler and also gets ZERO039. If a ref struct
+contains a scope, calling its instance methods inside a protected block
+or carrying a value assigned there into a handler also gets ZERO039.
+This includes generic fields and `ref` arguments that can hold a scope.
+If a handler needs an `ObjectAllocator.Lasting()` scope or a heap guard,
+open it before the `try`. The SDK reports ZERO039 when a scope of either
+kind is assigned inside the protected block and used after it.
+For dependency injection, assign the result of `CreateScope()` directly
+to a `ServiceScope` local if a handler needs it. The SDK keeps that scope
+alive through the handler. It also checks locals typed as `IServiceScope`,
+`IDisposable` or `object` for a boxed scope, even when a factory returned
+it. A generic local also keeps the scope alive when its type parameter
+is `ServiceScope`. Prefer `ServiceScope` to avoid the allocation described
+by ZERO040. Storing a scope in an array or field or writing it through
+`ref` or `out` inside the protected block can hide its lifetime. The SDK
+reports ZERO039 for these writes, including destinations such as an
+`object` field or an `out object` argument that could hold a boxed scope.
+Use the local directly instead of a `ref` alias. A struct wrapping the
+scope or a delegate capturing it can also hide the scope from the
+handler. Keep those values inside the protected block. A helper that
+saves or returns a callback capturing the scope gets ZERO039. Invoke
+the callback directly or use a synchronous call such as `Catch.Run`
+when the SDK cannot verify how a helper uses it.
+The check covers methods in referenced Zero libraries, even unused ones.
+F# supports the simple type test above. A desktop C# program that needs a
+handler rewrite must have a standard entry point and no named native exports.
+
+The SDK leaves the prebuilt runtime and framework libraries unchanged.
+Exceptions from those libraries can reach your handlers. Cleanup in the
+libraries still depends on their own implementation. Direct bflat builds,
+native shared libraries and GPU projects do not enable the rewrite.
+
+## Disable native handlers
+
+To keep the direct bflat behavior for the whole native application, set
+this property on the executable or build with
+`dotnet build -p:ZeroExceptionHandling=false`.
+
+```xml
+<PropertyGroup>
+  <ZeroExceptionHandling>false</ZeroExceptionHandling>
+</PropertyGroup>
+```
+
+With this setting a throw jumps to the nearest `Catch.Run` or ends the
+program. Intervening handlers and ordinary disposals are skipped.
+Direct bflat builds, the prebuilt framework, GPU kernels and native shared
+libraries do not go through this SDK rewrite. The .NET target always uses
+.NET's own exception handling.
+
+## Return an exception as a value
+
+`Catch.Run` works with either setting. It returns the exception that
+escapes the callback, or `null` if the callback handles the error or
+finishes normally. An inner `catch` can therefore handle an error before
+`Catch.Run` sees it. An inner `Catch.Run` returns an error to its caller
+without throwing into the surrounding `catch`.
+
+Use `finally` for cleanup on every exit. Use `Catch.Defer` for cleanup only
+if the owning `Catch.Run` or async method fails or is canceled. A plain
+`try` does not own deferred callbacks. If its `catch` handles the error and
+the owner finishes successfully, those callbacks never run.
+
+The rest of this page describes recovery with native handlers disabled.
 
 ## Catch an exception
 
@@ -201,9 +313,11 @@ returns false and doesn't make an exception at all.
 
 ## Change existing try/catch code
 
-Each part of a `try` statement has something that takes its place:
+Native SDK projects can keep ordinary handlers for the supported cases
+[above](#use-ordinary-handlers). For direct bflat builds or projects that
+disable native handlers, use these equivalents.
 
-| .NET | Zero mode |
+| Ordinary handlers | With native handlers disabled |
 |---|---|
 | `try { work } catch (Exception e) { handle }` | `var e = Catch.Run(() => { work });` then `if (e != null) { handle }` |
 | `catch (IOException e)` | `if (e is IOException io)` |
@@ -215,9 +329,8 @@ Each part of a `try` statement has something that takes its place:
 
 ## Put cleanup after Catch.Run
 
-In .NET, a `throw` goes back through the methods that were running, one by one, and runs their
-`finally` blocks and `using` disposals on the way. A zero program doesn't do that. The `throw`
-jumps straight to `Catch.Run`, and nothing between the two runs:
+With native handlers disabled, a throw jumps straight to the nearest
+`Catch.Run` and skips the cleanup in between.
 
 ```text
  Main
@@ -227,11 +340,9 @@ jumps straight to `Catch.Run`, and nothing between the two runs:
               +- throw ---------------------+  one jump
 ```
 
-When nothing is thrown, `finally` and `using` run as usual. Only a throw skips them.
-
-So put cleanup in the code after `Catch.Run`. `Catch.Run` returns in both cases, which means the
-code after it always runs, as a `finally` block would. This `Import` writes a temporary file and
-deletes it whether loading it worked or not:
+In this mode, `finally` and `using` still run on normal exit. To cover
+both paths, put cleanup after `Catch.Run`. This works with either setting.
+Here `Import` deletes its temporary file even if loading it fails.
 
 ```csharp no-sample
 static void Import(string text)
@@ -387,11 +498,11 @@ match Catch.result (fun () -> download url path) with
 
 `Catch.Run` works from F# too, and returns the exception or `null`.
 
-- **`try ... with` and `try ... finally`** behave as C#'s do: the `with` part never runs, and the
-  `finally` part runs only when nothing was thrown.
-- **`use`** works like C#'s `using`: a throw skips it, but `Catch.result` closes the files and
-  sockets that were opened inside.
-- **Inside `async { }` and `task { }`** it is different: there `try ... with` and
+- **`try ... with`, `try ... finally` and `use`** work in supported
+  native SDK code. See the [type test example](#use-ordinary-handlers).
+  With handlers disabled, a throw skips these blocks and disposals.
+  `Catch.result` still closes files and sockets left open inside.
+- **Inside `async { }` and `task { }`** the constructs `try ... with` and
   `try ... finally` work as in .NET, because each piece of such a block runs in a `Catch.Run`
   of its own ([F# async, tasks and agents](../fsharp/fsharp-async-and-agents.html)).
 
@@ -449,12 +560,14 @@ Null references and divisions by zero also differ by target and processor
 
 `Catch.Run` remembers its place on the stack, the memory that holds the running methods. A
 `throw` jumps back to the innermost place remembered on the same stack, much as `longjmp` does in
-C. With no such place it prints the message and ends the program.
+C. The native SDK also marks each protected region, so a handler or cleanup
+inside the callback gets control first. With no such place it prints the message and ends the program.
 
 While your code runs, `Catch.Run` also keeps a list of the files, sockets and locks it opened or
 took. When a throw comes back, it goes through that list and closes what is left.
 
-A program that never calls `Catch.Run` contains none of its code.
+Ordinary handlers and `Catch.Run` share the code that saves and restores
+a stack position. A program that uses neither can leave that code out.
 
 ## In the zero-csharp repository
 

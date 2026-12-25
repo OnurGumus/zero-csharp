@@ -12,8 +12,8 @@
 //     +-- scope 1 --- [ IOrders, IDb, lists ... ]   freed together
 //     +-- scope 2 --- [ ... ]
 //
-// A throw skips `using` in zero mode. A scope made inside a Catch.Run is
-// closed by it (Catch.Tracker.ClosesScope): first its services are
+// A generated finally disposes a scope on both paths. If a throw
+// bypasses disposal, Catch.Tracker.ClosesScope ensures its services are
 // disposed, then the exception is copied out, then the memory goes.
 //
 // A Catch.Run also closes the files opened inside it. Those a service's
@@ -23,6 +23,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 namespace Microsoft.Extensions.DependencyInjection
@@ -53,10 +54,36 @@ namespace Microsoft.Extensions.DependencyInjection
         readonly ScopeRecord _record;
         readonly int _generation;
 
-        internal ServiceScope(ScopeRecord record)
+        // Keep the original ticket, including its generation. Looking it
+        // up through State on a copied, closed scope could read freed memory.
+        readonly Catch.Ticket _ticket;
+
+        internal ServiceScope(ScopeRecord record, Catch.Ticket ticket)
         {
             _record = record;
             _generation = record.Generation;
+            _ticket = ticket;
+        }
+
+        /// <summary>Used by the native compiler for a local that outlives its try.</summary>
+        public static void RetainForHandler<T>(ref T value, int levels)
+        {
+            // Do not box an arbitrary T each time a generic local is written.
+            // SAFETY: each reinterpretation is guarded by the exact type or
+            // by a reference type that can hold a boxed ServiceScope.
+            if (typeof(T) == typeof(ServiceScope))
+                Catch.RetainScope(Unsafe.As<T, ServiceScope>(ref value)._ticket, levels);
+            else if (typeof(T) == typeof(ServiceScope?))
+            {
+                if (Unsafe.As<T, ServiceScope?>(ref value) is ServiceScope scope)
+                    Catch.RetainScope(scope._ticket, levels);
+            }
+            else if (typeof(T) == typeof(object) || typeof(T) == typeof(IServiceScope) ||
+                typeof(T) == typeof(IDisposable) || typeof(T) == typeof(ValueType))
+            {
+                if (Unsafe.As<T, object>(ref value) is ServiceScope scope)
+                    Catch.RetainScope(scope._ticket, levels);
+            }
         }
 
         public IServiceProvider ServiceProvider =>
@@ -361,6 +388,7 @@ namespace Microsoft.Extensions.DependencyInjection
         internal static ServiceScope Open(ServiceProvider root)
         {
             if (root.Closed) throw Disposed();
+            Catch.EnsureScopeTracker();
             Arena memory = Arena.TemporaryPool.Take();
             Catch.Ticket ticket = Catch.Tracker.s_instance?.TrackTemporary(memory, default) ?? default;
             ServiceScopeState state;
@@ -379,7 +407,7 @@ namespace Microsoft.Extensions.DependencyInjection
             state._ticket = ticket;
             record.State = state;
             Catch.Tracker.s_instance?.ClosesScope(ticket, abandon);
-            return new ServiceScope(record);
+            return new ServiceScope(record, ticket);
         }
 
         // False if it was closed before.
@@ -507,6 +535,7 @@ namespace Microsoft.Extensions.DependencyInjection
         {
             Arena memory = _memory;
             ScopeRecord record = _record!;
+            Catch.RollBackScope(_ticket);
             Exception? error = DisposeServices(report: true);
             // False: a Catch.Run is closing it, and does the rest. It may
             // free this object as soon as the closing is over.

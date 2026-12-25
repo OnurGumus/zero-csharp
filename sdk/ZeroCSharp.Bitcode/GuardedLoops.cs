@@ -15,9 +15,10 @@ static class GuardedLoops
 {
     public static void Build(string[] args)
     {
-        bool fsharp = args.Length == 5 && args[4] == "--fsharp";
-        if (!fsharp && args.Length is not (4 or 6))
-            throw new ToolFailure("native-loops", "expected RID ASSEMBLY OUTDIR CLANG [--fsharp | BFLAT ARGS]");
+        bool wrapped = args.Length == 5 && args[4] is "--fsharp" or "--wrapped";
+        bool checkHandlers = args.Length == 7 && args[6] == "--no-handlers";
+        if (!wrapped && !checkHandlers && args.Length is not (4 or 6))
+            throw new ToolFailure("native-loops", "expected RID ASSEMBLY OUTDIR CLANG [--fsharp | --wrapped | BFLAT ARGS [--no-handlers]]");
         string rid = args[0], input = args[1], dir = args[2], clang = args[3];
         string triple = rid switch
         {
@@ -32,7 +33,7 @@ static class GuardedLoops
         File.Delete(output);
         try
         {
-            if (args.Length == 6)
+            if (args.Length >= 6)
             {
                 // Most programs have no such method. Only recompile a
                 // candidate with bflat's target-specific defines.
@@ -43,7 +44,7 @@ static class GuardedLoops
                 input = Path.Combine(dir, "input", Path.GetFileNameWithoutExtension(input) + ".Numeric.dll");
                 Tools.Run(args[4], ["build-il", "@" + args[5], "-o", input], "reading native C# IL");
             }
-            Compile(rid, input, dir, clang, triple, output, fsharp);
+            Compile(rid, input, dir, clang, triple, output, wrapped, checkHandlers);
         }
         catch (Exception e) when (e is ToolFailure or Win32Exception or C.AssemblyResolutionException
             or NotSupportedException or BadImageFormatException)
@@ -53,7 +54,7 @@ static class GuardedLoops
         }
     }
 
-    static void Compile(string rid, string input, string dir, string clang, string triple, string output, bool fsharp)
+    static void Compile(string rid, string input, string dir, string clang, string triple, string output, bool wrapped, bool checkHandlers)
     {
         string copy = Path.Combine(dir, Path.GetFileName(input));
         if (Path.GetFullPath(copy) == Path.GetFullPath(input))
@@ -72,17 +73,23 @@ static class GuardedLoops
             string[] target = rid.StartsWith("win-") ? ["-target", triple] : ["-target", triple, "-fPIC"];
             if (!NativeLoops.Vectorize(clang, target, basename, code, packed)) continue;
 
-            using var module = C.ModuleDefinition.ReadModule(input);
+            using var resolver = new C.DefaultAssemblyResolver();
+            resolver.AddSearchDirectory(Path.GetDirectoryName(Path.GetFullPath(input))!);
+            using var module = CompilerCaches.ReadWithSymbols(input, resolver);
             if (module.Assembly.Name.HasPublicKey || module.EntryPoint == null) return;
             // bflat roots exports only in the compiled entry assembly.
             // Do not move a program with named exports behind a wrapper.
             if (HasNamedExports(module)) return;
-            // F# already has an SDK wrapper, including for the implicit
-            // main@ on a <StartupCode$...> type.
-            if (!fsharp && !WriteEntry(module, dir)) return;
+            // ZERO_NATIVE_LOOPS can expose additional C# code. Never let that
+            // optional compilation bypass the SDK's exception rewrite.
+            if (checkHandlers && module.GetTypes().SelectMany(t => t.Methods)
+                .Any(m => m.HasBody && m.Body.HasExceptionHandlers)) return;
+            if (!wrapped && !WriteEntry(module, dir)) return;
             var method = (C.MethodDefinition)module.LookupToken(MetadataTokens.GetToken(loop.Method));
             Guard(module, method, "zero_simd_" + loop.Symbol, count);
-            module.Write(copy);
+            // The guard prefixes the loop. Cecil moves source locations
+            // with the original instructions, including in outlined methods.
+            CompilerCaches.WriteWithSymbols(module, copy);
             Tools.Run(clang, ["-target", triple, "-c", basename + ".s", "-o", output], "assembling the native loop");
             Console.WriteLine($"[{rid}] vectorized {loop.Symbol} for {count} elements");
             return;

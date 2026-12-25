@@ -172,8 +172,7 @@ runs.
 
 A union is a type of C# 15 that holds a value of one of the types it lists. A `switch` on it must
 handle every one of them, or the compiler warns you. That makes a union a good way to return
-either a result or an error, which matters here because [`catch` blocks don't
-run](limits.html#catch-blocks-dont-run).
+either a result or an error, including in builds with [native exception handlers](limits.html#native-exception-handlers) disabled.
 
 This `ParseResult` holds either the number that was read, or the position of the character that
 isn't a digit:
