@@ -1729,26 +1729,6 @@ test_cx16_target() {
     if ! run_in "$dir" cx16-again build -p:ZeroTarget=cx16 -v:n; then fail "$name" "the second build failed"; return; fi
     if grep -q "c64-bitcode" "$LOG"; then fail "$name" "the second build compiled again"; return; fi
 
-    math=$(fixture native cx16-math)
-    cp samples/SmallMathFunctions.cs "$math/Program.cs"
-    out=$math/bin/Debug/$TFM/cx16
-    if ! run_in "$math" cx16-math build -p:ZeroTarget=cx16; then fail "$name" "dotnet build of SmallMathFunctions failed"; return; fi
-    if [ ! -s "$out/native.prg" ] || [ ! -s "$out/NATIVE.BNK" ]; then fail "$name" "no native.prg and NATIVE.BNK for SmallMathFunctions"; return; fi
-    if ! bash -c 'source ./env.sh && find_x16_emulator > /dev/null' 2> /dev/null; then
-        echo "     (no x16emu: built, not run)"
-    else
-        mkdir -p bin/cx16
-        cp "$out/native.prg" bin/cx16/SdkSmallMathFunctions.prg
-        cp "$out/NATIVE.BNK" bin/cx16/NATIVE.BNK
-        LOG=$WORK/cx16-run.log
-        if ! X16_SDCARD= cx16/run.sh SdkSmallMathFunctions < /dev/null > "$WORK/cx16.out" 2> "$LOG"; then
-            fail "$name" "SmallMathFunctions failed in x16emu: $(tail -3 "$WORK/cx16.out" | tr '\n' ' ')"; return
-        fi
-        rm -f bin/cx16/SdkSmallMathFunctions.prg bin/cx16/NATIVE.BNK
-        if ! same_output "$WORK/cx16.out" tests/expected/SmallMathFunctions.txt "$WORK/cx16.diff"; then
-            fail "$name" "SmallMathFunctions's output: $(cat "$WORK/cx16.diff")"; return
-        fi
-    fi
     # Check a real temporary scope with the 16-bit allocator. Keep the
     # emulator's disk in this test's own directory.
     local save
@@ -1767,6 +1747,27 @@ test_cx16_target() {
            ! grep -q 'saved' "$LOG" ||
            [ "$(od -An -tu1 "$save/bin/cx16/round.bin" | tr -d '[:space:]')" != 100 ]; then
             fail "$name" "temporary save should write byte 100 without heap growth"; return
+        fi
+    fi
+
+    math=$(fixture native cx16-math)
+    cp samples/SmallMathFunctions.cs "$math/Program.cs"
+    out=$math/bin/Debug/$TFM/cx16
+    if ! run_in "$math" cx16-math build -p:ZeroTarget=cx16; then fail "$name" "dotnet build of SmallMathFunctions failed"; return; fi
+    if [ ! -s "$out/native.prg" ] || [ ! -s "$out/NATIVE.BNK" ]; then fail "$name" "no native.prg and NATIVE.BNK for SmallMathFunctions"; return; fi
+    if ! bash -c 'source ./env.sh && find_x16_emulator > /dev/null' 2> /dev/null; then
+        echo "     (no x16emu: built, not run)"
+    else
+        mkdir -p bin/cx16
+        cp "$out/native.prg" bin/cx16/SdkSmallMathFunctions.prg
+        cp "$out/NATIVE.BNK" bin/cx16/NATIVE.BNK
+        LOG=$WORK/cx16-run.log
+        if ! X16_SDCARD= cx16/run.sh SdkSmallMathFunctions < /dev/null > "$WORK/cx16.out" 2> "$LOG"; then
+            fail "$name" "SmallMathFunctions failed in x16emu: $(tail -3 "$WORK/cx16.out" | tr '\n' ' ')"; return
+        fi
+        rm -f bin/cx16/SdkSmallMathFunctions.prg bin/cx16/NATIVE.BNK
+        if ! same_output "$WORK/cx16.out" tests/expected/SmallMathFunctions.txt "$WORK/cx16.diff"; then
+            fail "$name" "SmallMathFunctions's output: $(cat "$WORK/cx16.diff")"; return
         fi
     fi
     # Cleaning takes the bank file with it.
