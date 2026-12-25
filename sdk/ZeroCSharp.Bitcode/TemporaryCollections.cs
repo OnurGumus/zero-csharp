@@ -70,6 +70,26 @@ static partial class TemporaryCheck
         IsDictionary(m) && m.Name == "TryGetValue" && m.Parameters.Count == 2 &&
         m.Parameters[1].ParameterType.IsByReference;
 
+    // The sealed cache validates its immutable clock and storage policy.
+    // A plain MemoryCache could dispatch to user code on either path.
+    static bool CheckedCache(MethodReference call) =>
+        call is { HasThis: true, Name: "get_CheckedStrings", Parameters.Count: 0,
+            DeclaringType.Scope.Name: "ZeroCSharp.MemoryCache",
+            DeclaringType.FullName: "Microsoft.Extensions.Caching.Memory.MemoryCache" } &&
+        call.ReturnType.FullName == call.DeclaringType.FullName &&
+        call.ReturnType.Scope.Name == call.DeclaringType.Scope.Name;
+
+    static bool StringCacheRead(MethodReference call, bool lookup) =>
+        call is GenericInstanceMethod { HasThis: true,
+            DeclaringType.Scope.Name: "ZeroCSharp.MemoryCache",
+            DeclaringType.FullName: "Microsoft.Extensions.Caching.Memory.MemoryCache" } g &&
+        g.GenericArguments.Count == 1 && g.GenericArguments[0].MetadataType == MetadataType.String &&
+        g.Parameters.Count == (lookup ? 2 : 1) &&
+        g.Parameters[0].ParameterType.MetadataType == MetadataType.String &&
+        (lookup ? g.Name == "TryGetValue" && g.ReturnType.MetadataType == MetadataType.Boolean &&
+                  g.Parameters[1].ParameterType is ByReferenceType { ElementType: GenericParameter { Position: 0 } }
+                : g.Name == "Get" && g.ReturnType is GenericParameter { Position: 0 });
+
     // A dictionary constructed here can still contain an older object.
     // Reading an element never grants permission to mutate that object.
     static Value DictionaryValue(MethodReference m, Value owner) =>

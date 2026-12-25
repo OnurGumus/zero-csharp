@@ -316,8 +316,8 @@ copying it.
 
 The arena in the example only grows. For data that also gets deleted, use a
 [database](../libraries/databases.html) or the
-[memory cache](../libraries/cache-values.html#use-a-cache-in-an-http-server). In the cache, too, you
-have to store copies, as with `names` above. It also doesn't free the memory of a value that it removes.
+[memory cache](../libraries/cache-values.html#use-a-cache-in-an-http-server). For string keys
+and values, set `CopyStrings = true` to let the cache copy them and free its copies on eviction.
 
 The handlers themselves, and the variables they use, must live as long as the server. This is
 automatic if you create them in your main program, as in the examples.
