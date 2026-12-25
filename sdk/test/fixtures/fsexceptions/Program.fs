@@ -78,6 +78,23 @@ let passed (inner: (unit -> unit) -> string) (error: exn) =
         finally step 1
     with e -> step 2; if obj.ReferenceEquals(e, error) && order = 12 then "passed" else "wrong"
 
+// finally and use work in a sequence. A with doesn't, so the build refuses it.
+let closed () =
+    let numbers = seq {
+        try
+            yield 1
+            raise (FormatException "bad")
+        finally step 2 }
+    order <- 0
+    try (for n in numbers do step n)
+    with :? FormatException -> step 3
+    order = 123
+#if SEQUENCE
+let ignored = seq {
+    try yield 1
+    with _ -> yield 2 }
+#endif
+
 let format = FormatException "bad" :> exn
 let disposed = ObjectDisposedException "d" :> exn
 let argument = ArgumentException("a", "y") :> exn
@@ -112,6 +129,7 @@ let main _ =
         if order <> 123 then 2
         elif parse "bad" <> -1 || parse "42" <> 42 then 3
         elif not (matches ()) then 4
+        elif not (closed ()) then 5
         else
             Console.WriteLine("PASS")
             0

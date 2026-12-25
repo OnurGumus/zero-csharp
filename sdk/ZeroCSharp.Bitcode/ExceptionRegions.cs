@@ -54,7 +54,16 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
     static IEnumerable<MethodDefinition> ProtectedMethods(ModuleDefinition program) =>
         program.GetTypes().SelectMany(t => t.Methods).Where(NeedsRewrite);
 
-    internal static bool NeedsRewrite(ModuleDefinition program) => ProtectedMethods(program).Any();
+    internal static bool NeedsRewrite(ModuleDefinition program) =>
+        ProtectedMethods(program).Any() || SequenceHandler(program) != null;
+
+    // fsc passes the handler of a try/with in seq { }, [ ] or [| |] to this
+    // function, and the one here ignores it: the sequence has no recovery.
+    static MethodDefinition? SequenceHandler(ModuleDefinition program) =>
+        program.GetMemberReferences().Any(m => m.Name == "EnumerateTryWith")
+            ? program.GetTypes().SelectMany(t => t.Methods).FirstOrDefault(m => m.HasBody && m.Body.Instructions.Any(i =>
+                i.Operand is MethodReference { Name: "EnumerateTryWith", DeclaringType.Name: "RuntimeHelpers" }))
+            : null;
 
     // ZERO027 sees the original IL. Report each generated recovery call's
     // owning MethodDef row and first try offset in that same assembly.
@@ -91,6 +100,9 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
 
     public static void Rewrite(ModuleDefinition program, ModuleDefinition system, bool fsharp, ModuleDefinition? services)
     {
+        if (SequenceHandler(program) is { } sequence)
+            throw Error($"{sequence.FullName}: ZeroExceptionHandling does not support try/with in a sequence, list or array expression. " +
+                "Put it in a function that the expression calls.");
         // Recovery shares the allocator and scratch snapshots in BflatLib.
         using var lib = ModuleDefinition.ReadModule(Path.Combine(Path.GetDirectoryName(system.FileName)!, "BflatLib.dll"));
         var pass = new ExceptionRegions(program, system, lib, services);
@@ -192,6 +204,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         var locals = new Dictionary<object, object?>();
         TypeReference? any = null, accepted = null;
         Op? miss = null;
+        Dictionary<object, object?> missLocals = [];
         for (Op? op = h.FilterStart, next; op != h.HandlerStart; op = next)
         {
             if (op == null) return null;
@@ -212,12 +225,14 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     stack.TryPop(out var test) && test is TypeReference type && stack.Count == 0:
                     accepted = type;
                     miss = (Op)op.Operand;
+                    missLocals = new(locals);
                     break;
                 case Code.Endfilter when stack.TryPop(out var result) && result is int answer && stack.Count == 0:
                     if (miss == null)
                         return answer == 0 ? accepted : answer == 1 ? any : null;
                     if (answer != 1) return null;
                     next = miss;
+                    locals = missLocals;
                     miss = null;
                     break;
                 default: return null;

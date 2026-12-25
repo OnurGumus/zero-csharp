@@ -26,3 +26,8 @@ let buffer () =
         let bytes = NativeInterop.NativePtr.stackalloc<byte> 4
         NativeInterop.NativePtr.read bytes
     with _ -> 0uy
+
+let recovered (items: seq<int>) = seq {
+    try yield! items
+    with _ -> yield 0
+}

@@ -146,9 +146,18 @@ let fsharp handlersRun defines file source =
                 | SyntaxNode.SynExpr (SynExpr.TryWith(tryExpr = body) | SynExpr.TryFinally(tryExpr = body)) ->
                     Range.rangeContainsRange body.Range inner
                 | _ -> false)
+        // A sequence that a function inside makes is another one.
+        let rec inSequence = function
+            | SyntaxNode.SynExpr (SynExpr.ComputationExpr _) ::
+              SyntaxNode.SynExpr (SynExpr.App(funcExpr = SynExpr.Ident id)) :: _ -> id.idText = "seq"
+            | SyntaxNode.SynExpr (SynExpr.ArrayOrListComputed _) :: _ -> true
+            | SyntaxNode.SynExpr (SynExpr.Lambda _) :: _ | SyntaxNode.SynBinding _ :: _ | [] -> false
+            | _ :: outer -> inSequence outer
         match node with
         | SyntaxNode.SynExpr expr ->
             match expr with
+            | SynExpr.TryWith _ when handlersRun && inSequence path ->
+                add expr.Range Exceptions "The native build refuses try/with in a sequence or list expression (ZERO039). Call a function that has it."
             | SynExpr.TryWith _ when not handlersRun && not (handledByBuilder expr.Range path) ->
                 add expr.Range Exceptions "This project doesn't run a synchronous try/with. Use Result or Catch.Run."
             | SynExpr.TryFinally _ when not handlersRun && not (handledByBuilder expr.Range path) ->

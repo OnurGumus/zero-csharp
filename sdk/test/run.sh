@@ -611,6 +611,11 @@ test_exception_handling() {
         ! grep -q 'ZERO039.*StackBuffer.*stackalloc' "$LOG"; then
         fail "$name" "stackalloc in an outlined try needs a diagnostic"; return
     fi
+    dir=$(fixture fsexceptions exceptions-sequence)
+    if run_in "$dir" exceptions-sequence build -p:DefineConstants=SEQUENCE ||
+        ! grep -q 'ZERO039.*try/with in a sequence' "$LOG"; then
+        fail "$name" "a handler that a sequence would ignore needs a diagnostic"; return
+    fi
     pass "$name"
 }
 
@@ -6961,7 +6966,7 @@ test_port_check() {
     code=0; run_in "$dir" port-fs-review zero check fs/App.fsproj --framework net11.0 || code=$?
     if [ "$code" != 1 ]; then fail "$name" "F# findings exited with $code"; return; fi
     for pattern in "3 source files" "Review.fs(4," "FS0741" "ProjectReference" "Possible reflection (1)" \
-        "Exception handling differences (1)" "Review.fs(26," \
+        "Exception handling differences (2)" "Review.fs(26," "Review.fs(31," \
         "Possible allocations in loops (1)"; do
         if ! grep -Fq "$pattern" "$LOG"; then fail "$name" "F# report missing $pattern"; return; fi
     done
