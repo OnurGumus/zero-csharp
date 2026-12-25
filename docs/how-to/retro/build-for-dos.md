@@ -124,7 +124,8 @@ thousands of times can do that. [The last section](#in-the-zero-csharp-repositor
 
 - **Error messages go to standard output,** because DOS's command line can redirect nothing else. A
   failed cast or an index out of range ends the program with exit code 134, unless a
-  [`Catch.Run`](../../concepts/glossary.html#catch.run) catches it.
+  [`Catch.Run`](../../concepts/glossary.html#catch.run) catches it. A `catch` block
+  [doesn't run](../errors/without-catch-blocks.html) in a DOS program.
 - **One thread.** [Fibers](../concurrency/use-fibers.html), functions that take turns on that thread,
   do work. Each has a stack of 4 KB unless you ask for more.
 - **Pointers have 32 bits,** as on WebAssembly.

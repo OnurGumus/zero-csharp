@@ -198,10 +198,11 @@ Five rules keep this safe:
   [each thread needs one](protect-shared-data.html#give-each-thread-its-own-arena).
 - **Only numbers and copies may leave.** To return a text, copy it out with `scope.CopyOut(text)`. In
   F#, `return` makes the copy.
-- **Catch errors inside the scope.** If the work can fail, wait for it with
-  `Catch.Run(() => page.Wait())` in the block (`Catch.Run(fun () -> page.Wait())` in F#), and use the
-  exception there. With a `Catch.Run` around the whole function, the scope's objects stay in the arena
-  after every error, and the arena grows.
+- **Catch errors inside the scope.** If the work can fail, put `try` and `catch` around the wait, in
+  the block, and use the exception there. In F#, `arena { }` can't contain a `try ... with`, so put
+  that in a function of its own and call it from the scope. If an exception leaves the scope, some
+  memory stays after every error: the exception in C#, and in F# everything the scope has made, in the
+  arena.
 - **In C#, don't create a lambda that uses no variables inside the scope**, such as `() => 6 * 7`. The
   compiler makes it at its first use and
   [keeps it for the whole program](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope).

@@ -12,7 +12,7 @@ internal enum TemporaryOrigin { Outside, Allocation, Alias }
 internal enum TemporaryReceiver
 {
     Unknown, Dictionary, StringBuilder, UriBuilder, AlternateLookup, DictionarySlot, Http, Constant,
-    Stream, StreamReader, Null
+    Stream, StreamReader, Null, CheckedStringCache
 }
 
 internal static class TemporaryFlow

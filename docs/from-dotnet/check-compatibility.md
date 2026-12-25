@@ -59,7 +59,7 @@ project for `net10.0`:
 for (int i = 0; i < 10; i++)
 {
     try { Console.WriteLine(new int[i].Length); }
-    catch (Exception) { Console.WriteLine("failed"); }
+    catch (Exception) when (i > 5) { Console.WriteLine("failed"); }
 }
 Console.WriteLine(typeof(int).GetProperties());
 Console.WriteLine(Environment.WorkingSet);
@@ -71,13 +71,12 @@ Console.WriteLine(Environment.WorkingSet);
 open System
 
 for i in 0 .. 9 do
-    try printfn "%d" [| i |].Length
-    with _ -> printfn "failed"
+    printfn "%d" [| i |].Length
 printfn "%d" (typeof<int>.GetProperties().Length)
 printfn "%d" Environment.WorkingSet
 ```
 
-The checker of SDK 0.27.0 prints this report. The long lines are wrapped here:
+The checker prints this report. The long lines are wrapped here:
 
 <div class="lang-text" data-lang="csharp">
 
@@ -102,7 +101,8 @@ Possible reflection (1)
   generated code or explicit cases.
 
 Exception handling differences (1)
-  Program.cs(4,5) catch is skipped. Return an error or use Catch.Run.
+  Program.cs(4,23) The native build refuses a condition on catch (ZERO039).
+  Test it in the handler.
 
 Possible allocations in loops (1)
   Program.cs(3,29) Possible allocation in a loop. Check the native allocation
@@ -121,9 +121,9 @@ Zero compatibility report for App.fsproj (net10.0)
 1 source file checked with ZeroCSharp.Sdk/0.27.0
 
 Missing names or APIs (2)
-  Program.fs(6,27): error FS0039: The type 'Type' does not define a field,
+  Program.fs(5,27): error FS0039: The type 'Type' does not define a field,
   constructor, or member named 'GetProperties'.
-  Program.fs(7,26): error FS0039: The type 'Environment' does not define a
+  Program.fs(6,26): error FS0039: The type 'Environment' does not define a
   field, constructor, or member named 'WorkingSet'.
 
 Other Zero compile errors (0)
@@ -131,14 +131,13 @@ Other Zero compile errors (0)
 Dependencies to verify separately (0)
 
 Possible reflection (1)
-  Program.fs(6,27) Check GetProperties for runtime reflection. Consider
+  Program.fs(5,27) Check GetProperties for runtime reflection. Consider
   generated code or explicit cases.
 
-Exception handling differences (1)
-  Program.fs(4,5) Synchronous try/with is skipped. Use Result or Catch.Run.
+Exception handling differences (0)
 
 Possible allocations in loops (1)
-  Program.fs(4,22) Possible allocation in a loop. Check the native allocation
+  Program.fs(4,18) Possible allocation in a loop. Check the native allocation
   report.
 
 Source check only. Build and run on the native target to check behavior and
@@ -148,12 +147,12 @@ memory.
 </div>
 
 Each entry starts with the file, the line and the column. For example, `(6,31)` is line 6, column 31. The report says
-four things about this program:
+this about the program:
 
-- **Lines 6 and 7 don't compile.** In zero mode, `Type` has no `GetProperties` and `Environment` has no `WorkingSet`.
-- **Line 6 uses reflection.** This is the same call again. It is listed twice because the checker also looks for
-  names that belong to reflection.
-- **Line 4 catches an exception.** That compiles, but the handler won't run.
+- **Two lines don't compile.** In zero mode, `Type` has no `GetProperties` and `Environment` has no `WorkingSet`.
+- **The line with `GetProperties` uses reflection.** This is the same call again. It is listed twice because the
+  checker also looks for names that belong to reflection.
+- **In C#, line 4 has a condition on a `catch`.** The native build runs ordinary handlers, but refuses a `when` in C#.
 - **A line in the loop creates an array in every pass.** That compiles too, but in zero mode nothing removes those
   arrays, so they stay in memory until the program ends.
 
@@ -172,12 +171,12 @@ Then go through the other sections:
 | Compiler warnings | The warnings of the same build. This section appears only if there are some. | Read them as in any build. |
 | Dependencies to verify separately | The projects, packages, assemblies and frameworks that your project refers to. | See above. |
 | Possible reflection | A call whose name belongs to reflection, such as `GetProperties` or `Activator.CreateInstance`. | Look at the line. The checker compares only names, so it can be a method of your own, or a call of [`Zero.Reflection`](../how-to/libraries/use-reflection.html), which is fine. Otherwise write the code out, or [generate it during the build](../how-to/libraries/generate-code-at-build-time.html). |
-| Exception handling differences | Code with exception handlers. The native SDK runs supported handlers by default. | Check [native handler limits](../how-to/errors/recover-from-errors.html#use-ordinary-handlers). With handlers disabled, use `Catch.Run` and put cleanup after it. |
+| Exception handling differences | Code that the native build refuses with [ZERO039](../how-to/errors/recover-from-errors.html#what-the-build-refuses). In C#: a `when` condition, or a `try` or `using` in an iterator. In F#: `try ... with` inside `seq { }`, a list or an array. In both: `stackalloc` inside a `try` or after a `using` or `use`. | Test the condition inside the handler, build a list in place of the iterator, move the F# handler to a function, or allocate before the `try`. |
 | Possible allocations in loops | An object, array or collection (in F# also a list or record) that is created inside a loop. | Nothing yet. When the program runs in zero mode, [measure it](../how-to/memory/find-heap-allocations.html). If the memory grows, use a [temporary scope](port-a-dotnet-program.html#step-4-stop-the-leaks-where-they-matter) inside the loop. |
 
-In F#, `try/with` directly inside a `task`, `backgroundTask` or `async` block works in zero mode, so the checker doesn't
-report it. It does report a `try/with` in a function or in a condition inside such a block, because there it doesn't
-work.
+All other handlers work in zero mode, in F# also with a `when`, so the checker doesn't report them. A native library and a
+program with GPU kernels are different: [handlers never run there](../how-to/errors/without-catch-blocks.html), so the checker
+reports every one.
 
 <details class="lesson">
 <summary>All the names that count as reflection</summary>

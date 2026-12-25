@@ -33,17 +33,24 @@ DateTime notAfter = leaf.NotAfter;   // local time; ToUniversalTime() for UTC
 compares the name with those in the certificate, including IP addresses and wildcards.
 `*.example.com` stands for one part only: it covers `www.example.com`, but not `a.b.example.com`.
 
-If the data isn't a valid certificate, loading it throws a `CryptographicException`. In a native
-Zero program an exception ends the program unless a
-[`Catch.Run`](../errors/recover-from-errors.html) handles it. `Catch.Run` returns the exception, or
-`null`:
+If the data isn't a valid certificate, loading it throws a `CryptographicException`. Catch it if your
+program should go on:
 
-<!-- sample: samples/CryptoErrors.cs bad-certificate -->
-```csharp
+```csharp no-sample
 // Bytes that aren't a certificate throw CryptographicException.
 byte[] garbage = { 0x30, 0x82, 0x01, 0x00, 0x02, 0x01 };
-Exception? error = Catch.Run(() => new X509Certificate2(garbage));
+try
+{
+    using var broken = new X509Certificate2(garbage);
+    Console.WriteLine(broken.Subject);
+}
+catch (CryptographicException e)
+{
+    Console.WriteLine(e.Message);
+}
 ```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
 
 <div class="leak-note">
 
@@ -122,8 +129,7 @@ static bool IsTrusted(Arena work, string pem, string issuerPem,
 
 static bool Check(string pem, string issuerPem, string host)
 {
-    bool trusted = false;
-    Exception error = Catch.Run(() =>
+    try
     {
         using var leaf = X509Certificate2.CreateFromPem(pem);
         using var issuer = X509Certificate2.CreateFromPem(issuerPem);
@@ -132,41 +138,43 @@ static bool Check(string pem, string issuerPem, string host)
         // Only for TLS servers:
         chain.ChainPolicy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1"));
         chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-        trusted = chain.Build(leaf) && leaf.MatchesHostname(host);
-    });
-    return error == null && trusted;
+        return chain.Build(leaf) && leaf.MatchesHostname(host);
+    }
+    catch (CryptographicException)   // not a valid certificate
+    {
+        return false;
+    }
 }
 ```
 
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+let check (pem: string) (issuerPem: string) (host: string) =
+    try
+        use leaf = X509Certificate2.CreateFromPem(pem)
+        use issuer = X509Certificate2.CreateFromPem(issuerPem)
+        use chain = new X509Chain()
+        chain.ChainPolicy.ExtraStore.Add(issuer) |> ignore
+        // Only for TLS servers:
+        chain.ChainPolicy.ApplicationPolicy.Add(
+            Oid("1.3.6.1.5.5.7.3.1")) |> ignore
+        chain.ChainPolicy.RevocationMode <- X509RevocationMode.NoCheck
+        chain.Build(leaf) && leaf.MatchesHostname(host)
+    with :? CryptographicException -> false   // not a valid certificate
+
 [<Safety "only true or false leaves the scope">]
 let isTrusted (work: Arena) (pem: string) (issuerPem: string)
               (host: string) =
     arena work {
-        let check () =
-            use leaf = X509Certificate2.CreateFromPem(pem)
-            use issuer = X509Certificate2.CreateFromPem(issuerPem)
-            use chain = new X509Chain()
-            chain.ChainPolicy.ExtraStore.Add(issuer) |> ignore
-            // Only for TLS servers:
-            chain.ChainPolicy.ApplicationPolicy.Add(
-                Oid("1.3.6.1.5.5.7.3.1")) |> ignore
-            chain.ChainPolicy.RevocationMode <- X509RevocationMode.NoCheck
-            chain.Build(leaf) && leaf.MatchesHostname(host)
-        match Catch.result check with
-        | Ok trusted -> return trusted
-        | Error _ -> return false
+        return check pem issuerPem host
     }   // the certificates, or the exception, are freed here
 ```
 
 If a server sends more than one certificate besides its own, add each of them to `ExtraStore`.
 
-Make the arena once, for example `Arena work = Arena.Create(64 * 1024);`, and pass it to every call. The `Catch.Run` is inside
-the scope, so what a bad certificate creates is freed too. <span class="lang-text" data-lang="csharp">`Check` is a method of
-its own because C# makes the object for a lambda's variables at the start of the method. In `IsTrusted`, that would be before
-the scope opens.</span> Calls that use the same arena must run one after another: give each
+Make the arena once, for example `Arena work = Arena.Create(64 * 1024);`, and pass it to every call. The `try` is in
+`Check`, which runs inside the scope, so what a bad certificate creates is freed too. Calls that use the same arena must run one after another: give each
 thread or task [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 
 ## Find out what was wrong

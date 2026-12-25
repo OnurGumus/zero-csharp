@@ -103,13 +103,13 @@ static long Download(
 static long Save(Arena pieces, HttpClient client, string name)
 {
     TimeSpan limit = TimeSpan.FromSeconds(30);
-    using var stop = new CancellationTokenSource();
     string unfinished = name + ".part";
-    Stream stream = null;
-    long total = 0;
-    Exception error = Catch.Run(() =>
+    try
     {
-        stream = client.GetStream("http://127.0.0.1:5080/" + name);
+        using var stop = new CancellationTokenSource();
+        using var stream =
+            client.GetStream("http://127.0.0.1:5080/" + name);
+        long total = 0;
         using (var file = File.Create(unfinished))
         {
             var buffer = new byte[16384];
@@ -123,16 +123,14 @@ static long Save(Arena pieces, HttpClient client, string name)
             }
         }
         File.Move(unfinished, name, overwrite: true);
-    });
-    stream?.Dispose();   // after an error too
-    if (error != null)
-    {
-        Console.WriteLine(error.Message);
-        File.Remove(unfinished);   // unlike Delete, this never throws
+        return total;
     }
-    // SAFETY: nobody uses the exception after this.
-    unsafe { pieces.Reset(); }
-    return error == null ? total : -1;
+    catch (Exception e)   // whatever it was, go on with the next file
+    {
+        Console.WriteLine(e.Message);
+        File.Remove(unfinished);   // unlike Delete, this never throws
+        return -1;
+    }
 }
 
 static int ReadPiece(Arena pieces, Stream stream, byte[] buffer,
@@ -159,34 +157,26 @@ let readPiece (pieces: Arena) (stream: Stream) (buffer: byte[])
 [<Safety "nobody uses the exception after the Reset">]
 let save (pieces: Arena) (client: HttpClient) (name: string) =
     let limit = TimeSpan.FromSeconds(30.0)
-    use stop = new CancellationTokenSource()
     let unfinished = name + ".part"
-    let stream: Stream ref = ref null
     let copy () =
-        stream.Value <- client.GetStream("http://127.0.0.1:5080/" + name)
+        use stop = new CancellationTokenSource()
+        use stream = client.GetStream("http://127.0.0.1:5080/" + name)
         use file = File.Create(unfinished)
         let buffer: byte[] = Array.zeroCreate 16384
-        let read () =
-            stop.CancelAfter(limit)   // start again for each piece
-            readPiece pieces stream.Value buffer stop.Token
         let mutable total = 0L
-        let mutable count = read ()
-        while count > 0 do
+        let mutable count = -1
+        while count <> 0 do
+            stop.CancelAfter(limit)   // start again for each piece
+            count <- readPiece pieces stream buffer stop.Token
             file.Write(buffer, 0, count)
             total <- total + int64 count
-            count <- read ()
         total
-    let work () =
-        let total = copy ()
-        File.Move(unfinished, name, true)
-        total
-    let saved = Catch.result work
-    if not (isNull stream.Value) then
-        stream.Value.Dispose()   // after an error too
     let total =
-        match saved with
-        | Ok total -> total
-        | Error e ->
+        try
+            let total = copy ()
+            File.Move(unfinished, name, true)
+            total
+        with e ->   // whatever it was, go on with the next file
             Console.WriteLine(e.Message)
             // Unlike Delete, this never throws.
             File.Remove(unfinished) |> ignore
@@ -201,6 +191,8 @@ let download (work: Arena) (pieces: Arena) (client: HttpClient)
         return save pieces client name
     }
 ```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
 
 Create the client and the two arenas once, before the loop. `names` is an array or a list with the names of the files:
 
@@ -226,10 +218,16 @@ A download now leaves nothing in memory. Two downloads at the same time need the
 [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 
 `GetStream` throws if there is no answer or the status is an error, and `File.Create` throws if it can't create the file.
-[`Catch.Run`](../errors/recover-from-errors.html) returns that exception, so your program can go on with the next file. A
-throw skips `using`, so it wouldn't close `stream`. That is why `stream` is declared outside, and closed after `Catch.Run`
-in every case. `Catch.Run` closes the file by itself. Keep the `Catch.Run` in a function of its own, called in the scope, so
-that everything it makes is freed too.
+`Save` [catches that exception](../errors/recover-from-errors.html), prints it and returns -1, so your program can go on
+with the next file. `using` closes the stream and the file, and stops the timer, after an error too. `Save` runs inside the
+scope, so the exception is freed as well.
+
+<div class="lang-text" data-lang="fsharp">
+
+If a read fails, the exception leaves `readPiece`. `arena { }` then doesn't free what that read created, so `save` empties
+`pieces` at the end.
+
+</div>
 
 The content goes to a file that ends in `.part`, which gets its real name only when it's complete. If a download fails in the
 middle, the last good copy is still there.
@@ -238,11 +236,10 @@ The names here contain only letters, digits, `.`, `-` and `_`. In the address, w
 for a space and `%23` for `#`. In a build newer than SDK 0.27.0, `Uri.EscapeDataString(name)` does that.
 
 `stop`, a `CancellationTokenSource` from `System.Threading`, ends the download if no new piece arrives for 30 seconds.
-Without it, a server that stops in the middle of a file would let the program wait for ever. It's declared outside `Catch.Run`
-for the same reason as `stream`: its timer must be stopped before the scope frees its memory, after an error too.
+Without it, a server that stops in the middle of a file would let the program wait for ever.
 
 `ReadAsync` makes small objects for each piece, so a large file would fill the memory before the download ends. `ReadPiece`
-frees them after each piece, in a second arena. In our test, the first arena held 24 KB after 40 MB, and the second one nothing.
+frees them after each piece, in a second arena. In our test, the first arena never held more than 25 KB for a file of 40 MB, and the second one was empty at the end.
 
 ## Let other tasks run during the download
 

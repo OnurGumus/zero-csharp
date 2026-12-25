@@ -66,8 +66,9 @@ runs for a long time, put the work in a [temporary scope](../how-to/memory/tempo
 
 | In .NET | Here | More |
 |---|---|---|
-| `try`/`catch` | The same in the native SDK, or `Catch.Run` for an exception as a value | [Recover from errors](../how-to/errors/recover-from-errors.html) |
-| `finally`, `using` | Run on exceptional exits with native handlers enabled | [Native handlers](../how-to/errors/recover-from-errors.html#use-ordinary-handlers) |
+| `try`/`catch` | The same, or `Catch.Run` for an exception as a value | [Recover from errors](../how-to/errors/recover-from-errors.html) |
+| `catch (...) when (...)` | Test the condition inside the handler | [What the build refuses](../how-to/errors/recover-from-errors.html#what-the-build-refuses) |
+| `finally`, `using` | The same | [Clean up after an error](../how-to/errors/clean-up-after-an-error.html) |
 | An exception for a failure you expect | A `Try...` method that returns `false`, or a union (F# `Result`) | [Unions](../concepts/what-works.html#unions) |
 | `Debug.Assert` | The same | [Debug.Assert](../concepts/what-works.html#caller-information-and-debug.assert) |
 | `Contract.Requires`, `Contract.Ensures` | The same. A separate tool, DotNetProve, can check them without running the program | [State and prove contracts](../how-to/errors/prove-with-contracts.html) |
@@ -158,7 +159,7 @@ what to write instead.
 
 Some code compiles and then does something else than on .NET. The three cases you are most likely to meet:
 
-- A `catch` block never runs. The program stops at the `throw`, unless a `Catch.Run` is waiting for it.
+- An exception that leaves the body of a `Parallel.For` ends the program, even with a `try` around the loop.
 - Objects on the heap, the memory for ordinary objects, stay there until the program ends.
 - Strings are sorted by character code, so `"Banana"` comes before `"apple"`, until you choose a culture.
 

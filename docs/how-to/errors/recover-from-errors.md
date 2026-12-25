@@ -5,179 +5,63 @@ index: 1
 
 # Recover from errors
 
-A native program can handle an error where it happens or return it to its
-caller as a value. Native SDK executables use ordinary exception handlers
-by default, including those in referenced Zero projects and packages.
+A file isn't there, or a server doesn't answer. The program should say so and go on. In a Zero
+program you write this as in .NET, with `try`, `catch` and `finally`.
 
-## Use ordinary handlers
+**This needs an SDK newer than 0.27.0.** In 0.27.0 and earlier, `try` and `catch` compile, but the
+`catch` block never runs. There, and in a few kinds of builds today, use `Catch.Run`:
+[When catch blocks don't run](without-catch-blocks.html).
 
-For example, this function returns 42 for `"42"` and −1 for `"bad"`.
-A number too large for an `int` still throws `OverflowException`.
-
-<!-- sample: sdk/test/fixtures/csexceptions/Program.cs parse -->
-```csharp
-static int Parse(string text)
-{
-    try { return int.Parse(text); }
-    catch (FormatException) { return -1; }
-}
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: sdk/test/fixtures/fsexceptions/Program.fs parse -->
-```fsharp
-let parse (text: string) =
-    try System.Int32.Parse(text)
-    with :? System.FormatException -> -1
-```
-
-A throw reaches the nearest enclosing handler that matches its type,
-including a base type. On the way out, `finally` blocks run from the inside
-out and `using` calls `Dispose`. If cleanup throws, the new exception goes
-to the next handler. In C#, `throw;` preserves the original stack trace.
-
-**Native exception handling is experimental.** The SDK rewrites private
-copies for the native build. A lock taken in a referenced Zero library is
-released before the caller's handler runs. The original project output
-and NuGet cache stay unchanged. A C# async method still hands an uncaught
-error to its task. A checked temporary scope copies an escaping exception
-out before it frees its storage. The SDK does the same for a standard
-`using` or F# `use` of `Arena.OpenObjectScope()` or `Arena.OpenScope()`.
-The `Arena.CopyOut` rules apply to the exception and
-its fields. If you rewind an arena yourself, keep the exception alive too.
-
-Each active `try` takes stack space. The first one links recovery code.
-A `using`, `lock` or `foreach` can introduce a `finally` even if you never
-write `try`. Check the size on small targets.
-
-The SDK reports [ZERO039](zero-messages.html) for unsupported cases such
-as conditional filters, iterators with handlers, and methods that combine
-handlers with `ScratchScope` locals. Allocate a stack
-buffer before entering a `try` or `using` block. A `stackalloc` inside
-the protected body could outlive its stack frame. Inside a protected
-block, have a helper return an `Arena.ObjectScope` by value. Writing
-the scope through `out` or `ref` can leave it untracked if the helper
-throws. Keep the scope in a local variable. The SDK reports ZERO039 for
-by-reference calls and stores to an object scope field. When assigning
-a scope in a protected block, use the local directly. A `ref` alias can
-hide its use in a handler and also gets ZERO039. If a ref struct
-contains a scope, calling its instance methods inside a protected block
-or carrying a value assigned there into a handler also gets ZERO039.
-This includes generic fields and `ref` arguments that can hold a scope.
-If a handler needs an `ObjectAllocator.Lasting()` scope or a heap guard,
-open it before the `try`. The SDK reports ZERO039 when a scope of either
-kind is assigned inside the protected block and used after it.
-For dependency injection, assign the result of `CreateScope()` directly
-to a `ServiceScope` local if a handler needs it. The SDK keeps that scope
-alive through the handler. It also checks locals typed as `IServiceScope`,
-`IDisposable` or `object` for a boxed scope, even when a factory returned
-it. A generic local also keeps the scope alive when its type parameter
-is `ServiceScope`. Prefer `ServiceScope` to avoid the allocation described
-by ZERO040. Storing a scope in an array or field or writing it through
-`ref` or `out` inside the protected block can hide its lifetime. The SDK
-reports ZERO039 for these writes, including destinations such as an
-`object` field or an `out object` argument that could hold a boxed scope.
-Use the local directly instead of a `ref` alias. A struct wrapping the
-scope or a delegate capturing it can also hide the scope from the
-handler. Keep those values inside the protected block. A helper that
-saves or returns a callback capturing the scope gets ZERO039. Invoke
-the callback directly or use a synchronous call such as `Catch.Run`
-when the SDK cannot verify how a helper uses it.
-The check covers methods in referenced Zero libraries, even unused ones.
-F# supports the simple type test above. A desktop C# program that needs a
-handler rewrite must have a standard entry point and no named native exports.
-
-The SDK leaves the prebuilt runtime and framework libraries unchanged.
-Exceptions from those libraries can reach your handlers. Cleanup in the
-libraries still depends on their own implementation. Direct bflat builds,
-native shared libraries and GPU projects do not enable the rewrite.
-
-## Disable native handlers
-
-To keep the direct bflat behavior for the whole native application, set
-this property on the executable or build with
-`dotnet build -p:ZeroExceptionHandling=false`.
-
-```xml
-<PropertyGroup>
-  <ZeroExceptionHandling>false</ZeroExceptionHandling>
-</PropertyGroup>
-```
-
-With this setting a throw jumps to the nearest `Catch.Run` or ends the
-program. Intervening handlers and ordinary disposals are skipped.
-Direct bflat builds, the prebuilt framework, GPU kernels and native shared
-libraries do not go through this SDK rewrite. The .NET target always uses
-.NET's own exception handling.
-
-## Return an exception as a value
-
-`Catch.Run` works with either setting. It returns the exception that
-escapes the callback, or `null` if the callback handles the error or
-finishes normally. An inner `catch` can therefore handle an error before
-`Catch.Run` sees it. An inner `Catch.Run` returns an error to its caller
-without throwing into the surrounding `catch`.
-
-Use `finally` for cleanup on every exit. Use `Catch.Defer` for cleanup only
-if the owning `Catch.Run` or async method fails or is canceled. A plain
-`try` does not own deferred callbacks. If its `catch` handles the error and
-the owner finishes successfully, those callbacks never run.
-
-The rest of this page describes recovery with native handlers disabled.
+<a id="use-ordinary-handlers"></a>
+<a id="catch-an-exception"></a>
 
 ## Catch an exception
 
-This program makes a backup copy of three files. The second file doesn't exist. The program
-should say so, and still copy the third one.
+This program makes a backup copy of three files. The second file doesn't exist:
 
-```csharp no-sample
-using System;
-using System.IO;
-
-string[] names = { "a.txt", "b.txt", "c.txt" };
+<!-- sample: sdk/test/fixtures/cserrors/Program.cs copy -->
+```csharp
+string[] names = ["a.txt", "b.txt", "c.txt"];
 foreach (string name in names)
 {
-    Exception error = Copy(name, name + ".bak");
-    if (error == null)
+    try
+    {
+        Copy(name, name + ".bak");
         Console.WriteLine($"copied {name}");
-    else if (error is IOException)
-        Console.WriteLine($"skipped {name}: {error.Message}");
-    else
-        throw error; // not a file problem: don't hide it
+    }
+    catch (IOException e)
+    {
+        Console.WriteLine($"skipped {name}: {e.Message}");
+    }
 }
 
-// Copies a file. Returns what went wrong, or null.
-static Exception Copy(string from, string to) => Catch.Run(() =>
+static void Copy(string from, string to)
 {
     using var source = new FileStream(from, FileMode.Open, FileAccess.Read);
     using var target = new FileStream(to, FileMode.Create);
     source.CopyTo(target);
-});
+}
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-open System
-open System.IO
-
-// Copies a file. Returns what went wrong as an Error.
+<!-- sample: sdk/test/fixtures/fserrors/Program.fs copy -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
 let copy (from: string) (``to``: string) =
-    Catch.result (fun () ->
-        use source = new FileStream(from, FileMode.Open, FileAccess.Read)
-        use target = new FileStream(``to``, FileMode.Create)
-        source.CopyTo(target))
+    use source = new FileStream(from, FileMode.Open, FileAccess.Read)
+    use target = new FileStream(``to``, FileMode.Create)
+    source.CopyTo(target)
 
 for name in [ "a.txt"; "b.txt"; "c.txt" ] do
-    match copy name (name + ".bak") with
-    | Ok () -> printfn "copied %s" name
-    | Error (:? IOException as e) -> printfn "skipped %s: %s" name e.Message
-    | Error e -> raise e // not a file problem: don't hide it
+    try
+        copy name (name + ".bak")
+        printfn "copied %s" name
+    with :? IOException as e ->
+        printfn "skipped %s: %s" name e.Message
 ```
 
-To try it, put two small files named `a.txt` and `c.txt` in the project folder, and start the
-program there with `dotnet run`:
+To try it, add `using System;` and `using System.IO;` (`open` in F#) at the top, put two small files named
+`a.txt` and `c.txt` in the project folder, and start the program there with `dotnet run`:
 
 ```text
 copied a.txt
@@ -185,214 +69,108 @@ skipped b.txt: Could not find file '/home/ann/Backup/b.txt'.
 copied c.txt
 ```
 
+The missing file gives a `FileNotFoundException`, which is a kind of `IOException`, so the handler accepts
+it. Three things are easy to get wrong:
+
+- **Catch only what you expect.** Any other exception goes on to the next handler further out. If there is
+  none, the program ends and prints the message, so a mistake in the program itself still shows up.
+- **Wrap one file, not the whole loop.** With the loop inside the `try`, the failure of `b.txt` would skip
+  `c.txt` too.
+- **When bad input is normal, don't throw.** For text that a person types, `int.TryParse` returns false and
+  makes no exception at all.
+
 <div class="leak-note">
 
 ⚠️ **This leaks if it runs again and again.** For three files that is fine. In a program that copies all day, the buffers of the files and the exceptions stay in memory. [Free the memory of each try](#free-the-memory-of-each-try) shows the fix.
 
 </div>
 
-<div class="lang-text" data-lang="csharp">
-
-`Catch.Run` runs the lambda. If the lambda finishes, `Catch.Run` returns `null`. If something
-inside it throws, in the lambda itself or in any method it calls, `Catch.Run` returns that
-exception.
-
-The caller then decides what the exception means. `error is IOException` does the job of
-`catch (IOException)`. It is true here because the missing file gives a `FileNotFoundException`,
-which is a kind of `IOException`.
-
-</div>
-
 <div class="lang-text" data-lang="fsharp">
 
-`Catch.result` is the F# form of `Catch.Run`. It runs the function and returns a `Result`: `Ok`
-with what the function returned, or `Error` with the exception, if something inside it threw.
+### Several cases in F#
 
-The caller then decides what the exception means. The pattern `Error (:? IOException as e)` does
-the job of `with :? IOException as e`. It matches here because the missing file gives a
-`FileNotFoundException`, which is a kind of `IOException`.
+A `with` can have several cases, conditions with `when`, and `Failure` for what `failwith` raises:
 
-</div>
-
-Three things in this program are easy to get wrong:
-
-- **Look at every result.** `Catch.Run` prints nothing. If you ignore what it returns, the
-  failure is hidden.
-- **Throw what you don't expect again.** The last branch does that. The exception then goes to
-  the next `Catch.Run` further out, if this one runs inside another. With none, the program ends
-  and prints the message. So a mistake in the program itself still shows up.
-- **Wrap one file, not the whole loop.** A throw leaves the lambda at once. With the loop inside
-  the lambda, the failure of `b.txt` would skip `c.txt` too.
-
-<div class="lang-text" data-lang="csharp">
-
-Other examples on these pages write the type as `Exception?`, because it can be null. The
-compiler accepts the `?` without a warning when the project file has
-`<Nullable>enable</Nullable>`. Without that setting, leave the `?` out.
-
-</div>
-
-## What happens without Catch.Run
-
-This is what a `throw` does when no `Catch.Run` is waiting for it, even inside a `try`:
-
-<!-- sample: samples/Guards.cs throw-panic -->
-```csharp
-try
-{
-    throw new System.InvalidOperationException("the queue is empty");
-}
-catch (System.InvalidOperationException)
-{
-    // Never runs: the throw has already ended the program.
-    Console.WriteLine("caught");
-}
+<!-- sample: sdk/test/fixtures/fserrors/Program.fs cases -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+let explain (work: unit -> unit) =
+    try
+        work ()
+        "it worked"
+    with
+    | :? FileNotFoundException -> "the file is missing"
+    | :? IOException as e when e.Message.Length < 40 -> e.Message
+    | :? IOException -> "the disk or the network failed"
+    | Failure message -> "failwith said: " + message
 ```
 
-The program prints this on standard error and stops with an exit code other than 0:
-
-```text
-Unhandled exception: the queue is empty
-at +0x1487c +0x14b60 +0x2a0c +0x2002c
-```
-
-The second line says where the program was. Debug builds print it on Linux, macOS, Windows, iOS
-and Android, and `dotnet run` turns the numbers into method names.
-[Find where a program stopped](find-where-a-program-stopped.html) explains how to read it.
-
-## Get a value back
-
-Often the code that can fail also computes something.
-
-<div class="lang-text" data-lang="csharp">
-
-For that, `Catch.Run` has a second form with an `out` parameter. It receives what the lambda
-returned:
-
-```csharp no-sample
-foreach (string text in new[] { "42", "forty" })
-{
-    Exception error = Catch.Run(() => int.Parse(text), out int number);
-    if (error == null)
-        Console.WriteLine($"{text} is {number}");
-    else
-        Console.WriteLine($"{text}: {error.Message}");
-}
-```
-
-If the lambda throws, `number` is 0, or in general the `default` of its type.
+An exception that no case accepts goes on to the next handler, as in .NET.
 
 </div>
-
-<div class="lang-text" data-lang="fsharp">
-
-`Catch.result` already does this: the value is in `Ok`.
-
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-for text in [ "42"; "forty" ] do
-    match Catch.result (fun () -> Int32.Parse text) with
-    | Ok number -> printfn "%s is %d" text number
-    | Error e -> printfn "%s: %s" text e.Message
-```
-
-</div>
-
-```text
-42 is 42
-forty: The input string 'forty' was not in a correct format.
-```
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Each failure makes an exception and a message, and each call makes an object for the function. Check such text with `int.TryParse`, or [free the memory of each try](#free-the-memory-of-each-try).
-
-</div>
-
-When bad input is normal, as it is for text a person types, `int.TryParse` is simpler. It
-returns false and doesn't make an exception at all.
-
-## Change existing try/catch code
-
-Native SDK projects can keep ordinary handlers for the supported cases
-[above](#use-ordinary-handlers). For direct bflat builds or projects that
-disable native handlers, use these equivalents.
-
-| Ordinary handlers | With native handlers disabled |
-|---|---|
-| `try { work } catch (Exception e) { handle }` | `var e = Catch.Run(() => { work });` then `if (e != null) { handle }` |
-| `catch (IOException e)` | `if (e is IOException io)` |
-| `throw;` in a `catch` | `throw e;` (its stack trace then starts from this line) |
-| `finally { cleanup }` | the code after `Catch.Run`, as the next section shows |
-| `Exception.StackTrace` | the same property, but it holds numbers instead of names ([how to read them](find-where-a-program-stopped.html#log-where-a-caught-exception-came-from)) |
 
 <a id="nothing-runs-on-the-way-back"></a>
+<a id="put-cleanup-after-catch.run"></a>
 
-## Put cleanup after Catch.Run
+## Clean up with finally and using
 
-With native handlers disabled, a throw jumps straight to the nearest
-`Catch.Run` and skips the cleanup in between.
+On its way to the handler, a throw runs the `finally` blocks and disposes what a `using` holds, from the
+inside out:
 
 ```text
  Main
-  +- Catch.Run   <--------------------------+  returns the exception
-      +- your lambda  (finally: skipped)    |
-          +- Load     (finally: skipped)    |
-              +- throw ---------------------+  one jump
+  +- try
+      +- Import
+          +- Load
+              +- throw     1. something fails
+          +- finally       2. import.tmp is deleted
+  +- catch                 3. the handler runs
 ```
 
-In this mode, `finally` and `using` still run on normal exit. To cover
-both paths, put cleanup after `Catch.Run`. This works with either setting.
-Here `Import` deletes its temporary file even if loading it fails.
+This is why the `using` lines in `Copy` are enough: both files are closed, whether the copy works or not.
+For cleanup that isn't a `Dispose`, use `finally`. `Import` writes a temporary file and always deletes it:
 
-```csharp no-sample
+<!-- sample: sdk/test/fixtures/cserrors/Program.cs finally -->
+```csharp
 static void Import(string text)
 {
     File.WriteAllText("import.tmp", text);
-    Exception error = Catch.Run(() => Load("import.tmp"));
-    File.Delete("import.tmp"); // runs either way
-    if (error != null)
-        throw error;           // let the caller know
+    try { Load("import.tmp"); }
+    finally { File.Delete("import.tmp"); } // runs either way
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+<!-- sample: sdk/test/fixtures/fserrors/Program.fs finally -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
 let import (text: string) =
     File.WriteAllText("import.tmp", text)
-    let result = Catch.result (fun () -> load "import.tmp")
-    File.Delete "import.tmp" // runs either way
-    match result with
-    | Ok () -> ()
-    | Error e -> raise e     // let the caller know
+    try
+        load "import.tmp"
+    finally
+        File.Delete "import.tmp" // runs either way
 ```
 
-Here `Load` is any method that reads the file and may throw. The last lines throw the exception
-again, because a `finally` block also cleans up without hiding the error.
+`Load` is any method that reads the file and may throw. If cleanup itself throws, the new exception takes
+the place of the first one, as in .NET. In C#, `throw;` in a handler passes the exception on and keeps its
+stack trace.
 
-**Files and sockets need no code from you.** After a throw, `Catch.Run` closes those that were
-opened inside it and are still open. That is why the `using` lines in `Copy` above are safe
-although a throw skips them. It also releases locks taken inside. Memory and some other things
-stay yours to release:
-
-- [Clean up after an error](clean-up-after-an-error.html) lists what is released for you and what
-  isn't, and shows how to release something you can't reach from outside the callback.
-- [Free memory after an error](free-memory-after-an-error.html) shows how to stop a program that
-  keeps trying from using more memory with each failure.
+[Clean up after an error](clean-up-after-an-error.html) has more: locks, semaphores, and cleanup that should
+run only after a failure.
 
 ## Free the memory of each try
 
 Zero has no garbage collector. Everything that a try makes stays in memory until the program ends:
 the exception, its message, the objects for the open files. `using` closes a file, but doesn't free
 the memory of its object. On a Mac, `Copy` from the start of this page leaves about 8,500 bytes for each
-file that it copies, and about 1,000 when the file is missing.
+file that it copies, and about 800 when the file is missing.
 
-A program that copies files all day should free that. So call `Copy` from a function that opens an
-**object scope**. While the scope is open, new objects go into an
-[arena](../../concepts/glossary.html#arena), a block of memory that the caller made before. When the
-scope closes, they are all freed:
+A program that copies files all day should free that. Open an **object scope** around the `try`. While the
+scope is open, new objects go into an [arena](../../concepts/glossary.html#arena), a block of memory that
+the caller made before. When the scope closes, they are all freed:
 
-```csharp no-sample
+<!-- sample: sdk/test/fixtures/cserrors/Program.cs scope -->
+```csharp
 static bool TryBackUp(Arena work, string name)
 {
     Arena.ObjectScope scope;
@@ -400,25 +178,36 @@ static bool TryBackUp(Arena work, string name)
     unsafe { scope = work.OpenObjectScope(); }
     using (scope)
     {
-        Exception error = Copy(name, name + ".bak");
-        if (error != null)
-            Console.WriteLine($"skipped {name}: {error.Message}");
-        return error == null;
+        try
+        {
+            Copy(name, name + ".bak");
+            return true;
+        }
+        catch (IOException e)
+        {
+            Console.WriteLine($"skipped {name}: {e.Message}");
+            return false;
+        }
     }   // the new name, the streams and the exception are freed here
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+<!-- sample: sdk/test/fixtures/fserrors/Program.fs scope -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+let backUp (name: string) =
+    try
+        copy name (name + ".bak")
+        true
+    with :? IOException as e ->
+        printfn "skipped %s: %s" name e.Message
+        false
+
 [<Safety "only true or false leaves the scope">]
 let tryBackUp (work: Arena) (name: string) =
     arena work {
-        match copy name (name + ".bak") with
-        | Ok () -> return true
-        | Error e ->
-            printfn "skipped %s: %s" name e.Message
-            return false
+        return backUp name
     }   // the new name, the streams and the exception are freed here
 ```
 
@@ -448,8 +237,9 @@ string behind.
 The message is printed inside the scope, because the exception is gone when the scope has closed. Only
 `true` or `false` leaves the function. <span class="lang-text" data-lang="csharp">You promise that with
 `unsafe` and the `SAFETY` comment.</span><span class="lang-text" data-lang="fsharp">You promise that with
-`[<Safety "...">]`.</span> A [temporary scope](../memory/temporary-scopes.html) would be simpler, but
-the SDK refuses `Catch.Run` in it with error `ZERO036`.
+`[<Safety "...">]`. The `try` is in a function of its own, because an `arena` block can't contain
+`try ... with`.</span> A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK
+refuses a `catch` in it with error `ZERO036`.
 
 **Calls that use the same arena must run one after another.** If two overlap, the first one to end frees
 memory that the other still needs, and the program crashes. Give each thread, and each task or fiber that
@@ -459,87 +249,161 @@ can wait in the middle, [an arena of its own](../concurrency/protect-shared-data
 
 ## Null references, bad indexes and other mistakes
 
-The mistakes that .NET reports as exceptions come back from `Catch.Run` too: a null reference, a
-division by zero, an index out of range, a failed cast.
+A handler also catches the mistakes that .NET reports as exceptions: a null reference, a division by zero,
+an index out of range, a failed cast.
 
-<!-- sample: samples/Faults.cs catch-null -->
+<!-- sample: sdk/test/fixtures/cserrors/Program.cs null -->
 ```csharp
-Exception? e = Catch.Run(static () => { s_sink = NoText()!.Length; });
-// e is a NullReferenceException: the fault came back as one
+try
+{
+    Console.WriteLine(NoText()!.Length);
+}
+catch (NullReferenceException)
+{
+    Console.WriteLine("there was no text");
+}
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Faults.fs catch-null -->
+<!-- sample: sdk/test/fixtures/fserrors/Program.fs null -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let length: Result<int, exn> = Catch.result (fun () -> noText().Length)
-// Error (NullReferenceException)
+try
+    printfn "%d" (noText().Length)
+with :? NullReferenceException ->
+    printfn "there was no text"
 ```
 
 `NoText()` returns `null` here, so reading its length fails.
 
-On Linux, macOS, Android and Windows there is one condition for null references: the program must
-have called `Catch.Run` at least once, anywhere. Before the first call, a null reference ends the
-program without a message. UEFI can't catch one at all.
+On Linux, macOS, Android and Windows, the first `try` or `Catch.Run` that the program enters sets up the
+protection for null references. Before that, a null reference ends the program without a message. UEFI
+can't catch one at all.
 [Catch null references and faults](catch-null-references.html) lists every mistake with its
 exception, and what each target does.
 
-## In F#
+<a id="get-a-value-back"></a>
 
-`raise`, `failwith` and `invalidArg` throw as in .NET, and `Catch.result` gives you a `Result`:
+## Return an exception as a value
 
-<!-- sample: sdk/test/fixtures/fscatch/Program.fs result -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-match Catch.result (fun () -> download url path) with
-| Ok size -> printfn "%d bytes" size
-| Error (:? IOException as e) -> printfn "couldn't: %s" e.Message
-| Error e -> raise e
+Sometimes the caller should decide what a failure means, or you want to keep the exception for later.
+`Catch.Run` runs a function and returns the exception that came out of it, or `null` if there was none. In F#,
+`Catch.result` returns a `Result`:
+
+<!-- sample: sdk/test/fixtures/cserrors/Program.cs as-value -->
+```csharp
+Exception? error = Catch.Run(() => Copy("b.txt", "b.txt.bak"));
+if (error != null)
+    Console.WriteLine($"failed: {error.Message}");
 ```
 
-`Catch.Run` works from F# too, and returns the exception or `null`.
+<div class="fs-alt"></div>
 
-- **`try ... with`, `try ... finally` and `use`** work in supported
-  native SDK code. See the [type test example](#use-ordinary-handlers).
-  With handlers disabled, a throw skips these blocks and disposals.
-  `Catch.result` still closes files and sockets left open inside.
-- **Inside `async { }` and `task { }`** the constructs `try ... with` and
-  `try ... finally` work as in .NET, because each piece of such a block runs in a `Catch.Run`
-  of its own ([F# async, tasks and agents](../fsharp/fsharp-async-and-agents.html)).
+<!-- sample: sdk/test/fixtures/fserrors/Program.fs as-value -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+match Catch.result (fun () -> copy "b.txt" "b.txt.bak") with
+| Ok () -> ()
+| Error e -> printfn "failed: %s" e.Message
+```
 
-## What it doesn't catch
+- **Look at every result.** `Catch.Run` catches every type of exception and prints nothing. If you ignore
+  what it returns, the failure is hidden.
+- **An inner handler comes first.** `Catch.Run` returns only what no `catch` inside it has handled. `finally`
+  blocks and `using` inside it run as usual.
+- **It closes what was left open.** After a throw, `Catch.Run` closes files and sockets that were opened
+  inside without a `using`. A plain `catch` doesn't.
 
-These end the program even inside `Catch.Run`:
+<div class="lang-text" data-lang="csharp">
+
+`Catch.Run` has a second form that gives you the function's result in an `out` parameter:
+`Catch.Run(() => int.Parse(text), out int number)`. After a throw, `number` is 0, or in general the
+`default` of its type. The type `Exception?` says that the value can be null. Without
+`<Nullable>enable</Nullable>` in the project file, leave the `?` out.
+
+</div>
+
+## What can't be caught
+
+These end the program, whatever is around them:
 
 - **A pointer to a wrong address**, in `unsafe` code or into freed memory. If
   [page protection](../memory/catch-arena-mistakes.html) is on, a message says which arena the
   memory came from.
-- **Running out of stack space**, for example when a method calls itself without end. An
-  endless loop is similar: the program doesn't stop, but it never comes back to `Catch.Run`.
+- **Running out of stack space**, for example when a method calls itself without end.
 - **A throw out of a static constructor.** Jumping out would leave the type half made. A
   `Lazy<T>` is a way around it: it remembers the exception of its factory and throws it again at
   every read.
-- **A throw in a `Parallel.For` body**, when `Catch.Run` is around the loop. A `Catch.Run` inside
-  the body works.
+- **A throw out of a `Parallel.For` body**, when the handler is around the loop. A `try` inside the body
+  works.
 
-In these cases it matters where you put the `Catch.Run`:
+In these cases it matters where you put the handler:
 
-- **[Fibers](../../concepts/glossary.html#fiber), threads, timers and async methods.** A throw
-  only reaches a `Catch.Run` in the same fiber or thread.
-  [Catch errors in async code, fibers and threads](catch-errors-in-async-code.html) shows where
-  to put it.
-- **Interrupt handlers on a microcontroller** need a `Catch.Run` inside the handler
+- **[Fibers](../../concepts/glossary.html#fiber), threads and timers.** A throw only reaches a handler in the
+  same fiber or thread.
+  [Catch errors in async code, fibers and threads](catch-errors-in-async-code.html) shows where to put it.
+- **Interrupt handlers on a microcontroller** need the `try` inside the interrupt handler
   ([Interrupt handlers](catch-errors-in-async-code.html#interrupt-handlers)).
-- **C code that calls back into your C#.** If your method, marked `[UnmanagedCallersOnly]`,
-  throws to a `Catch.Run` outside the C function, the jump skips the rest of that C function too.
-  It never finishes what it was doing. Put the `Catch.Run` inside your method instead.
+- **C code that calls back into your program.** If your method, marked `[UnmanagedCallersOnly]`, throws to a
+  handler outside the C function, the jump skips the rest of that C function. It never finishes what it was
+  doing. Put the `try` inside your method instead.
+
+- <a id="sequence-cleanup"></a>**A library function that loops over your sequence.** The SDK rewrites the `try` blocks of your program, not those inside
+  its own core libraries. When something throws while `Seq.iter`, `Seq.toList`, `String.Join`, `new List<T>(...)` or a LINQ
+  method walks a sequence, the sequence isn't disposed. A `finally` or `use` inside an F# `seq { }` then never runs, and a
+  file that it opened stays open. Loop over it with `for` or `foreach` in your own code, or open the file outside the
+  sequence with `use`.
+
+<a id="what-the-build-refuses"></a>
+
+## What the build refuses
+
+The SDK rewrites each `try` while it builds your program and the Zero libraries it uses. A few forms can't be
+rewritten. The build then stops with [ZERO039](zero-messages.html), which names the method and the reason. It
+checks library methods too, even those that you don't call.
+
+| Refused | Write instead |
+|---|---|
+| a condition on a C# `catch`, as in `catch (IOException e) when (...)`. An F# `when` works | test the condition in the handler, and use `throw;` if it is false |
+| `try`, `using` or `lock` in a C# iterator, a method with `yield return`. So is a `foreach` there over a list or an `IEnumerable`, because it contains a hidden `try`. An F# `seq { }` with `finally` or `use` builds, but [read when it runs](#sequence-cleanup) | loop over an array or with `for`, or return a list |
+| in F#, `try ... with` inside `seq { }`, `[ ... ]` or `[| ... |]` | a function with the `try ... with`, which the expression calls |
+| `stackalloc` inside a `try` or `using` block | allocate the buffer before the block |
+| a method with a `ScratchScope` local and a handler | move one of them to another method |
+| a native C# program with handlers that also exports C functions by name, on desktop systems | use `Catch.Run` in the exported methods, and [turn handlers off](without-catch-blocks.html) |
+
+### Scopes that a handler uses
+
+A handler can use an [object scope](../../concepts/glossary.html#object-scope), or a `ServiceScope` from
+[dependency injection](../libraries/dependency-injection.html), that was opened inside its `try`. The SDK keeps
+such a scope open until the handler has finished. For this it must be able to follow the scope, so:
+
+- **Keep the scope in a local variable.** Storing it in a field, an array or a struct inside the `try` gives
+  ZERO039, and so does passing it with `ref` or `out`, or using it through a `ref` variable. To open a scope in a
+  helper method, return it as the method's result.
+- **Don't let a lambda carry a `ServiceScope` out of the `try`.** The build refuses a helper that saves or returns
+  such a lambda.
+- **Open `ObjectAllocator.Lasting()` and heap guards before the `try`** if the handler needs them.
+- **Declare a `ServiceScope` with `var`.** As an `IServiceScope` it works too, but leaves an object in memory
+  (ZERO040).
+
+An exception that leaves a scope is copied out before the scope frees its memory. This is so for
+`Temporary.Open()`, and for `OpenObjectScope()` or `OpenScope()` in a `using`. The copy follows the rules of
+`Arena.CopyOut`. If you empty an arena yourself, with `Reset` or `Restore`, keep the exception elsewhere first.
+
+## What it costs
+
+Each `try` that is running takes some stack space, and the first one in a program adds the code that saves and
+restores a position on the stack. A program without any contains none of that code. In C#, `using`, `lock` and a
+`foreach` over a list also make a `finally`, even if you never write `try`. On a small target such as the
+Commodore 64, compare the size of the program.
 
 ## What differs by target
 
 | Target | What is different |
 |---|---|
-| [.NET](../platforms/build-for-dotnet.html) (`ZeroTarget=dotnet`) | `Catch.Run` is a real `try`/`catch`. `catch` and `finally` blocks and `using` disposals between the throw and `Catch.Run` do run. Code that puts its cleanup after `Catch.Run` works in both. |
-| WebAssembly | `Catch.Run` needs SDK 0.26.0 or later, and a browser or other host with standard WebAssembly exception handling (`try_table`). An error raised by the WebAssembly engine itself, called a trap, isn't caught: for example an access outside the module's memory. |
-| UEFI | A null reference can't be caught. |
+| [.NET](../platforms/build-for-dotnet.html) (`ZeroTarget=dotnet`) | .NET's own exception handling. All forms work, also the refused ones above |
+| WebAssembly | Needs a browser or other host with standard WebAssembly exception handling (`try_table`). An error raised by the WebAssembly engine itself, called a trap, isn't caught: for example an access outside the module's memory |
+| UEFI | A null reference can't be caught |
+| Native shared libraries, and programs with GPU kernels (`ZeroGpu`) | [Handlers don't run](without-catch-blocks.html) |
 
 Null references and divisions by zero also differ by target and processor
 ([the table](catch-null-references.html#what-differs-by-target)).
@@ -555,25 +419,28 @@ Null references and divisions by zero also differ by target and processor
 | retry for days without using more and more memory | [Free memory after an error](free-memory-after-an-error.html) |
 | refuse a request that needs too much memory, and keep serving | [Survive running out of memory](handle-out-of-memory.html) |
 | catch what an async method, a fiber or a thread throws | [Catch errors in async code, fibers and threads](catch-errors-in-async-code.html) |
+| handle errors in a native library, or without the SDK | [When catch blocks don't run](without-catch-blocks.html) |
 
 ## How it works
 
-`Catch.Run` remembers its place on the stack, the memory that holds the running methods. A
-`throw` jumps back to the innermost place remembered on the same stack, much as `longjmp` does in
-C. The native SDK also marks each protected region, so a handler or cleanup
-inside the callback gets control first. With no such place it prints the message and ends the program.
+.NET finds a handler by reading tables that describe every method on the stack. A Zero program has no such
+tables. The SDK moves the body of each `try` into a method of its own and calls it through a function that
+first saves its place on the stack. A `throw` jumps back to the innermost saved place, much as `longjmp` does
+in C. The code there tests the type of the exception and runs the handler, or runs the `finally` block and
+throws again. With no saved place, the program prints the message and ends. `Catch.Run` uses the same mechanism.
 
-While your code runs, `Catch.Run` also keeps a list of the files, sockets and locks it opened or
-took. When a throw comes back, it goes through that list and closes what is left.
+The SDK rewrites copies that it makes for the native build. Your project's own `.dll` and the NuGet cache stay
+as they are. The runtime and the library that come with the SDK aren't rewritten, but what they throw reaches your
+handlers.
 
-Ordinary handlers and `Catch.Run` share the code that saves and restores
-a stack position. A program that uses neither can leave that code out.
+**Exception handling in native programs is experimental.** If something behaves differently than on .NET, please
+[report it](https://github.com/OnurGumus/zero-csharp/issues).
 
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-`Catch.Run` is in `lib/Catch.cs`, and the jump itself in zerocore's `Runtime/Catch.cs`.
-`samples/Catches.cs` and `samples/Network.cs` run the examples on this page and the pages it
-links to (`./run.sh Catches`), and `tests/expected/Catches.txt` lists every case they check. The
-uncaught throw is the `throw` case of `samples/Guards.cs` (`./run.sh Guards throw`).
+The rewriter is `sdk/ZeroCSharp.Bitcode/ExceptionRegions.cs`, its runtime part `lib/ExceptionRegion.cs`, and the
+jump itself zerocore's `Runtime/Catch.cs`. The examples on this page are `sdk/test/fixtures/cserrors` and
+`fserrors` (`sdk/test/run.sh exception_examples`). `samples/` is built by bflat directly, without the rewriter, so
+the samples use `Catch.Run`.

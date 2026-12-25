@@ -168,8 +168,7 @@ failed: no name
 safeFetch: -1
 ```
 
-This is worth remembering, because in ordinary code, outside these two builders, the `with` part never runs in a native
-program. There you use [`Catch.result`](write-fsharp.html#exceptions-outside-async-and-task) instead.
+It works the same way in ordinary code, [outside these two builders](write-fsharp.html#exceptions-outside-async-and-task).
 
 The rest is as in .NET:
 

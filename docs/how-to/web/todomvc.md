@@ -511,10 +511,9 @@ The reply is the full list as JSON. The page doesn't trust it blindly. It first 
 ID, title and completion flag, and only then replaces its own copy of the list. If one row is
 wrong, nothing is replaced. The old list stays on the screen with a **Refresh** button.
 
-Text that isn't JSON at all makes the JSON reader throw an exception. In a zero-mode program, a
-`catch` block never runs, so the code uses `Catch.Run` in C# or `Catch.result` in F#. They run
-a function and return what it threw as a value ([Recover from
-errors](../errors/recover-from-errors.html)):
+Text that isn't JSON at all makes the JSON reader throw an exception. Here the code wants the
+result as a value, so it uses `Catch.Run` in C# or `Catch.result` in F#. They run a function and
+[return what it threw as a value](../errors/recover-from-errors.html#return-an-exception-as-a-value):
 
 <!-- sample: web/TodoMvc/Client/SnapshotReader.cs try-read -->
 ```csharp

@@ -428,7 +428,7 @@ never moves to another thread, so many fibers still use only one processor.
 | `Fiber.Run: called from a fiber` | A fiber called `Fiber.Run()`. Only the main program calls it. The new fibers that a fiber starts run without it. |
 | `Fiber.Run: every fiber is waiting on a channel or a task, so none can run again` | Each fiber waits for another one. Look for a [channel](use-channels.html#when-a-fiberchannel-stops-the-program) that nobody closes. |
 | `Fiber 1 overflowed its stack: give it a bigger one (Spawn's stackSize)`, or a segmentation fault | The fiber used more memory than it has. [Give it a larger stack](fiber-memory.html). |
-| `Unhandled exception:` and a message | An exception in a fiber ends the whole program. A [`Catch.Run`](../errors/recover-from-errors.html) inside the same fiber catches it. One around `Fiber.Run()` doesn't. |
+| `Unhandled exception:` and a message | An exception in a fiber ends the whole program. A [`try` with a `catch`](../errors/recover-from-errors.html) inside the same fiber handles it. One around `Fiber.Run()` doesn't. |
 
 ## Where fibers run
 

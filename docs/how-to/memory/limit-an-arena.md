@@ -115,38 +115,41 @@ Arena: out of memory (it reached its maxCapacity)
 
 ### Refuse one request and go on
 
-A server shouldn't end because one request is too big. In a zero program a `catch` block compiles, but it
-never runs. Use `Catch.Run` in its place. It runs a piece of code and returns the exception, or `null` if
-there was none:
+A server shouldn't end because one request is too big. Catch the exception, and go on with the next request:
 
 ```csharp no-sample
-Exception? error = Catch.Run(ref arena, static (ref Arena a) =>
+try
 {
-    ArenaList<int> numbers = ArenaList<int>.Create(a);
+    ArenaList<int> numbers = ArenaList<int>.Create(arena);
     for (int i = 0; i < 1000; i++)
         numbers.Add(i);
-});
-if (error is OutOfMemoryException)
+}
+catch (OutOfMemoryException)
+{
     Console.WriteLine("the request is too big");
-unsafe { arena.Reset(); }   // SAFETY: nothing from the request is kept
+}
+finally
+{
+    unsafe { arena.Reset(); }   // SAFETY: nothing from the request is kept
+}
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-let error =
-    Catch.Run(fun () ->
-        let numbers = ArenaList<int>.Create(arena)
-        for i in 0 .. 999 do
-            numbers.Add(i) |> ignore)
-match error with
-| :? OutOfMemoryException -> printfn "the request is too big"
-| _ -> printfn "done"
+```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
+try
+    let numbers = ArenaList<int>.Create(arena)
+    for i in 0 .. 999 do
+        numbers.Add(i) |> ignore
+with :? OutOfMemoryException ->
+    printfn "the request is too big"
 ```
 
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
+
 This prints `the request is too big`, and the program continues. The arena is as full as it was when it
-failed, so reset it before the next request.
-[Survive running out of memory](../errors/handle-out-of-memory.html) says more about `Catch.Run`.
+failed, so reset it before the next request. The C# code does that in `finally`, which also runs when nothing failed.
+[Survive running out of memory](../errors/handle-out-of-memory.html) says more.
 
 ### Other messages
 
@@ -184,7 +187,7 @@ Arena "scratch":
 Arena: out of memory (it reached its maxCapacity)
 ```
 
-Scratch memory always throws when it runs out. `Catch.Run` can catch that too.
+Scratch memory always throws when it runs out. A `catch` around the `Arena.Scratch` call handles that too.
 
 <a id="see-where-the-memory-goes"></a>
 

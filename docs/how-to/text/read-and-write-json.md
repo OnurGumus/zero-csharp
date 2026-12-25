@@ -378,21 +378,23 @@ default.
 
 ## When the text isn't JSON
 
-The reader throws a `JsonException`, whose message says what is wrong and where. In zero mode, an
-exception ends the program unless you run the code with [`Catch.Run`](../errors/recover-from-errors.html).
-It takes the place of `try`/`catch` and gives you the exception as a value:
+The reader throws a `JsonException`, whose message says what is wrong and where. [Catch it](../errors/recover-from-errors.html)
+if your program should go on:
 
-<!-- sample: samples/JsonErrors.cs catch -->
-```csharp
+```csharp no-sample
 byte[] broken = Encoding.UTF8.GetBytes("[1,\n 2,\n x]");
-Exception? error = Catch.Run(() =>
+try
 {
     var reader = new Utf8JsonReader(broken);
     while (reader.Read()) { }
-});
-if (error is JsonException json)
-    Console.WriteLine(json.Message);
+}
+catch (JsonException e)
+{
+    Console.WriteLine(e.Message);
+}
 ```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
 
 ```text
 'x' is an invalid start of a value. LineNumber: 2 | BytePositionInLine: 1.
@@ -400,7 +402,7 @@ if (error is JsonException json)
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** The lambda, the exception and its message are new objects each time. Run `Catch.Run` [in a function that frees them](serialize-json.html#catch-the-error-and-free-the-objects), and use the message there.
+⚠️ **This leaks if it runs again and again.** The exception and its message are new objects each time. Read [in a function that frees them](serialize-json.html#catch-the-error-and-free-the-objects), and use the message there.
 
 </div>
 

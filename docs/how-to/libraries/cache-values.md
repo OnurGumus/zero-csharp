@@ -7,8 +7,8 @@ index: 3
 
 Your program asks a database or another server for the same thing many times, and the answer rarely changes. A cache
 keeps the answer in memory for some time, so that only the first question is slow. This page shows how to do that with
-`MemoryCache`, the class that .NET programs use for it. It also shows how to use the cache in an HTTP server, where you
-have to copy what you store.
+`MemoryCache`, the class that .NET programs use for it. It also shows how to use the cache in an HTTP server, where the
+cache can keep its own copies of strings.
 
 ## Add the package
 
@@ -211,30 +211,24 @@ number of bytes. If there is a limit, each value needs a size. Without one, `Set
 
 ## Use a cache in an HTTP server
 
-In a server, everything that you store in the cache must go into memory that stays. To see why, you need to know how the
-[HTTP server](../network/serve-http.html) uses memory. A native Zero program has no garbage collector. So the server puts
-everything that a request creates into one block of memory, and frees the whole block after the answer is sent. The cache
-lives longer than that. If it kept an object from that block, it would later point to memory that is no longer there.
+The [HTTP server](../network/serve-http.html) frees a request's objects after writing the response.
+A cached product name and price must still be readable on the next request. They also need to be
+freed when the cache replaces them.
 
-The program stops at the next request that finds the key, with this message in a Debug build:
-
-```text
-Arena.PageProtection: memory was used after Arena.Restore, or the end of a scope, freed it
-```
-
-This server stores copies, so it works:
+For **string keys and string or null values**, set `CopyStrings = true` on the cache.
+This option and the checked reads below need a newer build than SDK 0.27.0.
+Pass both strings directly to `Set`. This example limits the cache to 1,000 products.
 
 ```csharp no-sample
 using System;
-using System.Runtime;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Caching.Memory;
 
-var cache = new MemoryCache(new MemoryCacheOptions());
-// Made once and used for every value.
+using var cache = new MemoryCache(
+    new MemoryCacheOptions { CopyStrings = true, SizeLimit = 1000 });
 var tenMinutes = new MemoryCacheEntryOptions()
-    .SetAbsoluteExpiration(TimeSpan.FromMinutes(10));
+    .SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(10));
 using var app = WebApplication.Create();
 app.MapGet("/price/{product}", ctx =>
 {
@@ -242,10 +236,7 @@ app.MapGet("/price/{product}", ctx =>
     if (!cache.TryGetValue(product, out string text))
     {
         text = $"{product} costs {product.Length * 100}";
-        // Copies that stay when this request's memory is freed.
-        using (ObjectAllocator.Lasting())
-            cache.Set(new string(product.AsSpan()),
-                new string(text.AsSpan()), tenMinutes);
+        cache.Set(product, text, tenMinutes);
     }
     return Results.Text(text);
 });
@@ -254,24 +245,17 @@ app.Run(5080);
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+```fsharp no-sample no-check reason="Compiled by sdk/test/run.sh doc_programs"
 open System
-open System.Runtime
 open Microsoft.AspNetCore.Builder
 open Microsoft.AspNetCore.Http
 open Microsoft.Extensions.Caching.Memory
 
-let cache = new MemoryCache(MemoryCacheOptions())
-// Made once and used for every value.
+let cache =
+    new MemoryCache(MemoryCacheOptions(CopyStrings = true, SizeLimit = 1000L))
 let tenMinutes =
-    MemoryCacheEntryOptions()
+    MemoryCacheEntryOptions().SetSize(1L)
         .SetAbsoluteExpiration(TimeSpan.FromMinutes(10.0))
-
-let remember (key: string) (value: string) =
-    // Copies that stay when this request's memory is freed.
-    use _ = ObjectAllocator.Lasting()
-    cache.Set(String(key.AsSpan()), String(value.AsSpan()), tenMinutes)
-    |> ignore
 
 let app = WebApplication.Create()
 app.MapGet("/price/{product}", fun (ctx: HttpContext) ->
@@ -280,47 +264,73 @@ app.MapGet("/price/{product}", fun (ctx: HttpContext) ->
     | true, text -> Results.Text(text)
     | false, _ ->
         let text = $"{product} costs {product.Length * 100}"
-        remember product text
+        cache.Set(product, text, tenMinutes) |> ignore
         Results.Text(text)) |> ignore
 app.Run(5080)
+cache.Dispose()
 ```
 
 `http://localhost:5080/price/tea` answers `tea costs 300` each time. The project needs the packages
 `ZeroCSharp.HttpServer` and `ZeroCSharp.MemoryCache`.
 
-- Objects that you create between `ObjectAllocator.Lasting()` and the end of its block go into memory that no request
-  frees. `new string(text.AsSpan())` creates such an object: a new string with the same characters.
-- **The key must be copied too.** It comes from the request, like the value.
-- **A number needs `Lasting()` as well.** It needs no copy, but the cache keeps it in a small object, and that object must not
-  be in the request's memory either.
-- **`tenMinutes` is made once.** If you pass a `TimeSpan` to `Set` instead, it makes a new options object for each value, and
-  inside `Lasting()` that object stays too.
-- **Don't use `GetOrCreate` in a handler.** It stores the key that you give it, and that key comes from the request. If you make
-  a copy first, inside `Lasting()`, every request leaves one more copy behind, even when the value is in the cache already. With
-  `TryGetValue` and `Set`, as above, you make copies only when there is something new to store.
+On the first request the cache copies the key and value into a private arena for that entry.
+On a hit it copies the value into the current request. The server can finish writing the response
+even if another request removes the entry in the meantime.
+
+After ten minutes, the next lookup of `tea` frees the expired entry and computes a fresh price.
+Other cache operations can also find and free expired entries during a scan. An idle cache
+keeps its entries until the next check. Replacement, `Remove`, `Compact`, `Clear` and disposal
+free the storage of the entries they remove. The dictionary can reuse its slots.
+
+**Skip `ObjectAllocator.Lasting()` here.** Any copies you make there stay until the program ends.
+Outside the server, read from a copying cache inside a
+[temporary scope](../memory/temporary-scopes-newer.html) so that the returned strings are reclaimed too.
+
+## Read a string in a temporary scope
+
+Here the caller needs only the length. The SDK checks that the string stays inside the scope.
+Use `cache.CheckedStrings` inside the scope. It checks that the cache uses
+`CopyStrings = true` and `TimeProvider.System` before looking up a key. Otherwise
+it throws `InvalidOperationException`. This keeps custom clocks and key comparisons
+from retaining temporary objects. Ordinary reads outside the scope still support both.
+
+<!-- sample: sdk/test/fixtures/optional/Program.cs temporary-cache -->
+```csharp
+static int CachedLength(MemoryCache cache, string key)
+{
+    using var scope = Temporary.Open();
+    string text = cache.CheckedStrings.Get<string>(key);
+    return text == null ? 0 : text.Length;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/optionalfs/Program.fs temporary-cache -->
+```fsharp no-check reason="Built and run by sdk/test/run.sh optional_libraries"
+let cachedLength (cache: MemoryCache) (key: string) =
+    use scope = Temporary.Open()
+    let text = cache.CheckedStrings.Get<string>(key)
+    if isNull text then 0 else text.Length
+```
+
+In C# you can also use `cache.CheckedStrings.TryGetValue(key, out string text)` with a local variable.
+Saving either result in a static field or reading it after disposal fails with `ZERO035`.
 
 <a id="cache-values"></a>
 
-## The cache doesn't free memory
+## When the cache holds references
 
-`Remove`, `Compact` and the time limits take a value out of the cache, but the memory of the value isn't freed. The cache
-can't know whether another part of the program still uses the object.
-
-In the server above, each copy therefore stays until the program ends. A new product left about 350 bytes, and a request
-for a product that is in the cache left none. That is fine for a few hundred products that are looked
-up again every ten minutes. It isn't fine for millions of different keys, because the server grows with each of them. For
-such data use a [database](databases.html).
-
-Putting a number in the cache creates a small object of about 24 bytes, which also stays. Reading a value
-creates nothing.
-
-The cache itself must live as long as the program part that uses it. Create it at the start of the program, as in the
-examples, and not inside a handler.
+By default, `CopyStrings` is off. The cache stores the original key and value, and a hit returns
+the stored object without allocating a copy. Use this mode for other types, such as numbers or
+objects. Keep the key and value alive until the cache and all readers have finished using them.
+Eviction drops the references. It cannot free the objects for you.
 
 ## What is different from .NET
 
 - There are no callbacks when a value is removed (`RegisterPostEvictionCallback`), and no change tokens.
-- In .NET, the garbage collector frees a removed value. Here you have to think about it, as described above.
+- `CopyStrings` is specific to Zero. Omit it with the .NET package, where the garbage collector
+  reclaims objects once nothing refers to them.
 
 The package also works in a [WASI](../../concepts/glossary.html#wasi) program.
 

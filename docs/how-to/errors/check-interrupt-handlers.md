@@ -206,13 +206,13 @@ examples, and shows what in ordinary C# and F# makes an object without saying so
 - **The handler is a method of another library.** The build checks only your own code and the SDK's
   library. Mark the method `[NoAlloc, NoLock]` in its own library, where that library's build checks
   it.
-- **The warning mentions native exception handler setup.** Entering the
-  first protected region can allocate storage for an out-of-memory exception
-  even when nothing throws. Keep protected regions outside `[NoAlloc]` code.
+- **The warning mentions native exception handler setup.** The first `try` or
+  `finally` that a program enters can allocate storage for an out-of-memory exception,
+  even when nothing throws. Keep `try`, `using` and `lock` outside `[NoAlloc]` code.
   Pico 2 and Uno R4 reserve this storage in the program image.
 - **The warning is on `Catch.Run`.** It names two things `Catch.Run` does only if its callback opens
-  files or takes locks. [Interrupt handlers](catch-errors-in-async-code.html#interrupt-handlers) shows
-  a handler that uses it.
+  files or takes locks. Use a `try` instead, as [Interrupt
+  handlers](catch-errors-in-async-code.html#interrupt-handlers) shows.
 
 `#pragma warning disable ZERO027` has no effect, because the check reads the program after it has been
 compiled. [Hide a warning, or make it an error](check-at-build-time.html#hide-a-warning-or-make-it-an-error)

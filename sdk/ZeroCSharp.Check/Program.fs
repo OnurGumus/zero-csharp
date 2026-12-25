@@ -33,6 +33,7 @@ type Project = {
     OutputType: string
     Defines: string list
     Nullable: string
+    HandlersRun: bool
     Files: string list
     Usings: JsonElement list
     Dependencies: string list
@@ -44,7 +45,7 @@ let evaluate (project: FileInfo) (framework: string) temp =
         let code, output =
             dotnet project.DirectoryName [
                 "msbuild"; project.FullName; "-nologo"; "-getResultOutputFile:" + result
-                "-getProperty:TargetFramework,TargetFrameworks,OutputType,DefineConstants,Nullable"
+                "-getProperty:TargetFramework,TargetFrameworks,OutputType,DefineConstants,Nullable,ZeroExceptionHandling,NativeLib,ZeroGpu"
                 "-getItem:CompileBefore,Compile,CompileAfter,Using,PackageReference,Reference,ProjectReference,FrameworkReference"
                 if target <> "" then "-p:TargetFramework=" + target
             ]
@@ -95,6 +96,10 @@ let evaluate (project: FileInfo) (framework: string) temp =
       OutputType = if String.Equals(prop "OutputType", "Library", StringComparison.OrdinalIgnoreCase) then "Library" else "Exe"
       Defines = (prop "DefineConstants").Split([|';'; ','; ' '|], StringSplitOptions.RemoveEmptyEntries) |> Array.toList
       Nullable = prop "Nullable"
+      // As in the SDK: not in native libraries or with GPU kernels.
+      HandlersRun =
+        prop "NativeLib" = "" && prop "ZeroGpu" = ""
+        && not (String.Equals(prop "ZeroExceptionHandling", "false", StringComparison.OrdinalIgnoreCase))
       Files = files
       Usings = items "Using"
       Dependencies = dependencies }
@@ -159,7 +164,7 @@ let check path framework temp =
     let isFSharp = file.Extension = ".fsproj"
     if not isFSharp && file.Extension <> ".csproj" then failwith "Expected a .csproj or .fsproj file."
     let project = evaluate file framework temp
-    let review = Review.scan isFSharp ("ZERO" :: project.Defines) project.Files
+    let review = Review.scan isFSharp project.HandlersRun ("ZERO" :: project.Defines) project.Files
     let diagnostics = compile file temp project
     printfn "Zero compatibility report for %s (%s)" file.Name project.Framework
     let files = if project.Files.Length = 1 then "source file" else "source files"

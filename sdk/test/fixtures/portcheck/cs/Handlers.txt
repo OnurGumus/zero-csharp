@@ -1,0 +1,58 @@
+foreach (int n in Numbers()) Read(n);
+static IEnumerable<int> Numbers()
+{
+    try { yield return 1; }
+    finally { Console.WriteLine("done"); }
+}
+static void Read(int size)
+{
+    Span<byte> before = stackalloc byte[4];
+    try
+    {
+        Span<byte> inside = stackalloc byte[4];
+        Console.WriteLine(before.Length + inside.Length + size);
+    }
+    catch (FormatException) { Console.WriteLine("no"); }
+}
+static IEnumerable<string> Lines(string path)
+{
+    using var reader = new StreamReader(path);
+    while (reader.ReadLine() is { } line) yield return line;
+}
+static IEnumerable<int> Twice(List<int> numbers)
+{
+    foreach (int n in numbers) yield return 2 * n;
+}
+static IEnumerable<int> Locked(object gate)
+{
+    lock (gate) { yield return 1; }
+}
+static void Fill(string path, List<int> sizes)
+{
+    foreach (int size in sizes) { Span<byte> each = stackalloc byte[4]; }
+    using var file = File.OpenRead(path);
+    Span<byte> buffer = stackalloc byte[4];
+    try { }
+    catch (IOException) { Span<byte> late = stackalloc byte[4]; }
+    finally { }
+    Action other = () => { Span<byte> own = stackalloc byte[4]; };
+}
+using var last = new StringReader("a");
+Span<byte> late = stackalloc byte[4];
+Console.WriteLine(Sizes.Of(late.Length));
+// A method of a type is outside the using declaration above.
+static class Sizes
+{
+    public static int Of(int size)
+    {
+        Span<byte> own = stackalloc byte[4];
+        return own.Length + size;
+    }
+    // The build has other rules for a temporary scope (ZERO036).
+    public static int Temporarily()
+    {
+        using var scope = Temporary.Open();
+        Span<byte> own = stackalloc byte[4];
+        return own.Length;
+    }
+}

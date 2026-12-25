@@ -109,9 +109,9 @@ Without the scope, each call leaves about 360 bytes. With it, 100 calls leave no
 - To return one string, copy it out of the scope: `return scope.CopyOut(person.Name);`. For a whole object, see
   [Keep a result with `CopyOut`](../memory/run-dotnet-code-in-an-arena.html#keep-a-result-with-copyout). Numbers
   need no copy.
-- If the text may be wrong, call `Catch.Run` inside the scope, as
-  [`TryGreet`](#catch-the-error-and-free-the-objects) does. If an exception leaves the scope, the scope's objects stay in
-  the arena.
+- If the text may be wrong, put the `try` inside the scope, as
+  [`TryGreet`](#catch-the-error-and-free-the-objects) does. The exception is then freed too. If it leaves
+  the scope, it stays in memory.
 - Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
   can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 - A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check
@@ -300,18 +300,24 @@ with a small letter, and reading ignores case.
 ## When the JSON doesn't fit
 
 `Deserialize` throws a `JsonException` when the text isn't JSON, when a value has the wrong type, or
-when a number is too large. In zero mode, an exception ends the program unless you run the code with
-[`Catch.Run`](../errors/recover-from-errors.html). It takes the place of `try`/`catch`: it gives you the exception as a
-value, or null if nothing went wrong. Use it for every JSON text that comes from outside your
-program. Here the second corner has a string where a number should be:
+when a number is too large. [Catch it](../errors/recover-from-errors.html) for every JSON text that
+comes from outside your program. `Shape` is a class with an array of
+corners, and each corner has two `int` properties, `X` and `Y`. Here the second corner has a string where
+a number should be. To try it, add both classes and `[JsonSerializable(typeof(Shape))]` on `AppJson`:
 
-<!-- sample: samples/JsonSerializationErrors.cs catch -->
-```csharp
-Exception? error = Catch.Run(() => JsonSerializer.Deserialize(
-    "{\"Corners\":[{\"X\":1,\"Y\":2},\n {\"X\":\"3\"}]}",
-    ErrorsJson.Default.Shape));
-Console.WriteLine(error?.Message);
+```csharp no-sample
+string json = "{\"Corners\":[{\"X\":1,\"Y\":2},\n {\"X\":\"3\"}]}";
+try
+{
+    JsonSerializer.Deserialize(json, AppJson.Default.Shape);
+}
+catch (JsonException e)
+{
+    Console.WriteLine(e.Message);
+}
 ```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
 
 ```text
 The JSON value could not be converted to System.Int32. Path: $.Corners[1].X | LineNumber: 1 | BytePositionInLine: 9.
@@ -319,7 +325,7 @@ The JSON value could not be converted to System.Int32. Path: $.Corners[1].X | Li
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** The lambda, the objects, and the exception with its message are new each time. The [next section](#catch-the-error-and-free-the-objects) frees them.
+⚠️ **This leaks if it runs again and again.** The objects, and the exception with its message, are new each time. The [next section](#catch-the-error-and-free-the-objects) frees them.
 
 </div>
 
@@ -339,20 +345,20 @@ static void TryGreet(Arena work, string json)
     unsafe { scope = work.OpenObjectScope(); }
     using (scope)
     {
-        string text = json;     // for the lambda: see below
-        Person person = null;
-        Exception error = Catch.Run(() =>
+        try
         {
-            person = JsonSerializer.Deserialize(
-                text, AppJson.Default.Person);
-        });
-        if (error != null)
-            Console.WriteLine(error.Message);
-        else if (person == null)
-            Console.WriteLine("There is no person in the text.");
-        else
-            Console.WriteLine($"Hello {person.Name}");
-    }   // the person, the lambda and the exception are freed here
+            Person person = JsonSerializer.Deserialize(
+                json, AppJson.Default.Person);
+            if (person == null)
+                Console.WriteLine("There is no person in the text.");
+            else
+                Console.WriteLine($"Hello {person.Name}");
+        }
+        catch (JsonException e)
+        {
+            Console.WriteLine(e.Message);
+        }
+    }   // the person and the exception are freed here
 }
 ```
 
@@ -371,17 +377,12 @@ The JSON value could not be converted to System.Int32. Path: $.Age | LineNumber:
 There is no person in the text.
 ```
 
-100 calls leave nothing, whether the text is right or wrong. Four details matter:
+100 calls leave nothing, whether the text is right or wrong. Two details matter:
 
 - **The text `null` is valid JSON**, so it gives no error, but `person` is `null`. Without the test, reading
   `person.Name` would stop the program.
-- **`Catch.Run` is inside the scope.** If it is around the scope, the exception jumps over the end of the scope, and
-  the scope's objects stay in the arena.
-- **The lambda uses `text`, which is declared inside the scope.** C# makes the object for a lambda where its variables
-  are declared. For the parameter `json`, that is before the scope opens, and each call would leave 24 bytes.
-- **The lambda uses a local variable at all.** C# makes a lambda that uses none only once and keeps it. If that happens
-  inside the scope, the kept lambda is freed too, and the program crashes
-  ([more about this](../memory/fix-objects-that-outlive-a-scope.html)).
+- **The `try` is inside the scope**, so the exception is freed with everything else. If the `try` is around the scope,
+  each exception stays in memory.
 
 ## When the build fails: ZERO019
 

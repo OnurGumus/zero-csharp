@@ -266,8 +266,8 @@ A call through a function pointer is reported too.
 
 The checker can follow a static call such as `Twice`. A `foreach` over
 `List<T>` has another cost. The compiler generates a `finally` for the
-enumerator. With native handlers enabled, entering the first protected
-region can allocate storage for an out-of-memory exception. The SDK warns
+enumerator. The first `try` or `finally` that a program enters can
+allocate storage for an out-of-memory exception. The SDK warns
 on targets with this setup cost. On desktop targets another thread may
 still be installing the fault handler, so the SDK also checks for a wait.
 Accepting the first allocation with `HandlerSafe` leaves the `[NoLock]`
@@ -403,7 +403,7 @@ because otherwise its own code isn't checked.
 
 | In | A wrong index or a null reference | `throw new ...` |
 |---|---|---|
-| an interrupt handler | uses an exception that exists already. A [`Catch.Run`](../errors/recover-from-errors.html) inside the handler gets it, and without one the program ends | makes an exception on the heap |
+| an interrupt handler | uses an exception that exists already. A [`try` with a `catch`](../errors/recover-from-errors.html) inside the handler gets it, and without one the program ends | makes an exception on the heap |
 | a signal handler of your own | makes an exception on the heap | makes an exception on the heap |
 
 If the handler interrupted an allocation, making that exception can damage the heap, or the program can

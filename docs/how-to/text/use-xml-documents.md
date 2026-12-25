@@ -153,9 +153,10 @@ it, 100 calls leave nothing. The same works for `XmlDocument`.
 
 - The document can't leave the function, because its memory is gone then. A number can. To return a string, copy it
   out of the scope: `return scope.CopyOut(title);` in C#, or `return title` in F#, where `arena { }` makes the copy.
-- If the text may be wrong, call `Catch.Run` inside the scope, as
-  [`TryGreet`](serialize-json.html#catch-the-error-and-free-the-objects) does. If an exception leaves the scope, the
-  scope's objects stay in the arena.
+- If the text may be wrong, put the `try` inside the scope, as
+  [`TryGreet`](serialize-json.html#catch-the-error-and-free-the-objects) does. The exception is then freed too. If it leaves
+  the scope, it stays in memory in C#. In F#, `arena { }` then keeps
+  what the scope created, and it has no `try ... with` of its own. Call a function that has one.
 - Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
   can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 - A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check these types in it
@@ -388,15 +389,25 @@ Four things to know:
 
 ## When the text isn't valid XML
 
-`Parse`, `Load` and `LoadXml` throw an `XmlException`. For `<a><b></a>`, the message is:
+`Parse`, `Load` and `LoadXml` throw an `XmlException`.
+[Catch it](../errors/recover-from-errors.html) if your program should go on:
+
+```csharp no-sample
+try
+{
+    XDocument.Parse("<a><b></a>");
+}
+catch (XmlException e)
+{
+    Console.WriteLine(e.Message);
+}
+```
+
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
 
 ```text
 The 'b' start tag on line 1 position 5 does not match the end tag of 'a'. Line 1, position 9.
 ```
-
-In [zero mode](../../concepts/glossary.html#zero-mode), an exception ends the program with its message.
-[`Catch.Run`](../errors/recover-from-errors.html) takes the place of `try`/`catch` and gives you the
-exception as a value.
 
 ## Differences from .NET
 

@@ -243,20 +243,27 @@ can forge messages of their own. Take 12 new random bytes for each message, as h
 upwards.
 
 If anything was changed, `Decrypt` throws an `AuthenticationTagMismatchException` and fills the
-result with zeros. In a native Zero program an exception ends the program unless a
-[`Catch.Run`](../errors/recover-from-errors.html) handles it. `Catch.Run` runs your code and returns
-the exception, or `null`:
+result with zeros. [Catch it](../errors/recover-from-errors.html) and refuse the message:
 
-<!-- sample: samples/CryptoErrors.cs tag-mismatch -->
-```csharp
-// Decrypt checks the tag before anything else: a changed byte
-// anywhere throws, and the destination gets zeros, not plaintext.
-ciphertext[40] ^= 1;
-Exception? error = Catch.Run(
-    () => aead.Decrypt(nonce, ciphertext, tag, back, aad));
+```csharp no-sample
+ciphertext[40] ^= 1;   // somebody changed a byte
+try
+{
+    aead.Decrypt(nonce, ciphertext, tag, back, aad);
+}
+catch (AuthenticationTagMismatchException e)
+{
+    Console.WriteLine(e.Message);
+}
 ```
 
-The last argument here, `aad`, is optional. These are bytes that you send without encryption but
+The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
+
+```text
+The computed authentication tag did not match the input authentication tag.
+```
+
+The last argument of `Decrypt` here, `aad`, is optional. These are bytes that you send without encryption but
 still want to protect against changes, for example a message number. Pass the same bytes to
 `Encrypt` and `Decrypt`.
 
