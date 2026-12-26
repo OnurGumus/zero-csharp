@@ -52,7 +52,7 @@ dotnet add package ZeroScript --version 0.1.0-preview.9
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="ZeroCSharp.Script" Version="0.27.0" />
+  <PackageReference Include="ZeroCSharp.Script" Version="0.28.0" />
 </ItemGroup>
 ```
 

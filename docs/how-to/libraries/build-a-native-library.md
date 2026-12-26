@@ -30,7 +30,7 @@ In the project file, add the `NativeLib` line. It is the difference between a na
 ordinary one:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <NativeLib>Shared</NativeLib>

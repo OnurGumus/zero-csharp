@@ -82,7 +82,7 @@ The checker prints this report. The long lines are wrapped here:
 
 ```text
 Zero compatibility report for App.csproj (net10.0)
-1 source file checked with ZeroCSharp.Sdk/0.27.0
+1 source file checked with ZeroCSharp.Sdk/0.28.0
 
 Missing names or APIs (2)
   Program.cs(6,31): error CS1061: 'Type' does not contain a definition for
@@ -118,7 +118,7 @@ memory.
 
 ```text
 Zero compatibility report for App.fsproj (net10.0)
-1 source file checked with ZeroCSharp.Sdk/0.27.0
+1 source file checked with ZeroCSharp.Sdk/0.28.0
 
 Missing names or APIs (2)
   Program.fs(5,27): error FS0039: The type 'Type' does not define a field,

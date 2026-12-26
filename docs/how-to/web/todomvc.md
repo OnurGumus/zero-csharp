@@ -42,7 +42,7 @@ Install these first:
 Then create the application and start it:
 
 ```sh
-dotnet new install ZeroCSharp.Templates::0.27.0
+dotnet new install ZeroCSharp.Templates::0.28.0
 dotnet new zerotodo -o Shopping
 dotnet run --project Shopping
 ```
@@ -50,7 +50,7 @@ dotnet run --project Shopping
 <div class="fs-alt" data-format="sh"></div>
 
 ```sh
-dotnet new install ZeroCSharp.Templates::0.27.0
+dotnet new install ZeroCSharp.Templates::0.28.0
 dotnet new zerotodo -lang 'F#' -o Errands
 dotnet run --project Errands
 ```
@@ -797,7 +797,7 @@ commands from its root. Use a new version for each build, so that NuGet doesn't 
 package from its cache.
 
 ```sh
-ZERO_SDK_VERSION=0.27.0-test.local1 sdk/pack.sh
+ZERO_SDK_VERSION=0.28.0-test.local1 sdk/pack.sh
 ```
 
 Then make a folder in which projects find their packages in your local feed:

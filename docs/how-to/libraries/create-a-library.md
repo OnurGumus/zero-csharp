@@ -27,7 +27,7 @@ almost the same as a program's. Only the `OutputType` is different: a library ha
 be started by itself.
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <Version>1.0.0</Version>

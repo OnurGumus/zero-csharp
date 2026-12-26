@@ -110,7 +110,7 @@ in the project, you don't have to repeat it on the command line:
 <div class="lang-text" data-lang="csharp">
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>
@@ -123,7 +123,7 @@ in the project, you don't have to repeat it on the command line:
 <div class="lang-text" data-lang="fsharp">
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>

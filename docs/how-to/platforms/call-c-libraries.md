@@ -162,7 +162,7 @@ In the project file, `ZeroLinkLibrary` names the library, without `lib` and the 
 `ZeroLibraryPath` says which folder it is in:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroLibraryPath>native</ZeroLibraryPath>

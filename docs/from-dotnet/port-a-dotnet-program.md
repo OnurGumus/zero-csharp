@@ -52,7 +52,7 @@ You need the .NET SDK 10.0.400 or newer. This is a normal project file for .NET:
 And this is the same project for zero mode:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
@@ -62,7 +62,7 @@ And this is the same project for zero mode:
 <div class="fs-alt" data-format="xml"></div>
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>

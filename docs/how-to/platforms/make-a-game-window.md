@@ -42,12 +42,12 @@ window to end the program.
 The project file has one line more than an ordinary project, which adds the package:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="ZeroCSharp.SDL3" Version="0.27.0" />
+    <PackageReference Include="ZeroCSharp.SDL3" Version="0.28.0" />
   </ItemGroup>
 </Project>
 ```

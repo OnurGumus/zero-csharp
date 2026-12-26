@@ -22,7 +22,7 @@ queries such as `Where` and `Sum`, which came later.
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="ZeroCSharp.Script" Version="0.27.0" />
+  <PackageReference Include="ZeroCSharp.Script" Version="0.28.0" />
 </ItemGroup>
 ```
 
