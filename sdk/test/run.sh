@@ -6470,9 +6470,18 @@ test_temporary_arrays() {
                 fi
             done
             for guard in 'OuterList .*a list element' 'EitherList .*a list element' 'InnerList .*a list element' \
-                'ListItem .*after disposal' 'ListSave .*saved'; do
+                'ListItem .*after disposal' 'ListSave .*saved' \
+                'EachSave .*saved' 'EachAdd .*a list element' 'EachInner .*a list element' \
+                'EachItem .*after disposal'; do
                 if ! grep -q "ZERO035: .*[Bb]ad$guard" "$LOG"; then
                     fail "$name" "$lang expected ZERO035 for bad$guard with Optimize=$opt"; return
+                fi
+            done
+            # The enumerator itself, and helpers with a finally: C# only.
+            [ "$lang" = fs ] || for guard in '035: .*EachHelper .*after disposal' '035: .*EachWalker .*walker' \
+                '035: .*EachRound .*after disposal' '036: .*EachFinally .*CountAndSave'; do
+                if ! grep -q "ZERO$guard" "$LOG"; then
+                    fail "$name" "expected ZERO$guard with Optimize=$opt"; return
                 fi
             done
             if ! grep -q 'ZERO036: .*[Bb]adStrings .*RuntimeHelpers.GetSubArray' "$LOG"; then

@@ -87,6 +87,45 @@ static class Program
         return words.Count;
     }
 
+    static int TotalLength(List<string> words)
+    {
+        int total = 0;
+        foreach (string word in words) total += word.Length;
+        return total;
+    }
+
+    static string? FirstOf(List<string> words, int length)
+    {
+        foreach (string word in words)
+            if (word.Length == length) return word;
+        return null;
+    }
+
+    // Early ways out, a loop inside a loop, numbers, and helpers with loops
+    // of their own, over a list from this scope and one from outside it.
+    static int EachWord(string text, List<string> outer)
+    {
+        using var scope = Temporary.Open();
+        var words = new List<string>();
+        foreach (string part in text.Split(',')) words.Add(part.Trim());
+        var lengths = new List<int>();
+        foreach (string word in words)
+        {
+            if (word == "coffee") continue;
+            if (word == "stop") break;
+            lengths.Add(word.Length);
+        }
+        int total = 0;
+        foreach (int length in lengths) total += length;
+        foreach (string a in words)
+            foreach (string b in outer)
+                if (a.Length == b.Trim().Length) total += 100;
+        if (FirstOf(words, 6) is not { Length: 6 }) return -1;
+        foreach (string word in words)
+            if (word.Length == 3) return total + TotalLength(words) + TotalLength(outer);
+        return -2;
+    }
+
 #if REJECT
     static readonly List<string> kept = new();
     static string saved = "";
@@ -128,6 +167,81 @@ static class Program
         saved = words[0];
     }
 
+    static void BadEachSave(string text)
+    {
+        using var scope = Temporary.Open();
+        var words = new List<string> { text.Trim() };
+        foreach (string word in words) saved = word;
+    }
+
+    static void BadEachAdd(string text)
+    {
+        using var scope = Temporary.Open();
+        var words = new List<string> { text.Trim() };
+        foreach (string word in words) kept.Add(word);
+    }
+
+    static void BadEachInner(string text)
+    {
+        using var scope = Temporary.Open();
+        var lists = new List<List<string>>();
+        lists.Add(kept);
+        foreach (var list in lists) list.Add(text.Trim());
+    }
+
+    static string BadEachItem(string text)
+    {
+        using var scope = Temporary.Open();
+        var words = new List<string> { text.Trim() };
+        foreach (string word in words) return word;
+        return "";
+    }
+
+    static string? BadEachHelper(string text)
+    {
+        using var scope = Temporary.Open();
+        var words = new List<string> { text.Trim() };
+        return FirstOf(words, 3);
+    }
+
+    // The enumerator itself, kept until the next round or for good.
+    static List<string>.Enumerator walker;
+
+    static void BadEachWalker(string text)
+    {
+        using var scope = Temporary.Open();
+        var words = new List<string> { text.Trim() };
+        walker = words.GetEnumerator();
+    }
+
+    static int BadEachRound(string text)
+    {
+        List<string>.Enumerator each = default;
+        int steps = 0;
+        for (int i = 0; i < 2; i++)
+        {
+            using var scope = Temporary.Open();
+            if (i > 0 && each.MoveNext()) steps++;
+            var words = new List<string> { text.Trim() };
+            each = words.GetEnumerator();
+        }
+        return steps;
+    }
+
+    // A helper's finally may only dispose the enumerator of a foreach.
+    static int CountAndSave(List<string> words)
+    {
+        try { return words.Count; }
+        finally { saved = words[0]; }
+    }
+
+    static int BadEachFinally(string text)
+    {
+        using var scope = Temporary.Open();
+        var words = new List<string> { text.Trim() };
+        return CountAndSave(words);
+    }
+
     static BitArray BadBits(int n)
     {
         using var scope = Temporary.Open();
@@ -164,6 +278,7 @@ static class Program
         if (CountBelow(50_000) != 5133) return 6;
         string text = "tea , coffee , milk";
         for (int i = 0; i < 5; i++) text += " , " + text;
+        var sweet = new List<string> { "sugar", " mint " };
         long before = 0;
         for (int i = 0; i <= 100; i++)
         {
@@ -178,6 +293,7 @@ static class Program
             if (!(best > 0.6652f && best < 0.6653f) || scores[0] != 1000 ||
                 Highest(equal) != 1f / 1024) return 4;
             if (LongestWord(text) != 6 || CountMixed(" tea ") != 3) return 7;
+            if (EachWord("tea, coffee ,milk,stop,cake", sweet) != 339) return 8;
             if (i == 0) before = GC.GetTotalAllocatedBytes();
             if (GC.GetTotalAllocatedBytes() != before) return 5;
         }
