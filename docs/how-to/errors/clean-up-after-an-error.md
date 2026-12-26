@@ -119,6 +119,7 @@ each call.
 |---|---|
 | what a `using` holds | it is disposed |
 | a `lock` in your code | it is released |
+| a lock that a method of the library took, such as the indexer of a `ConcurrentDictionary` for a missing key | it is released before the `catch` runs |
 | an [object scope](../../concepts/glossary.html#object-scope) or a [temporary scope](../../concepts/glossary.html#temporary-scope) opened with `using` | it closes and frees its memory. The exception is copied out first |
 | [scratch memory](../../concepts/glossary.html#scratch-memory), the short-lived memory of an `Arena.Scratch` call | it is freed |
 
@@ -127,7 +128,6 @@ It leaves these to you:
 | The throw left behind | What to do |
 |---|---|
 | a file or socket opened without `using` | it stays open. Use `using`, or [`Catch.Run`](#what-catch.run-closes), which closes it |
-| a lock that a method of the library took, such as the indexer of a `ConcurrentDictionary` for a missing key | it stays held, and the next thread or fiber that needs it waits forever. Use a method that doesn't throw, such as `TryGetValue`, or `Catch.Run`, which releases it |
 | `use` or `finally` inside an F# `seq { }` | it runs if a `for` loop in your code reads the sequence. In a function such as `Seq.iter` or `Seq.toList` [it doesn't](recover-from-errors.html#sequence-cleanup) |
 | a `SemaphoreSlim` slot | release it in a `finally`, as above |
 | memory taken from an arena of yours | [free it in a `finally`](free-memory-after-an-error.html#memory-you-take-from-an-arena-yourself) |
@@ -415,8 +415,9 @@ catch (IOException)
 ```
 
 If you call `Monitor.Enter` or `Lock.Enter` yourself, put the `Exit` in a `finally`. Don't take a lock inside a
-`Catch.Run` and release it after: `Catch.Run` has already released it then, and the second `Exit` stops the program,
-as it does for any lock that isn't held.
+`try` or a `Catch.Run` and release it in the `catch` or later. After a throw, zero mode has already released a lock
+that no `finally` exits, and the second `Exit` stops the program, as it does for any lock that isn't held. On .NET,
+such a lock stays held after a `catch`.
 
 A `SemaphoreSlim` is never released for you. One thread may take a slot and another give it back, so nobody can
 know whether a missing `Release` was skipped by the throw or is still to come. Async code often uses a
