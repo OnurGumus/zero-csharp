@@ -44,6 +44,34 @@ static class Program
         return uri.LocalPath.Length;
     }
 
+    // A value of a built-in type is a copy, so it may leave the round.
+    static int NumberItem(int item)
+    {
+        using var round = Temporary.Open();
+        var items = new System.Collections.Generic.List<int>();
+        items.Add(item);
+        return items[0];
+    }
+
+    static bool BoolItem(bool item)
+    {
+        using var round = Temporary.Open();
+        var items = new System.Collections.Generic.List<bool>();
+        items.Add(item);
+        return items[0];
+    }
+
+    static char CharItem(char item)
+    {
+        using var round = Temporary.Open();
+        var items = new System.Collections.Generic.List<char>();
+        items.Add(item);
+        return items[0];
+    }
+
+    static bool CheckItems() =>
+        NumberItem(-7) == -7 && BoolItem(true) && !BoolItem(false) && CharItem('é') == 'é';
+
     static bool CheckNumbers(int factor)
     {
         using var round = Temporary.Open();
@@ -55,7 +83,31 @@ static class Program
             m.ToByteArray().Length > 8 && m.Sign == 1;
     }
 
-#if LOCAL_PATH_LEAK
+#if LIST_RETURN
+    static string Leak()
+    {
+        using var round = Temporary.Open();
+        var words = new System.Collections.Generic.List<string> { "a" };
+        return words[0];
+    }
+#elif LIST_STRUCT
+    // A BigInteger can hold an array, so it isn't a plain number.
+    static BigInteger Leak(BigInteger item)
+    {
+        using var round = Temporary.Open();
+        var items = new System.Collections.Generic.List<BigInteger>();
+        items.Add(item);
+        return items[0];
+    }
+#elif LIST_GENERIC
+    static T Leak<T>(T item)
+    {
+        using var round = Temporary.Open();
+        var items = new System.Collections.Generic.List<T>();
+        items.Add(item);
+        return items[0];
+    }
+#elif LOCAL_PATH_LEAK
     static string saved;
 #elif BIGINT_LEAK
     static BigInteger saved;
@@ -138,7 +190,7 @@ static class Program
         if (LocalPathLength(arena, "file:///a%20b") != 4 || arena.Used != before)
             result = -1;
         if (FactorialDigits(arena, 100) != 158 || arena.Used != before ||
-            FactorialDigits(arena, 20) != 19 || arena.Used != before || !CheckNumbers(3))
+            FactorialDigits(arena, 20) != 19 || arena.Used != before || !CheckNumbers(3) || !CheckItems())
             result = -1;
         if (marker != 0 && (AcrossYield(arena, marker) != marker || arena.Used != before))
             result = -1;
