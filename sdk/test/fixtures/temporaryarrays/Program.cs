@@ -126,6 +126,33 @@ static class Program
         return -2;
     }
 
+    // A Release build gives loops over the same type one local. The loops
+    // around the scope store their own value in it before they read it.
+    static int EachAround(string text, List<string> outer, string[] parts)
+    {
+        int total = 0;
+        for (int round = 0; round < 2; round++)
+        {
+            foreach (string word in outer) total += word.Length;
+            using (Temporary.Open())
+            {
+                var words = new List<string> { text.Trim() };
+                foreach (string word in words) total += 10 * word.Length;
+            }
+            foreach (string word in outer) total += word.Length;
+        }
+        using (Temporary.Open())
+        {
+            foreach (string part in text.Split('e')) total += part.Trim().Length;
+        }
+        foreach (string part in parts)
+        {
+            string copy = part;
+            total += copy.Length;
+        }
+        return total;
+    }
+
 #if REJECT
     static readonly List<string> kept = new();
     static string saved = "";
@@ -228,6 +255,49 @@ static class Program
         return steps;
     }
 
+    static bool BadEachLater(string text)
+    {
+        List<string>.Enumerator each;
+        using (Temporary.Open())
+        {
+            var words = new List<string> { text.Trim() };
+            each = words.GetEnumerator();
+        }
+        return each.MoveNext();
+    }
+
+    // Only some ways to the read store a new value first.
+    static void BadSometimes(string text, int which)
+    {
+        string last;
+        using (Temporary.Open()) last = text.Trim();
+        switch (which)
+        {
+            case 0: last = "a"; break;
+            case 1: last = "b"; break;
+            case 2: break;
+        }
+        saved = last;
+    }
+
+    static void BadNextRound(string text)
+    {
+        string last = "";
+        for (int i = 0; i < 2; i++)
+        {
+            Console.WriteLine(last);
+            using (Temporary.Open()) last = text.Trim();
+        }
+    }
+
+    static void BadReference(string text)
+    {
+        string last = "";
+        ref string kept = ref last;
+        using (Temporary.Open()) last = text.Trim();
+        saved = kept;
+    }
+
     // A helper's finally may only dispose the enumerator of a foreach.
     static int CountAndSave(List<string> words)
     {
@@ -279,6 +349,7 @@ static class Program
         string text = "tea , coffee , milk";
         for (int i = 0; i < 5; i++) text += " , " + text;
         var sweet = new List<string> { "sugar", " mint " };
+        string[] parts = { "a", "bc" };
         long before = 0;
         for (int i = 0; i <= 100; i++)
         {
@@ -294,6 +365,7 @@ static class Program
                 Highest(equal) != 1f / 1024) return 4;
             if (LongestWord(text) != 6 || CountMixed(" tea ") != 3) return 7;
             if (EachWord("tea, coffee ,milk,stop,cake", sweet) != 339) return 8;
+            if (EachAround(" tea ", sweet, parts) != 109) return 9;
             if (i == 0) before = GC.GetTotalAllocatedBytes();
             if (GC.GetTotalAllocatedBytes() != before) return 5;
         }

@@ -499,14 +499,13 @@ static partial class TemporaryCheck
                     // Check outside uses and address aliases once per slot.
                     if (scope >= 0 && temporaryWrites.TryAdd(local, source.Source))
                     {
-                        var read = method.Body.Instructions.FirstOrDefault(i => Local(i) == local &&
-                            i.OpCode.Name.StartsWith("ldloc") && !region.Contains(i));
-                        if (read != null)
+                        if (ReadAfterScope(method, body, region, local) is { } read)
                             throw new Refusal(method, read, "ZERO035",
                                 $"'{source.Source}' may be used after disposal. Use it before closing the scope.");
                         if (method.Body.Instructions.Any(i => Local(i) == local &&
                             (i.OpCode.Code is Code.Ldloca or Code.Ldloca_S) && !LookupOutput(i) && !IsTrySendOut(i) &&
                             !StreamOutputs(i, region, targets) && (library || ListStep(i, region, targets) == null) &&
+                            !IsOuterListStep(method, i, region) &&
                             !ProcessAddress(i, region, targets) && !TensorAddress(i, region, targets) &&
                             BigIntegerRead(i, region, targets) == null && JsonRead(i, region, targets, contracts) == null &&
                             EventProperty(i, region, targets, contracts) == null &&
