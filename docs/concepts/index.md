@@ -22,7 +22,7 @@ If you know .NET, most of your knowledge is still right. Two things are differen
    the program ends, unless you create it in a place that you free yourself. For a short program
    that doesn't matter. For a long one, [Memory without a GC](memory.html) helps you choose the
    right place.
-`try`, `catch` and `finally` work as you know them, from the first SDK after 0.27.0. In 0.27.0 and earlier,
+`try`, `catch` and `finally` work as you know them, from SDK 0.28.0 on. In 0.27.0 and earlier,
 [`catch` blocks don't run](../how-to/errors/without-catch-blocks.html).
 
 **If you read only one page, read [Memory without a GC](memory.html).** If you prefer to learn by
