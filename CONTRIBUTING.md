@@ -185,7 +185,8 @@ when its contents can be released. Test both language versions with the native S
 For pushes to `master` and for pull requests, CI (`.github/workflows/test.yml`) runs `./test.sh` on
 Linux x64 and arm64, Windows under Wine, Windows arm64 on an arm64 Windows runner, UEFI x64 and arm64 in QEMU, macOS (compiled on Linux, linked
 and run on an Apple Silicon runner) and WebAssembly. It runs the SDK's tests on every host
-(`sdk.yml`).
+(`sdk.yml`). Each workflow ends with one job that passes only if none of the others failed:
+"all tests" and "all SDK tests". Both must pass before a pull request is merged.
 
 ### The samples on .NET
 
