@@ -139,7 +139,8 @@ The site is `docs/`, built by `scripts/build-docs.py` into `output/`, deployed f
 - `master` needs a pull request whose "all tests" check passed; it need not be up to date with
   `master`. `gh pr merge N --merge` merges at once (there is no merge queue: GitHub has them only
   for repositories an organization owns). A macOS job "cancelled" with no steps (no runner) fails
-  "all tests", so rerun it (`gh run rerun <id> --failed`) before merging.
+  "all tests", so rerun it (`gh run rerun <id> --failed`) before merging. The SDK's tests have a
+  check of their own, "all SDK tests" (`sdk.yml`): wait for it too.
 - Two pull requests that pass alone can fail together. When merging several that touch shared
   budgets (Guards, C64/R4 sizes), `gh pr update-branch` the next one and wait for CI, or check
   `master`'s run after each merge.
