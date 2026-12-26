@@ -150,8 +150,8 @@ let sumChecked (memory: Arena) count =
 ```
 
 **Don't use `AllocateObjectsHere()` with a `Reset()` here.** After the `try`, an exception of another type skips the
-`Reset`, and the arena stays full. In a `finally`, the `Reset` frees that exception while it is still on its way to the
-caller, who then reads freed memory.
+`Reset`, and the arena stays full. A `Reset` in a `finally` runs before the caller's `catch`. The exception was made in
+the arena too, so it is already freed when the caller reads it.
 
 ## Two rules
 
@@ -163,7 +163,9 @@ may be in any state. If everything the request makes is in its scope, it is gone
 blocks still run, and a `lock` is released.
 
 In a native library, and in the other builds [where handlers don't run](without-catch-blocks.html), use `Catch.Run`
-in place of the `try`, with the scope inside its callback.
+in place of the `try`, with the scope inside its callback. A `Temporary.Open` scope is freed there too. An
+`OpenObjectScope()` isn't, because the exception skips the end of its `using`. Call `memory.Reset()` after `Catch.Run`,
+when you have finished with the exception it returned.
 
 <a id="what-throws-outofmemoryexception"></a>
 
