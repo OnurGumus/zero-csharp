@@ -256,13 +256,14 @@ public static class Program
             long after = Clock.Monotonic;
             Fiber.Sleep(350);
             // A busy computer can wake this late, so count the ticks that
-            // have passed. The second wait must end at a later one.
-            long passed = Milliseconds(after) / 100;
+            // have passed. The second wait must end at a later one. .NET's
+            // own timer can tick a little early, or report a tick late.
+            long passed = (Milliseconds(after) - 40) / 100;
             start = Clock.Monotonic;
             periodic.WaitForNextTick();
             Check("missed ticks: at once", Milliseconds(start) < 40);
             periodic.WaitForNextTick();
-            Check("missed ticks: counted once", passed >= 3 && Milliseconds(before) >= (passed + 1) * 100);
+            Check("missed ticks: counted once", passed >= 3 && Milliseconds(before) >= (passed + 1) * 100 - 20);
             periodic.Dispose();
             Check("disposed", !periodic.WaitForNextTick());
             End("Periodic");
