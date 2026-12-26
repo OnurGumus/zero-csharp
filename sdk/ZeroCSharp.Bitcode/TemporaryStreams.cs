@@ -11,8 +11,47 @@ static partial class TemporaryCheck
     const string ReaderDispose = "System.Void System.IO.TextReader::Dispose()";
     const string ReaderDisposeSlot = "System.Void System.IO.TextReader::Dispose(System.Boolean)";
     const string ReaderDisposeOverride = "System.Void System.IO.StreamReader::Dispose(System.Boolean)";
+    const string StreamReadArray = $"System.Int32 {StreamType}::Read(System.Byte[],System.Int32,System.Int32)";
+    const string StreamWriteArray = $"System.Void {StreamType}::Write(System.Byte[],System.Int32,System.Int32)";
     const string ReadBytes = "System.ReadOnlySpan`1<System.Byte>";
     const string WriteBytes = "System.Span`1<System.Byte>";
+
+    const string TryOpenStream = "System.Boolean System.IO.FileStream::TryOpen(System.String,System.IO.FileMode,System.IO.FileAccess,System.IO.FileStream&,FileError&,System.Int32)";
+    const string OpenStreamCtor = "System.Void System.IO.FileStream::.ctor(System.String,System.IO.FileMode,System.IO.FileAccess,System.Int32,FileError&)";
+
+    // The wrapper stores only null or the new FileStream into the out slot.
+    // Its private constructor is the same leaf as the public constructors.
+    static void VerifyTryOpen(ModuleDefinition module, List<string> signatures)
+    {
+        var method = module.GetType("System.IO.FileStream").Methods.Single(m => m.FullName == TryOpenStream);
+        var il = method.Body.Instructions;
+        if (!method.IsStatic || method.Body.HasExceptionHandlers ||
+            !il.Select(i => i.OpCode.Code).SequenceEqual(new[] {
+                Code.Ldarg_0, Code.Ldarg_1, Code.Ldarg_2, Code.Ldarg_S, Code.Ldarg_S, Code.Newobj,
+                Code.Stloc_0, Code.Ldarg_3, Code.Ldarg_S, Code.Ldind_I4, Code.Brfalse_S, Code.Ldnull,
+                Code.Br_S, Code.Ldloc_0, Code.Stind_Ref, Code.Ldarg_3, Code.Ldind_Ref, Code.Ldnull,
+                Code.Cgt_Un, Code.Ret }) ||
+            il[3].Operand != method.Parameters[5] || il[4].Operand != method.Parameters[4] ||
+            il[5].Operand is not MethodDefinition { FullName: OpenStreamCtor } ||
+            il[8].Operand != method.Parameters[4] || il[10].Operand != il[13] || il[12].Operand != il[14])
+            throw new ToolFailure("temporary-contracts", "Cannot verify FileStream.TryOpen.");
+        signatures.Add(TryOpenStream);
+    }
+
+    // Consume both out locals and a literal buffer size together. No jump
+    // may enter the sequence with a different address on the stack.
+    static bool StreamOutputs(Op op, HashSet<Op> region, HashSet<Op> targets)
+    {
+        static bool Address(Op i, string type) => i.OpCode.Code is Code.Ldloca or Code.Ldloca_S &&
+            i.Operand is VariableDefinition { VariableType: var t } && t.FullName == type && t.Scope.Name == "BflatLib";
+        bool Direct(Op i) => region.Contains(i) && !targets.Contains(i);
+        return region.Contains(op) && Address(op, "System.IO.FileStream") &&
+            Direct(op.Next) && Address(op.Next, "FileError") &&
+            Direct(op.Next.Next) && op.Next.Next.OpCode.Code is >= Code.Ldc_I4_0 and <= Code.Ldc_I4 &&
+            Direct(op.Next.Next.Next) && op.Next.Next.Next is { OpCode.Code: Code.Call,
+                Operand: MethodReference { HasThis: false, FullName: TryOpenStream,
+                    DeclaringType.Scope: AssemblyNameReference { Name: "BflatLib" } } };
+    }
 
     // Consume the complete lowering of u8 and stackalloc byte[n]. Never
     // admit a free-standing field address or pointer into the analysis.
@@ -31,15 +70,6 @@ static partial class TemporaryCheck
         return true;
     }
 
-    static bool ByteArrayData(Op op, HashSet<Op> region, HashSet<Op> targets) =>
-        op.Operand is FieldDefinition { IsStatic: true, RVA: > 0 } &&
-        op.Previous is { OpCode.Code: Code.Dup, Previous: { OpCode.Code: Code.Newarr,
-            Operand: TypeReference { MetadataType: MetadataType.Byte } } } &&
-        region.Contains(op.Previous.Previous) && !targets.Contains(op.Previous) && !targets.Contains(op) &&
-        op.Next is { OpCode.Code: Code.Call, Operand: MethodReference method } &&
-        region.Contains(op.Next) && !targets.Contains(op.Next) && FromCore(method.DeclaringType) &&
-        method.FullName == "System.Void System.Runtime.CompilerServices.RuntimeHelpers::InitializeArray(System.Array,System.RuntimeFieldHandle)";
-
     static bool ByteArraySpan(MethodReference ctor) =>
         ctor.Name == ".ctor" && FromCore(ctor.DeclaringType) && ctor.DeclaringType.FullName is ReadBytes or WriteBytes &&
         Takes(ctor, "!0[]");
@@ -52,9 +82,7 @@ static partial class TemporaryCheck
         bool library = contracts == null;
         if (library && FromCore(ctor.DeclaringType))
         {
-            if (ctor.FullName is "System.Void System.String::.ctor(System.Char[],System.Int32,System.Int32)" or
-                "System.Void System.ArgumentNullException::.ctor(System.String)" or
-                "System.Void System.ObjectDisposedException::.ctor(System.String)") return inputs[0];
+            if (ctor.FullName == "System.Void System.String::.ctor(System.Char[],System.Int32,System.Int32)") return inputs[0];
             if (ctor.DeclaringType.FullName is CharSpanName or ReadBytes && Takes(ctor, "!0[]", "System.Int32", "System.Int32"))
                 return inputs[1].Read();
         }
@@ -72,8 +100,11 @@ static partial class TemporaryCheck
             (Takes(ctor) || Takes(ctor, "System.Int32") || Takes(ctor, "System.Byte[]") ||
              Takes(ctor, "System.Byte[]", "System.Boolean")))
             return inputs[0] with { Receiver = TemporaryReceiver.Stream };
+        if (contracts != null && StreamWriterCreation(ctor, inputs) && contracts.Value.Contains(ctor.FullName))
+            return inputs[0] with { Receiver = TemporaryReceiver.StreamWriter };
         if (contracts != null && ctor.DeclaringType.FullName == ReaderType &&
-            inputs.Length >= 2 && inputs[1].Is(TemporaryReceiver.Stream) && contracts.Value.Contains(ctor.FullName))
+            inputs.Length >= 2 && (inputs[1].Is(TemporaryReceiver.Stream) || inputs[1].Is(TemporaryReceiver.Tls)) &&
+            contracts.Value.Contains(ctor.FullName))
             return inputs[0] with { Receiver = TemporaryReceiver.StreamReader };
         return null;
     }
@@ -90,6 +121,8 @@ static partial class TemporaryCheck
                 return new Value(TemporaryOrigin.Allocation, $"{call.Name} at {method.Name} IL_{op.Offset:x4}", TemporaryReceiver.Stream);
             return null;
         }
+        if (inputs[0].Is(TemporaryReceiver.StreamWriter))
+            return StreamWriterOperation(call, op.OpCode.Code, contracts.Value) ? nothing : null;
         bool stream = inputs[0].Is(TemporaryReceiver.Stream);
         bool reader = inputs[0].Is(TemporaryReceiver.StreamReader);
         if (!stream && !reader) return null;
@@ -107,8 +140,11 @@ static partial class TemporaryCheck
                 contracts.Value.Contains($"System.String {ReaderType}::{call.Name}()"))
                 return inputs[0].Read();
         }
-        // Both exact stream implementations copy synchronously. No async,
-        // CopyTo (arbitrary destination) or virtual dispatch to user code.
+        if (stream && call.FullName is CopyStream or CopyChunks &&
+            inputs[1].Is(TemporaryReceiver.Stream) && contracts.Value.Contains(call.FullName))
+            return nothing;
+        if (stream && call.FullName == ReadMinimum && contracts.Value.Contains(ReadMinimum)) return nothing;
+        // These checked streams copy synchronously.
         if (stream && type.FullName is StreamType or "System.IO.FileStream" or "System.IO.MemoryStream")
         {
             bool safe = call.Name switch

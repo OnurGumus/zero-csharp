@@ -1759,6 +1759,27 @@ test_cx16_target() {
     if ! run_in "$dir" cx16-again build -p:ZeroTarget=cx16 -v:n; then fail "$name" "the second build failed"; return; fi
     if grep -q "c64-bitcode" "$LOG"; then fail "$name" "the second build compiled again"; return; fi
 
+    # Check a real temporary scope with the 16-bit allocator. Keep the
+    # emulator's disk in this test's own directory.
+    local save
+    save=$(fixture native cx16-save)
+    cp sdk/test/fixtures/temporaryx16/Program.cs "$save/Program.cs"
+    if ! run_in "$save" cx16-save build -p:ZeroTarget=cx16; then
+        fail "$name" "temporary save failed to build"; return
+    fi
+    if bash -c 'source ./env.sh && find_x16_emulator > /dev/null' 2> /dev/null; then
+        mkdir -p "$save/bin/cx16" "$save/cx16"
+        cp env.sh "$save/"
+        cp cx16/run.sh cx16/watch.py cx16/input.py "$save/cx16/"
+        cp "$save/bin/Debug/$TFM/cx16/"{native.prg,NATIVE.BNK} "$save/bin/cx16/"
+        LOG=$save/result
+        if ! (cd "$save" && X16_SDCARD= cx16/run.sh native < /dev/null > "$LOG" 2>&1) ||
+           ! grep -q 'saved' "$LOG" ||
+           [ "$(od -An -tu1 "$save/bin/cx16/round.bin" | tr -d '[:space:]')" != 100 ]; then
+            fail "$name" "temporary save should write byte 100 without heap growth"; return
+        fi
+    fi
+
     math=$(fixture native cx16-math)
     cp samples/SmallMathFunctions.cs "$math/Program.cs"
     out=$math/bin/Debug/$TFM/cx16
@@ -5114,16 +5135,15 @@ test_temporary_arena() {
                ! run_limited 30 "$dir/result" "$(exe "$dir/bin/Debug/$TFM/$project")"; then
                 fail "$name" "$lang failed with Optimize=$opt"; return
             fi
-            for guard in ARENA_LEAK ARENA_TASK ARENA_FIBER ARENA_YIELD LOCAL_PATH_LEAK \
+            for guard in ARENA_LEAK ARENA_TASK ARENA_FIBER ARENA_YIELD_LEAK LOCAL_PATH_LEAK \
                          BIGINT_LEAK BIGINT_ARRAY BIGINT_RETURN BIGINT_TEXT BIGINT_PROVIDER; do
                 case "$guard" in
-                    ARENA_LEAK|LOCAL_PATH_LEAK|BIGINT_LEAK|BIGINT_TEXT) expect='ZERO035: .*saved' ;;
+                    ARENA_LEAK|ARENA_YIELD_LEAK|LOCAL_PATH_LEAK|BIGINT_LEAK|BIGINT_TEXT) expect='ZERO035: .*saved' ;;
                     BIGINT_ARRAY) expect='ZERO035: .*array element' ;;
                     BIGINT_RETURN) expect='ZERO035: .*after disposal' ;;
                     BIGINT_PROVIDER) expect='ZERO036: .*BigInteger.Parse' ;;
                     ARENA_TASK) expect='ZERO036: .*Task.Run' ;;
                     ARENA_FIBER) expect='ZERO036: .*Fiber.Spawn' ;;
-                    ARENA_YIELD) expect='ZERO036: .*Fiber.Yield' ;;
                 esac
                 if run_in "$dir" "arena-$lang-$opt-$guard" build -p:AllowUnsafeBlocks=true \
                     -p:ZeroBuildsNative=false -p:Optimize="$opt" -p:DefineConstants="$guard" ||
@@ -5194,6 +5214,1577 @@ test_temporary_docs() {
     pass "$name"
 }
 
+# Inject static stores into a copy of the SDK library. Even with the
+# original signatures, the packaging pass must refuse the changed IL.
+check_temporary_contracts() {
+    local name=$1 kind=$2 script=$3 method expected
+    local diagnostic='ZERO035: .*saved'
+    if [ "$kind" = catch ]; then diagnostic='Cannot verify Catch.Run(Action) dispatch'; fi
+    shift 3
+    local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
+    local tools=$payload/tools/zero-bitcode copy=$WORK/$kind-contracts
+    mkdir -p "$copy"
+    LOG=$WORK/$kind-contracts.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec "sdk/test/fixtures/$script" \
+        "$payload/ref/BflatLib.dll" "$copy" > "$LOG" 2>&1; then
+        fail "$name" "could not build retaining $kind methods"; return 1
+    fi
+    for method in "$@"; do
+        expected=$diagnostic
+        if [ "$kind" = certificates ] && [ "$method" = Roots ]; then expected='ZERO035: .*X509Certificate2Collection::Add'; fi
+        if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$copy/$method.dll" "$copy/new.txt" > "$LOG" 2>&1 ||
+           ! grep -q "$expected" "$LOG"; then
+            fail "$name" "generated a contract for retaining $method"; return 1
+        fi
+    done
+}
+
+test_temporary_culture() {
+    check_temporary_text culture "temporary culture formatting" Save Return Case Provider Date Mixed Set
+}
+
+test_temporary_sorting() {
+    check_temporary_text sorting "temporary text sorting" Save Item Return Unknown Choice Outer
+}
+
+test_temporary_json_reader() {
+    check_temporary_text jsonreader "temporary UTF-8 JSON reader" Save Return Bytes Reader MixedReader Late Options Encoding
+}
+
+test_temporary_dates() {
+    check_temporary_text dates "temporary date and time formatting" Save Return Provider Date Interval
+}
+
+test_temporary_builders() {
+    check_temporary_text builders "temporary builders and formatting" \
+        Save Return Draft Wrong Copy Older Array Object Custom Handler Reuse Late View
+}
+
+check_temporary_text() {
+    local kind=$1 name=$2 lang project dir opt guard code expect
+    local unsafe=false
+    if [ "$kind" = builders ] || [ "$kind" = dates ]; then unsafe=true; fi
+    shift 2
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "$kind-$lang")
+        if [ "$kind-$lang" = dates-cs ]; then
+            # Run the five original date excerpts verbatim inside CheckDates.
+            awk '
+                /docs:(formats|build|offsets|dateonly|timespan)$/ { keep=1; count++ }
+                /docs:end/ { keep=0 }
+                keep { print }
+                END { if (count != 5) exit 1 }
+            ' samples/Dates.cs > "$dir/dates.txt" || { fail "$name" "missing Dates.cs excerpts"; return; }
+            sed "/insert: Dates.cs/r $dir/dates.txt" sdk/test/fixtures/temporarydates/Program.cs > "$dir/Program.cs"
+        elif [ "$kind-$lang" = builders-cs ]; then
+            # Run all four formatting excerpts verbatim inside CheckFormats.
+            awk '
+                /docs:(integers|doubles|decimal|format)$/ { keep=1; count++ }
+                /docs:end/ { keep=0 }
+                keep { print }
+                END { if (count != 4) exit 1 }
+            ' samples/Formats.cs > "$dir/formats.txt" || { fail "$name" "missing Formats.cs excerpts"; return; }
+            sed "/insert: Formats.cs/r $dir/formats.txt" sdk/test/fixtures/temporarybuilders/Program.cs > "$dir/Program.cs"
+        else
+            cp "sdk/test/fixtures/temporary$kind/Program.$lang" "$dir/Program.$lang"
+        fi
+        # One warm-up followed by a hundred measured rounds.
+        awk '{print; line[NR]=$0} END {for(i=0;i<100;i++) for(j=1;j<=NR;j++) print line[j]}' \
+            "sdk/test/fixtures/temporary$kind/expected.txt" > "$dir/expected"
+        for opt in true false; do
+            if ! run_in "$dir" "$kind-$lang-$opt" build -p:AllowUnsafeBlocks="$unsafe" --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            # Each invalid method should get its own diagnostic in one build.
+            if run_in "$dir" "$kind-$lang-$opt-reject" build -p:AllowUnsafeBlocks="$unsafe" -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe $kind operations with Optimize=$opt"; return
+            fi
+            for guard in "$@"; do
+                case "$guard" in
+                    Wrong) code=036; expect='StrBuilder.Create' ;;
+                    Copy) code=036; expect='StrBuilder.ToArenaString' ;;
+                    Older) code=036; expect='builder from outside the scope' ;;
+                    Array|Object) code=036; expect='Console.WriteLine' ;;
+                    Custom) code=036; expect='String.Format with an unverified provider' ;;
+                    Handler|Reuse)
+                        [ "$lang" = cs ] || continue
+                        code=036; expect='unverified builder or arena' ;;
+                    View) [ "$lang" = cs ] || continue; code=035; expect='after disposal' ;;
+                    Save) code=035; expect=saved ;;
+                    Provider|Date|Mixed|Interval) code=036; expect='unverified format provider' ;;
+                    Unknown|Choice) code=036; expect='unresolved callback' ;;
+                    Reader|MixedReader) code=036; expect='JSON reader from outside the scope' ;;
+                    Options) code=036; expect='Utf8JsonReader.ctor' ;;
+                    Encoding) code=036; expect='Encoding.GetBytes' ;;
+                    Outer) code=036; expect='sorting an outer list' ;;
+                    Set) code=036; expect='set_CurrentCulture' ;;
+                    *) code=035; expect='after disposal' ;;
+                esac
+                if ! grep -q "ZERO$code: .*[Bb]ad$guard.*$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    if [ "$kind" = builders ]; then
+        check_temporary_contracts "$name" builders temporarybuilders/RetainText.fsx \
+            Create Format Literal Copy Concat Print || return
+    fi
+    if [ "$kind" = jsonreader ]; then
+        check_temporary_contracts "$name" jsonreader temporaryjsonreader/RetainReader.fsx \
+            ValueTextEquals GetString Error JsonException || return
+    fi
+    pass "$name"
+}
+
+test_temporary_regex() {
+    local name="temporary regex replacement" lang project dir opt guard code expect i guards
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "regex-$lang")
+        cp "sdk/test/fixtures/temporaryregex/Program.$lang" "$dir/Program.$lang"
+        guards="Save Return Other Pool Builder"
+        if [ "$lang" = cs ]; then guards="$guards Callback"; fi
+        for i in {1..11}; do
+            if [ "$lang" = cs ]; then cat sdk/test/fixtures/temporaryregex/expected.txt
+            else grep -v '^6 apples, 24 pears$' sdk/test/fixtures/temporaryregex/expected.txt; fi
+        done > "$dir/expected"
+        for opt in true false; do
+            if ! run_in "$dir" "regex-$lang-$opt" build -p:AllowUnsafeBlocks=true --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            # Each invalid method should get its own diagnostic in one build.
+            if run_in "$dir" "regex-$lang-$opt-reject" build -p:AllowUnsafeBlocks=true -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe replacement with Optimize=$opt"; return
+            fi
+            for guard in $guards; do
+                case "$guard" in
+                    Save) code=035; expect=saved ;;
+                    Return) code=035; expect='after disposal' ;;
+                    *) code=036; expect='Regex call' ;;
+                esac
+                if ! grep -q "ZERO$code: .*[Bb]ad$guard .*$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" regex temporaryregex/RetainRegex.fsx \
+        Replace Builder Expand TakeString || return
+    pass "$name"
+}
+
+test_temporary_json_views() {
+    local name="temporary JSON element operations" lang project dir opt guard code expect i
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "views-$lang")
+        cp "sdk/test/fixtures/temporaryjsonviews/Program.$lang" "$dir/Program.$lang"
+        for i in {1..11}; do cat sdk/test/fixtures/temporaryjsonviews/expected.txt; done > "$dir/expected"
+        for opt in true false; do
+            if ! run_in "$dir" "views-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            # Each invalid method should get its own diagnostic in one build.
+            if run_in "$dir" "views-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe element operations with Optimize=$opt"; return
+            fi
+            for guard in Save Object Array Property Name Child Item Output Merged Bytes; do
+                case "$guard" in
+                    Save) code=035; expect=saved ;;
+                    Output|Merged) code=036; expect=JsonElement.WriteTo ;;
+                    *) code=035; expect='after disposal' ;;
+                esac
+                if ! grep -q "ZERO$code: .*[Bb]ad$guard .*$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" views temporaryjsonviews/RetainView.fsx \
+        JsonElementEnumerateObject JsonElementEnumerateArray JsonElementget_ValueKind \
+        JsonPropertyget_Name JsonPropertyget_Value ObjectEnumeratorGetEnumerator \
+        ObjectEnumeratorMoveNext ObjectEnumeratorget_Current ObjectEnumeratorDispose \
+        ArrayEnumeratorGetEnumerator ArrayEnumeratorMoveNext ArrayEnumeratorget_Current \
+        ArrayEnumeratorDispose JsonElementWriteTo JsonElementWriteRow \
+        JsonElementDeepEquals JsonElementUnorderedEquals Utf8JsonWriterWriteNumberValue || return
+    pass "$name"
+}
+
+test_temporary_json_node() {
+    local name="temporary JsonNode" lang project dir opt guard code expect i
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "nodes-$lang")
+        cp "sdk/test/fixtures/temporaryjsonnode/Program.$lang" "$dir/Program.$lang"
+        local sample=sdk/test/fixtures/temporaryjsonnode/expected.txt
+        cat "$sample" > "$dir/expected"
+        for i in {1..10}; do sed 's/"title": "Dune"/"title": "Emma"/' "$sample" >> "$dir/expected"; done
+        for opt in true false; do
+            if ! run_in "$dir" "nodes-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            # Each invalid method should get its own diagnostic in one build.
+            if run_in "$dir" "nodes-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe nodes with Optimize=$opt"; return
+            fi
+            for guard in Save Child Text Path Value Parent Attach Append Insert Options Generic Merged Items Element; do
+                code=036
+                case "$guard" in
+                    Save) code=035; expect=saved ;;
+                    Child|Text|Path|Value) code=035; expect='after disposal' ;;
+                    Parent|Attach|Element) expect=JsonNode.set_Item ;;
+                    Append|Generic|Merged) expect=JsonArray.Add ;;
+                    Insert) expect=JsonArray.Insert ;;
+                    Items) expect=JsonArray.ctor ;;
+                    Options) expect=JsonNode.ToJsonString ;;
+                esac
+                if ! grep -q "ZERO$code: .*[Bb]ad$guard .*$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" nodes temporaryjsonnode/RetainNode.fsx \
+        JsonNodeParseString JsonNodeCreateNodeJsonElement JsonNodeAssignParentJsonNode JsonNodeget_ItemString \
+        JsonNodeset_ItemString JsonNodeGetPath JsonNodeGetValue JsonNodeToJsonStringJsonSerializerOptions \
+        JsonArrayget_List JsonArrayAddT JsonArrayInsertInt32 JsonObjectRemoveString \
+        JsonValueCreateString JsonValuePrimitiveWriteToUtf8JsonWriter JsonValueOfElementWriteToUtf8JsonWriter \
+        JsonSerializerOptionsset_WriteIndentedBoolean Comparer || return
+    pass "$name"
+}
+
+test_temporary_dom() {
+    local name="temporary XmlDocument" lang project dir opt guard expect cases
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "dom-$lang")
+        cp "sdk/test/fixtures/temporarydom/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "dom-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! without_cr "$LOG" ||
+               [ "$(grep -Fxc 'Dune: 1965' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc '1984: 1949' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc '<library><book id="1" year="1966"><title>Dune</title><author>Frank Herbert</author></book><book id="3"><title>Emma</title><note>&lt;new&gt;</note></book></library>' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc '<?xml version="1.0" encoding="utf-16"?>' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc '    <title>1984</title>' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc '<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom"><entry xml:lang="en"><title>Updates &amp; news</title></entry></feed>' "$LOG")" != 10 ]; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            cases="SAVE CHILD LIST TEXT OUTER ATTACH OUTPUT"
+            if [ "$lang" = cs ]; then cases="$cases MERGE TABLE WRITER CURSOR PRINT ITERATE"; fi
+            for guard in $cases; do
+                case "$guard" in
+                    SAVE) expect='ZERO035: .*saved' ;;
+                    CHILD|LIST|TEXT|CURSOR|PRINT) expect='ZERO035: .*after disposal' ;;
+                    OUTER|MERGE) expect='ZERO036: .*XmlDocument.LoadXml' ;;
+                    ATTACH) expect='ZERO036: .*XmlNode.AppendChild' ;;
+                    OUTPUT) expect='ZERO036: .*XmlDocument.Save' ;;
+                    TABLE) expect='ZERO036: .*XmlDocument.ctor' ;;
+                    WRITER) expect='ZERO036: .*StringWriter.ctor' ;;
+                    ITERATE) expect='ZERO036: .*GetEnumerator' ;;
+                esac
+                if run_in "$dir" "dom-$lang-$opt-$guard" build -p:ZeroBuildsNative=false \
+                    -p:Optimize="$opt" -p:DefineConstants="$guard" ||
+                   ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" dom temporarydom/RetainDom.fsx \
+        XmlImplementation.ctor NameTable.ctor NameTableAddString \
+        XmlDocumentLoadXmlString XmlLoaderLoadXmlDocument XmlElementset_InnerXmlString XmlNodeAppendChildXmlNode \
+        XmlDocumentGetElementsByTagNameString XmlElementListGetEnumerator XmlElementListEnumeratorget_Current \
+        XmlEmptyElementListEnumeratorMoveNext XmlDocumentSaveTextWriter StringWriterWriteString \
+        StringWriterToString TextWriterDispose StringWriterDisposeBoolean || return
+    pass "$name"
+}
+
+test_temporary_xdocument() {
+    local name="temporary XML documents" lang project dir opt guard expect cases
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "tree-$lang")
+        cp "sdk/test/fixtures/temporaryxdocument/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "tree-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! without_cr "$LOG" ||
+               [ "$(grep -Fxc '<feed xmlns="http://www.w3.org/2005/Atom"><title>News</title><entry xml:lang="en"><title>Updates &amp; news</title></entry></feed>' "$LOG")" != 10 ]; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            cases="SAVE TEXT CHILD SEQUENCE OUTER ATTACH CONTENT ATTRIBUTE"
+            if [ "$lang" = cs ]; then
+                cases="$cases MERGE ITERATOR FORMAT"
+                if [ "$(grep -Fc '<book id="1" year="1966">' "$LOG")" != 11 ] ||
+                   [ "$(grep -Fc '<author>Frank Herbert</author>' "$LOG")" != 11 ] ||
+                   [ "$(grep -Fc '<title>Emma</title>' "$LOG")" != 11 ] ||
+                   grep -Fq 'id="2"' "$LOG"; then
+                    fail "$name" "wrong changes with Optimize=$opt"; return
+                fi
+            elif [ "$(grep -Fxc '<book><title>Emma</title></book>' "$LOG")" != 11 ]; then
+                fail "$name" "wrong title with Optimize=$opt"; return
+            fi
+            for guard in $cases; do
+                case "$guard" in
+                    SAVE) expect='ZERO035: .*saved' ;;
+                    TEXT|CHILD|SEQUENCE|FORMAT) expect='ZERO035: .*after disposal' ;;
+                    OUTER|ATTACH|MERGE) expect='ZERO036: .*XContainer.Add' ;;
+                    CONTENT) expect='ZERO036: .*XElement.*ctor' ;;
+                    ATTRIBUTE) expect='ZERO036: .*XElement.SetAttributeValue' ;;
+                    ITERATOR) expect='ZERO036: .*GetEnumerator' ;;
+                esac
+                if run_in "$dir" "tree-$lang-$opt-$guard" build -p:ZeroBuildsNative=false \
+                    -p:Optimize="$opt" -p:DefineConstants="$guard" ||
+                   ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" tree temporaryxdocument/RetainTree.fsx \
+        XDocumentParseString XElementParseString XContainerAddObject XElementSetAttributeValueXName \
+        XElementget_Value XNodeToString XContainerGetElementsXName IteratorMoveNext \
+        GetBorrow GetKey GetNameBorrow GetNameKey || return
+    pass "$name"
+}
+
+test_temporary_xml_serializer() {
+    local name="temporary XML serialization" dir opt guard code expect
+    can_build "$name" || return
+    dir=$(fixture cstemporary xml-serialization)
+    cp sdk/test/fixtures/temporaryxmlserializer/Program.cs "$dir/"
+    # Compile the annotated classes from the guide itself.
+    echo '#nullable enable' > "$dir/Models.cs"
+    sed -n '/^using System;/,/^namespace XmlSerializationSample;/p
+        /^\/\/ docs:types$/,/^\/\/ docs:end$/p
+        /^\/\/ docs:shapes$/,/^\/\/ docs:end$/p' samples/XmlSerialization.cs >> "$dir/Models.cs"
+    awk '{print; line[NR]=$0} END {for(i=0;i<100;i++) for(j=1;j<=NR;j++) print line[j]}' \
+        sdk/test/fixtures/temporaryxmlserializer/expected.txt > "$dir/expected"
+    for opt in true false; do
+        if ! run_in "$dir" "xml-serialization-$opt" build --no-incremental -p:Optimize="$opt" \
+            -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+            fail "$name" "build with Optimize=$opt"; return
+        fi
+        LOG=$dir/result
+        if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/cstemporary")") ||
+           ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+            fail "$name" "execution with Optimize=$opt"; return
+        fi
+        if run_in "$dir" "xml-serialization-$opt-reject" build -p:ZeroBuildsNative=false \
+            -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+            fail "$name" "accepted unsafe XML operations"; return
+        fi
+        for guard in Save Text Line Error Reader Writer Outer Namespace; do
+            case "$guard" in
+                Save) code=035; expect=saved ;;
+                Text|Line|Error) code=035; expect='after disposal' ;;
+                Reader|Outer) code=036; expect='XmlSerializer.Deserialize' ;;
+                Writer) code=036; expect='XmlSerializer.Serialize' ;;
+                Namespace) code=036; expect='XmlSerializerNamespaces.Add' ;;
+            esac
+            if ! grep -q "ZERO$code: .*Bad$guard.*$expect" "$LOG"; then
+                fail "$name" "$guard expected $expect"; return
+            fi
+        done
+        for guard in REGISTRY EQUALITY SETTER; do
+            expect='XML serializer registration or model'
+            if [ "$guard" = SETTER ]; then expect='WithHook.set_Text'; fi
+            if run_in "$dir" "xml-serialization-$opt-$guard" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants="$guard" ||
+               ! grep -q "ZERO036: .*$expect" "$LOG"; then
+                fail "$name" "$guard expected $expect"; return
+            fi
+        done
+    done
+    # A referenced assembly could register another serializer. Use the
+    # successful native build's DLL, not the last rejected one from obj.
+    local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
+    LOG=$WORK/xml-serialization-reference.log
+    if dotnet "$payload/tools/zero-bitcode/zero-bitcode.dll" check-temporary \
+        "$dir/bin/Debug/$TFM/cstemporary.dll" --references "$payload/ref/BflatLib.dll" \
+        "$payload/ref/FSharp.Control.dll" > "$LOG" 2>&1 ||
+       ! grep -q "ZERO036: .*XML serializer registration or model" "$LOG"; then
+        fail "$name" "accepted an open XML serializer registry"; return
+    fi
+    check_temporary_contracts "$name" xml-serialization temporaryxmlserializer/RetainSerializer.fsx \
+        Deserialize Serialize Callback ReadString WriteStartElement Add || return
+    pass "$name"
+}
+
+test_temporary_xml() {
+    local name="temporary XML" lang project dir opt guard expect cases
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "xml-$lang")
+        cp "sdk/test/fixtures/temporaryxml/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "xml-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! without_cr "$LOG" ||
+               [ "$(grep -Fxc '<book id="7"><title>Dune &amp; Children &lt;1&gt;</title></book>' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc '7' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc 'Dune & Children <1>' "$LOG")" != 11 ]; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            cases="SAVE WRITER TEXT INPUT SETTINGS OUTER"
+            if [ "$lang" = cs ]; then
+                cases="$cases TABLE MERGE SERIALIZER LATE"
+                if [ "$(grep -Fxc '<feed xmlns="http://www.w3.org/2005/Atom"><m:entry p2:lang="en" xmlns:p2="urn:meta" xmlns:m="urn:media"><title>Hi</title></m:entry></feed>' "$LOG")" != 11 ]; then
+                    fail "$name" "wrong namespaces with Optimize=$opt"; return
+                fi
+            fi
+            for guard in $cases; do
+                case "$guard" in
+                    SAVE|WRITER) expect='ZERO035: .*saved' ;;
+                    TEXT|LATE) expect='ZERO035: .*after disposal' ;;
+                    INPUT|SETTINGS) expect='ZERO036: .*XmlReader.Create' ;;
+                    TABLE) expect='ZERO036: .*XmlReaderSettings.set_NameTable' ;;
+                    OUTER) expect='ZERO036: .*XmlWriter.Create' ;;
+                    MERGE) expect='ZERO036: .*XmlReader.Read' ;;
+                    SERIALIZER) expect='ZERO036: .*XmlSerializer.Deserialize' ;;
+                esac
+                if run_in "$dir" "xml-$lang-$opt-$guard" build -p:ZeroBuildsNative=false \
+                    -p:Optimize="$opt" -p:DefineConstants="$guard" ||
+                   ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" xml temporaryxml/RetainXml.fsx \
+        XmlReaderCreateTextReader XmlReaderReadToFollowingString XmlTextReaderImplRead \
+        XmlReaderDispose XmlReaderDisposeBoolean XmlTextReaderImplClose \
+        XmlWriterCreateStringBuilder XmlWriterWriteElementStringString XmlWellFormedWriterWriteEndElement \
+        XmlWriterDispose XmlWriterDisposeBoolean XmlWellFormedWriterClose || return
+    pass "$name"
+}
+
+check_temporary_json_errors() {
+    local name=$1 dir=$2 label=$3 opt=$4
+    if run_in "$dir" "$label-reject" build -p:ZeroBuildsNative=false -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+        fail "$name" "$label accepted escaping JSON data"; return 1
+    fi
+    if [[ $label == json-* ]]; then
+        if ! grep -q 'ZERO035: .*[Bb]adPath.*savedPath' "$LOG" ||
+           ! grep -q 'ZERO035: .*[Bb]adException.*after disposal' "$LOG" ||
+           ! grep -q 'ZERO036: .*[Bb]adMessage.*get_Message' "$LOG"; then
+            fail "$name" "$label missed a saved path, escaped exception or virtual getter"; return 1
+        fi
+    elif ! grep -q 'ZERO035: .*BadPath.*after disposal' "$LOG" ||
+         ! grep -q 'ZERO035: .*savedPerson' "$LOG"; then
+        fail "$name" "$label missed an escaped path or saved person"; return 1
+    fi
+}
+
+test_temporary_json() {
+    local name="temporary JSON documents" lang project dir opt guard expect
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "json-$lang")
+        cp "sdk/test/fixtures/temporaryjson/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "json-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               [ "$(grep -c '^Oslo$' "$LOG")" != 1 ] || [ "$(grep -c '^Rome$' "$LOG")" != 10 ]; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if [ "$(grep -Fxc 'Invalid JSON at line 2, byte 1' "$LOG")" != 101 ] ||
+               [ "$(grep -Fxc 'Invalid JSON at line 0, byte 6' "$LOG")" != 101 ]; then
+                fail "$name" "$lang wrong UTF-8 error location with Optimize=$opt"; return
+            fi
+            check_temporary_json_errors "$name" "$dir" "json-$lang-$opt" "$opt" || return
+            for guard in DOC SAVE MERGE TEXT LATE STREAM; do
+                case "$guard" in
+                    DOC|SAVE|MERGE|TEXT) expect='ZERO035: .*saved' ;;
+                    LATE) expect='ZERO035: .*after disposal' ;;
+                    STREAM) expect='ZERO036: .*JsonDocument.Parse' ;;
+                esac
+                if run_in "$dir" "json-$lang-$opt-$guard" build -p:ZeroBuildsNative=false \
+                    -p:Optimize="$opt" -p:DefineConstants="$guard" ||
+                   ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" json temporaryjson/RetainDocument.fsx Parse get_RootElement Dispose GetString \
+        get_Path get_LineNumber get_BytePositionInLine || return
+    pass "$name"
+}
+
+test_temporary_json_serializer() {
+    local name="temporary JSON serialization" lang project dir opt guard expect cases
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "serializer-$lang")
+        cp "sdk/test/fixtures/temporaryserializer/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "serializer-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! without_cr "$LOG"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            cases=SAVE
+            if [ "$lang" = cs ]; then
+                if [ "$(grep -Fxc '{"Name":"Ada","Age":36}' "$LOG")" != 11 ] ||
+                   [ "$(grep -Fxc '{"Name":"Alan","Age":41}' "$LOG")" != 11 ] ||
+                   [ "$(grep -Fxc 'Up' "$LOG")" != 11 ] ||
+                   [ "$(grep -Fxc '    "X": 1,' "$LOG")" != 11 ] ||
+                   [ "$(grep -Fxc '    "Y": 2' "$LOG")" != 11 ]; then
+                    fail "$name" "wrong object or options with Optimize=$opt"; return
+                fi
+                if [ "$(grep -Fxc 'Hello Ada' "$LOG")" != 101 ] ||
+                   [ "$(grep -Fxc 'Invalid value at $.Age' "$LOG")" != 101 ] ||
+                   [ "$(grep -Fxc 'There is no person in the text.' "$LOG")" != 101 ]; then
+                    fail "$name" "wrong greeting or JSON path with Optimize=$opt"; return
+                fi
+                check_temporary_json_errors "$name" "$dir" "serializer-$lang-$opt" "$opt" || return
+                cases="$cases NAME TEXT CTOR SETTER GETTER INFORMATION MERGE OUTER READ_HOOK WRITE_HOOK"
+            elif [ "$(grep -Fxc '{"x":1,"y":2}' "$LOG")" != 11 ]; then
+                fail "$name" "wrong point with Optimize=$opt"; return
+            fi
+            for guard in $cases; do
+                case "$guard" in
+                    SAVE|CTOR|READ_HOOK|WRITE_HOOK) expect='ZERO035: .*saved' ;;
+                    NAME|TEXT) expect='ZERO035: .*after disposal' ;;
+                    SETTER) expect='ZERO036: .*Person.set_Name' ;;
+                    GETTER) expect='ZERO036: .*Point.get_X' ;;
+                    INFORMATION) expect='ZERO036: .*JsonSerializer.Deserialize' ;;
+                    MERGE) expect='ZERO036: .*JsonSerializer.Serialize' ;;
+                    OUTER) expect='ZERO035: .*Name.*BackingField' ;;
+                esac
+                if run_in "$dir" "serializer-$lang-$opt-$guard" build -p:ZeroBuildsNative=false \
+                    -p:Optimize="$opt" -p:DefineConstants="$guard" ||
+                   ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" serializer temporaryserializer/RetainSerializer.fsx \
+        Serialize Write Deserialize Chars Bytes || return
+    pass "$name"
+}
+
+test_temporary_json_writer() {
+    local name="temporary JSON writers" lang project dir opt guard expect
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "json-writer-$lang")
+        cp "sdk/test/fixtures/temporaryjsonwriter/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "json-writer-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! without_cr "$LOG" ||
+               [ "$(grep -Fxc '  "note": "say \u0022hi\u0022 \u003Cb\u003E",' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc '{"note":"say \"hi\" <b>","ratio":0.5}' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc '{"name":"Ada","born":1815}' "$LOG")" != 1 ] ||
+               [ "$(grep -Fxc '{"name":"Alan","born":1912}' "$LOG")" != 10 ] ||
+               [ "$(grep -Fxc '{"utc":"2026-12-01T09:30:00Z","istanbul":"2026-12-01T12:30:00.5+03:00"}' "$LOG")" != 11 ] ||
+               [ "$(grep -Fxc '{"id":"ca761232-ed42-11ce-bacd-00aa0057b223"}' "$LOG")" != 11 ]; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            for guard in OUTER MERGE OPTIONS RESET WRITER BUFFER TEXT LATE OLDER ENCODING; do
+                case "$guard" in
+                    RESET) expect='ZERO036: .*Utf8JsonWriter.Reset' ;;
+                    OUTER|MERGE|OPTIONS) expect='ZERO036: .*Utf8JsonWriter.ctor' ;;
+                    WRITER|BUFFER|TEXT) expect='ZERO035: .*saved' ;;
+                    LATE) expect='ZERO035: .*after disposal' ;;
+                    OLDER) expect='ZERO036: .*Utf8JsonWriter.WriteStringValue' ;;
+                    ENCODING) expect='ZERO036: .*Encoding.GetString' ;;
+                esac
+                if run_in "$dir" "json-writer-$lang-$opt-$guard" build -p:ZeroBuildsNative=false \
+                    -p:Optimize="$opt" -p:DefineConstants="$guard" ||
+                   ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" json-writer temporaryjsonwriter/RetainWriter.fsx \
+        .ctor SetOptions WriteString Flush Dispose DateTime DateTimeOffset Guid WriteTrimmedDate WriteQuotedAscii || return
+    pass "$name"
+}
+
+test_temporary_requests() {
+    local name="temporary request results and failures" lang project dir opt guard code
+    local tools=${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "requests-$lang")
+        cp "sdk/test/fixtures/temporaryrequests/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "requests-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! grep -q '^requests passed' "$LOG" || grep -qi unobserved "$LOG"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "requests-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe requests with Optimize=$opt"; return
+            fi
+            for guard in Drop Pending Branch Twice Outer Save Body; do
+                code=ZERO036
+                case "$guard-$lang" in Save-*|Body-cs) code=ZERO035 ;; esac
+                if ! grep -Eqi "$code: .*bad$guard( |@|>)" "$LOG"; then
+                    fail "$name" "$lang expected $code for $guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    LOG=$dir/modified.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec \
+        sdk/test/fixtures/temporaryrequests/Retain.fsx "$tools/../../ref/BflatLib.dll" "$dir" > "$LOG" 2>&1; then
+        fail "$name" "could not prepare altered libraries"; return
+    fi
+    for guard in Start get_Result WaitDone Resume Finish; do
+        local reason='Cannot verify synchronous wait'
+        case "$guard" in
+            Start) reason='Cannot verify async handler signal' ;;
+            Resume) reason='Cannot verify async handler completion' ;;
+            Finish) reason='ZERO035: .*saved' ;;
+        esac
+        if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$dir/$guard.dll" "$dir/new.txt" > "$LOG" 2>&1 ||
+           ! grep -q "$reason" "$LOG"; then
+            fail "$name" "accepted an altered $guard"; return
+        fi
+    done
+    pass "$name"
+}
+
+test_temporary_rounds() {
+    local name="temporary timers and shared counters" lang project dir opt guard code
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "rounds-$lang")
+        cp "sdk/test/fixtures/temporaryrounds/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "rounds-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! grep -q '^rounds passed' "$LOG" || grep -qi unobserved "$LOG"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "rounds-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe rounds with Optimize=$opt"; return
+            fi
+            for guard in Save Outer Loop Wait Guard Cell; do
+                code=ZERO036
+                case "$guard-$lang" in
+                    Save-*|Loop-cs) code=ZERO035 ;;
+                    Guard-cs|Cell-cs) continue ;;
+                esac
+                local pattern="bad$guard( |@|>)"
+                # Optimized F# can inline badSave into the delegate.
+                if [ "$guard" = Save ]; then
+                    pattern="(badSave|saveParent@[0-9]+[.]Invoke) .*field 'saved'"
+                fi
+                if ! grep -Eqi "$code: .*$pattern" "$LOG"; then
+                    fail "$name" "$lang expected $code for $guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    pass "$name"
+}
+
+test_temporary_reflection() {
+    local name="temporary reflection" lang project dir opt guard code cs
+    local tools=${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode
+    local tool=$tools/zero-bitcode.dll ref=$tools/../../ref
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "reflection-$lang")
+        cp "sdk/test/fixtures/temporaryreflection/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "reflection-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroReflection=Automatic -p:ZeroDebugChecks=true -p:ZeroGuardPages=true -p:DefineConstants=CHECK_HEAP; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 40 "$LOG" "$(exe "bin/Debug/$TFM/$project")"); then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            without_cr "$LOG"
+            if [ "$(grep -cx 'Tier = gold' "$LOG")" != 102 ] || [ "$(grep -cx 'Total = 42' "$LOG")" != 201 ] ||
+                ! grep -qx 'reflection passed' "$LOG" || grep -q 'Color' "$LOG"; then
+                fail "$name" "$lang output with Optimize=$opt"; return
+            fi
+            if [ "$lang" = cs ]; then
+                cs=$dir
+                cp "$dir/obj/Debug/$TFM/$project.dll" "$dir/original.dll"
+            fi
+            if run_in "$dir" "reflection-$lang-$opt-reject" build -p:ZeroReflection=Automatic \
+                -p:ZeroBuildsNative=false -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe reflection with Optimize=$opt"; return
+            fi
+            # PrintAll must reject the newly registered retaining getter as well.
+            for guard in BadGetter BadConstructor BadOutside BadInvoke BadArray BadSetter PrintAll \
+                         BadBox BadDescriptor BadInstance BadLate; do
+                code=ZERO036
+                case "$guard" in BadBox|BadDescriptor|BadInstance|BadLate) code=ZERO035 ;; esac
+                if ! grep -qi "$code: .*$guard " "$LOG"; then
+                    fail "$name" "$lang expected $code for $guard with Optimize=$opt"; return
+                fi
+            done
+        done
+        # The leaking getter exists in both builds, but only Full registers it.
+        if ! run_in "$dir" "reflection-$lang-auto" build -p:ZeroReflection=Automatic \
+                -p:ZeroBuildsNative=false -p:DefineConstants=FULL_ONLY ||
+           run_in "$dir" "reflection-$lang-full" build -p:ZeroReflection=Full \
+                -p:ZeroBuildsNative=false -p:DefineConstants=FULL_ONLY ||
+           ! grep -qi 'ZERO036: .*PrintAll ' "$LOG"; then
+            fail "$name" "$lang did not check the runtime lookup against the selected types"; return
+        fi
+        if dotnet_target_usable; then
+            if ! run_in "$dir" "reflection-$lang-dotnet" build -p:ZeroReflection=Automatic \
+                -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net -c Release ||
+                ! dotnet "$dir/bin/Release/net11.0/$project.dll" > "$dir/dotnet.out" ||
+                ! grep -q 'reflection passed' "$dir/dotnet.out"; then
+                fail "$name" "$lang .NET 11 comparison"; return
+            fi
+        fi
+    done
+    LOG=$cs/modified.log
+    local api=$ref/Zero.Reflection.dll input=$cs/generated.dll
+    local refs=("$ref/BflatLib.dll" "$ref/System.Private.CoreLib.dll")
+    if ! dotnet "$tool" reflect "$cs/original.dll" "$input" "$api" "${refs[@]}" > "$LOG" 2>&1 ||
+       ! dotnet "$tool" check-temporary "$input" --references "${refs[@]}" "$api" >> "$LOG" 2>&1 ||
+       ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec sdk/test/fixtures/temporaryreflection/Retain.fsx \
+           "$api" "$input" "$cs" >> "$LOG" 2>&1; then
+        fail "$name" "could not prepare altered libraries"; return
+    fi
+    for guard in GetValue Call Getter; do
+        local program=$input
+        local extra=$api
+        if [ "$guard" = Getter ]; then program=$cs/Getter.dll; else extra=$cs/$guard.dll; fi
+        if dotnet "$tool" check-temporary "$program" --references "${refs[@]}" "$api" "$extra" > "$LOG" 2>&1 ||
+           ! grep -q 'ZERO036: .*unverified reflection factory' "$LOG"; then
+            fail "$name" "accepted a retaining $guard"; return
+        fi
+    done
+    pass "$name"
+}
+
+test_temporary_channels() {
+    local name="temporary fiber channels and pipes" lang project dir opt guard code
+    local tools=${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "channels-$lang")
+        cp "sdk/test/fixtures/temporarychannels/Program.$lang" "$dir/Program.$lang"
+        awk 'BEGIN { for (i=0; i<101; i++) print "123123123"; print "channels passed" }' > "$dir/expected"
+        for opt in true false; do
+            if ! run_in "$dir" "channels-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 40 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "channels-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe fiber groups with Optimize=$opt"; return
+            fi
+            for guard in Missing Branch Gap Yield Action Outer Arena Send Pre After Pipe Save Log Buffer Nested; do
+                code=ZERO036
+                case "$guard" in Save|Log|Pipe|Buffer|Nested) code=ZERO035 ;; esac
+                local pattern="[Bb]ad$guard"
+                # Optimized F# can inline a worker into the delegate.
+                if [ "$guard" = Save ]; then pattern="($pattern|saveParent@[0-9]+.Invoke)"; fi
+                if [ "$guard" = Log ]; then pattern="($pattern|saveEntries@[0-9]+[.]Invoke)"; fi
+                if ! grep -Eq "$code: .*$pattern " "$LOG"; then
+                    fail "$name" "$lang expected $code for $guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    local lib=$tools/../../ref/BflatLib.dll diagnostic
+    LOG=$dir/modified.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec \
+        sdk/test/fixtures/temporarychannels/Retain.fsx "$lib" "$dir" > "$LOG" 2>&1; then
+        fail "$name" "could not modify scheduler and pipe"; return
+    fi
+    for guard in RunUntil Yield Write; do
+        diagnostic="ZERO035: .*saved"
+        if [ "$guard" = RunUntil ]; then diagnostic="Cannot verify that Fiber.Run waits"; fi
+        if [ "$guard" = Yield ]; then diagnostic="Cannot verify Fiber.Yield"; fi
+        if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$dir/$guard.dll" "$dir/new.txt" > "$LOG" 2>&1 ||
+           ! grep -q "$diagnostic" "$LOG"; then
+            fail "$name" "accepted a modified $guard"; return
+        fi
+    done
+    pass "$name"
+}
+
+test_temporary_script() {
+    local name="temporary ZeroScript price lookups" lang dir opt guard
+    local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
+    can_build "$name" || return
+    for lang in cs fs; do
+        dir=$(fixture temporaryscript "rule-$lang")
+        for opt in true false; do
+            if ! run_in "$dir" "rule-$lang-$opt" build "Rule.${lang}proj" --no-incremental \
+                -p:Optimize="$opt" -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/Debug/$TFM/Rule")") ||
+               ! grep -q 'prices passed' "$LOG"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "rule-$lang-$opt-reject" build "Rule.${lang}proj" -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe calls"; return
+            fi
+            for guard in '035: .*[Bb]adText .*after disposal' '036: .*[Bb]adOutput .*ldsflda' \
+                '036: .*[Bb]adAsync .*ScriptEngine.RunAsync'; do
+                if ! grep -q "ZERO$guard" "$LOG"; then
+                    fail "$name" "$lang expected ZERO$guard with Optimize=$opt"; return
+                fi
+            done
+        done
+        cp "$payload/ref/System.Private.CoreLib.dll" "$dir/other.dll"
+        printf '\0' >> "$dir/other.dll"
+        LOG=$dir/conflict.log
+        if dotnet "$payload/tools/zero-bitcode/zero-bitcode.dll" check-temporary \
+            "$dir/bin/Debug/$TFM/Rule.dll" --references "$payload/ref/BflatLib.dll" \
+            "$payload/ref/System.Private.CoreLib.dll" "$dir/other.dll" > "$LOG" 2>&1 ||
+           ! grep -q 'ZERO036: .*[Pp]rice .*Int32.TryParse with an unverified core' "$LOG"; then
+            fail "$name" "$lang ignored conflicting core libraries"; return
+        fi
+    done
+    pass "$name"
+}
+
+test_temporary_cache() {
+    local name="temporary memory cache" lang project dir opt guard
+    local packages=${NUGET_PACKAGES:-$HOME/.nuget/packages}
+    local payload=$packages/zerocsharp.sdk/$VERSION_FOLDER/payload
+    local tools=$payload/tools/zero-bitcode
+    local cache=$packages/zerocsharp.memorycache/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.MemoryCache.dll
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=optional
+        if [ "$lang" = fs ]; then project=optionalfs; fi
+        dir=$(fixture "$project" "cache-$lang")
+        cp "sdk/test/fixtures/temporarycache/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "cache-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 40 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! grep -q 'cache passed' "$LOG"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "cache-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe cache code"; return
+            fi
+            for guard in '035: .*[Bb]adText .*after disposal' '035: .*[Bb]adCache .*after disposal' \
+                '036: .*[Bb]adOuter ' '036: .*[Bb]adMixed ' '036: .*[Bb]adKey ' '036: .*[Bb]adLookup ' '036: .*[Bb]adOptions '; do
+                if ! grep -q "ZERO$guard" "$LOG"; then
+                    fail "$name" "$lang expected ZERO$guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    LOG=$dir/modified.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec \
+        sdk/test/fixtures/temporarycache/KeepKey.fsx "$cache" "$dir/other.dll" > "$LOG" 2>&1; then
+        fail "$name" "could not modify cache"; return
+    fi
+    for guard in other.dll other.dll.key other.dll.clock; do
+        if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
+            "$dir/new.txt" "$dir/$guard" > "$LOG" 2>&1 || ! grep -q 'ZERO035: Cannot verify MemoryCache' "$LOG"; then
+            fail "$name" "accepted an unsafe cache ($guard)"; return
+        fi
+    done
+    if dotnet "$tools/zero-bitcode.dll" temporary-loops "$dir/bin/Debug/$TFM/$project.dll" --diagnose-only \
+        "$payload/ref/FSharp.Control.dll" "$payload/ref/BflatLib.dll" "$cache" "$dir/other.dll" > "$LOG" 2>&1 ||
+       ! grep -q 'ZERO036: .*MemoryCacheOptions' "$LOG"; then
+        fail "$name" "accepted conflicting cache references"; return
+    fi
+    pass "$name"
+}
+
+test_temporary_threads() {
+    local name="temporary thread calls" lang project dir opt guard
+    local tools=${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "threads-$lang")
+        cp "sdk/test/fixtures/temporarythreads/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "threads-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 40 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! grep -q 'threads passed' "$LOG" || grep -qi unobserved "$LOG"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "threads-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe thread calls"; return
+            fi
+            if ! grep -q "ZERO035: .*[Bb]adKeep .*through field 'kept'" "$LOG"; then
+                fail "$name" "$lang kept the worker task with Optimize=$opt"; return
+            fi
+            for guard in Drop Skip Other Store Worker Source Publish; do
+                if ! grep -q "ZERO036: .*[Bb]ad$guard " "$LOG"; then
+                    fail "$name" "$lang expected ZERO036 for $guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    LOG=$dir/modified.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec \
+        sdk/test/fixtures/temporarythreads/SkipWait.fsx "$tools/../../ref/BflatLib.dll" "$dir/other.dll" > "$LOG" 2>&1; then
+        fail "$name" "could not modify Task.Result"; return
+    fi
+    if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$dir/other.dll" "$dir/new.txt" > "$LOG" 2>&1 ||
+       ! grep -q 'Cannot verify thread completion through .*Task' "$LOG"; then
+        fail "$name" "accepted a result that bypasses Wait"; return
+    fi
+    pass "$name"
+}
+
+test_temporary_waits() {
+    local name="temporary fiber waits and timeouts" lang project dir opt guard code
+    local tools=${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "waits-$lang")
+        cp "sdk/test/fixtures/temporarywaits/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "waits-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 40 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! grep -q 'waits passed' "$LOG" || grep -qi unobserved "$LOG" ||
+               [ "$(grep -c 'gave up' "$LOG")" != 2 ] || ! grep -q 'news page' "$LOG" ||
+               ! grep -q 'toast for table 4: ready' "$LOG" || ! grep -q 'tea for table 4: ready' "$LOG"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "waits-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe waits with Optimize=$opt"; return
+            fi
+            for guard in Delay Wait Race Source Register Outer Async Provider Save After; do
+                code=ZERO036
+                case "$guard" in Save|After) code=ZERO035 ;; esac
+                if ! grep -q "$code: .*[Bb]ad$guard " "$LOG"; then
+                    fail "$name" "$lang expected $code for $guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    local lib=$tools/../../ref/BflatLib.dll diagnostic
+    LOG=$dir/modified.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec \
+        sdk/test/fixtures/temporarywaits/Retain.fsx "$lib" "$dir" > "$LOG" 2>&1; then
+        fail "$name" "could not modify wait methods"; return
+    fi
+    for guard in Dispose Unlink Register WaitForNextTick; do
+        diagnostic="ZERO035: .*saved"
+        case "$guard" in Dispose|Unlink) diagnostic="Cannot verify cancellation callback removal" ;; esac
+        if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$dir/$guard.dll" "$dir/new.txt" > "$LOG" 2>&1 ||
+           ! grep -q "$diagnostic" "$LOG"; then
+            fail "$name" "accepted a retaining $guard"; return
+        fi
+    done
+    pass "$name"
+}
+
+test_temporary_compression() {
+    local name="temporary compression and ZIP files" lang project dir opt guard code kind
+    local packages=${NUGET_PACKAGES:-$HOME/.nuget/packages}
+    local payload=$packages/zerocsharp.sdk/$VERSION_FOLDER/payload
+    local tools=$payload/tools/zero-bitcode
+    local lib=$packages/zerocsharp.compression/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.Compression.dll
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "compression-$lang")
+        cp "sdk/test/fixtures/temporarycompression/Program.$lang" "$dir/Program.$lang"
+        sed -i.bak 's|</Project>|<ItemGroup><PackageReference Include="ZeroCSharp.Compression" Version="$(ZeroSdkVersion)" /></ItemGroup></Project>|' \
+            "$dir/$project.${lang}proj"
+        for opt in true false; do
+            if ! run_in "$dir" "compression-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            # ZipArchiveMode.Create and ExtractToFile need fresh paths.
+            mkdir "$dir/$opt"
+            LOG=$dir/result
+            if ! (cd "$dir/$opt" && run_limited 90 "$LOG" "$(exe "../bin/Debug/$TFM/$project")"); then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if ! same_output "$LOG" "sdk/test/fixtures/temporarycompression/expected.txt" "$dir/diff"; then
+                fail "$name" "$lang output with Optimize=$opt: $(cat "$dir/diff")"; return
+            fi
+            if [ "$opt" = true ]; then
+                cp "$lib" "$dir/other.dll"
+                printf '\0' >> "$dir/other.dll"
+                LOG=$dir/conflict.log
+                if dotnet "$tools/zero-bitcode.dll" check-temporary "$dir/bin/Debug/$TFM/$project.dll" \
+                    --references "$payload/ref/BflatLib.dll" "$lib" "$dir/other.dll" > "$LOG" 2>&1 ||
+                   ! grep -q 'ZERO036: .*[Pp]ack ' "$LOG" || ! grep -q 'ZERO036: .*[Ll]istZip ' "$LOG"; then
+                    fail "$name" "$lang accepted conflicting compression libraries"; return
+                fi
+            fi
+            if run_in "$dir" "compression-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe code with Optimize=$opt"; return
+            fi
+            for guard in Save Name List Result Outer Copy Archive Entry Mixed; do
+                code=ZERO036
+                case "$guard" in Save|Name|List|Result) code=ZERO035 ;; esac
+                if ! grep -q "$code: .*[Bb]ad$guard " "$LOG"; then
+                    fail "$name" "$lang expected $code for $guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    LOG=$dir/modified.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec \
+        sdk/test/fixtures/temporarycompression/Retain.fsx "$lib" "$dir" > "$LOG" 2>&1; then
+        fail "$name" "could not modify compression library"; return
+    fi
+    for kind in CompressionStream ZipArchiveEntry; do
+        if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
+            "$dir/new.txt" "$dir/$kind.dll" > "$LOG" 2>&1 || ! grep -q 'ZERO035: .*saved' "$LOG"; then
+            fail "$name" "accepted a retaining $kind"; return
+        fi
+    done
+    pass "$name"
+}
+
+test_temporary_database() {
+    local name="temporary database commands" lang project dir opt guard code cases lib
+    local packages=${NUGET_PACKAGES:-$HOME/.nuget/packages}
+    local payload=$packages/zerocsharp.sdk/$VERSION_FOLDER/payload
+    local data=$packages/zerocsharp.data/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.Data.dll
+    local sqlite=$packages/zerocsharp.data.sqlite/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.Data.Sqlite.dll
+    local pg=$packages/zerocsharp.data.postgresql/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.Data.PostgreSql.dll
+    can_build "$name" || return
+    case "$HOST_OS" in
+        Darwin) if [ -z "${ZeroLibraryPath:-}" ] &&
+                   { [ ! -f /opt/homebrew/opt/sqlite/lib/libsqlite3.dylib ] ||
+                     [ ! -f /opt/homebrew/opt/libpq/lib/libpq.dylib ]; }; then
+                    skip "$name" "install sqlite and libpq with Homebrew"; return
+                fi
+                local ZeroLibraryPath=${ZeroLibraryPath:-"/opt/homebrew/opt/sqlite/lib;/opt/homebrew/opt/libpq/lib"}
+                export ZeroLibraryPath ;;
+        Linux)  if [ -z "${ZeroLibraryPath:-}" ]; then
+                    for lib in sqlite3 pq; do
+                        if ! compgen -G "/usr/lib/*/lib$lib.so" >/dev/null && [ ! -e "/usr/lib64/lib$lib.so" ]; then
+                            skip "$name" "install libsqlite3-dev and libpq-dev"; return
+                        fi
+                    done
+                fi ;;
+        *) skip "$name" "needs Linux or macOS"; return ;;
+    esac
+    for lang in cs fs; do
+        project=database
+        if [ "$lang" = fs ]; then project=databasefs; fi
+        dir=$(fixture "$project" "temporary-data-$lang")
+        cp "sdk/test/fixtures/temporarydatabase/Program.$lang" "$dir/Program.$lang"
+        # Compile both providers in the same program.
+        sed -i.bak 's/PackageReference Condition="[^"]*"/PackageReference/' "$dir/$project.${lang}proj"
+        for opt in true false; do
+            if ! run_in "$dir" "database-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 90 "$LOG" "bin/Debug/$TFM/$project") ||
+               ! grep -q "SQLite passed" "$LOG" ||
+               { [ -n "${ZERO_TEST_POSTGRES:-}" ] && ! grep -q "PostgreSQL passed" "$LOG"; }; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            # An earlier valid reference must not mask a renamed DLL with the same identity.
+            if [ "$opt" = true ]; then
+                for lib in "$data" "$sqlite" "$pg"; do
+                    cp "$lib" "$dir/other.dll"
+                    printf '\0' >> "$dir/other.dll"
+                    LOG=$dir/conflict.log
+                    if dotnet "$payload/tools/zero-bitcode/zero-bitcode.dll" check-temporary \
+                        "$dir/bin/Debug/$TFM/$project.dll" --references "$payload/ref/BflatLib.dll" \
+                        "$data" "$sqlite" "$pg" "$dir/other.dll" > "$LOG" 2>&1 ||
+                       ! grep -q 'ZERO036: .*[Cc]ountItems ' "$LOG"; then
+                        fail "$name" "$lang ignored conflicting $lib"; return
+                    fi
+                done
+            fi
+            if run_in "$dir" "database-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe database code with Optimize=$opt"; return
+            fi
+            cases="Save Text Owner Base Async Reader Tx Parameter"
+            if [ "$lang" = cs ]; then cases="$cases Replace"; fi
+            for guard in $cases; do
+                code=ZERO036
+                case "$guard" in Save|Text) code=ZERO035 ;; esac
+                if ! grep -q "$code: .*[Bb]ad$guard " "$LOG"; then
+                    fail "$name" "$lang expected $code for $guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    local tools=$payload/tools/zero-bitcode diagnostic
+    LOG=$dir/modified.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec \
+        sdk/test/fixtures/temporarydatabase/Retain.fsx "$data" "$dir" > "$LOG" 2>&1; then
+        fail "$name" "could not modify the database library"; return
+    fi
+    for lib in DbDataReader DbTransaction ReversedGuard SkipClear; do
+        diagnostic="ZERO035: .*saved"
+        if [ "$lib" != DbDataReader ]; then diagnostic="Cannot verify cleanup"; fi
+        if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
+            "$dir/new.txt" "$dir/$lib.dll" "$sqlite" "$pg" > "$LOG" 2>&1 ||
+           ! grep -q "$diagnostic" "$LOG"; then
+            fail "$name" "accepted a retaining $lib"; return
+        fi
+    done
+    pass "$name"
+    if [ -z "${ZERO_TEST_POSTGRES:-}" ]; then
+        skip "temporary PostgreSQL execution" "set ZERO_TEST_POSTGRES to a disposable database"
+    fi
+}
+
+test_temporary_arrays() {
+    local name="temporary arrays and numeric spans" lang project dir opt guard
+    local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "arrays-$lang")
+        cp "sdk/test/fixtures/temporaryarrays/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "arrays-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! grep -q '^arrays passed' "$LOG"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "arrays-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted an escaping array or span"; return
+            fi
+            for guard in Bits Copy Span; do
+                if ! grep -q "ZERO035: .*[Bb]ad$guard .*after disposal" "$LOG"; then
+                    fail "$name" "$lang expected ZERO035 for $guard with Optimize=$opt"; return
+                fi
+            done
+            if ! grep -q 'ZERO036: .*[Bb]adStrings .*RuntimeHelpers.GetSubArray' "$LOG"; then
+                fail "$name" "$lang accepted a reference array with Optimize=$opt"; return
+            fi
+        done
+        cp "$payload/ref/System.Private.CoreLib.dll" "$dir/other.dll"
+        printf '\0' >> "$dir/other.dll"
+        LOG=$dir/conflict.log
+        if dotnet "$payload/tools/zero-bitcode/zero-bitcode.dll" check-temporary \
+            "$dir/bin/Debug/$TFM/$project.dll" --references "$payload/ref/BflatLib.dll" \
+            "$payload/ref/System.Private.CoreLib.dll" "$dir/other.dll" > "$LOG" 2>&1; then
+            fail "$name" "$lang accepted conflicting core libraries"; return
+        fi
+        for guard in '[Cc]ountBelow' '[Cc]heckCopy' '[Cc]loserToKitten' '[Hh]ighest'; do
+            if ! grep -q "ZERO036: .*$guard " "$LOG"; then
+                fail "$name" "$lang ignored conflicting core libraries in $guard"; return
+            fi
+        done
+    done
+    pass "$name"
+}
+
+test_temporary_tensors() {
+    local name="temporary tensor views and results" lang project dir opt guard code cases i
+    local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "tensors-$lang")
+        cp "sdk/test/fixtures/temporarytensors/Program.$lang" "$dir/Program.$lang"
+        for i in 1 2 3; do
+            cat sdk/test/fixtures/temporarytensors/expected.txt
+        done > "$dir/expected"
+        for opt in true false; do
+            if ! run_in "$dir" "tensors-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe "bin/Debug/$TFM/$project")"); then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+                fail "$name" "$lang output with Optimize=$opt: $(cat "$dir/diff")"; return
+            fi
+            if run_in "$dir" "tensors-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe tensor code with Optimize=$opt"; return
+            fi
+            cases="Save Return Mask Outer Late Text Wrap Choice Type"
+            if [ "$lang" = cs ]; then cases="$cases Cached"; fi
+            for guard in $cases; do
+                code=ZERO035
+                if [ "$guard" = Type ]; then code=ZERO036; fi
+                if ! grep -q "$code: .*[Bb]ad$guard " "$LOG"; then
+                    fail "$name" "$lang expected $code for $guard with Optimize=$opt"; return
+                fi
+            done
+        done
+        # Same assembly identity and APIs, different bytes under another name.
+        # The real core first must not hide the conflict.
+        cp "$payload/ref/System.Private.CoreLib.dll" "$dir/other.dll"
+        printf '\0' >> "$dir/other.dll"
+        LOG=$dir/conflict.log
+        if dotnet "$payload/tools/zero-bitcode/zero-bitcode.dll" check-temporary \
+            "$dir/bin/Debug/$TFM/$project.dll" --references "$payload/ref/BflatLib.dll" \
+            "$payload/ref/System.Private.CoreLib.dll" "$dir/other.dll" > "$LOG" 2>&1 ||
+           ! grep -q 'ZERO036: .*[Hh]alfSum ' "$LOG"; then
+            fail "$name" "$lang ignored a conflicting core library"; return
+        fi
+    done
+    pass "$name"
+}
+
+test_temporary_processes() {
+    local name="synchronous temporary processes" lang project dir opt guard code i
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "processes-$lang")
+        cp "sdk/test/fixtures/temporaryprocesses/Program.$lang" "$dir/Program.$lang"
+        for i in 1 2 3 4 5; do
+            printf 'a b\nHELLO\nWORLD\nerror: problem\nAda\nPIPE\n'
+        done > "$dir/expected"
+        for opt in true false; do
+            if ! run_in "$dir" "processes-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe "bin/Debug/$TFM/$project")"); then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+                fail "$name" "$lang output with Optimize=$opt: $(cat "$dir/diff")"; return
+            fi
+            if run_in "$dir" "processes-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe process code with Optimize=$opt"; return
+            fi
+            for guard in Save Return Line Pipe Arguments Info Outer Input Handle Async Alias; do
+                case "$guard" in
+                    Save|Return|Line|Pipe) code=ZERO035 ;;
+                    *) code=ZERO036 ;;
+                esac
+                if ! grep -q "$code: .*[Bb]ad$guard " "$LOG"; then
+                    fail "$name" "$lang expected $code for $guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" processes temporaryprocesses/RetainProcess.fsx \
+        Capture Dispose Directory Environment Output Lines Pipe Start Close Wait Arguments Stream Flush Writer || return
+    pass "$name"
+}
+
+test_temporary_network() {
+    local name="temporary sockets and DNS" lang project dir opt guard expect
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "network-$lang")
+        cp "sdk/test/fixtures/temporarynetwork/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "network-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               [ "$(tr -d '\r' < "$LOG")" != $'hello\nno connection\n127.0.0.1\n::1' ]; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "network-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe socket operations with Optimize=$opt"; return
+            fi
+            for guard in Address Text Alias Socket Stream Client Error Throw Endpoint TimedEndpoint TimedSocket Outer Async; do
+                case "$guard" in
+                    Throw) expect='ZERO036: .*[Bb]adThrow .*IOException.ctor' ;;
+                    Alias) expect='ZERO036: .*[Bb]adAlias .*Object.ToString' ;;
+                    Endpoint|TimedEndpoint|TimedSocket) expect="ZERO036: .*[Bb]ad$guard .*TryConnect" ;;
+                    Outer) expect='ZERO036: .*[Bb]adOuter .*TcpClient.GetStream' ;;
+                    Async) expect='ZERO036: .*[Bb]adAsync .*TcpClient.ConnectAsync' ;;
+                    *) expect="ZERO035: .*[Bb]ad$guard .*after disposal" ;;
+                esac
+                if ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" network temporarynetwork/Retain.fsx \
+        Lookup BeginLookup Address Family Connect TimedConnect Dispose Stream Write Read \
+        AcceptClient TryAccept ReadArray WriteArray StreamDispose StreamClose \
+        TlsCtor Handshake TlsDispose TlsRead TlsWrite Host Run || return
+    pass "$name"
+}
+
+test_temporary_tls() {
+    check_temporary_crypto tls "temporary TLS connections"
+}
+
+test_temporary_certificates() {
+    check_temporary_crypto certificates "temporary certificate checks"
+}
+
+test_temporary_crypto() {
+    check_temporary_crypto crypto "temporary cryptography examples"
+}
+
+check_temporary_crypto() {
+    local kind=$1 name=$2 lang project dir opt guard expect guards script=temporary-tls.py
+    if ! command -v python3 >/dev/null || ! openssl version 2>/dev/null | grep -Eq '^OpenSSL [34]\.' ||
+       [ "$HOST_OS" = Windows ]; then
+        skip "$name" "needs Python 3 and OpenSSL 3 or 4 on Unix"; return
+    fi
+    can_build "$name" || return
+    if [ "$kind" = crypto ]; then
+        script=temporary-crypto.py
+        guards="Mac Random Hex File Rsa Cipher Import Outer"
+    elif [ "$kind" = certificates ]; then
+        guards="Certificate Store Issuer Purpose Policy Error"
+    else
+        guards="Error Line Stream Options Callback"
+    fi
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "$kind-$lang")
+        cp "sdk/test/fixtures/temporary$kind/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "$kind-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! python3 "sdk/test/$script" "$(exe "$dir/bin/Debug/$TFM/$project")" "$kind" > "$LOG" 2>&1; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "$kind-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe $kind operations with Optimize=$opt"; return
+            fi
+            for guard in $guards; do
+                case "$guard" in
+                    Import) expect='ZERO036: .*[Bb]adImport .*ImportSubjectPublicKeyInfo' ;;
+                    Outer) expect='ZERO036: .*[Bb]adOuter .*ChaCha20Poly1305.Encrypt' ;;
+                    Issuer|Purpose) expect="ZERO036: .*[Bb]ad$guard .*Collection.Add" ;;
+                    Policy) expect='ZERO036: .*[Bb]adPolicy .*set_ChainPolicy' ;;
+                    Stream) expect='ZERO036: .*[Bb]adStream .*SslStream.ctor' ;;
+                    Options) expect='ZERO036: .*[Bb]adOptions .*TryAuthenticateAsClient' ;;
+                    Callback) expect='ZERO036: .*[Bb]adCallback .*RemoteCertificateValidationCallback' ;;
+                    *) expect="ZERO035: .*[Bb]ad$guard .*after disposal" ;;
+                esac
+                if ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    if [ "$kind" = crypto ]; then
+        check_temporary_contracts "$name" crypto temporarycrypto/Retain.fsx \
+            Mac Compare Random Encrypt Decrypt CipherDispose Import Verify RsaDispose File core/Hex || return
+        local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
+        for lang in cs fs; do
+            project=${lang}temporary
+            LOG="$WORK/crypto-$lang/conflict.log"
+            if dotnet "$payload/tools/zero-bitcode/zero-bitcode.dll" check-temporary \
+                "$WORK/crypto-$lang/bin/Debug/$TFM/$project.dll" --references "$payload/ref/BflatLib.dll" \
+                "$payload/ref/System.Private.CoreLib.dll" "$WORK/crypto-contracts/core/System.Private.CoreLib.dll" > "$LOG" 2>&1 ||
+               ! grep -q 'ZERO036: .*[Pp]rintRequestId .*Convert.ToHexString' "$LOG"; then
+                fail "$name" "$lang ignored conflicting core libraries"; return
+            fi
+        done
+    elif [ "$kind" = certificates ]; then
+        check_temporary_contracts "$name" certificates temporarycertificates/Retain.fsx \
+            Read Der Host CertificateDispose Build ChainDispose Issuer Purpose Roots || return
+    fi
+    pass "$name"
+}
+
+test_temporary_file_operations() {
+    local name="temporary file operations and metadata" lang project dir opt guard expect
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "fileops-$lang")
+        cp "sdk/test/fixtures/temporaryfileops/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "fileops-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            # The filesystem supplies the UTC timestamp. Check its shape
+            # and the file size for the warm-up and all 100 rounds.
+            if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! awk '{
+                    sub(/\r$/, "")
+                    if (NR % 2 && $0 != "notes.txt: 6 bytes") exit 1
+                    if (!(NR % 2) && !/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]$/) exit 1
+                } END { if (NR != 202) exit 1 }' "$LOG"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "fileops-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe file operations with Optimize=$opt"; return
+            fi
+            for guard in Info Name Path Date Merge; do
+                case "$guard" in
+                    Path) expect='ZERO035: .*[Bb]adPath .*saved' ;;
+                    Merge) expect='ZERO036: .*[Bb]adMerge .*FileInfo.get_Length' ;;
+                    *) expect="ZERO035: .*[Bb]ad$guard .*after disposal" ;;
+                esac
+                if ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" fileops temporaryfileops/Retain.fsx \
+        Copy Move Delete Transfer CheckPath Constructor Base Refresh Name Date || return
+    pass "$name"
+}
+
+test_temporary_recovery() {
+    local name="temporary file recovery" lang project dir opt expect
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "recovery-$lang")
+        cp "sdk/test/fixtures/temporaryrecovery/Program.$lang" "$dir/Program.$lang"
+        for opt in true false; do
+            if ! run_in "$dir" "recovery-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               [ "$(grep -c '^one$' "$LOG")" != 101 ] ||
+               ! grep -q '^recovery passed' "$LOG"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "recovery-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe recovery with Optimize=$opt"; return
+            fi
+            for expect in "ZERO035: .*through field 'saved'" 'ZERO036: .*[Bb]adCatch .*unresolved callback' \
+                'ZERO035: .*[Bb]adReturn .*after disposal'; do
+                if ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    pass "$name"
+}
+
 test_temporary_streams() {
     local name="synchronous temporary streams" lang project dir opt guard cases expect
     can_build "$name" || return
@@ -5210,9 +6801,24 @@ test_temporary_streams() {
             if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")"); then
                 fail "$name" "$lang execution with Optimize=$opt"; return
             fi
-            if [ "$(grep -c '^0123--6789one$' "$LOG")" != 11 ]; then
+            if [ "$(grep -c '^0123--6789one$' "$LOG")" != 11 ] ||
+               [ "$(sed -n '2,4p' "$LOG")" != $'one\ntwo\nthree' ]; then
                 fail "$name" "$lang wrong log contents with Optimize=$opt"; return
             fi
+            if run_in "$dir" "streams-$lang-$opt-output" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=OUTPUT; then
+                fail "$name" "$lang accepted unsafe stream output with Optimize=$opt"; return
+            fi
+            for guard in Writer Encoding Copy Source Return Open; do
+                case "$guard" in
+                    Writer|Encoding) expect="ZERO036: .*[Bb]ad$guard .*StreamWriter.ctor" ;;
+                    Copy|Source) expect="ZERO036: .*[Bb]ad$guard .*Stream.CopyTo" ;;
+                    Return|Open) expect="ZERO035: .*[Bb]ad$guard .*after disposal" ;;
+                esac
+                if ! grep -q "$expect" "$LOG"; then
+                    fail "$name" "$lang expected $expect with Optimize=$opt"; return
+                fi
+            done
             cases="ESCAPE RETAIN"
             if [ "$lang" = cs ]; then cases="$cases MERGE LATE"; fi
             for guard in $cases; do
@@ -5239,14 +6845,24 @@ test_temporary_streams() {
     if ! dotnet fsi --reference:"$payload/tools/zero-bitcode/Mono.Cecil.dll" \
         --exec sdk/test/fixtures/temporarystreams/RetainReader.fsx \
         "$payload/ref/BflatLib.dll" "$lib" "$copy/dispose.dll" "$copy" > "$LOG" 2>&1; then
-        fail "$name" "could not build retaining readers"; return
+        fail "$name" "could not build altered stream libraries"; return
     fi
-    for altered in "$lib" "$copy/dispose.dll"; do
+    for altered in "$lib" "$copy/dispose.dll" "$copy/StreamWriter-.ctor-4.dll" "$copy/StreamWriter-Flush-1.dll" \
+        "$copy/TextWriter-WriteLine-1.dll" "$copy/TextWriter-Dispose-0.dll" "$copy/StreamWriter-Dispose-1.dll" \
+        "$copy/Stream-CopyTo-1.dll" "$copy/Stream-CopyTo-2.dll"; do
         if dotnet "$tool" temporary-contracts "$altered" "$copy/new.txt" > "$LOG" 2>&1 ||
            ! grep -q 'ZERO035: .*saved' "$LOG"; then
             fail "$name" "generated contracts for $altered"; return
         fi
     done
+    if dotnet "$tool" temporary-contracts "$copy/TryOpen.dll" "$copy/new.txt" > "$LOG" 2>&1 ||
+       ! grep -q 'Cannot verify FileStream.TryOpen' "$LOG"; then
+        fail "$name" "accepted a TryOpen that retains its path"; return
+    fi
+    if dotnet "$tool" temporary-contracts "$copy/StreamWriter-Flush.dll" "$copy/new.txt" > "$LOG" 2>&1 ||
+       ! grep -q 'Cannot verify dispatch of System.Void System.IO.TextWriter::Flush' "$LOG"; then
+        fail "$name" "missed altered dispatch for StreamWriter.Flush"; return
+    fi
     local owner method
     for owner in TextReader StreamReader; do
         for method in ReadLine ReadToEnd; do
@@ -5285,8 +6901,8 @@ test_temporary_files() {
         project=${lang}temporaryasync
         dir=$(fixture "$project" "files-$lang")
         cp "sdk/test/fixtures/temporaryfiles/Program.$lang" "$dir/Program.$lang"
-        expected=$'Ticket 0: APPLE x 3\n1.5\n42'
-        cases="SAVE_FIELD SAVE_BYTES DROP_READ DROP_WRITE LATER"
+        expected=$'Ticket 0: APPLE x 3\n1.5\n42\nhello'
+        cases="SAVE_FIELD SAVE_BYTES SAVE_BUFFER DROP_READ DROP_WRITE LATER"
         if [ "$lang" = cs ]; then cases="$cases POLL COMPOSITE"; fi
         for opt in true false; do
             level=None
@@ -5334,6 +6950,213 @@ test_temporary_files() {
             done
         done
     done
+    pass "$name"
+}
+
+test_temporary_websocket() {
+    local name="temporary WebSocket conversations" lang project dir opt guard tls=
+    if ! command -v python3 >/dev/null; then skip "$name" "needs Python 3"; return; fi
+    if [ "$HOST_OS" != Windows ] && openssl version 2>/dev/null | grep -Eq '^OpenSSL [34]\.'; then
+        tls=tls
+    fi
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=websocketclient
+        if [ "$lang" = fs ]; then project=httpserverfs; fi
+        dir=$(fixture temporarywebsocket "temporary-websocket-$lang")
+        sed -e "s/@ZERO_SDK_VERSION@/$VERSION/g" -e '/Include="ZeroCSharp.HttpServer"/d' \
+            "sdk/test/fixtures/$project/$project.${lang}proj" > "$dir/$project.${lang}proj"
+        for opt in true false; do
+            if ! run_in "$dir" "temporary-websocket-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! python3 sdk/test/websocket-peer.py "$(exe "$dir/bin/Debug/$TFM/$project")" temporary $tls > "$LOG" 2>&1; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "temporary-websocket-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe WebSocket code"; return
+            fi
+            for guard in '035: .*[Bb]adReply .*after disposal' '036: .*[Bb]adSocket .*ClientWebSocket'; do
+                if ! grep -q "ZERO$guard" "$LOG"; then
+                    fail "$name" "$lang expected ZERO$guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    local packages=${NUGET_PACKAGES:-$HOME/.nuget/packages}
+    local payload=$packages/zerocsharp.sdk/$VERSION_FOLDER/payload
+    local tools=$payload/tools/zero-bitcode
+    local http=$packages/zerocsharp.http/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.Http.dll
+    local compression=$packages/zerocsharp.compression/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.Compression.dll
+    LOG=$dir/contract.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec \
+        sdk/test/fixtures/temporarywebsocket/SkipReader.fsx "$http" "$dir/other.dll" > "$LOG" 2>&1; then
+        fail "$name" "could not prepare altered WebSocket"; return
+    fi
+    if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
+        "$dir/new.txt" "$compression" "$dir/other.dll" > "$LOG" 2>&1 ||
+       ! grep -q 'Cannot verify WebSocket exchange through Dispose' "$LOG"; then
+        fail "$name" "accepted a socket that does not join the reader"; return
+    fi
+    local app=$dir/bin/Debug/$TFM/httpserverfs.dll
+    if ! dotnet "$tools/zero-bitcode.dll" temporary-loops "$app" --diagnose-only \
+        "$payload/ref/FSharp.Control.dll" "$payload/ref/BflatLib.dll" "$http" > "$LOG" 2>&1; then
+        fail "$name" "refused the original HTTP library"; return
+    fi
+    if dotnet "$tools/zero-bitcode.dll" temporary-loops "$app" --diagnose-only \
+        "$payload/ref/FSharp.Control.dll" "$payload/ref/BflatLib.dll" "$dir/other.dll" > "$LOG" 2>&1 ||
+       ! grep -q 'ZERO036: .*ClientWebSocket.ExchangeText' "$LOG"; then
+        fail "$name" "accepted the altered HTTP library with the original contracts"; return
+    fi
+    pass "$name"
+}
+
+test_temporary_sse() {
+    local name="temporary server-sent events" lang project dir opt guard
+    local packages=${NUGET_PACKAGES:-$HOME/.nuget/packages}
+    local payload=$packages/zerocsharp.sdk/$VERSION_FOLDER/payload
+    local tools=$payload/tools/zero-bitcode
+    local http=$packages/zerocsharp.http/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.Http.dll
+    local compression=$packages/zerocsharp.compression/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.Compression.dll
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=httpserver
+        if [ "$lang" = fs ]; then project=httpserverfs; fi
+        dir=$(fixture temporarysse "temporary-sse-$lang")
+        sed "s/@ZERO_SDK_VERSION@/$VERSION/g" "sdk/test/fixtures/$project/$project.${lang}proj" \
+            > "$dir/$project.${lang}proj"
+        # One warm-up and ten more connections, including empty and multiline data.
+        awk 'BEGIN {for(i=0;i<11;i++) print "tick 3\ntick 2\ntick 1\nmessage \nmessage one\ntwo"}' \
+            > "$dir/expected"
+        for opt in true false; do
+            if ! run_in "$dir" "temporary-sse-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "temporary-sse-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe event code"; return
+            fi
+            for guard in '035: .*[Bb]adItem .*after disposal' '035: .*[Bb]adText .*after disposal' \
+                '035: .*[Bb]adReader .*after disposal' '036: .*[Bb]adCursor .*MoveNext' \
+                "035: .*[Ss]ave .*through field 'saved'"; do
+                if ! grep -q "ZERO$guard" "$LOG"; then
+                    fail "$name" "$lang expected ZERO$guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    LOG=$dir/contract.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec \
+        sdk/test/fixtures/temporarysse/KeepCurrent.fsx "$http" "$dir/other.dll" "$dir/copy.dll" > "$LOG" 2>&1; then
+        fail "$name" "could not prepare altered parser"; return
+    fi
+    if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
+        "$dir/new.txt" "$compression" "$dir/other.dll" > "$LOG" 2>&1 ||
+       ! grep -q 'Cannot verify SseReader clearing Current' "$LOG"; then
+        fail "$name" "accepted a cursor retaining Current"; return
+    fi
+    if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
+        "$dir/new.txt" "$compression" "$dir/copy.dll" > "$LOG" 2>&1 ||
+       ! grep -q 'Cannot verify SSE storage in .*::Process' "$LOG"; then
+        fail "$name" "accepted a cursor saving a second copy of Current"; return
+    fi
+    pass "$name"
+}
+
+test_temporary_http_docs() {
+    local name="temporary HTTP examples" lang project dir opt guard expect
+    local packages=${NUGET_PACKAGES:-$HOME/.nuget/packages}
+    local payload=$packages/zerocsharp.sdk/$VERSION_FOLDER/payload
+    local tools=$payload/tools/zero-bitcode
+    local http=$packages/zerocsharp.http/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.Http.dll
+    local compression=$packages/zerocsharp.compression/$VERSION_FOLDER/lib/$TFM/ZeroCSharp.Compression.dll
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=httpserver
+        if [ "$lang" = fs ]; then project=httpserverfs; fi
+        dir=$(fixture temporaryhttpdocs "http-docs-$lang")
+        sed "s/@ZERO_SDK_VERSION@/$VERSION/g" "sdk/test/fixtures/$project/$project.${lang}proj" \
+            > "$dir/$project.${lang}proj"
+        # One async batch, then one warm-up and a hundred measured rounds.
+        printf '100\nfirst visit\nwelcome back\n' > "$dir/expected"
+        awk '{line[NR]=$0} END {for(i=0;i<101;i++) for(j=1;j<=NR;j++) print line[j]}' \
+            "$dir/expected.txt" >> "$dir/expected"
+        for opt in true false; do
+            if ! run_in "$dir" "http-docs-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            if grep -q 'ZERO037' "$LOG"; then
+                fail "$name" "$lang request loop retains continuations with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if [ "$opt" = true ]; then
+                LOG=$dir/headers.log
+                if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec \
+                    sdk/test/fixtures/temporaryhttpdocs/RetainHeaders.fsx "$http" "$dir/other.dll" \
+                    "$dir/stream.dll" "$dir/reply.dll" > "$LOG" 2>&1; then
+                    fail "$name" "could not prepare altered HTTP library"; return
+                fi
+                if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
+                    "$dir/new.txt" "$compression" "$dir/other.dll" > "$LOG" 2>&1 ||
+                   ! grep -q 'Cannot verify HttpHeaders.TryGetValues' "$LOG"; then
+                    fail "$name" "accepted a retaining header lookup"; return
+                fi
+                for guard in stream reply; do
+                    if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$payload/ref/BflatLib.dll" \
+                        "$dir/new.txt" "$compression" "$dir/$guard.dll" > "$LOG" 2>&1 ||
+                       ! grep -q 'Cannot verify HTTP streaming through .*::Dispose' "$LOG"; then
+                        fail "$name" "accepted a retaining $guard Dispose"; return
+                    fi
+                done
+                if dotnet "$tools/zero-bitcode.dll" check-temporary "$dir/bin/Debug/$TFM/$project.dll" \
+                    --references "$payload/ref/BflatLib.dll" "$http" "$dir/other.dll" > "$LOG" 2>&1 ||
+                   ! grep -q 'ZERO036: .*[Dd]ownload .*unverified HTTP streaming' "$LOG" ||
+                   ! grep -q 'ZERO036: .*[Ss]howLocation .*unverified HTTP headers' "$LOG"; then
+                    fail "$name" "$lang accepted conflicting HTTP libraries"; return
+                fi
+            fi
+            if run_in "$dir" "http-docs-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted unsafe calls with Optimize=$opt"; return
+            fi
+            for guard in Save Return Unknown Body Values Cursor Value Mixed Output Stream Content Detached Lease Replace Async; do
+                case "$guard" in
+                    Save) expect="035: .*through field 'saved'" ;;
+                    Unknown) expect='036: .*[Bb]adUnknown.*unresolved callback' ;;
+                    Mixed) expect='036: .*[Bb]adMixed.*GetEnumerator' ;;
+                    Detached|Lease|Replace)
+                        if [ "$guard" = Replace ] && [ "$lang" = fs ]; then continue; fi
+                        expect="036: .*[Bb]ad$guard .*without using or use" ;;
+                    Async) expect='036: .*[Bb]adAsync .*Stream.ReadAsync' ;;
+                    Output)
+                        expect='036: .*BadOutput.*ldsflda'
+                        if [ "$lang" = fs ]; then
+                            expect='036: .*badTuple.*unverified values'
+                            if [ "$opt" = true ]; then expect='036: .*badTuple.*GetEnumerator'; fi
+                        fi ;;
+                    *) expect="035: .*[Bb]ad$guard .*after disposal" ;;
+                esac
+                if ! grep -q "ZERO$expect" "$LOG"; then
+                    fail "$name" "$lang $guard expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" catch temporaryhttpdocs/RetainAction.fsx Run Invoke || return
     pass "$name"
 }
 
@@ -6237,7 +8060,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_streams temporary_files temporary_http temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_script temporary_compression temporary_database temporary_arrays temporary_tensors temporary_processes temporary_network temporary_tls temporary_certificates temporary_crypto temporary_file_operations temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database

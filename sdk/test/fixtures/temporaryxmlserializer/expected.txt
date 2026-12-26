@@ -1,0 +1,25 @@
+<s:order id="42" xmlns:s="urn:shop">
+  <s:Customer>Ada &amp; Co.</s:Customer>
+  <s:Status>sent</s:Status>
+  <s:Total>19.90</s:Total>
+  <s:Discount p2:nil="true" xmlns:p2="http://www.w3.org/2001/XMLSchema-instance" />
+  <s:lines>
+    <s:line Sku="B-1" Qty="2">Notebook</s:line>
+    <s:line Sku="P-7" Qty="1">Pen &lt;blue&gt;</s:line>
+  </s:lines>
+  <s:tag>gift</s:tag>
+  <s:tag>express</s:tag>
+</s:order>
+7 Bob 5 0
+<?xml version="1.0" encoding="utf-16"?>
+<Drawing xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <Shapes>
+    <Shape xsi:type="Circle" Color="red">
+      <Radius>1.5</Radius>
+    </Shape>
+    <Shape xsi:type="Square" Color="blue">
+      <Side>2</Side>
+    </Shape>
+  </Shapes>
+</Drawing>
+circle 1.5

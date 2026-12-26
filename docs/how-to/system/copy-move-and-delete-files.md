@@ -48,12 +48,6 @@ False
 True
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** `Copy`, `Move` and the other calls that take strings make new strings with the full paths, about 1 KB for one `Copy`. [Back up a file again and again](#back-up-a-file-again-and-again) shows calls that create nothing.
-
-</div>
-
 `Copy` leaves the first file where it is. `Move` gives a file a new name, a new folder, or both, so `copy.txt` is
 gone afterwards.
 
@@ -63,6 +57,47 @@ by accident. The program above passes `overwrite`, so that you can run it twice.
 
 The new folder must exist already. `Copy` and `Move` don't create it. If you move a file to another disk, the
 library copies it and then deletes the first one.
+
+<a id="build-the-paths"></a>
+
+### Build the paths inside the loop
+
+If you process many folders, building three paths for each folder leaves
+three strings in memory. Make them in a
+[temporary scope](../memory/temporary-scopes-newer.html) so they go away
+after each call. The files stay on disk.
+
+This and the other temporary examples on this page need a newer build
+than SDK 0.27.0. Use `System` and `System.IO`.
+
+<!-- sample: sdk/test/fixtures/temporaryfileops/Program.cs archive -->
+```csharp
+static void CopyAndRename(string folder)
+{
+    using var scope = Temporary.Open();
+    string copy = folder + "/copy.txt";
+    File.Copy(folder + "/notes.txt", copy, overwrite: true);
+    File.Move(copy, folder + "/old.txt", overwrite: true);
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryfileops/Program.fs archive -->
+```fsharp no-check reason="the temporary_file_operations SDK test builds and runs it"
+let copyAndRename (folder: string) =
+    use scope = Temporary.Open()
+    let copy = folder + "/copy.txt"
+    File.Copy(folder + "/notes.txt", copy, overwrite = true)
+    File.Move(copy, folder + "/old.txt", overwrite = true)
+```
+
+Call `CopyAndRename("work")` in C# or `copyAndRename "work"` in F# after
+creating the folder and writing `notes.txt`. Both calls replace existing
+files. Leave out `overwrite` if you want an existing destination to stop
+the operation. For a failure you expect, you can
+[ask for a `FileError`](#when-something-goes-wrong) or
+[catch the error inside the scope](../errors/recover-from-errors.html#free-the-memory-of-each-try).
 
 ## Delete a file
 
@@ -76,8 +111,26 @@ File.Delete("work/old.txt");
 File.Delete("work/old.txt")
 ```
 
-`File.Delete` makes a string with the full path. In a loop, call `File.Remove` instead, which creates nothing. The
-[table below](#when-something-goes-wrong) says what it returns.
+If you already have the path, pass it directly. If you build it for each
+folder, put the new string in the same kind of scope as before.
+
+<!-- sample: sdk/test/fixtures/temporaryfileops/Program.cs delete -->
+```csharp
+static void RemoveOld(string folder)
+{
+    using var scope = Temporary.Open();
+    File.Delete(folder + "/old.txt");
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryfileops/Program.fs delete -->
+```fsharp no-check reason="the temporary_file_operations SDK test builds and runs it"
+let removeOld (folder: string) =
+    use scope = Temporary.Open()
+    File.Delete(folder + "/old.txt")
+```
 
 If the file isn't there, nothing happens, so you don't have to check first. If the *folder* isn't there, you get a
 `DirectoryNotFoundException`. `File.Delete` can't delete a directory. Use
@@ -106,19 +159,71 @@ notes.txt: 6 bytes
 2026-12-22 06:42
 ```
 
-<div class="leak-note">
+**A `FileInfo` caches the file status.** Reading `Name` only uses the path.
+The first read of `Exists`, `Length` or the last write time asks the system
+for the status. If you read a length of 6 and then append five bytes,
+`info.Length` still gives 6. Call `info.Refresh()` and it gives 11.
 
-⚠️ **This leaks if it runs again and again.** The `FileInfo` and the text of the date stay in memory, together about 660 bytes. [`File.GetInfo`](#back-up-a-file-again-and-again) gives you the same numbers and creates nothing.
-
-</div>
-
-**A `FileInfo` doesn't notice later changes.** It asks the system once, when you read the first of these properties,
-and remembers the answer. If you then add five bytes to the file, `info.Length` is still 6. Call `info.Refresh()` to
-ask again, and you get 11.
+The same applies after a move. If `info.Exists` was true before the move,
+it stays true until you refresh it. `File.Exists` checks the path anew
+each time.
 
 For a file that isn't there, `Exists` is `false` and `Length` throws a `FileNotFoundException`.
 `LastWriteTimeUtc` doesn't throw. It returns the first day of 1601, as in .NET, so check `Exists` before you use the
 date.
+
+<a id="free-the-details"></a>
+
+### Print details for many files
+
+Each `FileInfo` holds the file name and its full path. Formatting the
+date creates another string. Print the strings inside the scope and
+return the length, which is just a number.
+
+<!-- sample: sdk/test/fixtures/temporaryfileops/Program.cs info -->
+```csharp
+static long ShowInfo(string path)
+{
+    using var scope = Temporary.Open();
+    var info = new FileInfo(path);
+    if (!info.Exists) return -1;
+    Console.WriteLine($"{info.Name}: {info.Length} bytes");
+    Console.WriteLine(info.LastWriteTimeUtc.ToString("yyyy-MM-dd HH:mm"));
+    return info.Length;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryfileops/Program.fs info -->
+```fsharp no-check reason="the temporary_file_operations SDK test builds and runs it"
+let showInfo (path: string) =
+    use scope = Temporary.Open()
+    let info = FileInfo(path)
+    if not info.Exists then -1L
+    else
+        Console.Write(info.Name)
+        Console.Write(": ")
+        Console.Write(info.Length)
+        Console.WriteLine(" bytes")
+        Console.WriteLine(info.LastWriteTimeUtc.ToString("yyyy-MM-dd HH:mm"))
+        info.Length
+```
+
+For `work/notes.txt`, this prints the same two lines as above and returns
+6. For a missing file it prints nothing and returns -1. The SDK checks
+that the `FileInfo`, its `Name` and `FullName`, and the formatted date
+stay inside the scope. Create the `FileInfo` there too.
+
+<div class="lang-text" data-lang="fsharp">
+
+Use `Console.Write` and `Console.WriteLine` here. The checker still
+refuses the format object that `printfn` creates.
+
+</div>
+
+If you just need the size and the time as numbers,
+[`File.GetInfo`](#back-up-a-file-again-and-again) needs no temporary scope.
 
 <a id="when-something-goes-wrong"></a>
 
@@ -189,8 +294,9 @@ the last change in milliseconds since 1970. It creates no object.
 
 ## Back up a file again and again
 
-A native Zero program has no garbage collector. If it copies a file every minute, everything that a copy creates stays in
-memory until the program ends. The calls that return a `FileError` create nothing, so they are the right ones here.
+When the caller already has both paths, pass them straight to the file
+operations. The span overloads return the reason for failure without
+creating an exception.
 
 This function copies a file and returns its size, or -1 if that didn't work:
 
@@ -229,8 +335,13 @@ Console.WriteLine(backup "work/missing.txt" "work/missing.bak")
 -1
 ```
 
-100 calls left 0 bytes behind. With `File.Copy(path, copy, overwrite: true)`, where the first path is a string, each call
-left about 1 KB (SDK 0.27.0, on a Mac, with paths of about 75 characters).
+With paths supplied by the caller, 100 calls left 0 bytes behind.
+On a Mac with a newer build than SDK 0.27.0, successful calls to
+`File.Copy`, `File.Move` and `File.Delete` with existing short strings
+also left the heap unchanged. Use a temporary scope when the loop
+[builds new paths](#build-the-paths) or [prints file details](#free-the-details).
+After warm-up, 100 rounds of those examples left the heap unchanged on
+macOS and Linux ARM64.
 
 ## Where this works
 
@@ -245,3 +356,6 @@ See also: [Read and write files](read-and-write-files.html) and
 
 This section is for people working on zero-csharp itself. The code is in `lib/File.cs` and
 `lib/FileSystemInfo.cs`. `samples/Directories.cs` and `samples/Files.fs` test these calls.
+`sdk/test/run.sh temporary_file_operations` runs the temporary examples
+with optimization on and off, including overwrite failures and a check
+that `Refresh()` notices a move.

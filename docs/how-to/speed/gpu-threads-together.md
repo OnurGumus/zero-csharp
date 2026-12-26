@@ -225,11 +225,41 @@ static int CheckTensors()
 
 The kernel itself still gets plain pointers. Tensors are for the code on the CPU.
 
-<div class="leak-note">
+### Free the row and column before launching the kernel
 
-⚠️ **This leaks if it runs again and again.** `Free` gives the three buffers back, but `column` and `row` are ordinary objects, about 2.4 KB together. Make them once, or [free them with an object scope](use-tensors.html#free-the-temporaries). The `TensorSpan`s create nothing.
+`Free` releases the GPU buffers. The two tensors `column` and `row` above
+occupy another 2.4 KB on the CPU heap each time the function runs. If their
+values stay the same, you can create them once and reuse them.
 
-</div>
+If you need fresh inputs each time, open a [temporary scope](use-tensors.html#free-the-temporaries)
+just for filling the buffers. With a native SDK build newer than 0.27.0,
+replace the lines from `Tensor<float> column` through `Tensor.Multiply` in
+`CheckTensors` with `FillInputs(ta, tb, n);`. Keep the launch and the checks
+where they are.
+
+<!-- sample: sdk/test/fixtures/temporarytensors/Program.cs fill -->
+```csharp
+static void FillInputs(TensorSpan<float> a, TensorSpan<float> b, int n)
+{
+    using var scope = Temporary.Open();
+    float[] x = new float[n], y = new float[n];
+    for (int i = 0; i < n; i++)
+    {
+        x[i] = i % 5 - 2;
+        y[i] = i % 3 - 1;
+    }
+    nint[] down = { n, 1 }, across = { 1, n };
+    ReadOnlyTensorSpan<float> column = Tensor.Create(x, down);
+    ReadOnlyTensorSpan<float> row = Tensor.Create(y, across);
+    Tensor.Add(column, row, a);
+    Tensor.Multiply(column, row, b);
+}
+```
+
+`Tensor.Add` and `Tensor.Multiply` write numbers into the two GPU buffers.
+The scope reclaims the arrays and tensors as soon as `FillInputs` returns.
+The numbers stay in the buffers, ready for the kernel. Keep all three buffers
+alive until the CPU has checked the result, then call `Free` on each one.
 
 <a id="atomics"></a>
 

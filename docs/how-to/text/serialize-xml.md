@@ -105,9 +105,79 @@ The example above handles one order. Most programs handle many, one for each req
 [zero mode](../../concepts/glossary.html#zero-mode) there is no garbage collector, so each order that
 `Deserialize` makes, with its lines and strings, stays in memory until the program ends.
 
-So read in a function that opens an **object scope**. While the scope is open, new objects go into an
-[arena](../../concepts/glossary.html#arena), a block of memory that you made before. When it closes, they are all
-freed, and the next call uses the same memory:
+If you only need the number of items, you can read the quantities directly with
+[`XmlReader`](read-and-write-xml.html#read-one-book-per-call). Open a temporary scope
+per message. This needs a newer build than SDK 0.27.0.
+
+<!-- sample: sdk/test/fixtures/temporaryxml/Program.cs count -->
+```csharp
+static int CountItems(string xml)
+{
+    using var scope = Temporary.Open();
+    using var reader = XmlReader.Create(new StringReader(xml));
+    int count = 0;
+    while (reader.ReadToFollowing("line", "urn:shop"))
+        count += XmlConvert.ToInt32(reader.GetAttribute("Qty")!);
+    return count;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryxml/Program.fs count -->
+```fsharp no-check reason="the temporary_xml SDK test builds and runs it"
+let countItems (xml: string) =
+    use scope = Temporary.Open()
+    use reader = XmlReader.Create(new StringReader(xml))
+    let mutable count = 0
+    while reader.ReadToFollowing("line", "urn:shop") do
+        count <- count + XmlConvert.ToInt32(reader.GetAttribute("Qty"))
+    count
+```
+
+For the order above, the function returns `3` and frees the reader and strings.
+It counts every `line` in the `urn:shop` namespace anywhere in the document. Use it
+when each such element is an order line with an integer `Qty`. It doesn't check the
+order's structure. The types are in `System.IO` and `System.Xml`.
+
+### Deserialize the whole order
+
+If you need the whole order, create the serializer inside
+[`Temporary.Open()`](../memory/temporary-scopes-newer.html). You can then work with the
+lines and return the number of items. The scope frees the reader, order, lines and
+strings together. This and the other temporary serializer examples on this page
+need a **native C# SDK build newer than 0.27.0**.
+
+<!-- sample: sdk/test/fixtures/temporaryxmlserializer/Program.cs count -->
+```csharp
+static int CountOrderItems(string xml)
+{
+    using var scope = Temporary.Open();
+    var orders = new XmlSerializer(typeof(Order));
+    var order = (Order)orders.Deserialize(new StringReader(xml))!;
+    int count = 0;
+    for (int i = 0; i < order.Lines.Count; i++)
+        count += order.Lines[i].Qty;
+    return count;
+}
+```
+
+Pass in the XML string you already have. For the order above, `CountOrderItems`
+returns `3`. If you start with a `StringWriter`, call `ToString()` once before the loop.
+The function counts the lines in the deserialized order. The earlier `XmlReader`
+example counts every matching element, including any inside an unknown element.
+
+The SDK checks the generated code for `new XmlSerializer(typeof(Order))` and how it
+was registered. These examples work in an executable that references only the core
+library and BflatLib. A serializer passed as an argument, another assembly that could
+register a serializer, or a custom property setter can make the check fail with
+`ZERO036`. Keep the objects and text in the scope. You can return a number or a Boolean.
+
+### Reuse a serializer from outside the scope
+
+If you need to pass in an existing serializer, use an explicit object scope.
+You choose the [arena](../../concepts/glossary.html#arena) and take responsibility
+for what leaves it.
 
 <!-- sample: samples/XmlSerialization.cs free -->
 ```csharp
@@ -151,8 +221,7 @@ nothing. The same works for `Serialize`.
   the scope, it stays in memory.
 - Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
   can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
-- A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check
-  `XmlSerializer` in it yet and stops with error `ZERO036`.
+
 ## What each attribute does
 
 | In the class | In the XML | |
@@ -193,9 +262,26 @@ first.
 
 A document from somebody else rarely looks exactly like yours. The elements can be in another order. An
 element or attribute that your class doesn't have is skipped. If a member isn't in the document, it keeps
-the value that the constructor gave it:
+the value that the constructor gave it. Here each call frees the order after printing its fields.
 
-<!-- sample: samples/XmlSerialization.cs lenient -->
+<!-- sample: sdk/test/fixtures/temporaryxmlserializer/Program.cs show -->
+```csharp
+static void ShowOrder(string xml)
+{
+    using var scope = Temporary.Open();
+    var orders = new XmlSerializer(typeof(Order));
+    var read = (Order)orders.Deserialize(new StringReader(xml))!;
+    Console.Write(read.Id);
+    Console.Write(" ");
+    Console.Write(read.Customer ?? "");
+    Console.Write(" ");
+    Console.Write(read.Total);
+    Console.Write(" ");
+    Console.WriteLine((int)read.Status);
+}
+```
+
+<!-- sample: sdk/test/fixtures/temporaryxmlserializer/Program.cs loose -->
 ```csharp
 string loose = """
     <order xmlns="urn:shop" id="7" unknown="1"
@@ -206,19 +292,12 @@ string loose = """
       <Discount xsi:nil="true" />
     </order>
     """;
-var read = (Order)serializer.Deserialize(new StringReader(loose))!;
-Console.WriteLine($"{read.Id} {read.Customer} {read.Total} {(int)read.Status}");
+ShowOrder(loose);
 ```
 
 ```text
 7 Bob 5 0
 ```
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** `Deserialize` makes a new order with its strings, and a reader. Read in a function with an [object scope](#free-the-objects).
-
-</div>
 
 The last number is `Status`. It wasn't in the document, so it is `Draft`, the first value of the enum.
 
@@ -232,8 +311,45 @@ reader is on the end tag of that element.
 ## When the XML doesn't fit
 
 `Deserialize` throws `InvalidOperationException`, which says where the problem is. Its `InnerException` says
-what the problem is. [Catch it](../errors/recover-from-errors.html) for every
-document that comes from outside your program:
+what the problem is. To read the message, [catch the exception](../errors/recover-from-errors.html)
+outside a temporary scope.
+
+To accept or reject each message in a batch, create the callback inside a temporary
+scope. The helper returns the exception to `CanReadOrder`, which tests it before the
+scope closes. Only the Boolean leaves the scope.
+
+<!-- sample: sdk/test/fixtures/temporaryxmlserializer/Program.cs try -->
+```csharp
+static bool CanReadOrder(string xml)
+{
+    using var scope = Temporary.Open();
+    return TryOrder(xml) == null;
+}
+
+static Exception? TryOrder(string xml)
+{
+    return Catch.Run(() =>
+    {
+        var orders = new XmlSerializer(typeof(Order));
+        orders.Deserialize(new StringReader(xml));
+    });
+}
+```
+
+<!-- sample: sdk/test/fixtures/temporaryxmlserializer/Program.cs bad -->
+```csharp
+bool ok = CanReadOrder(
+    "<order xmlns='urn:shop'>\n  <Total>cheap</Total>\n</order>");
+```
+
+Here `ok` is `false`. The next call can read another order. This checks whether
+deserialization succeeded, so [unknown elements](#reading-is-tolerant) are still accepted.
+
+For a one-off diagnosis, print both messages with the serializer from the
+first example. For repeated diagnostics use an
+[explicit object scope](#reuse-a-serializer-from-outside-the-scope)
+and print the messages inside it. The temporary scope checker refuses
+`Exception.Message` because a subclass can override it.
 
 ```csharp no-sample
 try
@@ -254,12 +370,6 @@ The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally
 There is an error in XML document (3, 3).
 The input string 'cheap' was not in a correct format.
 ```
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The reader, and the exceptions with their messages, are new each time. Read [in a function that frees them](serialize-json.html#catch-the-error-and-free-the-objects), and use the messages there.
-
-</div>
 
 The position is the line and the column, counted from 1. It is where the reader was when it noticed the
 problem, which is just after the bad value. Here that is the next tag, on line 3.
@@ -306,20 +416,37 @@ public class Drawing
 }
 ```
 
-<!-- sample: samples/XmlSerialization.cs polymorphism -->
+Pass an existing drawing to `ShowDrawing`. The temporary scope frees the writer,
+the text and the copy after printing. The original drawing is still yours.
+
+<!-- sample: sdk/test/fixtures/temporaryxmlserializer/Program.cs drawing -->
+```csharp
+static void ShowDrawing(Drawing drawing)
+{
+    using var scope = Temporary.Open();
+    var shapes = new XmlSerializer(typeof(Drawing));
+    var text = new StringWriter();
+    shapes.Serialize(text, drawing);
+    string xml = text.ToString();
+    Console.WriteLine(xml);
+    var copy = (Drawing)shapes.Deserialize(new StringReader(xml))!;
+    if (copy.Shapes[0] is Circle circle)
+    {
+        Console.Write("circle ");
+        Console.WriteLine(circle.Radius);
+    }
+}
+```
+
+<!-- sample: sdk/test/fixtures/temporaryxmlserializer/Program.cs shapes -->
 ```csharp
 var drawing = new Drawing();
 drawing.Shapes.Add(new Circle { Color = "red", Radius = 1.5 });
 drawing.Shapes.Add(new Square { Color = "blue", Side = 2 });
-var shapes = new XmlSerializer(typeof(Drawing));
-string xml = Write(shapes, drawing);
-Console.WriteLine(xml);
-var copy = (Drawing)shapes.Deserialize(new StringReader(xml))!;
-Console.WriteLine(copy.Shapes[0] is Circle c ? $"circle {c.Radius}" : "?");
 ```
 
-`Write` is a function in the sample that serializes into a string. Each shape gets an attribute
-`xsi:type`, which tells the reader which class to create:
+Call `ShowDrawing(drawing)`. Each shape gets an attribute `xsi:type`, which tells
+the reader which class to create.
 
 ```text
 <?xml version="1.0" encoding="utf-16"?>
@@ -336,12 +463,6 @@ Console.WriteLine(copy.Shapes[0] is Circle c ? $"circle {c.Radius}" : "?");
 circle 1.5
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The drawings, the text and the reader are new objects. Create the serializer once, and do the rest in a function with an [object scope](#free-the-objects).
-
-</div>
-
 You don't need `[XmlInclude]` for a derived class that the serializer finds in another way, for example
 because another member has that type. Without either, writing fails with
 `The type ... was not expected. Use the XmlInclude or SoapInclude attribute ...`.
@@ -351,21 +472,27 @@ because another member has that type. Without either, writing fails with
 By default, the outermost element declares the two standard namespaces `xsi` and `xsd`. With
 `XmlSerializerNamespaces` you decide which ones are declared, and can give your namespace a **prefix**, a
 short name that is written in front of each element. With an `XmlWriter` you decide about indentation and
-the first line:
+the first line. Create the namespaces, settings and output buffer inside the scope.
+Close the writer before reading the text. Call `PrintOrder(order)` for each order.
 
-<!-- sample: samples/XmlSerialization.cs namespaces -->
+<!-- sample: sdk/test/fixtures/temporaryxmlserializer/Program.cs prefix -->
 ```csharp
-var namespaces = new XmlSerializerNamespaces();
-namespaces.Add("s", "urn:shop");
-var settings = new XmlWriterSettings
+static void PrintOrder(Order order)
 {
-    Indent = true,
-    OmitXmlDeclaration = true,
-};
-var compact = new StringBuilder();
-using (XmlWriter writer = XmlWriter.Create(compact, settings))
-    serializer.Serialize(writer, order, namespaces);
-Console.WriteLine(compact.ToString());
+    using var scope = Temporary.Open();
+    var orders = new XmlSerializer(typeof(Order));
+    var namespaces = new XmlSerializerNamespaces();
+    namespaces.Add("s", "urn:shop");
+    var settings = new XmlWriterSettings
+    {
+        Indent = true,
+        OmitXmlDeclaration = true,
+    };
+    var compact = new StringBuilder();
+    using (XmlWriter writer = XmlWriter.Create(compact, settings))
+        orders.Serialize(writer, order, namespaces);
+    Console.WriteLine(compact.ToString());
+}
 ```
 
 ```text
@@ -382,12 +509,6 @@ Console.WriteLine(compact.ToString());
   <s:tag>express</s:tag>
 </s:order>
 ```
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The writer keeps its buffers until the program ends. Create `namespaces` and `settings` once, and write in a function with an [object scope](#free-the-objects).
-
-</div>
 
 If you want no declarations at all, add only an empty one: `namespaces.Add("", "")`.
 
@@ -469,7 +590,10 @@ table of all cases.
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-- `samples/XmlSerialization.cs` runs the examples on this page.
+- `sdk/test/fixtures/temporaryxml/` checks the item count in C# and F#.
+- `sdk/test/run.sh temporary_xml_serializer` builds the scoped C# examples with the
+  classes from `samples/XmlSerialization.cs`, checks the output and measures 100 calls
+  after warmup. The sample runs the other serializer examples.
 - `scripts/xml-check` writes random objects and reads random documents, right and broken, with this
   serializer and with .NET 11's. The XML, the objects and the messages must be the same.
 - The generator is `sdk/ZeroCSharp.Xml`.

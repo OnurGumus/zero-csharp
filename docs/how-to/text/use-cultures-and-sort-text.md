@@ -18,138 +18,67 @@ one. To put words into the right order for a language, see
 
 ## Print a number and a date
 
-`CultureInfo.GetCultureInfo` finds a culture by its name. The name has a language and a country, so
-`de-DE` is German as used in Germany. Pass the culture to `ToString`, after the format:
+To print prices for a German reader, look up `de-DE` once. The name means German as used
+in Germany. Keep the culture and pass it to each call. The examples use `System` and `System.Globalization`.
 
-```csharp no-sample
-using System;
-using System.Globalization;
-
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.cs setup -->
+```csharp
 var german = CultureInfo.GetCultureInfo("de-DE");
-var day = new DateTime(2026, 3, 5);
-Console.WriteLine(1234.5.ToString("N2", german));
-Console.WriteLine(day.ToString("D", german));
+var day = new DateTime(2026, 3, 5, 14, 7, 9);
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-open System
-open System.Globalization
-
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.fs setup -->
+```fsharp no-check reason="the temporary_culture SDK test builds and runs it"
 let german = CultureInfo.GetCultureInfo("de-DE")
-let day = DateTime(2026, 3, 5)
-Console.WriteLine((1234.5).ToString("N2", german))
-Console.WriteLine(day.ToString("D", german))
+let day = DateTime(2026, 3, 5, 14, 7, 9)
 ```
-
-```text
-1.234,50
-Donnerstag, 5. März 2026
-```
-
-`N2` means two decimals with thousands separators ([Format text](format-text.html#choose-a-format)
-has the list), and `D` means a long date. The text is what .NET gives.
-
-Here are more cultures. These lines come from a test program, where `Is(name, actual, expected)`
-checks that the two texts are equal. So the last text in each line is what you get. `day` is now 5
-March 2026, 14:07:09:
-
-<!-- sample: samples/Locales.cs numbers -->
-```csharp
-var german = CultureInfo.GetCultureInfo("de-DE");
-var hindi = CultureInfo.GetCultureInfo("hi-IN");
-Is("German", 1234567.891.ToString("N2", german), "1.234.567,89");
-Is("German euros", 1234.5m.ToString("C", german), "1.234,50 €");
-Is("Indian grouping", 12345678.ToString("N0", hindi), "1,23,45,678");
-Check("parse German", double.Parse("1.234,5", german) == 1234.5);
-```
-
-<!-- sample: samples/Locales.cs dates -->
-```csharp
-Is("German date", day.ToString("D", german), "Donnerstag, 5. März 2026");
-Is("Japanese date", day.ToString("D", japanese), "2026年3月5日 木曜日");
-Is("French short", day.ToString("d", french), "05/03/2026");
-var american = CultureInfo.GetCultureInfo("en-US");
-Is("US", day.ToString("g", american), "3/5/2026 2:07\u202FPM");
-```
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Each `ToString` makes a new string, and each `GetCultureInfo` leaves some bytes. [Print without leaving strings behind](#print-without-leaving-strings-behind) shows a function that leaves nothing. `Parse` makes nothing.
-
-</div>
-
-`japanese` and `french` are the cultures `ja-JP` and `fr-FR`. In the American time, `\u202F` is the
-narrow space that Unicode's rules put before `PM`.
-
-The `Check` line in the first group shows that `Parse` takes a culture too. Use it when the user types
-numbers in their own way.
 
 ### Print without leaving strings behind
 
-`ToString` makes a new string each time. [Zero mode](../../concepts/glossary.html#zero-mode) has no garbage
-collector, so a function that prints a price a thousand times would leave a thousand strings in memory.
+`ToString` makes a string for each date and price. In [zero mode](../../concepts/glossary.html#zero-mode)
+there is no garbage collector to free them. Open a [temporary scope](../memory/temporary-scopes.html)
+in the function that prints one price. Both strings go away when the function returns.
 
-<div class="lang-text" data-lang="csharp">
+**The temporary examples here need a newer native SDK build than 0.27.0.** On 0.27.0 the
+build reports `ZERO036`. You can still [write into a buffer with `TryFormat`](format-text.html#write-into-memory-you-already-have-tryformat)
+or use an [object scope](../memory/run-dotnet-code-in-an-arena.html).
 
-Write the text into a small buffer with `TryFormat` instead. `stackalloc` puts the buffer into the memory of the
-function call, which is free again when the function returns:
-
-</div>
-
-<div class="lang-text" data-lang="fsharp">
-
-Print in an **object scope**, `arena work { }`. While it is open, new objects go into an
-[arena](../../concepts/glossary.html#arena), a block of memory that you made before. When it closes, they are all
-freed, and the next call uses the same memory:
-
-</div>
-
-```csharp no-sample
-using System;
-using System.Globalization;
-
-static class Program
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.cs price -->
+```csharp
+static void PrintPrice(CultureInfo culture, DateTime day, decimal price)
 {
-    static readonly CultureInfo s_german =
-        CultureInfo.GetCultureInfo("de-DE");
-
-    static void PrintPrice(DateTime day, decimal price)
-    {
-        Span<char> text = stackalloc char[64];
-        if (day.TryFormat(text, out int length, "D", s_german))
-            Console.WriteLine(text.Slice(0, length));
-        if (price.TryFormat(text, out length, "N2", s_german))
-            Console.WriteLine(text.Slice(0, length));
-    }
-
-    static void Main()
-    {
-        PrintPrice(new DateTime(2026, 3, 5), 1234.5m);
-        PrintPrice(new DateTime(2026, 3, 6), 1250m);
-    }
+    using var scope = Temporary.Open();
+    Console.WriteLine(day.ToString("D", culture));
+    Console.WriteLine(price.ToString("N2", culture));
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-open System
-open System.Globalization
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.fs price -->
+```fsharp no-check reason="the temporary_culture SDK test builds and runs it"
+let printPrice (culture: CultureInfo) (day: DateTime) (price: decimal) =
+    use scope = Temporary.Open()
+    Console.WriteLine(day.ToString("D", culture))
+    Console.WriteLine(price.ToString("N2", culture))
+```
 
-let german = CultureInfo.GetCultureInfo("de-DE")
+Here are two calls using the same culture.
 
-[<Safety "nothing made in the scope is used after it">]
-let printPrice (work: Arena) (day: DateTime) (price: decimal) =
-    arena work {
-        Console.WriteLine(day.ToString("D", german))
-        Console.WriteLine(price.ToString("N2", german))
-    }   // both strings are freed here
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.cs prices -->
+```csharp
+PrintPrice(german, day, 1234.5m);
+PrintPrice(german, day.AddDays(1), 1250m);
+```
 
-let work = Arena.Create(4096un) // once, not in the function
-printPrice work (DateTime(2026, 3, 5)) 1234.5M
-printPrice work (DateTime(2026, 3, 6)) 1250M
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.fs prices -->
+```fsharp no-check reason="the temporary_culture SDK test builds and runs it"
+printPrice german day 1234.5M
+printPrice german (day.AddDays(1.0)) 1250M
 ```
 
 ```text
@@ -159,48 +88,177 @@ Freitag, 6. März 2026
 1.250,00
 ```
 
-100 calls leave nothing in memory. With `ToString` alone, the first call would leave 108 bytes.
+`D` means a long date. `N2` means a number with thousands separators and two decimal places.
+[Format text](format-text.html#choose-a-format) lists the other formats.
 
-<div class="lang-text" data-lang="csharp">
+Keep the text inside the scope. The SDK rejects returning it or storing it in a field. If you
+only need a number or a Boolean, you can return that. Give the culture parameter the type
+`CultureInfo`. A parameter typed as `IFormatProvider` could call user code through `GetFormat`,
+so the checker refuses it even when you pass a built-in culture.
 
-If you need the text as a string for a moment, use an
-[object scope](../memory/run-dotnet-code-in-an-arena.html). A [temporary scope](../memory/temporary-scopes.html)
-refuses `ToString` with a culture, with error `ZERO036`.
+The checker recognizes `ToString(format)` and `ToString(format, culture)` on `DateTime`,
+`decimal`, `double`, `float` and signed or unsigned 32-bit and 64-bit integers. Use a literal,
+a local variable or a parameter for the format. Pass the settings as a local variable or a
+parameter, or use `CultureInfo.InvariantCulture` directly.
 
-</div>
+### Use several cultures
 
-<div class="lang-text" data-lang="fsharp">
+Here are four more cultures. Look these up before the loop too.
 
-A [temporary scope](../memory/temporary-scopes.html) would be simpler, but it refuses `ToString` with a culture, with
-error `ZERO036`. Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
-can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.cs others -->
+```csharp
+var hindi = CultureInfo.GetCultureInfo("hi-IN");
+var japanese = CultureInfo.GetCultureInfo("ja-JP");
+var french = CultureInfo.GetCultureInfo("fr-FR");
+var american = CultureInfo.GetCultureInfo("en-US");
+```
 
-</div>
+<div class="fs-alt"></div>
 
-Look up each culture once and keep it, as here. `GetCultureInfo` gives you the same object each time, but looking up
-its name leaves about 70 bytes.
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.fs others -->
+```fsharp no-check reason="the temporary_culture SDK test builds and runs it"
+let hindi = CultureInfo.GetCultureInfo("hi-IN")
+let japanese = CultureInfo.GetCultureInfo("ja-JP")
+let french = CultureInfo.GetCultureInfo("fr-FR")
+let american = CultureInfo.GetCultureInfo("en-US")
+```
+
+Pass the culture after the format. `C` uses the local currency sign, and `N0` prints whole numbers
+with the local grouping. For dates, `d` gives the short date and `g` includes the time.
+
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.cs numbers -->
+```csharp
+static void PrintNumbers(CultureInfo german, CultureInfo hindi)
+{
+    using var scope = Temporary.Open();
+    Console.WriteLine(1234567.891.ToString("N2", german));
+    Console.WriteLine(1234.5m.ToString("C", german));
+    Console.WriteLine(12345678.ToString("N0", hindi));
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.fs numbers -->
+```fsharp no-check reason="the temporary_culture SDK test builds and runs it"
+let printNumbers (german: CultureInfo) (hindi: CultureInfo) =
+    use scope = Temporary.Open()
+    Console.WriteLine((1234567.891).ToString("N2", german))
+    Console.WriteLine((1234.5M).ToString("C", german))
+    Console.WriteLine((12345678).ToString("N0", hindi))
+```
+
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.cs date -->
+```csharp
+static void PrintDate(DateTime day, string format, CultureInfo culture)
+{
+    using var scope = Temporary.Open();
+    Console.WriteLine(day.ToString(format, culture));
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.fs date -->
+```fsharp no-check reason="the temporary_culture SDK test builds and runs it"
+let printDate (day: DateTime) (format: string) (culture: CultureInfo) =
+    use scope = Temporary.Open()
+    Console.WriteLine(day.ToString(format, culture))
+```
+
+These calls use the same day as before, 5 March 2026 at 14:07:09.
+
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.cs locales -->
+```csharp
+PrintNumbers(german, hindi);
+PrintDate(day, "D", japanese);
+PrintDate(day, "d", french);
+PrintDate(day, "g", american);
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.fs locales -->
+```fsharp no-check reason="the temporary_culture SDK test builds and runs it"
+printNumbers german hindi
+printDate day "D" japanese
+printDate day "d" french
+printDate day "g" american
+```
+
+```text
+1.234.567,89
+1.234,50 €
+1,23,45,678
+2026年3月5日 木曜日
+05/03/2026
+3/5/2026 2:07 PM
+```
+
+The space before `PM` is a narrow no-break space (U+202F). Notice how the Indian grouping
+uses two digits at a time after the first three from the right.
+
+`Parse` takes a culture too. Here the German input gives the number 1234.5. This call
+doesn't create a string, so it needs no scope.
+
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.cs parse -->
+```csharp
+double value = double.Parse("1.234,5", german);
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.fs parse -->
+```fsharp no-check reason="the temporary_culture SDK test builds and runs it"
+let value = Double.Parse("1.234,5", german)
+```
 
 ## Set the culture once
 
-If a whole program works for one reader, you don't have to pass the culture to every call. Set
-`CultureInfo.CurrentCulture`, and every call without a culture uses it: `ToString()`, `Parse`,
-`ToUpper()` and `string.Compare`. Here `turkish` is `CultureInfo.GetCultureInfo("tr-TR")`:
+If a whole program works for one reader, set `CultureInfo.CurrentCulture` once, outside the
+temporary scope. Keep the previous culture if you want to restore it afterwards.
 
-<!-- sample: samples/Locales.cs current -->
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.cs set -->
 ```csharp
+var previous = CultureInfo.CurrentCulture;
+var turkish = CultureInfo.GetCultureInfo("tr-TR");
 CultureInfo.CurrentCulture = turkish;
-Is("ToUpper() follows the current culture", "i".ToUpper(), "İ");
-Is("so does char.ToUpper", char.ToUpper('i').ToString(), "İ");
-Is("and number text", 1.5.ToString(), "1,5");
-Check("and string.Compare", string.Compare("ılık", "ilaç") < 0);
-CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 ```
 
-<div class="leak-note">
+<div class="fs-alt"></div>
 
-⚠️ **This leaks if it runs again and again.** `ToUpper` and `ToString` make new strings. In C#, `Console.WriteLine($"{x:N2}")` also uses the current culture, and makes no string.
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.fs set -->
+```fsharp no-check reason="the temporary_culture SDK test builds and runs it"
+let previous = CultureInfo.CurrentCulture
+let turkish = CultureInfo.GetCultureInfo("tr-TR")
+CultureInfo.CurrentCulture <- turkish
+```
 
-</div>
+Calls without a culture now use Turkish rules. With `"i"` and `1.5`, this prints `İ` and
+`1,5`. The temporary scope frees both strings. The culture stays current after the call.
+
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.cs current -->
+```csharp
+static void PrintCurrent(string word, double number)
+{
+    using var scope = Temporary.Open();
+    Console.WriteLine(word.ToUpper());
+    Console.WriteLine(number.ToString("G"));
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.fs current -->
+```fsharp no-check reason="the temporary_culture SDK test builds and runs it"
+let printCurrent (word: string) (number: double) =
+    use scope = Temporary.Open()
+    Console.WriteLine(word.ToUpper())
+    Console.WriteLine(number.ToString("G"))
+```
+
+`Parse`, `char.ToUpper` and `string.Compare` also follow the current culture. When you're done,
+restore `previous` by assigning it back to `CultureInfo.CurrentCulture`.
 
 **A zero program doesn't look up the culture of the computer it runs on.** In .NET, `CurrentCulture`
 starts as the user's own. Here it always starts as the invariant culture, explained next, until your
@@ -216,54 +274,63 @@ is true for `CurrentUICulture`.
 A file must look the same whoever runs your program. If a German computer writes `1,5` and an
 American one reads it, the number is wrong. For files, network messages and anything else that a
 program reads, use `CultureInfo.InvariantCulture`. It belongs to no country, and its rules never
-change:
+change. This prints `1,234.5` for 1234.5 even when the current culture is Turkish.
 
-<!-- sample: samples/Cultures.cs invariant -->
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.cs invariant -->
 ```csharp
-CultureInfo invariant = CultureInfo.InvariantCulture;
-Check("format", 1234.5.ToString("N1", invariant) == "1,234.5");
-Check("parse", double.Parse("1,234.5", invariant) == 1234.5);
-Check("string.Format",
-    string.Format(invariant, "{0:F2}", 2.5) == "2.50");
-Check("the current culture is the invariant one",
-    CultureInfo.CurrentCulture.Name == ""
-    && CultureInfo.CurrentCulture.Equals(invariant));
-Check("its numbers",
-    NumberFormatInfo.CurrentInfo.NumberDecimalSeparator == "."
-    && invariant.NumberFormat.NumberGroupSeparator == ",");
+static void PrintInvariant(double number)
+{
+    using var scope = Temporary.Open();
+    Console.WriteLine(number.ToString("N1", CultureInfo.InvariantCulture));
+}
 ```
 
-<div class="leak-note">
+<div class="fs-alt"></div>
 
-⚠️ **This leaks if it runs again and again.** `ToString` and `string.Format` make new strings. For a file, write into a buffer with [`TryFormat`](format-text.html#write-into-memory-you-already-have-tryformat).
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.fs invariant -->
+```fsharp no-check reason="the temporary_culture SDK test builds and runs it"
+let printInvariant (number: double) =
+    use scope = Temporary.Open()
+    Console.WriteLine(number.ToString("N1", CultureInfo.InvariantCulture))
+```
 
-</div>
-
-It is what you have at the start of the program. But pass it explicitly in code that writes files, so
-the file stays right when somebody later sets `CurrentCulture`.
+When you read the file, pass the same invariant culture to `Parse`. For a file you write
+directly from a buffer, [`TryFormat`](format-text.html#write-into-memory-you-already-have-tryformat)
+also accepts the invariant culture.
 
 ## Upper and lower case
 
-Turkish has two letters i, one with a dot (`i`, `İ`) and one without (`ı`, `I`). So the upper case of
-`i` is `İ` in Turkish and Azerbaijani, and `I` everywhere else:
+Turkish has two letters i, one with a dot (`i`, `İ`) and one without (`ı`, `I`). Pass the
+Turkish culture to `ToUpper` and `ToLower` to get those rules regardless of the thread's
+current culture. Even if a word needs no changes, use the result inside the scope.
 
-<!-- sample: samples/Locales.cs turkish -->
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.cs casing -->
 ```csharp
-var turkish = CultureInfo.GetCultureInfo("tr-TR");
-Is("Turkish upper case", "istanbul".ToUpper(turkish), "İSTANBUL");
-Is("Turkish lower case", "ISPARTA".ToLower(turkish), "ısparta");
-Is("invariant upper case", "istanbul".ToUpperInvariant(), "ISTANBUL");
+static void PrintCase(CultureInfo turkish)
+{
+    using var scope = Temporary.Open();
+    Console.WriteLine("istanbul".ToUpper(turkish));
+    Console.WriteLine("ISPARTA".ToLower(turkish));
+    Console.WriteLine("istanbul".ToUpperInvariant());
+}
 ```
 
-<div class="leak-note">
+<div class="fs-alt"></div>
 
-⚠️ **Each changed text is a new string.** With a newer build than SDK 0.27.0,
-you can [change and print text inside `Temporary.Open()`](../memory/temporary-scopes.html#process-text-inside-a-scope)
-when the call takes no arguments, as in `ToUpperInvariant()`. The SDK still
-refuses `ToUpper(turkish)` and `ToLower(turkish)`. For those calls, use an
-[object scope](../memory/run-dotnet-code-in-an-arena.html).
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.fs casing -->
+```fsharp no-check reason="the temporary_culture SDK test builds and runs it"
+let printCase (turkish: CultureInfo) =
+    use scope = Temporary.Open()
+    Console.WriteLine("istanbul".ToUpper(turkish))
+    Console.WriteLine("ISPARTA".ToLower(turkish))
+    Console.WriteLine("istanbul".ToUpperInvariant())
+```
 
-</div>
+```text
+İSTANBUL
+ısparta
+ISTANBUL
+```
 
 When the current culture is Turkish, `"file".ToUpper()` produces `FİLE`. That can break
 a comparison with the command `FILE`. For an ordinal comparison ignoring case, use
@@ -275,13 +342,13 @@ give the same result in every culture.
 
 ## Make your own rules
 
-Sometimes you want your own separators, or a currency that no built-in culture has.
-`NumberFormatInfo` holds the rules for numbers. A new one starts as a copy of the invariant culture's,
-and you change what you need:
+Make a `NumberFormatInfo` once if you want your own separators or currency sign. It starts
+with the invariant rules. Here the two pattern numbers choose where the sign goes. A positive
+amount gets the sign and a space before the number. A negative one starts with the minus sign.
 
-<!-- sample: samples/CustomFormats.cs numbers -->
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.cs rules -->
 ```csharp
-var turkish = new NumberFormatInfo
+var rules = new NumberFormatInfo
 {
     NumberDecimalSeparator = ",",
     NumberGroupSeparator = ".",
@@ -289,45 +356,68 @@ var turkish = new NumberFormatInfo
     CurrencyDecimalSeparator = ",",
     CurrencyGroupSeparator = ".",
     CurrencyPositivePattern = 2,
-    CurrencyNegativePattern = 1,
+    CurrencyNegativePattern = 1
 };
-Is("N", 1234567.891.ToString("N2", turkish), "1.234.567,89");
-Is("C", 1234.5m.ToString("C", turkish), "₺ 1.234,50");
-Is("negative C", (-5m).ToString("C", turkish), "-₺5,00");
-Check("Parse", double.Parse("1.234,5", NumberStyles.Number, turkish) == 1234.5);
 ```
 
-<div class="leak-note">
+<div class="fs-alt"></div>
 
-⚠️ **This leaks if it runs again and again.** `new NumberFormatInfo` leaves about 280 bytes. Make it once and keep it. For the texts, see [Print without leaving strings behind](#print-without-leaving-strings-behind).
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.fs rules -->
+```fsharp no-check reason="the temporary_culture SDK test builds and runs it"
+let rules = NumberFormatInfo()
+rules.NumberDecimalSeparator <- ","
+rules.NumberGroupSeparator <- "."
+rules.CurrencySymbol <- "₺"
+rules.CurrencyDecimalSeparator <- ","
+rules.CurrencyGroupSeparator <- "."
+rules.CurrencyPositivePattern <- 2
+rules.CurrencyNegativePattern <- 1
+```
 
-</div>
+Use the same rules for each price. With 1234.5 and −5 you get `₺ 1.234,50` and `-₺5,00`.
 
-The two pattern numbers say where the currency sign goes. They have the same meaning as in .NET: here
-2 puts the sign and a space before the number, and 1 puts the minus sign first.
-
-To change dates as well, copy a whole culture with `Clone()`. A culture from `GetCultureInfo` can't be
-changed, but your copy can. You can also make the copy current:
-
-<!-- sample: samples/CustomFormats.cs culture -->
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.cs money -->
 ```csharp
-CultureInfo mine = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+static void PrintMoney(NumberFormatInfo rules, decimal amount)
+{
+    using var scope = Temporary.Open();
+    Console.WriteLine(amount.ToString("C", rules));
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.fs money -->
+```fsharp no-check reason="the temporary_culture SDK test builds and runs it"
+let printMoney (rules: NumberFormatInfo) (amount: decimal) =
+    use scope = Temporary.Open()
+    Console.WriteLine(amount.ToString("C", rules))
+```
+
+To change dates as well, make a writable copy of a culture once. A culture from
+`GetCultureInfo` is read-only. Its clone has its own settings.
+
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.cs clone -->
+```csharp
+var mine = (CultureInfo)CultureInfo.InvariantCulture.Clone();
 mine.NumberFormat.NumberDecimalSeparator = ",";
 mine.DateTimeFormat.ShortDatePattern = "dd.MM.yyyy";
-CultureInfo.CurrentCulture = mine;
-Is("ToString follows the current culture", 3.25.ToString(), "3,25");
-Is("so does a date", new DateTime(2026, 11, 28).ToString("d"), "28.11.2026");
-CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-Is("and back", 3.25.ToString(), "3.25");
 ```
 
-<div class="leak-note">
+<div class="fs-alt"></div>
 
-⚠️ **This leaks if it runs again and again.** `Clone` makes a whole new culture, about 1,200 bytes. Make it once and keep it. For the texts, see [Print without leaving strings behind](#print-without-leaving-strings-behind).
+<!-- sample: sdk/test/fixtures/temporaryculture/Program.fs clone -->
+```fsharp no-check reason="the temporary_culture SDK test builds and runs it"
+let mine = CultureInfo.InvariantCulture.Clone() :?> CultureInfo
+mine.NumberFormat.NumberDecimalSeparator <- ","
+mine.DateTimeFormat.ShortDatePattern <- "dd.MM.yyyy"
+```
 
-</div>
+Pass `mine` to the functions above. For 5 March 2026, the short format `"d"` now prints
+`05.03.2026`. The long date still reads `Thursday, 05 March 2026`. You can also pass a
+`DateTimeFormatInfo` directly when formatting dates.
 
-One exception: `Console.WriteLine($"{n}")` with a whole number and no format always writes `-` for a
+In C#, `Console.WriteLine($"{n}")` with a whole number and no format always writes `-` for a
 negative number, even if your culture has another sign. Write `{n:D}` or `n.ToString()` to get the
 culture's sign.
 
@@ -341,27 +431,13 @@ Turkish, Azerbaijani, Russian, Ukrainian, Hebrew, Arabic (Egypt), Hindi, Japanes
 Indonesian, Vietnamese and Malay. You can also ask for a language without a country, such as `de` or
 `zh-Hans`. `CultureInfo.GetCultures` lists all of them.
 
-Any other name throws `CultureNotFoundException`. That includes names .NET knows, such as `sw-KE`,
-Swahili in Kenya:
+An unknown name throws `CultureNotFoundException`. That includes names .NET knows, such as
+`sw-KE` for Swahili in Kenya. If the name comes from a user, [catch the exception](../errors/recover-from-errors.html)
+when you look up the culture.
 
-<!-- sample: samples/Cultures.cs other -->
-```csharp
-CultureInfo german = new CultureInfo("de-DE");
-Check("a culture from the table", german.EnglishName == "German (Germany)"
-    && 1234.5.ToString("N1", german) == "1.234,5");
-string? message = Thrown(() => new CultureInfo("@@"));
-Check("a name it doesn't know throws", message == "Culture is not supported."
-    + " (Parameter 'name')\n@@ is an invalid culture identifier.");
-```
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** `new CultureInfo("de-DE")` makes a new object each time, about 6,500 bytes. Use `GetCultureInfo`, which gives you the same one, and keep it.
-
-</div>
-
-`Thrown` belongs to the sample. It runs the function, catches the exception and returns
-its message. In your program, use [`try` and `catch`](../errors/recover-from-errors.html).
+`GetCultureInfo("de-DE")` returns the same read-only object on later calls.
+`new CultureInfo("de-DE")` makes a separate writable object each time. Keep that object
+outside the loop if you need to change its settings.
 
 The only calendar is the Gregorian one, so countries that use another calendar by default (Saudi
 Arabia, Thailand, Iran) aren't in the list.
@@ -414,8 +490,9 @@ See also: [Work with dates and times](../system/work-with-dates-and-times.html) 
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-- `samples/Cultures.cs`, `samples/Locales.cs` and `samples/CustomFormats.cs` run the examples on this
-  page, except the first program.
+- `sdk/test/run.sh temporary_culture` checks the C# and F# output with optimization on and off.
+  After a warm-up, it checks that 100 more rounds leave no additional object allocations.
+- `samples/Cultures.cs`, `samples/Locales.cs` and `samples/CustomFormats.cs` cover more formats and errors.
 - `scripts/gen-cultures` makes the culture table and the sorting tables again.
 - `scripts/cultures-check/check-cultures.sh` compares every culture in the table with .NET's.
 - `scripts/culture-check/check-culture.sh` compares formats of your own with .NET's over millions of

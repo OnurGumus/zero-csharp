@@ -428,7 +428,22 @@ public partial class Socket : IDisposable
 
     /// <summary>Connects to the endpoint, or says why it couldn't: ConnectionRefused, TimedOut, HostUnreachable...</summary>
     public bool TryConnect(EndPoint remoteEP, out SocketError error)
+        => TryConnect(remoteEP, -1, out error);
+
+    /// <summary>
+    /// Tries one endpoint, waiting at most <paramref name="millisecondsTimeout"/>
+    /// milliseconds for the socket. Use -1 for no deadline. Zero returns
+    /// TimedOut without starting a connection. Smaller values than -1
+    /// return InvalidArgument. Dispose the socket after a timeout, since
+    /// the system may still be connecting.
+    /// </summary>
+    public bool TryConnect(EndPoint remoteEP, int millisecondsTimeout, out SocketError error)
     {
+        if (millisecondsTimeout == 0 || millisecondsTimeout < -1)
+        {
+            error = millisecondsTimeout == 0 ? SocketError.TimedOut : SocketError.InvalidArgument;
+            return false;
+        }
         if (!TryToIP(remoteEP, out IPEndPoint? endpoint))
         {
             error = Number < 0 ? SocketError.OperationAborted : SocketError.AddressFamilyNotSupported;
@@ -440,7 +455,7 @@ public partial class Socket : IDisposable
             error = SocketError.OperationAborted;
             return false;
         }
-        error = SocketNative.Connect(number, endpoint);
+        error = SocketNative.Connect(number, endpoint, SocketNative.Deadline(millisecondsTimeout));
         Leave(used);
         _connected = error == SocketError.Success;
         return _connected;
@@ -1599,6 +1614,15 @@ static class SocketNative
     // the socket was closed while a fiber waited (Close cancels its waiters).
     static SocketError Wait(int fd, short events, long deadline)
     {
+#if ZERO_TEST_HOOKS
+        if (SocketTestHooks.HoldConnect && events == POLLOUT)
+        {
+            // An idle listener never becomes readable. Fail promptly if
+            // Connect dropped the deadline instead of hanging the test.
+            if (deadline == 0) return SocketError.InvalidArgument;
+            events = POLLIN;
+        }
+#endif
         unsafe
         {
             // SAFETY: the C calls get memory on this stack (or from calloc), of
@@ -1788,7 +1812,7 @@ static class SocketNative
         return WouldBlock(e) || Interrupted(e) ? SocketError.WouldBlock : LastError();
     }
 
-    internal static SocketError Connect(int fd, IPEndPoint endpoint)
+    internal static SocketError Connect(int fd, IPEndPoint endpoint, long deadline)
     {
         unsafe
         {
@@ -1798,7 +1822,7 @@ static class SocketNative
             if (started != SocketError.InProgress)
                 return started;
             // Under way: done when the socket can be written.
-            SocketError waited = Wait(fd, POLLOUT, 0);
+            SocketError waited = Wait(fd, POLLOUT, deadline);
             return waited != SocketError.Success ? waited : ConnectResult(fd);
         }
     }
@@ -1807,6 +1831,9 @@ static class SocketNative
     // written, then ask ConnectResult), or why it failed.
     internal static SocketError ConnectStart(int fd, IPEndPoint endpoint)
     {
+#if ZERO_TEST_HOOKS
+        if (SocketTestHooks.HoldConnect) return SocketError.InProgress;
+#endif
         unsafe
         {
             // SAFETY: the address is on this stack, of the size connect is told.

@@ -50,13 +50,43 @@ catch (CryptographicException e)
 }
 ```
 
-The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
+The handler needs an SDK newer than 0.27.0.
 
-<div class="leak-note">
+If you load many certificates, put each attempt in a
+[temporary scope](../memory/temporary-scopes.html). Open the scope before
+calling `Catch.Run` so it also reclaims the exception on failure. Import `System`,
+`System.Security.Cryptography` and `System.Security.Cryptography.X509Certificates`.
 
-⚠️ **This leaks if it runs again and again.** The certificate, or the exception, stays in memory. A program that checks many certificates should do each check inside an object scope and return only `true` or `false`. [Check many certificates](#check-many-certificates) shows how.
+<!-- sample: sdk/test/fixtures/temporarycertificates/Program.cs read -->
+```csharp
+static bool CanRead(byte[] data)
+{
+    using var scope = Temporary.Open();
+    return TryRead(data) == null;
+}
 
-</div>
+static Exception? TryRead(byte[] data) => Catch.Run(() =>
+{
+    using var certificate = new X509Certificate2(data);
+});
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarycertificates/Program.fs read -->
+```fsharp no-check reason="the temporary_certificates SDK test builds and runs it"
+let canRead (data: byte[]) =
+    use scope = Temporary.Open()
+    let error = Catch.Run(Action(fun () ->
+        use certificate = new X509Certificate2(data)
+        ()))
+    match error with
+    | null -> true
+    | _ -> false
+```
+
+The malformed bytes above give `false`. A result of `true` means the
+bytes could be read. You still need to [check the chain and host name](#check-many-certificates).
 
 ## Why there is more than one certificate
 
@@ -111,71 +141,72 @@ certificate invalid before its date. This library can't ask about that. If you l
 
 ### Check many certificates
 
-A native Zero program has no garbage collector. If yours checks a certificate for every connection, free what each check
-creates with an [object scope](../../concepts/glossary.html#object-scope). `pem` is the text of the certificate, and
-`issuerPem` that of the one that signed it, which the server sends too. Without it, most certificates of public servers would
-be refused, because only the root is in your system's list:
+Open one temporary scope per check. Pass the server certificate as
+`pem`, the certificate that signed it as `issuerPem` and the expected
+server name as `host`. The issuer goes in the new chain's `ExtraStore`.
+The system's trusted roots still decide which chains to accept.
 
-```csharp no-sample
-static bool IsTrusted(Arena work, string pem, string issuerPem,
-                      string host)
+<!-- sample: sdk/test/fixtures/temporarycertificates/Program.cs check -->
+```csharp
+static bool IsTrusted(string pem, string issuerPem, string host)
 {
-    Arena.ObjectScope scope;
-    // SAFETY: only true or false leaves the block.
-    unsafe { scope = work.OpenObjectScope(); }
-    using (scope)
-        return Check(pem, issuerPem, host);
-}   // the certificates, or the exception, are freed here
+    using var scope = Temporary.Open();
+    return Check(pem, issuerPem, host);
+}
 
 static bool Check(string pem, string issuerPem, string host)
 {
-    try
+    bool trusted = false;
+    Exception? error = Catch.Run(() =>
     {
         using var leaf = X509Certificate2.CreateFromPem(pem);
         using var issuer = X509Certificate2.CreateFromPem(issuerPem);
         using var chain = new X509Chain();
         chain.ChainPolicy.ExtraStore.Add(issuer);
-        // Only for TLS servers:
-        chain.ChainPolicy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1"));
+        // Check the server authentication purpose.
+        chain.ChainPolicy.ApplicationPolicy.Add(
+            new Oid("1.3.6.1.5.5.7.3.1"));
         chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-        return chain.Build(leaf) && leaf.MatchesHostname(host);
-    }
-    catch (CryptographicException)   // not a valid certificate
-    {
-        return false;
-    }
+        trusted = chain.Build(leaf) && leaf.MatchesHostname(host);
+    });
+    return error == null && trusted;
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-let check (pem: string) (issuerPem: string) (host: string) =
-    try
-        use leaf = X509Certificate2.CreateFromPem(pem)
-        use issuer = X509Certificate2.CreateFromPem(issuerPem)
-        use chain = new X509Chain()
-        chain.ChainPolicy.ExtraStore.Add(issuer) |> ignore
-        // Only for TLS servers:
-        chain.ChainPolicy.ApplicationPolicy.Add(
-            Oid("1.3.6.1.5.5.7.3.1")) |> ignore
-        chain.ChainPolicy.RevocationMode <- X509RevocationMode.NoCheck
-        chain.Build(leaf) && leaf.MatchesHostname(host)
-    with :? CryptographicException -> false   // not a valid certificate
-
-[<Safety "only true or false leaves the scope">]
-let isTrusted (work: Arena) (pem: string) (issuerPem: string)
-              (host: string) =
-    arena work {
-        return check pem issuerPem host
-    }   // the certificates, or the exception, are freed here
+<!-- sample: sdk/test/fixtures/temporarycertificates/Program.fs check -->
+```fsharp no-check reason="the temporary_certificates SDK test builds and runs it"
+let isTrusted (pem: string) (issuerPem: string) (host: string) =
+    use scope = Temporary.Open()
+    let trusted = [| false |]
+    let error =
+        Catch.Run(Action(fun () ->
+            use leaf = X509Certificate2.CreateFromPem(pem)
+            use issuer = X509Certificate2.CreateFromPem(issuerPem)
+            use chain = new X509Chain()
+            chain.ChainPolicy.ExtraStore.Add(issuer) |> ignore
+            // Check the server authentication purpose.
+            chain.ChainPolicy.ApplicationPolicy.Add(
+                Oid("1.3.6.1.5.5.7.3.1")) |> ignore
+            chain.ChainPolicy.RevocationMode <- X509RevocationMode.NoCheck
+            trusted.[0] <- chain.Build(leaf) && leaf.MatchesHostname(host)))
+    match error with
+    | null -> trusted.[0]
+    | _ -> false
 ```
 
-If a server sends more than one certificate besides its own, add each of them to `ExtraStore`.
+An unreadable certificate, a failed chain check or a name mismatch
+gives `false`. As above, this library cannot check revocation. If a server
+sends several intermediate certificates, add each to the same `ExtraStore`.
 
-Make the arena once, for example `Arena work = Arena.Create(64 * 1024);`, and pass it to every call. The `try` is in
-`Check`, which runs inside the scope, so what a bad certificate creates is freed too. Calls that use the same arena must run one after another: give each
-thread or task [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+<span class="lang-text" data-lang="csharp">C# creates the object for a
+lambda's captured variables when its method starts. Calling `Check` after
+opening the scope puts that object inside the scope too.</span>
+<span class="lang-text" data-lang="fsharp">The callback writes the result
+in a one-element array created inside the scope.</span>
+Only the Boolean leaves the scope. The SDK rejects returning a certificate,
+its chain's store or the exception from `Catch.Run`.
 
 ## Find out what was wrong
 

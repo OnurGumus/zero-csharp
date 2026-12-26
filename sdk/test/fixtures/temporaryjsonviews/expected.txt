@@ -1,0 +1,9 @@
+name: string "Ada"
+born: number 1815
+ratio: number 0.5
+poet: bool
+tags: array of 2
+parents: object
+math
+poetry
+{"father":"Byron","mother":null}

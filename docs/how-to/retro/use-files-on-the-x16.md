@@ -42,8 +42,8 @@ The two writing calls create no objects.
 
 **Use the calls that start with `Try`.** They return `false` when something goes wrong. `WriteAllText`,
 `AppendAllText`, `WriteAllBytes` and the `ReadAll...` calls throw an exception, as .NET's do, and on
-the X16 an exception ends the program. For a `FileStream`, use `FileStream.TryOpen`, which returns a
-`FileError`.
+the X16 an exception ends the program. For a `FileStream`, use `FileStream.TryOpen`. It returns
+`false` if the open failed and gives you the reason in an `out FileError` argument.
 
 Where is the disk? In the emulator, it is the folder on your PC that you give with `-fsroot`. On a real
 X16 it is the SD card.
@@ -110,18 +110,7 @@ File.GetInfo("a.txt", out FileStatus info);  // length, date, folder or not
 File.Move("a.txt".AsSpan(), "levels/a.txt", overwrite: true);
 Directory.CreateDirectory("levels/deep".AsSpan());
 foreach (DirectoryEntry entry in Directory.Enumerate("levels")) { }
-using var save = new FileStream("save.bin", FileMode.OpenOrCreate,
-    FileAccess.ReadWrite, FileShare.None, 64);
 ```
-
-The last argument of `FileStream` is the size of its buffer. Without it the stream takes 4 KB from the
-heap, which is a lot on this machine.
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The `FileStream` and its buffer stay on the heap, also after `Dispose`. Open one stream and keep it. To save a whole file each time, use `File.TryWriteAllBytes`, which creates nothing.
-
-</div>
 
 - **Asynchronous calls** such as `ReadAllTextAsync` need threads. A program that uses them doesn't
   build for the X16.
@@ -130,6 +119,46 @@ heap, which is a lot on this machine.
   program will probably keep [code in banks](fit-code-on-the-x16.html). If you only want to load a file
   into memory, [`Banks.Load`](use-banked-ram-on-the-x16.html#loading-a-file-into-the-banks) is much
   smaller.
+
+## Save a level many times
+
+If the whole save fits in one buffer, use `File.TryWriteAllBytes`. It creates no
+objects. If you write the save in parts, a `FileStream` lets you write a few
+bytes at a time. Its default buffer takes 4 KB. Even with a smaller buffer,
+closing the file leaves the stream and buffer on the heap.
+
+With a native SDK build newer than 0.27.0, open a [temporary scope](../memory/temporary-scopes.html)
+for each save. This example writes the level number with a 64-byte buffer.
+Import `System.IO` and `System.Runtime.CompilerServices`.
+
+<!-- sample: sdk/test/fixtures/temporaryx16/Program.cs save -->
+```csharp
+static bool Save(byte level)
+{
+    using var scope = Temporary.Open();
+    return WriteLevel(level);
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+static bool WriteLevel(byte level)
+{
+    if (!FileStream.TryOpen("round.bin", FileMode.Create, FileAccess.Write,
+            out var save, out _, 64)) return false;
+    save.WriteByte(level);
+    save.Dispose();
+    return true;
+}
+```
+
+`TryOpen` creates the file or replaces its contents. If the drive cannot open
+it, `Save` returns `false`. On success, `Dispose` flushes the buffer and closes
+the file. The scope then reclaims the objects. If a write itself fails, the
+exception still ends the program.
+
+Keep `WriteLevel` separate. `NoInlining` lets the linker move it into a
+[code bank](fit-code-on-the-x16.html). The single function was too large for
+the X16's fixed RAM in this test. In the emulator, 100 saves after the first
+one used no additional heap space.
 
 ## What is slow, and what the limits are
 

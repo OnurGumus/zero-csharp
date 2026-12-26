@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,6 +20,35 @@ public static class SseParser
 
     public static SseParser<T> Create<T>(Stream sseStream, SseItemParser<T> itemParser) =>
         new(sseStream, itemParser);
+}
+
+/// <summary>Read text events from an HTTP response. The caller
+/// owns the response and must keep it open until the last read. Use one reader
+/// per response, with HttpCompletionOption.ResponseHeadersRead.</summary>
+public sealed class SseReader
+{
+    readonly SseParser<string>.Cursor _events;
+
+    public SseReader(HttpResponseMessage response)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+        var parser = SseParser.Create(response.EnsureSuccessStatusCode().Content.ReadAsStream());
+        _events = new SseParser<string>.Cursor(parser, default, default);
+    }
+
+    /// <summary>Read one complete event, or return an item with null Data
+    /// at end of stream. An empty data line gives an empty string. The reader
+    /// keeps the reusable byte buffers, never the returned strings.</summary>
+    public SseItem<string> Read() => _events.MoveNext() ? _events.TakeCurrent() : default;
+
+    /// <summary>Read one event with cancellation. Finish the read before
+    /// starting another or disposing the response.</summary>
+    public async ValueTask<SseItem<string>> ReadAsync(CancellationToken cancellationToken = default) =>
+        await _events.MoveNextAsync(cancellationToken) ? _events.TakeCurrent() : default;
+
+    /// <summary>The last retry delay specified by the server, or a negative
+    /// interval if it has not specified one.</summary>
+    public TimeSpan ReconnectionInterval => _events.ReconnectionInterval;
 }
 
 /// <summary>Read one event stream once. The caller owns the stream and
@@ -80,7 +110,7 @@ public sealed class SseParser<T>
         }
     }
 
-    sealed class Cursor : IEnumerator<SseItem<T>>, IAsyncEnumerator<SseItem<T>>
+    internal sealed class Cursor : IEnumerator<SseItem<T>>, IAsyncEnumerator<SseItem<T>>
     {
         readonly SseParser<T> _parser;
         readonly CancellationTokenSource _linked;
@@ -115,6 +145,15 @@ public sealed class SseParser<T>
         }
         public ValueTask DisposeAsync() { Dispose(); return default; }
 
+        // Unlike IEnumerator.Current, the result belongs to this call alone.
+        // Drop every string reference before the caller can close its scope.
+        internal SseItem<T> TakeCurrent()
+        {
+            var item = Current;
+            Current = default;
+            return item;
+        }
+
         public bool MoveNext()
         {
             while (!_done)
@@ -126,13 +165,17 @@ public sealed class SseParser<T>
             return false;
         }
 
-        public async ValueTask<bool> MoveNextAsync()
+        internal TimeSpan ReconnectionInterval => _parser.ReconnectionInterval;
+
+        public ValueTask<bool> MoveNextAsync() => MoveNextAsync(_token);
+
+        internal async ValueTask<bool> MoveNextAsync(CancellationToken token)
         {
             while (!_done)
             {
-                _token.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
                 if (Scan()) return true;
-                _length = await _parser._stream.ReadAsync(_input.AsMemory(), _token);
+                _length = await _parser._stream.ReadAsync(_input.AsMemory(), token);
                 _done = _length == 0;
             }
             return false;

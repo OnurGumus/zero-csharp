@@ -89,9 +89,56 @@ The program above reads one document and ends, so it needs nothing more. Most pr
 request or file. In [zero mode](../../concepts/glossary.html#zero-mode) there is no garbage collector, so the whole
 tree of each document would stay in memory until the program ends.
 
-So read a document in a function that opens an **object scope**. While the scope is open, new objects go into an
-[arena](../../concepts/glossary.html#arena), a block of memory that you made before. When it closes, they are all
-freed, and the next call uses the same memory:
+Open a [temporary scope](../memory/temporary-scopes.html) for each document. Count the
+books published before a given year and return the number. When the function returns,
+the scope frees the tree and its text. The SDK checks that you don't keep a reference
+to a book, its attributes or the sequence returned by `Elements`.
+
+**The examples with `Temporary.Open()` need a newer build than SDK 0.27.0.**
+With 0.27.0, use [an explicit arena](#use-an-explicit-arena).
+The F# example also needs `open System.Xml` for `XmlConvert`.
+
+<!-- sample: sdk/test/fixtures/temporaryxdocument/Program.cs count -->
+```csharp
+static int CountBefore(string xml, int year)
+{
+    using var scope = Temporary.Open();
+    XDocument doc = XDocument.Parse(xml);
+    int count = 0;
+    foreach (XElement book in doc.Root!.Elements("book"))
+        if ((int)book.Attribute("year")! < year)
+            count++;
+    return count;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryxdocument/Program.fs count -->
+```fsharp no-check reason="the temporary_xdocument SDK test builds and runs it"
+let countBefore (xml: string) (year: int) =
+    use scope = Temporary.Open()
+    let doc = XDocument.Parse(xml)
+    let mutable count = 0
+    for book in doc.Root.Elements("book") do
+        let published = XmlConvert.ToInt32(book.Attribute("year").Value)
+        if published < year then
+            count <- count + 1
+    count
+```
+
+For the two books above, a cutoff of `1960` gives `1`. The year must be present and
+readable as an integer.
+
+The library keeps a copy of each distinct XML name and namespace URI for the life of
+the program. Reusing the same names with different titles and years reuses those
+copies. If every document introduces new names, memory use still grows. Put changing
+data in text or attribute values.
+
+### Use an explicit arena
+
+Use an [arena](../../concepts/glossary.html#arena) if you need to copy a string
+out of the scope or call methods the SDK can't check yet. Here is the same count with an arena supplied by the caller.
 
 <!-- sample: samples/XDocuments.cs free -->
 ```csharp
@@ -159,27 +206,37 @@ it, 100 calls leave nothing. The same works for `XmlDocument`.
   what the scope created, and it has no `try ... with` of its own. Call a function that has one.
 - Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
   can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
-- A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check these types in it
-  yet and stops with error `ZERO036`.
+
 ## Change the document and write it out
 
-This changes the year of the first book and gives it an author, removes the second book and adds a third. `doc` is the
-document from above. `ToString`, which `Console.WriteLine(doc)` calls, gives the new text:
+Pass the original XML text to `PrintChanges`. It changes the first book's year, adds
+its author, removes the second book and adds a third. The function prints the
+formatted text while the document is still alive.
 
-<!-- sample: samples/XDocuments.cs change -->
+<!-- sample: sdk/test/fixtures/temporaryxdocument/Program.cs change -->
 ```csharp
-XElement? first = doc.Root!.Element("book");
-first!.SetAttributeValue("year", 1966);
-first.Add(new XElement("author", "Frank Herbert"));
-XElement? second = null;
-foreach (XElement book in doc.Root!.Elements("book"))
-    if ((string?)book.Attribute("id") == "2")
-        second = book;
-second!.Remove();
-doc.Root!.Add(new XElement("book",
-    new XAttribute("id", 3),
-    new XElement("title", "Emma")));
-Console.WriteLine(doc);
+static void PrintChanges(string xml)
+{
+    using var scope = Temporary.Open();
+    var doc = XDocument.Parse(xml);
+    var root = doc.Root!;
+    var first = root.Element("book")!;
+    first.Attribute("year")!.Value = "1966";
+    first.Add(new XElement("author", "Frank Herbert"));
+    foreach (var book in root.Elements("book"))
+    {
+        if (book.Attribute("id")!.Value == "2")
+        {
+            book.Remove();
+            break;
+        }
+    }
+    var third = new XElement("book");
+    third.SetAttributeValue("id", "3");
+    third.Add(new XElement("title", "Emma"));
+    root.Add(third);
+    Console.WriteLine(doc.ToString());
+}
 ```
 
 ```text
@@ -194,51 +251,72 @@ Console.WriteLine(doc);
 </library>
 ```
 
-<div class="leak-note">
+Stop the loop as soon as you remove a book. Continuing to walk a list after
+changing it can skip elements. Create each new child inside the same scope as
+its parent. Attaching a child from outside could leave it pointing to a freed parent.
 
-⚠️ **This leaks if it runs again and again.** Every new element is an object, and `WriteLine(doc)` makes the whole text as a string. Change the document in the function that reads it, inside its [object scope](#free-the-document).
+For a single book, `XElement.Parse` is enough. This F# function changes the title
+and uses `SaveOptions.DisableFormatting` to print the result on one line.
 
-</div>
+<!-- sample: sdk/test/fixtures/temporaryxdocument/Program.fs edit -->
+```fsharp no-check reason="the temporary_xdocument SDK test builds and runs it"
+let printTitle (xml: string) (title: string) =
+    use scope = Temporary.Open()
+    let book = XElement.Parse(xml)
+    book.Element("title").Value <- title
+    Console.WriteLine(book.ToString(SaveOptions.DisableFormatting))
+```
 
-The text is indented. For everything on one line, pass `SaveOptions.DisableFormatting` to `ToString`.
-`Save` writes to a stream or a `TextWriter`.
-
-The loop only remembers the second book, and `Remove` comes after it. Don't remove an element while you
-go through the list that contains it.
-
-If you add an element that is already part of a tree, it is copied, and the original stays where it is.
+For example, replacing `Dune` with `Emma` prints `<book><title>Emma</title></book>`.
 
 <a id="names-with-a-namespace"></a>
 
 ## Build a document, and names with a namespace
 
-You can write a whole document as one expression. The constructor of `XElement` takes the name, and then
-attributes, child elements and text in any number.
+Build a news feed with one entry. Atom uses a namespace to distinguish its names
+from those in other formats. In .NET the namespace is an `XNamespace`, and
+`atom + "title"` is the name `title` in that namespace.
 
-This one is a news feed in the Atom format, whose names are in a namespace. A namespace is a text, usually a
-web address, that keeps the names of one format apart from the same names in another. In .NET it is an
-`XNamespace`, and `atom + "title"` is the name `title` in that namespace:
+Create the elements in a temporary scope and add each child with `Add`. Use
+strings for text and attribute values so the SDK can check the calls.
 
-<!-- sample: samples/XDocuments.cs build -->
+<!-- sample: sdk/test/fixtures/temporaryxdocument/Program.cs feed -->
 ```csharp
-XNamespace atom = "http://www.w3.org/2005/Atom";
-var feed = new XElement(atom + "feed",
-    new XElement(atom + "title", "News"),
-    new XElement(atom + "entry",
-        new XAttribute(XNamespace.Xml + "lang", "en"),
-        new XElement(atom + "title", "Hello & welcome")));
-Console.WriteLine(feed.ToString(SaveOptions.DisableFormatting));
+static void PrintFeed(string title)
+{
+    using var scope = Temporary.Open();
+    XNamespace atom = "http://www.w3.org/2005/Atom";
+    var feed = new XElement(atom + "feed");
+    feed.Add(new XElement(atom + "title", "News"));
+    var entry = new XElement(atom + "entry");
+    entry.SetAttributeValue(XNamespace.Xml + "lang", "en");
+    entry.Add(new XElement(atom + "title", title));
+    feed.Add(entry);
+    Console.WriteLine(feed.ToString(SaveOptions.DisableFormatting));
+}
 ```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryxdocument/Program.fs feed -->
+```fsharp no-check reason="the temporary_xdocument SDK test builds and runs it"
+let printFeed (title: string) =
+    use scope = Temporary.Open()
+    let atom = XNamespace.Get("http://www.w3.org/2005/Atom")
+    let feed = XElement(atom + "feed")
+    feed.Add(XElement(atom + "title", "News"))
+    let entry = XElement(atom + "entry")
+    entry.SetAttributeValue(XNamespace.Xml + "lang", "en")
+    entry.Add(XElement(atom + "title", title))
+    feed.Add(entry)
+    Console.WriteLine(feed.ToString(SaveOptions.DisableFormatting))
+```
+
+For the title `Hello & welcome`, the output is
 
 ```text
 <feed xmlns="http://www.w3.org/2005/Atom"><title>News</title><entry xml:lang="en"><title>Hello &amp; welcome</title></entry></feed>
 ```
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Every element and the text are new objects. Build the document in a function with an [object scope](#free-the-document), and return the text with `CopyOut`.
-
-</div>
 
 The `xmlns` attribute is written for you, and `&` becomes `&amp;`.
 
@@ -258,23 +336,49 @@ element. You read them by casting the element to `IXmlLineInfo`.
 
 ## Use XmlDocument
 
-`XmlDocument` follows the W3C DOM, the same model that browsers use for web pages. Everything is an
-`XmlNode` with a `ParentNode`, a `FirstChild` and a `NextSibling`. The types are in `System.Xml`:
+`XmlDocument` follows the W3C DOM, the same model that browsers use for web
+pages. Everything is an `XmlNode` with a `ParentNode`, a `FirstChild` and a
+`NextSibling`. The types are in `System.Xml`.
 
-<!-- sample: samples/XmlDocuments.cs load -->
+### Read one document per call
+
+Pass the library XML from [the first example](#look-up-values-xdocument) to
+`PrintBooks`. It creates a document inside a [temporary scope](../memory/temporary-scopes.html)
+and prints each book before the scope frees the document and its list of matches.
+Only the input text needs to live across calls.
+
+**These examples need a newer build than SDK 0.27.0.** With 0.27.0, use
+[an explicit arena](#use-an-explicit-arena).
+
+<!-- sample: sdk/test/fixtures/temporarydom/Program.cs load -->
 ```csharp
-var doc = new XmlDocument();
-doc.LoadXml("""
-    <library>
-      <book id="1" year="1965"><title>Dune</title></book>
-      <book id="2" year="1949"><title>1984</title></book>
-    </library>
-    """);
-foreach (XmlElement? book in doc.GetElementsByTagName("book"))
+static void PrintBooks(string xml)
 {
-    string title = book!["title"]!.InnerText;
-    Console.WriteLine($"{title}: {book.GetAttribute("year")}");
+    using var scope = Temporary.Open();
+    var doc = new XmlDocument();
+    doc.LoadXml(xml);
+    foreach (XmlElement book in doc.GetElementsByTagName("book"))
+    {
+        Console.Write(book!["title"]!.InnerText);
+        Console.Write(": ");
+        Console.WriteLine(book.GetAttribute("year"));
+    }
 }
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydom/Program.fs load -->
+```fsharp no-check reason="the temporary_dom SDK test builds and runs it"
+let printBooks (xml: string) =
+    use scope = Temporary.Open()
+    let doc = XmlDocument()
+    doc.LoadXml(xml)
+    for item in doc.GetElementsByTagName("book") do
+        let book = item :?> XmlElement
+        Console.Write(book.["title"].InnerText)
+        Console.Write(": ")
+        Console.WriteLine(book.GetAttribute("year"))
 ```
 
 ```text
@@ -282,106 +386,164 @@ Dune: 1965
 1984: 1949
 ```
 
-<div class="leak-note">
+### Change the tree
 
-⚠️ **This leaks if it runs again and again.** Every node is an object, and `Dispose` doesn't free them. Read the document in a function with an [object scope](#free-the-document), as for `XDocument`.
+Use the same input for `PrintChanges`. Create each new node with the document
+that will own it. `InnerText` sets plain text and `InnerXml` parses markup.
+Print `OuterXml` inside the scope because the resulting string also belongs to it.
 
-</div>
-
-You create new nodes with the document, and then put them in their place:
-
-<!-- sample: samples/XmlDocuments.cs edit -->
+<!-- sample: sdk/test/fixtures/temporarydom/Program.cs edit -->
 ```csharp
-XmlElement first = (XmlElement)doc.DocumentElement!.FirstChild!;
-first.SetAttribute("year", "1966");
-XmlElement author = doc.CreateElement("author");
-author.InnerText = "Frank Herbert";
-first.AppendChild(author);
-XmlNode? second = first.NextSibling;
-doc.DocumentElement!.RemoveChild(second!);
-XmlElement added = doc.CreateElement("book");
-added.SetAttribute("id", "3");
-added.InnerXml = "<title>Emma</title><note>&lt;new&gt;</note>";
-doc.DocumentElement!.AppendChild(added);
-Console.WriteLine(doc.OuterXml);
+static void PrintChanges(string xml)
+{
+    using var scope = Temporary.Open();
+    var doc = new XmlDocument();
+    doc.LoadXml(xml);
+    var root = doc.DocumentElement!;
+    var first = (XmlElement)root.FirstChild!;
+    first.SetAttribute("year", "1966");
+    XmlElement author = doc.CreateElement("author");
+    author.InnerText = "Frank Herbert";
+    first.AppendChild(author);
+    root.RemoveChild(first.NextSibling!);
+    XmlElement added = doc.CreateElement("book");
+    added.SetAttribute("id", "3");
+    added.InnerXml = "<title>Emma</title><note>&lt;new&gt;</note>";
+    root.AppendChild(added);
+    Console.WriteLine(doc.OuterXml);
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydom/Program.fs edit -->
+```fsharp no-check reason="the temporary_dom SDK test builds and runs it"
+let printChanges (xml: string) =
+    use scope = Temporary.Open()
+    let doc = XmlDocument()
+    doc.LoadXml(xml)
+    let root = doc.DocumentElement
+    let first = root.FirstChild :?> XmlElement
+    first.SetAttribute("year", "1966")
+    let author = doc.CreateElement("author")
+    author.InnerText <- "Frank Herbert"
+    first.AppendChild(author) |> ignore
+    root.RemoveChild(first.NextSibling) |> ignore
+    let added = doc.CreateElement("book")
+    added.SetAttribute("id", "3")
+    added.InnerXml <- "<title>Emma</title><note>&lt;new&gt;</note>"
+    root.AppendChild(added) |> ignore
+    Console.WriteLine(doc.OuterXml)
 ```
 
 ```text
 <library><book id="1" year="1966"><title>Dune</title><author>Frank Herbert</author></book><book id="3"><title>Emma</title><note>&lt;new&gt;</note></book></library>
 ```
 
-<div class="leak-note">
+### Save indented XML
 
-⚠️ **This leaks if it runs again and again.** The new nodes and the `OuterXml` text are objects. Change the document in the function that reads it, inside its [object scope](#free-the-document).
+To print the original two books with indentation and an XML declaration, create
+a `StringWriter` from `System.IO` inside the scope. `Save` uses the writer's
+encoding for the declaration. The writer is disposed before the scope frees its
+buffer. The SDK rejects a writer supplied by the caller because it could keep a
+reference to temporary data.
 
-</div>
-
-`InnerXml` turns markup into nodes, and `InnerText` sets plain text. `OuterXml` is the node as text, on
-one line here. `Save` writes the whole document, indented and with a declaration at the top:
-
-<!-- sample: samples/XmlDocuments.cs save -->
+<!-- sample: sdk/test/fixtures/temporarydom/Program.cs save -->
 ```csharp
-var text = new StringWriter();
-doc.Save(text);
-Console.WriteLine(text);
+static void PrintIndented(string xml)
+{
+    using var scope = Temporary.Open();
+    var doc = new XmlDocument();
+    doc.LoadXml(xml);
+    using var text = new StringWriter();
+    doc.Save(text);
+    Console.WriteLine(text.ToString());
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydom/Program.fs save -->
+```fsharp no-check reason="the temporary_dom SDK test builds and runs it"
+let printIndented (xml: string) =
+    use scope = Temporary.Open()
+    let doc = XmlDocument()
+    doc.LoadXml(xml)
+    use text = new StringWriter()
+    doc.Save(text)
+    Console.WriteLine(text.ToString())
 ```
 
 ```text
 <?xml version="1.0" encoding="utf-16"?>
 <library>
-  <book id="1" year="1966">
+  <book id="1" year="1965">
     <title>Dune</title>
-    <author>Frank Herbert</author>
   </book>
-  <book id="3">
-    <title>Emma</title>
-    <note>&lt;new&gt;</note>
+  <book id="2" year="1949">
+    <title>1984</title>
   </book>
 </library>
 ```
 
-<div class="leak-note">
+### Build a feed
 
-⚠️ **This leaks if it runs again and again.** The `StringWriter` and its text are objects. Save the document in the function that reads it, inside its [object scope](#free-the-document).
+For an element in a namespace, pass the namespace to `CreateElement`. Names
+that start with `xml:` or `xmlns:` get their namespace automatically.
 
-</div>
-
-For an element in a namespace, pass the namespace to `CreateElement`. Names that start with `xml:` or
-`xmlns:` get their namespace by themselves:
-
-<!-- sample: samples/XmlDocuments.cs build -->
+<!-- sample: sdk/test/fixtures/temporarydom/Program.cs build -->
 ```csharp
-const string atom = "http://www.w3.org/2005/Atom";
-var feed = new XmlDocument();
-feed.AppendChild(feed.CreateXmlDeclaration("1.0", "utf-8", null));
-XmlElement root = feed.CreateElement("feed", atom);
-feed.AppendChild(root);
-XmlElement entry = feed.CreateElement("entry", atom);
-entry.SetAttribute("xml:lang", "en");
-XmlElement heading = feed.CreateElement("title", atom);
-heading.AppendChild(feed.CreateTextNode("Hello & welcome"));
-entry.AppendChild(heading);
-root.AppendChild(entry);
-Console.WriteLine(feed.OuterXml);
+static void PrintFeed(string title)
+{
+    using var scope = Temporary.Open();
+    const string atom = "http://www.w3.org/2005/Atom";
+    var feed = new XmlDocument();
+    feed.AppendChild(feed.CreateXmlDeclaration("1.0", "utf-8", null));
+    XmlElement root = feed.CreateElement("feed", atom);
+    feed.AppendChild(root);
+    XmlElement entry = feed.CreateElement("entry", atom);
+    entry.SetAttribute("xml:lang", "en");
+    XmlElement heading = feed.CreateElement("title", atom);
+    heading.AppendChild(feed.CreateTextNode(title));
+    entry.AppendChild(heading);
+    root.AppendChild(entry);
+    Console.WriteLine(feed.OuterXml);
+}
 ```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydom/Program.fs build -->
+```fsharp no-check reason="the temporary_dom SDK test builds and runs it"
+let printFeed (title: string) =
+    use scope = Temporary.Open()
+    let atom = "http://www.w3.org/2005/Atom"
+    let feed = XmlDocument()
+    feed.AppendChild(feed.CreateXmlDeclaration("1.0", "utf-8", null)) |> ignore
+    let root = feed.CreateElement("feed", atom)
+    feed.AppendChild(root) |> ignore
+    let entry = feed.CreateElement("entry", atom)
+    entry.SetAttribute("xml:lang", "en")
+    let heading = feed.CreateElement("title", atom)
+    heading.AppendChild(feed.CreateTextNode(title)) |> ignore
+    entry.AppendChild(heading) |> ignore
+    root.AppendChild(entry) |> ignore
+    Console.WriteLine(feed.OuterXml)
+```
+
+With `Hello & welcome` as the title, the result is
 
 ```text
 <?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom"><entry xml:lang="en"><title>Hello &amp; welcome</title></entry></feed>
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Every node and the text are objects. Build the document in a function with an [object scope](#free-the-document), and return the text with `CopyOut`.
-
-</div>
-
-Four things to know:
+### Working with nodes and lists
 
 - **A node belongs to the document that created it.** To put it into another document, copy it with
   `ImportNode`.
 - **`GetElementsByTagName` returns a live list.** It changes when you change the document. The
-  document also keeps every such list until you dispose it. If you call it in a loop, dispose each
-  list. (In .NET the garbage collector does this.)
+  document keeps the list until you dispose it. In `PrintBooks` both are freed together. If you
+  keep the document and call the method in a loop, dispose each list when you finish using it.
 - **Spaces between elements are dropped** when you load a document, unless you set
   `PreserveWhitespace` first. `Save` then writes the document without adding its own indentation.
 - **Line breaks inside a text stay as they were**, so `\r\n` stays `\r\n`. `Load(XmlReader)` follows the
@@ -443,6 +605,8 @@ The 'b' start tag on line 1 position 5 does not match the end tag of 'a'. Line 1
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-- `samples/XDocuments.cs` and `samples/XmlDocuments.cs` run the C# examples. The F# one has no sample.
+- `samples/XDocuments.cs` and `samples/XmlDocuments.cs` run the C# examples outside temporary scopes.
+- `sdk/test/fixtures/temporaryxdocument/` and `sdk/test/fixtures/temporarydom/` run the
+  temporary scope examples in C# and F#.
 - Both types are made from .NET's own code. `scripts/xml-check` compares them with .NET 11 over random
   calls and random documents, right and broken.

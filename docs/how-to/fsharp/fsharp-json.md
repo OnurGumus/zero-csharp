@@ -96,6 +96,42 @@ printfn "%s" (Encode.toString 2 (encodePoint { X = 1; Y = 2 }))
 }
 ```
 
+## Process one point at a time
+
+In zero mode, reading and writing a point makes objects that stay in memory. If you
+process many points with known fields, you can free those objects after each call.
+The SDK cannot check the callbacks in `Decode.fromString` inside a temporary scope.
+For the `Pos` record above, read the fields with `JsonDocument` and write them with
+`Utf8JsonWriter`. Use this version for valid input. Use the decoder above if you
+need an error message for a missing field or a wrong type.
+
+This needs a newer build than SDK 0.27.0. Open `System`, `System.Buffers`, `System.Text`
+and `System.Text.Json`.
+
+<!-- sample: sdk/test/fixtures/temporaryserializer/Program.fs point -->
+```fsharp no-check reason="the temporary_json_serializer SDK test builds and runs it"
+let printPoint (json: string) =
+    use scope = Temporary.Open()
+    use doc = JsonDocument.Parse(json)
+    let root = doc.RootElement
+    let p =
+        { X = root.GetProperty("x").GetInt32()
+          Y = root.GetProperty("y").GetInt32() }
+    let output = ArrayBufferWriter<byte>()
+    use writer = new Utf8JsonWriter(output)
+    writer.WriteStartObject()
+    writer.WriteNumber("x", p.X)
+    writer.WriteNumber("y", p.Y)
+    writer.WriteEndObject()
+    writer.Flush()
+    Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan))
+    p.X
+```
+
+Given `{"y":2,"x":1}`, the function prints `{"x":1,"y":2}` and returns `1`.
+The integer can leave the [temporary scope](../memory/temporary-scopes.html).
+The document, record, writer, buffer and output string are freed together.
+
 ## Lists, optional fields and nested records
 
 Decoders are values, so you build larger ones from smaller ones. This record has a list of points and a note
@@ -170,4 +206,5 @@ This section is for people working on zero-csharp itself, not for SDK projects.
 
 `Thoth.Json.dll` is made from Thoth's own source in `fsharp/thoth/`. Decoding runs on the library's
 `JsonDocument`, and encoding on its `Utf8JsonWriter`. The SDK test project is `sdk/test/fixtures/fsthoth`; it
-compares the output with .NET's.
+compares the output with .NET's. The `temporary_json_serializer` SDK test runs
+`printPoint` in `sdk/test/fixtures/temporaryserializer/Program.fs`.

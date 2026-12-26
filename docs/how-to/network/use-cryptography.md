@@ -80,11 +80,8 @@ Console.WriteLine(CryptographicOperations.FixedTimeEquals(sent, expected));
 False
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Each `HashData` here makes an array. [Check messages without leaving anything](#check-messages-without-leaving-anything) shows the version that makes none.
-
-</div>
+Each call to `HashData` here allocates an array. For repeated checks,
+[reclaim the array after each message](#check-messages-without-leaving-anything).
 
 The sender computes the HMAC and sends it with the message. The receiver, who has the same key,
 computes it again from the message that arrived and compares the two.
@@ -95,9 +92,38 @@ guess was right.
 
 ### Check messages without leaving anything
 
-A native Zero program has no garbage collector, so in a program that checks messages all day, the arrays add up. This function
-needs no scope and no arena, because it makes no objects. `stackalloc` takes the 32 bytes from the stack, and they are free
-again when the function returns:
+In a native Zero program, open a [temporary scope](../memory/temporary-scopes.html)
+for each message. The caller supplies the key, the message and the HMAC
+that came with it. Only the expected HMAC is allocated inside the scope.
+The comparison returns a Boolean, so the scope can free the array on return.
+
+The `Temporary.Open()` examples on this page need a native SDK build newer
+than 0.27.0. Import `System` and `System.Security.Cryptography`.
+
+<!-- sample: sdk/test/fixtures/temporarycrypto/Program.cs check -->
+```csharp
+static bool CheckMessage(byte[] key, byte[] message, byte[] sent)
+{
+    using var scope = Temporary.Open();
+    byte[] expected = HMACSHA256.HashData(key, message);
+    return CryptographicOperations.FixedTimeEquals(sent, expected);
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarycrypto/Program.fs check -->
+```fsharp no-check reason="the temporary_crypto SDK test builds and runs it"
+let checkMessage (key: byte[]) (message: byte[]) (sent: byte[]) =
+    use scope = Temporary.Open()
+    let expected = HMACSHA256.HashData(key, message)
+    CryptographicOperations.FixedTimeEquals(
+        ReadOnlySpan<byte>(sent), ReadOnlySpan<byte>(expected))
+```
+
+You can also avoid allocating the array altogether. Give `HashData` 32
+bytes on the stack. The space becomes available again when the function
+returns.
 
 ```csharp no-sample
 static bool IsGenuine(ReadOnlySpan<byte> key, ReadOnlySpan<byte> message,
@@ -149,11 +175,30 @@ string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
 int code = RandomNumberGenerator.GetInt32(100_000, 1_000_000);
 ```
 
-<div class="leak-note">
+Keep a key or token in the scope that needs it. If you only need a
+random value for one operation, create it inside `Temporary.Open()`.
+For example, this prints a public request ID. Both the 16 bytes and the
+32-character hexadecimal string are reclaimed when the function returns.
 
-⚠️ **This leaks if it runs again and again.** `GetBytes` makes an array, and `ToHexString` a string. For bytes, use `Fill` as below. `GetInt32` creates nothing.
+<!-- sample: sdk/test/fixtures/temporarycrypto/Program.cs id -->
+```csharp
+static void PrintRequestId()
+{
+    using var scope = Temporary.Open();
+    byte[] id = RandomNumberGenerator.GetBytes(16);
+    Console.WriteLine(Convert.ToHexString(id));
+}
+```
 
-</div>
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarycrypto/Program.fs id -->
+```fsharp no-check reason="the temporary_crypto SDK test builds and runs it"
+let printRequestId () =
+    use scope = Temporary.Open()
+    let id = RandomNumberGenerator.GetBytes(16)
+    Console.WriteLine(Convert.ToHexString(id))
+```
 
 `GetInt32(from, to)` gives a number from `from` up to, but not including, `to`. Each one is equally
 likely.
@@ -202,37 +247,56 @@ and the C64 it throws. Reading, printing and comparing Guids works everywhere, a
 ## Encrypt data
 
 `ChaCha20Poly1305` encrypts data with a secret key. It also adds a *tag*, 16 bytes that show whether
-anything was changed. You need the same key to decrypt:
+anything was changed. You need the same key to decrypt.
 
-```csharp no-sample
-using System;
-using System.Security.Cryptography;
-using System.Text;
+For a round trip, pass in a 32-byte key and the message bytes. Each call
+creates a new nonce. The temporary scope reclaims the nonce, ciphertext,
+tag, decrypted bytes and display string together. The caller keeps the key
+and original message. Import `System`, `System.Security.Cryptography` and
+`System.Text`.
 
-byte[] key = RandomNumberGenerator.GetBytes(32);     // keep it secret
-byte[] nonce = RandomNumberGenerator.GetBytes(12);   // new for each message
+<!-- sample: sdk/test/fixtures/temporarycrypto/Program.cs message -->
+```csharp
+static void ShowMessage(byte[] key, byte[] plaintext)
+{
+    using var scope = Temporary.Open();
+    byte[] nonce = RandomNumberGenerator.GetBytes(12);
+    byte[] ciphertext = new byte[plaintext.Length];
+    byte[] tag = new byte[16];
+    using var cipher = new ChaCha20Poly1305(key);
+    cipher.Encrypt(nonce, plaintext, ciphertext, tag);
 
-byte[] plaintext = Encoding.UTF8.GetBytes("meet at noon");
-byte[] ciphertext = new byte[plaintext.Length];
-byte[] tag = new byte[16];
-
-using var cipher = new ChaCha20Poly1305(key);
-cipher.Encrypt(nonce, plaintext, ciphertext, tag);
-
-byte[] back = new byte[ciphertext.Length];
-cipher.Decrypt(nonce, ciphertext, tag, back);
-Console.WriteLine(Encoding.UTF8.GetString(back));
+    byte[] back = new byte[ciphertext.Length];
+    cipher.Decrypt(nonce, ciphertext, tag, back);
+    Console.WriteLine(Encoding.UTF8.GetString(back));
+}
 ```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarycrypto/Program.fs message -->
+```fsharp no-check reason="the temporary_crypto SDK test builds and runs it"
+let showMessage (key: byte[]) (plaintext: byte[]) =
+    use scope = Temporary.Open()
+    let nonce = RandomNumberGenerator.GetBytes(12)
+    let ciphertext: byte[] = Array.zeroCreate plaintext.Length
+    let tag: byte[] = Array.zeroCreate 16
+    use cipher = new ChaCha20Poly1305(key)
+    cipher.Encrypt(nonce, plaintext, ciphertext, tag)
+
+    let back: byte[] = Array.zeroCreate ciphertext.Length
+    cipher.Decrypt(nonce, ciphertext, tag, back)
+    Console.WriteLine(Encoding.UTF8.GetString(back))
+```
+
+With the UTF-8 bytes of `meet at noon` as the input, the example prints
 
 ```text
 meet at noon
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Each message makes five arrays and a string. [Encrypt many messages](#encrypt-many-messages) uses one buffer again and again.
-
-</div>
+To reuse the cipher and a single output buffer, see
+[Encrypt many messages](#encrypt-many-messages).
 
 Send or store three things: the nonce, the ciphertext and the tag. None of them is secret. Only the
 key is.
@@ -329,30 +393,46 @@ Apple M2 Max), because the library doesn't use the processor's special AES instr
 ## Check a signature
 
 A signature proves that a file comes from the owner of a private key. You need the owner's public
-key, which isn't secret. This program checks a file that was signed with RSA:
+key, which isn't secret. To check files signed with RSA, open a
+temporary scope for each file. Read the three files and create the RSA
+object inside that scope. Only the result leaves it. Import `System`,
+`System.IO` and `System.Security.Cryptography`.
 
-```csharp no-sample
-using System.IO;
-using System.Security.Cryptography;
-
-byte[] data = File.ReadAllBytes("data.txt");
-byte[] signature = File.ReadAllBytes("data.sig");
-byte[] publicKey = File.ReadAllBytes("public.der");
-
-using RSA rsa = RSA.Create();
-rsa.ImportSubjectPublicKeyInfo(publicKey, out _);
-bool good = rsa.VerifyData(data, signature,
-    HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+<!-- sample: sdk/test/fixtures/temporarycrypto/Program.cs verify -->
+```csharp
+static bool VerifyFile(string path, string signaturePath, string keyPath)
+{
+    using var scope = Temporary.Open();
+    byte[] data = File.ReadAllBytes(path);
+    byte[] signature = File.ReadAllBytes(signaturePath);
+    byte[] publicKey = File.ReadAllBytes(keyPath);
+    using RSA rsa = RSA.Create();
+    rsa.ImportSubjectPublicKeyInfo(publicKey, out _);
+    return rsa.VerifyData(data, signature,
+        HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+}
 ```
 
-<div class="leak-note">
+<div class="fs-alt"></div>
 
-⚠️ **This leaks if it runs again and again.** The whole file and the key stay in memory. To check many files, do each check in a function with an [object scope](../memory/run-dotnet-code-in-an-arena.html) that returns only `good`.
+<!-- sample: sdk/test/fixtures/temporarycrypto/Program.fs verify -->
+```fsharp no-check reason="the temporary_crypto SDK test builds and runs it"
+let verifyFile (path: string) (signaturePath: string) (keyPath: string) =
+    use scope = Temporary.Open()
+    let data = File.ReadAllBytes(path)
+    let signature = File.ReadAllBytes(signaturePath)
+    let publicKey = File.ReadAllBytes(keyPath)
+    use rsa = RSA.Create()
+    let mutable read = 0
+    rsa.ImportSubjectPublicKeyInfo(ReadOnlySpan<byte>(publicKey), &read)
+    rsa.VerifyData(data, signature,
+                   HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+```
 
-</div>
-
-`good` is `true` for the original file, and `false` if a single byte of it was changed. To try it,
-create the files with OpenSSL:
+Call <span class="lang-text" data-lang="csharp">`VerifyFile("data.txt", "data.sig", "public.der")`</span><span class="lang-text" data-lang="fsharp">`verifyFile "data.txt" "data.sig" "public.der"`</span>.
+It returns `true` for the original file and `false` if you change a byte
+after signing. To try it, create `data.txt` and run these commands with
+OpenSSL.
 
 ```bash
 openssl genrsa -out private.pem 2048
@@ -464,6 +544,7 @@ the processor has.
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
+- `sdk/test/run.sh temporary_crypto` runs the four temporary examples in C# and F#.
 - `samples/Crypto.cs` checks the code against the standards' own test vectors: FIPS 180-4, RFC 4231,
   5869, 7748 and 8439, the GCM specification, and the TLS 1.3 handshake recorded in RFC 8448.
 - `samples/CryptoErrors.cs` checks that changed data is refused.

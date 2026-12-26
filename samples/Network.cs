@@ -404,6 +404,28 @@ public static class Program
         return port;
     }
 
+    static void ConnectDeadline()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        EndPoint target = listener.LocalEndpoint;
+        using (var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+        {
+            Check("invalid limit", !socket.TryConnect(target, -2, out var error)
+                && error == SocketError.InvalidArgument);
+            Check("expired before connect", !socket.TryConnect(target, 0, out error)
+                && error == SocketError.TimedOut && !socket.Connected);
+            Check("connect with time left", socket.TryConnect(target, 5000, out error)
+                && error == SocketError.Success && socket.Connected);
+            listener.AcceptTcpClient().Dispose();
+        }
+        listener.Stop();
+        using var refused = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        Check("refused before timeout", !refused.TryConnect(target, 5000, out var failure)
+            && failure == SocketError.ConnectionRefused);
+        Section("Connect deadline");
+    }
+
     // A host name's addresses are tried in turn, each on a new socket: on
     // macOS a socket whose connect failed can't try again. "localhost" is
     // ::1 first there, which a listener on 127.0.0.1 refuses.
@@ -1552,6 +1574,7 @@ public static class Program
 
         AsyncChecksAsync().Wait();
 
+        ConnectDeadline();
         ConnectByName();
         ConnectByNameAsync().Wait();
         ConnectEitherWay().Wait();

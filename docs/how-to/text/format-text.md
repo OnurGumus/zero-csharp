@@ -12,31 +12,43 @@ decimals. The code is what you would write for .NET, and it gives the same text.
 ## Print a line with values in it
 
 Put `$` before a string, and you can write values inside `{ }`. This is called an interpolated
-string, and each `{ }` is a **hole**:
+string, and each `{ }` is a **hole**. You can also use numbered holes such as `{0}`.
+These can create strings while printing. If the function runs often, open a
+[temporary scope](../memory/temporary-scopes-newer.html) for each call.
 
-<!-- sample: samples/Keys.cs write -->
+**The scoped formatting examples need a native SDK build newer than 0.27.0.**
+
+<!-- sample: sdk/test/fixtures/temporarybuilders/Program.cs write -->
 ```csharp
-Console.WriteLine("Hello, {0}!", "world");
-Console.WriteLine($"[{42,5}] [{3.14159:F2}] [{true}]");
-Console.Write(1.5m);
-Console.Write(' ');
-Console.Write(0.1f);
-Console.Write(' ');
-Console.WriteLine(ulong.MaxValue);
+static void PrintValues()
+{
+    using var scope = Temporary.Open();
+    Console.WriteLine("Hello, {0}!", "world");
+    Console.WriteLine($"[{42,5}] [{3.14159:F2}] [{true}]");
+    Console.Write(1.5m);
+    Console.Write(' ');
+    Console.Write(0.1f);
+    Console.Write(' ');
+    Console.WriteLine(ulong.MaxValue);
+}
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Keys.fs write -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-Console.WriteLine("Hello, {0}!", "world")
-Console.WriteLine($"[{42,5}] [{3.14159:F2}] [{true}]")
-Console.Write(1.5m)
-Console.Write(' ')
-Console.Write(0.1f)
-Console.Write(' ')
-Console.WriteLine(UInt64.MaxValue)
+<!-- sample: sdk/test/fixtures/temporarybuilders/Program.fs write -->
+```fsharp no-check reason="the temporary_builders SDK test builds and runs it"
+let printValues () =
+    use scope = Temporary.Open()
+    Console.WriteLine("Hello, {0}!", "world")
+    Console.WriteLine($"[{42,5}] [{3.14159:F2}] [{true}]")
+    Console.Write(1.5m)
+    Console.Write(' ')
+    Console.Write(0.1f)
+    Console.Write(' ')
+    Console.WriteLine(UInt64.MaxValue)
 ```
+
+Call `PrintValues()` in C# or `printValues ()` in F#.
 
 ```text
 Hello, world!
@@ -44,11 +56,9 @@ Hello, world!
 1.5 0.1 18446744073709551615
 ```
 
-<div class="leak-note">
-
-⚠️ **One kind of line here leaks if it runs again and again.** `Console.WriteLine("Hello, {0}!", ...)` makes strings on the way, 168 bytes for this line. In F#, `Console.WriteLine($"...")` does too. In C#, the `$"..."` form leaves nothing. [Print from a function](#print-from-a-function-that-runs-often) shows what to write.
-
-</div>
+The scope frees the arguments array and the text made for the first line.
+For the second line, C# writes directly to the console. F# makes intermediate
+strings that are freed at the end of the call.
 
 Look at the second line of the output. The brackets are there only to make the spaces visible.
 
@@ -245,11 +255,44 @@ Is($"{celsius:F1} °C", "21.5 °C");
 Is($"|{255,-6:x}|{5,6:B4}|", "|ff    |  0101|");
 ```
 
-<div class="leak-note">
+To use these strings for just one call, put the formatting and the code that
+uses the result inside the same scope. For example, pass `1234567` and `0.1 + 0.2`
+to this function.
 
-⚠️ **This leaks if it runs again and again.** `ToString` and `string.Format` make a new string each time, and so does a `$"..."` that isn't printed directly. To print, put the value and its format [into the hole](#print-from-a-function-that-runs-often): `Console.WriteLine($"{sum:F2}")` in C#. To use the text in another way, write it into a buffer with [`TryFormat`](#write-into-memory-you-already-have-tryformat).
+<!-- sample: sdk/test/fixtures/temporarybuilders/Program.cs format -->
+```csharp
+static void PrintFormats(int count, double sum)
+{
+    using var scope = Temporary.Open();
+    Console.WriteLine(count.ToString("N0"));
+    Console.WriteLine(sum.ToString("F2"));
+    string row = string.Format("[{0,5}][{0,-5}][{1,8:F2}]", 42, 3.14159);
+    Console.WriteLine(row);
+}
+```
 
-</div>
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarybuilders/Program.fs format -->
+```fsharp no-check reason="the temporary_builders SDK test builds and runs it"
+let printFormats (count: int) (sum: double) =
+    use scope = Temporary.Open()
+    Console.WriteLine(count.ToString("N0"))
+    Console.WriteLine(sum.ToString("F2"))
+    let row = String.Format("[{0,5}][{0,-5}][{1,8:F2}]", 42, 3.14159)
+    Console.WriteLine(row)
+```
+
+```text
+1,234,567
+0.30
+[   42][42   ][    3.14]
+```
+
+Pass the strings and numbers directly to `string.Format`. An `object[]` from
+outside the scope could contain an object whose formatting code keeps a
+reference, so the SDK refuses it. If you already have a buffer, you can also
+[use `TryFormat`](#write-into-memory-you-already-have-tryformat).
 
 `StringBuilder.AppendFormat` takes the same numbered holes.
 
@@ -342,26 +385,27 @@ cost little. The first hole with a format, such as `{x:X4}`, adds .NET's formatt
 program. That is about 12 KB for whole numbers. A `double` or `decimal` adds 14 KB more.
 
 If hexadecimal is all you need, `Hex.Of(x, 4)` gives the same digits as `{x:X4}` with its own small
-code, about 1.7 KB:
+code, about 1.7 KB.
 
-<!-- sample: samples/SmallBuilders.cs hex -->
+Create `Arena work = Arena.Create(4096);` once. Each call to `CheckHex(work)`
+compares the string before freeing it and returns `true`.
+
+<!-- sample: sdk/test/fixtures/temporarybuilders/Program.cs hex -->
 ```csharp
-// Hex.Of(x, 4) prints what {x:X4} does, without .NET's
-// formatting: a negative value at its type's width, .Lower for
-// lower case, and an alignment as for any hole.
-string? hex = Str.Format(arena,
-    $"{Hex.Of(255, 4)}|{Hex.Of(-1)}|{Hex.Of((sbyte)-2)}|"
-    + $"{Hex.Of(171).Lower}|{Hex.Of(10, 4),6}");
-Check("Hex.Of", hex == "00FF|FFFFFFFF|FE|ab|  000A");
+static bool CheckHex(Arena work)
+{
+    using var scope = Temporary.Open(work);
+    string? hex = Str.Format(work,
+        $"{Hex.Of(255, 4)}|{Hex.Of(-1)}|{Hex.Of((sbyte)-2)}|"
+        + $"{Hex.Of(171).Lower}|{Hex.Of(10, 4),6}");
+    return hex == "00FF|FFFFFFFF|FE|ab|  000A";
+}
 ```
 
-<div class="leak-note">
+`Hex.Of` prints negative numbers at the width of their type. `.Lower` selects
+lowercase letters. The final 6 aligns the last number in a field six characters wide.
 
-⚠️ **The string stays in the arena** until you empty it. In a function that runs often, call `Reset` when you have used [the string](build-strings.html#empty-the-arena-after-each-string).
-
-</div>
-
-`Str.Format(arena, ...)` creates the string in an [arena](../../concepts/glossary.html#arena), as
+`Str.Format(work, ...)` creates the string in an [arena](../../concepts/glossary.html#arena), as
 [Build a string](build-strings.html) explains.
 
 <a id="round-a-value-math.round-and-decimal.round"></a>
@@ -379,4 +423,5 @@ This section is for people working on zero-csharp itself, not for SDK projects.
 - `samples/Formats.cs` checks the formats on every target, and `scripts/format-check/check-formats.sh`
   compares them with .NET's over millions of values. `samples/Strings.cs` checks the holes in the
   tables.
-- The other excerpts come from `samples/Keys.cs` and `samples/SmallBuilders.cs`.
+- `sdk/test/run.sh temporary_builders` runs the scoped formatting examples and checks
+  their output and memory use. `samples/SmallBuilders.cs` checks the hex digits on small targets.

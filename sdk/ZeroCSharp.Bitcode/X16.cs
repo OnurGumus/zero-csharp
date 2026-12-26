@@ -123,10 +123,6 @@ sealed class X16Target : MosTarget
         public int BestFree = -1, BestCount, Tries, Worse;
     }
 
-    // The largest function that is moved into a bank: a bank less some room, as the
-    // measured sizes aren't quite the final ones.
-    const int X16Largest = Banking.BankSize - 1024;
-
     // Beyond what is over: the heap and the stack have what the code leaves, and
     // SmallBuilders and SmallDoubleFormats failed (out of memory) with 2 KB.
     const int X16Slack = 4096;
@@ -163,7 +159,7 @@ sealed class X16Target : MosTarget
         {
             Plain = plain,
             All = all,
-            Candidates = all.Where(f => f.Size >= 150 && f.Size <= X16Largest).ToList(),
+            Candidates = all.Where(f => f.Size >= 150 && f.Size <= Banking.BankSize).ToList(),
         };
     }
 
@@ -392,8 +388,8 @@ sealed class X16Target : MosTarget
     /// the functions were measured, that is for a program that fits as it is.
     /// </summary>
     static IEnumerable<string> X16TooLarge(X16Banks? banks) => banks == null ? [] : banks.All
-        .Where(f => f.Size > X16Largest)
-        .Select(f => $"{f.Name} is {f.Size} bytes, too large for a bank ({X16Largest} at most): it stays in fixed RAM. "
+        .Where(f => f.Size > Banking.BankSize)
+        .Select(f => $"{f.Name} is {f.Size} bytes, too large for a bank ({Banking.BankSize} at most): it stays in fixed RAM. "
             + "Split it, with [MethodImpl(MethodImplOptions.NoInlining)] on the parts, and they can move.");
 
     /// <summary>The link worked: writes the banks' file next to the program, or removes a stale one if there are none.</summary>
@@ -470,7 +466,10 @@ sealed class X16Target : MosTarget
                 int bank = free.FindIndex(room => room >= size);
                 if (bank < 0)
                 {
-                    free.Add(capacity);
+                    // Headroom is for sharing a bank. Try a larger function
+                    // alone. If it grows past 8 KB, the linker reports the
+                    // overflow and the next attempt keeps it in fixed RAM.
+                    free.Add(Math.Max(capacity, size));
                     bank = free.Count - 1;
                 }
                 free[bank] -= size;

@@ -119,6 +119,25 @@ static class Program
         Check(parser.LastEventId == "1" && parser.ReconnectionInterval == TimeSpan.FromSeconds(1), "event state");
     }
 
+    static async Task ReadWithCancellation(string url)
+    {
+        using var client = new HttpClient();
+        using var stop = new CancellationTokenSource();
+        using (var reply = client.Get(url + "/events", HttpCompletionOption.ResponseHeadersRead))
+        {
+            var reader = new SseReader(reply);
+            var item = await reader.ReadAsync(stop.Token);
+            Check(item.EventId == "1" && item.EventType == "progress" && item.Data == "ready", "text event");
+            Check((await reader.ReadAsync(stop.Token)).Data == null, "reader EOF");
+            Check(reader.ReconnectionInterval == TimeSpan.FromSeconds(1), "reader retry");
+        }
+        using var idle = client.Get(url + "/idle", HttpCompletionOption.ResponseHeadersRead);
+        var pending = new SseReader(idle).ReadAsync(stop.Token).AsTask();
+        await Task.Delay(10);
+        stop.Cancel();
+        Check(Catch.Run(() => pending.Wait()) is OperationCanceledException, "cancel idle reader");
+    }
+
     static async Task Live(string url, Channel<string> feed, string large)
     {
         using var client = new HttpClient { MaxResponseContentBufferSize = 1 };
@@ -471,6 +490,7 @@ static class Program
         RepeatedEvents();
         string url = "http://127.0.0.1:" + app.Port;
         await ReadEvents(url + "/events");
+        await ReadWithCancellation(url);
         await Live(url, feed, large);
         await Task.Run(() => Exercise(app, live, ignoring, large));
         await running;

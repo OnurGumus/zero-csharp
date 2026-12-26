@@ -77,11 +77,9 @@ SDK. In 0.27.0, [`with` and `finally` never run](without-catch-blocks.html) ther
 
 `finally` and `using` work across an `await` too, also when the method is canceled.
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The tasks and the exception stay in memory, about 640 bytes for this call in C#. You can't hold an object scope open across an `await`. [Free what a failed task leaves](#free-what-a-failed-task-leaves) shows what to do instead.
-
-</div>
+The tasks and exception stay in memory, about 640 bytes per call in C#.
+For repeated calls, [use a temporary async handler](#free-what-a-failed-task-leaves)
+so the work can finish before its memory is freed.
 
 You don't need a `try` around every call. As in .NET, a throw in an async method doesn't
 end the program at once: the method's task is marked as failed and holds the exception. (.NET calls
@@ -140,7 +138,84 @@ A server that never ends never prints this line. There it is up to you to look a
 
 ### Free what a failed task leaves
 
-A program that tries again and again, for days, must free what each try leaves in memory. An
+A [temporary async handler](../memory/temporary-async.html) frees the objects a
+request creates. On failure it copies the exception to the memory where you
+**created the handler**, so the caller can still read it. A handler made on the
+heap can therefore leave an exception there on every failed attempt.
+
+If you need only a yes or no, make the handler inside `Temporary.Open()` and
+read `.Result` immediately. Catch the error **inside** the scope. That way the
+handler, the callback and the copied exception all go away when the function returns.
+The build checks the handler and the wait.
+
+This needs a native target with fibers and a newer build than SDK 0.27.0.
+Import `System`, `System.IO` and `System.Threading.Tasks`.
+
+<!-- sample: sdk/test/fixtures/temporaryrequests/Program.cs fetch -->
+```csharp
+static async Task<int> Fetch(int id)
+{
+    if (id < 0) throw new IOException("bad id");
+    await Temporary.Delay(1);
+    if (id == 0) throw new IOException("no reply");
+    return id;
+}
+
+static bool Attempt(int id)
+{
+    var error = Catch.Run(() =>
+    {
+        var handler = new Temporary.AsyncHandler(
+            new Func<int, Task<int>>(Fetch));
+        _ = handler.RunAsync(id).Result;
+    });
+    return error == null;
+}
+
+static bool TryFetch(int id)
+{
+    using var scope = Temporary.Open();
+    return Attempt(id);
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryrequests/Program.fs fetch -->
+```fsharp no-check reason="the temporary_requests SDK test builds and runs it"
+let fetch (id: int) = task {
+    if id < 0 then raise (IOException "bad id")
+    do! Temporary.Delay(1)
+    if id = 0 then raise (IOException "no reply")
+    return id
+}
+
+let tryFetch (id: int) =
+    use scope = Temporary.Open()
+    let error = Catch.Run(Action(fun () ->
+        let handler = Temporary.AsyncHandler(fun n -> fetch n)
+        handler.RunAsync(id).Result |> ignore))
+    match error with null -> true | _ -> false
+```
+
+Pass 1 and you get `true`. Pass 0 and the request fails after waiting. Pass
+a negative number and it fails before waiting. Both failures give `false`.
+After warm-up, 100 rounds of all three calls left the heap the same size.
+
+- The caller is synchronous. The async function can wait, but the caller must
+  finish reading the result before the scope closes. Dropping the result or
+  saving it for later gives `ZERO036`.
+- In C#, `Attempt` takes `id` so the compiler creates the object that captures
+  it after the scope opens. The explicit `new Func` keeps the delegate local
+  instead of caching it in a static field.
+- The example treats any failure as a failed attempt. If the caller needs to
+  distinguish failures, check the exception type inside the scope and return
+  a status code. Keep the exception itself inside.
+
+### When you need the exception message
+
+The checker refuses `Exception.Message` because a subclass can override it.
+To print the message and free the failed task and its exception, use an
 [object scope](../../concepts/glossary.html#object-scope) does that, but it must close before the next
 `await`. So start the task in a method that isn't async, and wait for it there with `GetAwaiter().GetResult()`. When
 that returns or throws, the task has ended, and the scope can close:

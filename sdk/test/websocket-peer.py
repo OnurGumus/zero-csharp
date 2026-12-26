@@ -1,5 +1,6 @@
 """Check client wire bytes independently of the SDK's WebSocket server."""
 import base64
+from contextlib import ExitStack
 import hashlib
 import os
 from pathlib import Path
@@ -23,7 +24,7 @@ def frame(stream):
     return header, bytes(b ^ mask[i % 4] for i, b in enumerate(stream.read(size)))
 
 
-def exchange(conn, address, mode, selection):
+def exchange(conn, address, mode, selection, case):
     conn.settimeout(15)
     with conn.makefile('rb') as stream:
         assert stream.readline() == b'GET /echo?q=a%20b HTTP/1.1\r\n'
@@ -63,6 +64,9 @@ def exchange(conn, address, mode, selection):
             assert frame(stream) == (0x88, b'\x03\xe8')
             conn.sendall(b'\x88\x02\x03\xe8')
             return
+        if case is not None:
+            answer(conn, stream, *case)
+            return
         if mode == 'reject':
             return
         if mode == 'masked':
@@ -81,7 +85,34 @@ def exchange(conn, address, mode, selection):
         conn.sendall(b'\x88\x05\x03\xe8bye')
 
 
-def test(client, secure, mode='', selection=b''):
+def answer(peer, stream, data, expected):
+    assert {frame(stream), frame(stream)} == {(0x8a, b'hi'), (0x81, b'hello')}
+    if not data:
+        assert not stream.read(1)
+        return
+    peer.sendall(data)
+    if expected is not None:
+        assert frame(stream) == (0x88, b'\x03\xe8bye')
+        peer.sendall(b'\x88\x02\x03\xe8')
+    elif data[0] == 0x88:
+        assert frame(stream) == (0x88, b'\x03\xe8')
+
+
+def temporary(client, secure):
+    # Warm up all reply shapes, repeat them, then recover from a timeout.
+    replies = [
+        (b'\x01\x01\xc3\x80\x01\xa9', 'é'),
+        (b'\x81\x00', ''),
+        (b'\x01\x7e\x00\x80' + b'x' * 128 + b'\x80\x00', 'x' * 128),
+        (b'\x81\x7e\x00\x81' + b'x' * 129, None),
+        (b'\x82\x01x', None),
+        (b'\x88\x02\x03\xe8', None),
+    ]
+    cases = (replies + [(b'', 'No answer in time.')]) * 2 + [replies[0]]
+    test(client, secure, cases=cases)
+
+
+def test(client, secure, mode='', selection=b'', cases=None):
     with socket.socket() as listener:
         listener.settimeout(15)
         listener.bind(('127.0.0.1', 0))
@@ -90,21 +121,24 @@ def test(client, secure, mode='', selection=b''):
         url = ('wss://' if secure else 'ws://') + address + '/echo?q=a%20b'
         env = dict(os.environ, SSL_CERT_FILE=str(Path('root.pem').resolve()))
         args = [client, url, mode] if mode else [client, url]
-        with subprocess.Popen(args, env=env) as app:
+        if secure:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_3
+            context.load_cert_chain('server.pem', 'server.key')
+        with subprocess.Popen(args, env=env, stdout=subprocess.PIPE if cases else None) as app:
             try:
-                conn, _ = listener.accept()
-                with conn:
-                    if secure:
-                        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-                        context.minimum_version = ssl.TLSVersion.TLSv1_3
-                        context.load_cert_chain('server.pem', 'server.key')
+                for case in cases or [None]:
+                    conn, _ = listener.accept()
+                    with conn:
                         conn.settimeout(15)
-                        with context.wrap_socket(conn, server_side=True) as tls:
-                            exchange(tls, address, mode, selection)
-                    else:
-                        exchange(conn, address, mode, selection)
-                if app.wait(timeout=15):
-                    raise RuntimeError('WebSocket client failed')
+                        with (context.wrap_socket(conn, server_side=True) if secure else conn) as peer:
+                            exchange(peer, address, mode, selection, case)
+                output, _ = app.communicate(timeout=15)
+                assert app.returncode == 0, (app.returncode, output)
+                if cases:
+                    assert output.decode().splitlines() == [
+                        'WebSocket exchange failed.' if text is None else text for _, text in cases
+                    ], output
             finally:
                 if app.poll() is None:
                     app.kill()
@@ -112,8 +146,16 @@ def test(client, secure, mode='', selection=b''):
 
 if __name__ == '__main__':
     exe = Path(sys.argv[1]).resolve()
-    with tempfile.TemporaryDirectory() as work:
+    with tempfile.TemporaryDirectory() as work, ExitStack() as cleanup:
+        # Windows cannot remove the process's current directory.
+        cleanup.callback(os.chdir, Path.cwd())
         os.chdir(work)
+        if sys.argv[2:3] == ['temporary']:
+            temporary(exe, False)
+            if 'tls' in sys.argv[3:]:
+                create_certificate()
+                temporary(exe, True)
+            sys.exit(0)
         create_certificate()
         test(exe, False)
         test(exe, True)

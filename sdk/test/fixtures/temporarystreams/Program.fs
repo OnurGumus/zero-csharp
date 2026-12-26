@@ -34,6 +34,105 @@ let addRecord (record: byte[]) =
     file.Write(ReadOnlySpan<byte>(record))
 // docs:end
 
+// docs:write-log
+let writeLog (path: string) =
+    use scope = Temporary.Open()
+    use writer = new StreamWriter(File.Create(path))
+    writer.WriteLine("one")
+    writer.WriteLine("two")
+// docs:end
+
+// docs:add-line
+let addLine (path: string) =
+    use scope = Temporary.Open()
+    use writer = new StreamWriter(File.OpenAppend(path))
+    writer.WriteLine("three")
+// docs:end
+
+// docs:write-lines
+let writeLines (path: string) (lines: string[]) =
+    use scope = Temporary.Open()
+    use writer = new StreamWriter(File.Create(path))
+    for line in lines do
+        writer.Write(line)
+        writer.Write("\n")
+// docs:end
+
+// docs:leave-open
+let readBack () =
+    use scope = Temporary.Open()
+    use stream = new MemoryStream()
+    do
+        use writer = new StreamWriter(stream, null, -1, true)
+        writer.WriteLine("hello")
+    stream.Position <- 0L
+    use reader = new StreamReader(stream)
+    reader.ReadLine() = "hello"
+// docs:end
+
+// docs:copy
+let copy (source: string) (destination: string) =
+    use scope = Temporary.Open()
+    use input = File.OpenRead(source)
+    use output = File.Create(destination)
+    input.CopyTo(output)
+// docs:end
+
+let roundTrip (text: string) =
+    use scope = Temporary.Open()
+    use input = new MemoryStream()
+    use output = new MemoryStream()
+    use writer = new StreamWriter(input, null, -1, true)
+    writer.Write(text)
+    writer.Flush()
+    input.Position <- 0L
+    input.CopyTo(output, 73)
+    output.Position <- 0L
+    use reader = new StreamReader(output, true)
+    reader.ReadToEnd() = text
+
+let firstByte (path: string) =
+    use scope = Temporary.Open()
+    let mutable stream: FileStream = null
+    let mutable error = FileError.None
+    if FileStream.TryOpen(path, FileMode.Open, FileAccess.Read, &stream, &error, 64) then
+        use file = stream
+        file.ReadByte()
+    else -1
+
+#if OUTPUT
+let badOpen (path: string) =
+    use scope = Temporary.Open()
+    let mutable stream: FileStream = null
+    let mutable error = FileError.None
+    FileStream.TryOpen(path, FileMode.Open, FileAccess.Read, &stream, &error, 64)
+    |> ignore
+    stream
+
+let badWriter (outside: Stream) =
+    use scope = Temporary.Open()
+    use writer = new StreamWriter(outside)
+    ()
+
+let badEncoding (encoding: System.Text.Encoding) =
+    use scope = Temporary.Open()
+    use writer = new StreamWriter(new MemoryStream(), encoding, -1, false)
+    ()
+
+let badCopy (outside: Stream) =
+    use scope = Temporary.Open()
+    use input = new MemoryStream()
+    input.CopyTo(outside)
+
+let badSource (outside: Stream) =
+    use scope = Temporary.Open()
+    outside.CopyTo(new MemoryStream(), 16)
+
+let badReturn () =
+    use scope = Temporary.Open()
+    new StreamWriter(new MemoryStream())
+#endif
+
 // docs:print
 let printLog (path: string) =
     use scope = Temporary.Open()
@@ -97,9 +196,27 @@ let expectedWord = "world"B
 let expectedRoom = "sixteen bytes!!!"B
 File.WriteAllText(Name, "one\r\n\n" + String('x', 5000))
 if countLines Name <> 3 || inMemory () <> 5 then exit 2
+let target = "copy.tmp"
+copy Name target
+if File.ReadAllText(target) <> File.ReadAllText(Name) then exit 8
+let text = String('x', 5000) + "世界"
+let fruit = [| "apple"; "pear" |]
+writeLines target fruit
+if File.ReadAllText(target) <> "apple\npear\n" then exit 11
+writeLog target
+addLine target
+printLog target
+if countLines target <> 3 || not (readBack ()) || not (roundTrip text) then exit 9
+if firstByte Name <> 111 || firstByte "missing.tmp" <> -1 then exit 12
 let before = GC.GetTotalAllocatedBytes()
 for i in 1 .. 10 do
+    if firstByte Name <> 111 || firstByte "missing.tmp" <> -1 then exit 13
     if countLines Name <> 3 || inMemory () <> 5 then exit 3
+    writeLines target fruit
+    writeLog target
+    addLine target
+    copy Name target
+    if not (readBack ()) || not (roundTrip text) then exit 10
     readWord word
     fill room
     for j in 0 .. 4 do
@@ -111,4 +228,5 @@ for i in 1 .. 10 do
     addRecord record
     printLog Name
 if GC.GetTotalAllocatedBytes() <> before then exit 4
+File.Delete(target) |> ignore
 File.Delete(Name) |> ignore

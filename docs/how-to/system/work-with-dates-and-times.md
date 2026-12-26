@@ -97,31 +97,64 @@ Is("names and 12 hours", t.ToString("dddd d MMMM, h:mm tt"),
 Is("literals", t.ToString("'at' HH\\h"), "at 14h");
 ```
 
-<div class="leak-note">
+### Print dates in a loop
 
-⚠️ **This leaks if it runs again and again.** Each `ToString` makes a new string, 70 to 80 bytes. [Printing many dates](#printing-many-dates) shows how to print without one.
+Each `ToString` creates a string. When you need it only for one call,
+open a [temporary scope](../memory/temporary-scopes-newer.html) inside
+the function that prints it. The scope frees the strings when the
+function returns. The scoped examples here need a native SDK build
+newer than 0.27.0.
 
-</div>
+A program starts with the invariant culture, which uses English names.
+To print the long date in German, look up the
+[built-in culture](../text/use-cultures-and-sort-text.html#built-in-cultures)
+once before the loop. Import `System` and `System.Globalization`.
 
-The program uses the culture in effect. This is the invariant culture, with English names, until the
-program sets another one. To print a date in another language, pass one of the
-[built-in cultures](../text/use-cultures-and-sort-text.html#built-in-cultures):
-
-```csharp no-sample
-var day = new DateTime(2026, 3, 5);
+<!-- sample: sdk/test/fixtures/temporarydates/Program.cs setup -->
+```csharp
 var german = CultureInfo.GetCultureInfo("de-DE");
-Console.WriteLine(day.ToString("D", german));
+var day = new DateTime(2026, 3, 5, 14, 7, 9, 45);
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydates/Program.fs setup -->
+```fsharp no-check reason="the temporary_dates SDK test builds and runs it"
+let german = CultureInfo.GetCultureInfo("de-DE")
+let day = DateTime(2026, 3, 5, 14, 7, 9, 45)
+```
+
+Pass `day` and `german` to this function. The round-trip format stays the
+same in any culture. The long date uses the names from the culture you pass.
+
+<!-- sample: sdk/test/fixtures/temporarydates/Program.cs formats -->
+```csharp
+static void PrintDate(DateTime day, CultureInfo culture)
+{
+    using var scope = Temporary.Open();
+    Console.WriteLine(day.ToString("o"));
+    Console.WriteLine(day.ToString("D", culture));
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydates/Program.fs formats -->
+```fsharp no-check reason="the temporary_dates SDK test builds and runs it"
+let printDate (day: DateTime) (culture: CultureInfo) =
+    use scope = Temporary.Open()
+    Console.WriteLine(day.ToString("o"))
+    Console.WriteLine(day.ToString("D", culture))
 ```
 
 ```text
+2026-03-05T14:07:09.0450000
 Donnerstag, 5. März 2026
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** `GetCultureInfo` leaves 66 bytes behind, although the culture itself is made only once, and `ToString` leaves 70. Get the culture once, and print as in [Printing many dates](#printing-many-dates).
-
-</div>
+The date and the culture can be used again after the call. The SDK refuses
+to return either string from the function because the scope would free it
+before the caller could use it.
 
 A letter that isn't a format, such as `"Q"`, throws a `FormatException` with the message
 `Input string was not in a correct format.`
@@ -132,13 +165,15 @@ A letter that isn't a format, such as `"Q"`, throws a `FormatException` with the
 normally stays in memory until the program ends. For a few dates this doesn't matter. In a loop, use
 one of these:
 
+- [Open a temporary scope](#print-dates-in-a-loop) if you need a string for one call.
 - `Console.WriteLine($"{t:yyyy-MM-dd}")` prints the date directly and creates no string.
 - `TryFormat` writes the text into a buffer that you reuse.
 - `Str.Format(arena, $"{t:o}")` creates the string in an
   [arena](../../concepts/glossary.html#arena), a block of memory that you free yourself when you no
   longer need the text.
 
-This function prints a day in German as often as you like, and creates nothing:
+Here is how to print three days in German. The C# example writes into a small
+buffer. The F# example frees each string as soon as it has been printed.
 
 ```csharp no-sample
 using System;
@@ -168,23 +203,19 @@ static class Program
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+```fsharp no-sample no-check reason="checked with the native SDK"
 open System
 open System.Globalization
 
-// Looked up once, used by every call.
 let german = CultureInfo.GetCultureInfo("de-DE")
 
-[<Safety "nothing leaves the block">]
-let printDay (work: Arena) (day: DateTime) =
-    arena work {
-        Console.WriteLine(day.ToString("D", german))
-    }   // the string is freed here
+let printDay (culture: CultureInfo) (day: DateTime) =
+    use scope = Temporary.Open()
+    Console.WriteLine(day.ToString("D", culture))
 
-let work = Arena.Create(4096un) // made once
 let day = DateTime(2026, 3, 5)
 for i in 0 .. 2 do
-    printDay work (day.AddDays(float i))
+    printDay german (day.AddDays(float i))
 ```
 
 ```text
@@ -193,11 +224,10 @@ Freitag, 6. März 2026
 Samstag, 7. März 2026
 ```
 
-100 calls left 0 bytes behind. <span class="lang-text" data-lang="csharp">`stackalloc char[64]` is a small buffer that disappears when
+<span class="lang-text" data-lang="csharp">`stackalloc char[64]` makes a buffer that disappears when
 the function returns. If the text is longer than the buffer, `TryFormat` returns `false`.</span><span class="lang-text" data-lang="fsharp">The
-string goes into the arena `work`, a block of memory, and is freed at the end of `arena work { }`. Calls that use the same arena
-must run one after another. Give each thread, and each task or fiber that can wait in the middle,
-[an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).</span>
+scope belongs inside `printDay`. A scope around the loop would keep all three strings
+until the loop ended.</span>
 
 ## Read a date from text
 
@@ -317,11 +347,51 @@ Check("exact from integers",
 Check("multiply", span * 2 == new TimeSpan(2, 4, 6, 9));
 ```
 
-<div class="leak-note">
+### Print a meeting time and a duration
 
-⚠️ **This leaks if it runs again and again.** Only the `ToString` calls in these four examples do, with a new string each time. The calculations create nothing. To print, see [Printing many dates](#printing-many-dates).
+The calculations above work on values. Only the formatted strings need
+to be freed. Use the same scope for the strings you need together.
+Pass `meeting`, `due` and `start` from the examples above and a duration
+of three hours, `TimeSpan.FromHours(3)`.
 
-</div>
+<!-- sample: sdk/test/fixtures/temporarydates/Program.cs times -->
+```csharp
+static void PrintMeeting(DateTimeOffset meeting, DateOnly due,
+    TimeOnly start, TimeSpan length)
+{
+    using var scope = Temporary.Open();
+    Console.WriteLine(meeting.ToString("o"));
+    Console.WriteLine(meeting.ToUniversalTime().ToString("o"));
+    Console.WriteLine(due.ToString("o"));
+    Console.WriteLine(start.ToString("HH:mm"));
+    Console.WriteLine(length.ToString());
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydates/Program.fs times -->
+```fsharp no-check reason="the temporary_dates SDK test builds and runs it"
+let printMeeting (meeting: DateTimeOffset) (due: DateOnly)
+                 (start: TimeOnly) (length: TimeSpan) =
+    use scope = Temporary.Open()
+    Console.WriteLine(meeting.ToString("o"))
+    Console.WriteLine(meeting.ToUniversalTime().ToString("o"))
+    Console.WriteLine(due.ToString("o"))
+    Console.WriteLine(start.ToString("HH:mm"))
+    Console.WriteLine(length.ToString())
+```
+
+```text
+2026-06-01T09:00:00.0000000+03:00
+2026-06-01T06:00:00.0000000+00:00
+2026-12-24
+22:30
+03:00:00
+```
+
+The first two lines show the same instant. The last line is the duration,
+so it stays three hours even when the meeting ends the next day.
 
 ## Time zones and local time
 
@@ -371,35 +441,73 @@ zones are rounded to whole minutes, also as in .NET.
 
 ## Use your own names and patterns
 
-If no built-in culture fits, fill in a `DateTimeFormatInfo` and pass it to `ToString`:
+If no built-in culture fits, create a `DateTimeFormatInfo` once before the
+loop. The last entry in the month array is empty because the Gregorian
+calendar has no thirteenth month. Next to a day number, .NET uses the
+genitive names, so set both arrays.
 
-<!-- sample: samples/CustomFormats.cs dates -->
+<!-- sample: sdk/test/fixtures/temporarydates/Program.cs rules -->
 ```csharp
 string[] months = { "Januar", "Februar", "März", "April", "Mai", "Juni",
     "Juli", "August", "September", "Oktober", "November", "Dezember", "" };
-var german = new DateTimeFormatInfo
+var rules = new DateTimeFormatInfo
 {
     ShortDatePattern = "dd.MM.yyyy",
     LongTimePattern = "HH:mm:ss",
     DayNames = new[] { "Sonntag", "Montag", "Dienstag", "Mittwoch",
         "Donnerstag", "Freitag", "Samstag" },
-    // Next to a day number .NET uses the genitive names: set both.
     MonthNames = months,
-    MonthGenitiveNames = months,
+    MonthGenitiveNames = months
 };
-var day = new DateTime(2026, 3, 5, 14, 7, 9);
-Is("d", day.ToString("d", german), "05.03.2026");
-Is("names", day.ToString("dddd, d. MMMM yyyy", german),
-    "Donnerstag, 5. März 2026");
 ```
 
-<div class="leak-note">
+<div class="fs-alt"></div>
 
-⚠️ **This leaks if it runs again and again.** Create `german` once and keep it in a `static readonly` field. To print dates with it, use `TryFormat` as in [Printing many dates](#printing-many-dates).
+<!-- sample: sdk/test/fixtures/temporarydates/Program.fs rules -->
+```fsharp no-check reason="the temporary_dates SDK test builds and runs it"
+let months =
+    [| "Januar"; "Februar"; "März"; "April"; "Mai"; "Juni"; "Juli"
+       "August"; "September"; "Oktober"; "November"; "Dezember"; "" |]
+let rules = DateTimeFormatInfo()
+rules.ShortDatePattern <- "dd.MM.yyyy"
+rules.LongTimePattern <- "HH:mm:ss"
+rules.DayNames <-
+    [| "Sonntag"; "Montag"; "Dienstag"; "Mittwoch"
+       "Donnerstag"; "Freitag"; "Samstag" |]
+rules.MonthNames <- months
+rules.MonthGenitiveNames <- months
+```
 
-</div>
+Pass the `day` from [the first loop](#print-dates-in-a-loop) and `rules`
+to this function. Each call frees the two strings and keeps the rules
+for the next call.
 
-It changes the names, patterns, separators and AM/PM texts. The formats `"o"`, `"r"`, `"s"` and
+<!-- sample: sdk/test/fixtures/temporarydates/Program.cs custom -->
+```csharp
+static void PrintCustom(DateTime day, DateTimeFormatInfo rules)
+{
+    using var scope = Temporary.Open();
+    Console.WriteLine(day.ToString("d", rules));
+    Console.WriteLine(day.ToString("dddd, d. MMMM yyyy", rules));
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydates/Program.fs custom -->
+```fsharp no-check reason="the temporary_dates SDK test builds and runs it"
+let printCustom (day: DateTime) (rules: DateTimeFormatInfo) =
+    use scope = Temporary.Open()
+    Console.WriteLine(day.ToString("d", rules))
+    Console.WriteLine(day.ToString("dddd, d. MMMM yyyy", rules))
+```
+
+```text
+05.03.2026
+Donnerstag, 5. März 2026
+```
+
+You can change names, patterns, separators and AM/PM texts. The formats `"o"`, `"r"`, `"s"` and
 `"u"` always stay the same, as in .NET, because programs use them to exchange dates.
 
 <a id="the-date-on-a-small-target-clock-and-calendartime"></a>
@@ -408,23 +516,56 @@ It changes the names, patterns, separators and AM/PM texts. The formats `"o"`, `
 
 `DateTime` brings a lot of code with it. On a Commodore 64 or a microcontroller, where every
 kilobyte counts, use the smaller `Clock` class. `Clock.UtcNow` gives a `CalendarTime`, a struct with
-the year, month, day, time and day of the week as fields:
+the year, month, day, time and day of the week as fields.
 
-<!-- sample: samples/Dice.cs calendar -->
+Create an [arena](../../concepts/glossary.html#arena) once before the loop.
+Pass it as `work` and pass `Clock.UtcNow` as `now`. The function builds a
+line, prints it and restores the arena to its previous position. Anything
+already in the arena stays there.
+
+<!-- sample: sdk/test/fixtures/temporarydates/Program.cs clock -->
 ```csharp
-CalendarTime now = Clock.UtcNow;
-var text = StrBuilder.Create(arena);   // such as 2026-11-22 18:05:09
-text.Append($"{now.Year}-{now.Month:D2}-{now.Day:D2} ");
-text.Append($"{now.Hour:D2}:{now.Minute:D2}:{now.Second:D2}");
+static void PrintClock(Arena work, CalendarTime now)
+{
+    using var scope = Temporary.Open(work);
+    var text = StrBuilder.Create(work);
+    text.Append($"{now.Year}-{now.Month:D2}-{now.Day:D2} "
+        + $"{now.Hour:D2}:{now.Minute:D2}:{now.Second:D2}");
+    Console.WriteLine(text.AsSpan());
+}
 ```
 
-(`StrBuilder` builds text inside an [arena](../../concepts/glossary.html#arena).)
+<div class="fs-alt"></div>
 
-<div class="leak-note">
+<!-- sample: sdk/test/fixtures/temporarydates/Program.fs clock -->
+```fsharp no-check reason="the temporary_dates SDK test builds and runs it"
+let twoDigits (value: int) = value.ToString("D2")
 
-⚠️ **This leaks if it runs again and again.** The text stays in the arena until you empty it with `Reset()`. If you only want to print the date, `Console.WriteLine($"{now.Year}-{now.Month:D2}")` creates nothing.
+let printClock (work: Arena) (now: CalendarTime) =
+    use scope = Temporary.Open(work)
+    let mutable text = StrBuilder.Create(work)
+    text.Append(now.Year) |> ignore
+    text.Append('-') |> ignore
+    text.Append(twoDigits now.Month) |> ignore
+    text.Append('-') |> ignore
+    text.Append(twoDigits now.Day) |> ignore
+    text.Append(' ') |> ignore
+    text.Append(twoDigits now.Hour) |> ignore
+    text.Append(':') |> ignore
+    text.Append(twoDigits now.Minute) |> ignore
+    text.Append(':') |> ignore
+    text.Append(twoDigits now.Second) |> ignore
+    Console.WriteLine(text.AsSpan())
+```
 
-</div>
+For example, a reading at 14:07:09 UTC on 5 March 2026 prints:
+
+```text
+2026-03-05 14:07:09
+```
+
+Use the same arena parameter for `Temporary.Open` and `StrBuilder.Create`.
+Finish using the builder and its span before the function returns.
 
 `Clock.UnixSeconds` and `Clock.UnixMilliseconds` count from 1 January 1970, 00:00 UTC.
 `CalendarTime.FromUnixMilliseconds` and `ToUnixMilliseconds` convert between the two for the years 1
@@ -453,6 +594,9 @@ On all larger machines use `DateTime`. It can do everything `CalendarTime` does,
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself, not for SDK projects. `samples/Dates.cs`
-runs most examples on this page and `samples/Dice.cs` the one with `Clock`.
+runs the date calculations and `samples/Dice.cs` uses `Clock`. The SDK test
+`temporary_dates` checks the original date excerpts inside a scope and runs the
+scoped C# and F# examples for 100 calls after a warm-up. It checks the output,
+arena usage and total allocated bytes.
 `scripts/datetime-check/check-datetime.sh` compares dates with .NET's over millions of values, in
 nine time zones.

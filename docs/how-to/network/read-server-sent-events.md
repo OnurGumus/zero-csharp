@@ -46,11 +46,8 @@ tick 2
 tick 1
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The texts of every event stay in memory. For more than a few events, read on in [Free the memory of each event](#free-the-memory-of-each-event).
-
-</div>
+In native Zero, the loop keeps allocating strings as events arrive. For a
+long feed, [free each event after printing it](#free-the-memory-of-each-event).
 
 - `GetStreamAsync` returns when the server starts to answer. It doesn't wait for the end, which may never come.
 - `SseParser.Create` makes a parser, an object that turns the bytes of the stream into events.
@@ -62,80 +59,90 @@ You can go through the events of a parser only once. For a new connection, make 
 
 ## Free the memory of each event
 
-A native Zero program has no garbage collector, so the strings of all events stay in memory until the program ends. For a feed that
-runs for days, that is too much. Handle each event in an **object scope**: new objects then go into an
-[arena](../../concepts/glossary.html#arena), a block of memory that is freed as a whole after each event.
+Keep the connection open and give each event a short lifetime. In native
+Zero builds newer than SDK 0.27.0, use the matching `ZeroCSharp.Http`
+package and import `System`, `System.Net.Http` and
+`System.Net.ServerSentEvents`.
 
-For this you call `MoveNext` yourself, because a `foreach` or `for` loop gives you no place to put the scope:
+Open a [temporary scope](../memory/temporary-scopes.html) **before** you
+read the event. Opening one inside a `foreach` body would be too late.
+The loop would already have created the strings.
 
-```csharp no-sample
-using System;
-using System.Collections.Generic;
-using System.Net.Http;
-using System.Net.ServerSentEvents;
-
-using var client = new HttpClient();
-using var stream =
-    client.GetStream("http://127.0.0.1:5080/countdown");
-using var events = SseParser.Create(stream).Enumerate().GetEnumerator();
-Arena eventArena = Arena.Create(16 * 1024);
-while (PrintNext(eventArena, events)) { }
-Console.WriteLine($"Arena bytes in use: {eventArena.Used}");
-
-static bool PrintNext(
-    Arena arena, IEnumerator<SseItem<string>> events)
+<!-- sample: sdk/test/fixtures/temporarysse/Program.cs event -->
+```csharp
+static bool PrintNext(SseReader reader)
 {
-    Arena.ObjectScope scope;
-    // SAFETY: the event is printed here, and nobody keeps it.
-    unsafe { scope = arena.OpenObjectScope(); }
-    using (scope)
-    {
-        if (!events.MoveNext())
-            return false;
-        Console.WriteLine(events.Current.Data);
-        return true;
-    }   // the strings of this event are freed here
+    using var scope = Temporary.Open();
+    var item = reader.Read();
+    if (item.Data == null) return false;
+    Console.WriteLine(item.EventType + " " + item.Data);
+    return true;
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-open System
-open System.Collections.Generic
-open System.Net.Http
-open System.Net.ServerSentEvents
-
-[<Safety "the event is printed here, and nobody keeps it">]
-let printNext (workspace: Arena) (events: IEnumerator<SseItem<string>>) =
-    arena workspace {
-        if events.MoveNext() then
-            Console.WriteLine(events.Current.Data)
-            return true
-        else
-            return false
-    }   // the strings of this event are freed here
-
-let client = new HttpClient()
-let stream = client.GetStream("http://127.0.0.1:5080/countdown")
-let events = SseParser.Create(stream).Enumerate().GetEnumerator()
-let eventArena = Arena.Create(16un * 1024un)
-while printNext eventArena events do ()
-printfn "Arena bytes in use: %d" eventArena.Used
-stream.Dispose()
-client.Dispose()
+<!-- sample: sdk/test/fixtures/temporarysse/Program.fs event -->
+```fsharp no-check reason="the temporary_sse SDK test builds and runs it"
+let printNext (reader: SseReader) =
+    use scope = Temporary.Open()
+    let item = reader.Read()
+    if isNull item.Data then false
+    else
+        Console.WriteLine(item.EventType + " " + item.Data)
+        true
 ```
 
-```text
-3
-2
-1
-Arena bytes in use: 0
+`SseReader.Read()` waits for a complete event. It returns an item with
+null `Data` at the end of the feed. An empty string is a real event.
+The reader keeps its byte buffers for the next read and releases its
+reference to the item. Print the text here or return a number calculated
+from it. The strings are freed when the function returns.
+
+### Give each connection its own scope
+
+Create the client once. Call this function with that client and the
+countdown URL. It prints the same three lines as above and returns 3.
+An unsuccessful HTTP status returns `-1`.
+
+<!-- sample: sdk/test/fixtures/temporarysse/Program.cs feed -->
+```csharp
+static int Listen(HttpClient client, string url)
+{
+    using var scope = Temporary.Open();
+    using var reply = client.Get(url, HttpCompletionOption.ResponseHeadersRead);
+    if (!reply.IsSuccessStatusCode) return -1;
+    var reader = new SseReader(reply);
+    int count = 0;
+    while (PrintNext(reader)) count++;
+    return count;
+}
 ```
 
-The client, the stream, the parser and the arena are created outside the scope, because they are needed for all events.
-[Run ordinary .NET code in an arena](../memory/run-dotnet-code-in-an-arena.html) explains object scopes, and how to keep a string
-from one.
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarysse/Program.fs feed -->
+```fsharp no-check reason="the temporary_sse SDK test builds and runs it"
+let listen (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    use reply = client.Get(url, HttpCompletionOption.ResponseHeadersRead)
+    if not reply.IsSuccessStatusCode then -1
+    else
+        let reader = new SseReader(reply)
+        let mutable count = 0
+        while printNext reader do count <- count + 1
+        count
+```
+
+`ResponseHeadersRead` lets the first event arrive while the server is
+still sending. The response owns the stream. Keep it open for the whole
+loop. Each call to `PrintNext` frees one event, and returning from
+`Listen` closes the response and frees the reader and its buffers.
+
+You can call `Listen` again when a feed ends normally. Each call starts
+a new request. It waits as long as the server stays silent. For a timeout,
+a broken connection or a feed that resumes from an ID, use the
+[recovery example](#reconnect-without-leaking).
 
 ## Connect again after the connection is lost
 
@@ -229,14 +236,11 @@ follow (new HttpClient())
 
 The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Each connection and each event stays in memory. [Reconnect without leaking](#reconnect-without-leaking) shows how to free them.
-
-</div>
-
-The `try` block [catches the exception](../errors/recover-from-errors.html) if the connection fails, so the loop can go on.
-`using` closes the request, the reply and the stream in every case.
+This short example keeps the event strings and request objects in native
+Zero. For repeated connections, [use one temporary scope per connection
+and one per event](#give-each-connection-its-own-scope) when you can
+start over. To resume from an ID after a failure, [copy the ID before
+freeing the event](#reconnect-without-leaking).
 
 - `item.EventId` is `null` if the event has no ID. The program then keeps the ID from before. An empty ID is something else: with
   it, the server says that you should forget the old one.
@@ -249,9 +253,11 @@ connects again with the old ID and the old time, and may get some events twice.
 
 ### Reconnect without leaking
 
-This version frees each event as soon as it's printed, and everything else that belongs to a connection when the connection
-ends. It needs two arenas, one for the events and one for the connections, and doesn't use `await`, because a scope can't stay
-open across one:
+Use this version when you need to resume from the last delivered event,
+limit the wait for each read and recover from errors. It uses the same
+`SseReader` as above, with two explicit arenas. One holds the connection,
+the other holds the current event. Finish each read before its arena closes.
+Add `System.Text` and `System.Threading` to the imports above.
 
 ```csharp no-sample
 static void Listen(Arena work, Arena eventArena, HttpClient client,
@@ -262,35 +268,33 @@ static void Listen(Arena work, Arena eventArena, HttpClient client,
     unsafe { scope = work.OpenObjectScope(); }
     using (scope)
         ReadEvents(eventArena, client, lastId, ref pause);
-}   // the request, the reply and the parser are freed here
+}   // the request, the reply and the reader are freed here
 
 static void ReadEvents(Arena eventArena, HttpClient client,
                        StringBuilder lastId, ref TimeSpan pause)
 {
     TimeSpan limit = TimeSpan.FromMinutes(5);
-    SseParser<string> parser = null;
-    try
+    using var stop = new CancellationTokenSource();
+    HttpResponseMessage reply = null;
+    SseReader reader = null;
+    Exception error = Catch.Run(() =>
     {
-        using var stop = new CancellationTokenSource();
         var request = new HttpRequestMessage(
             HttpMethod.Get, "http://127.0.0.1:5080/countdown");
         if (lastId.Length > 0)
             request.Headers.Add("Last-Event-ID", lastId.ToString());
-        using var reply = client.Send(
+        reply = client.Send(
             request, HttpCompletionOption.ResponseHeadersRead);
-        reply.EnsureSuccessStatusCode();
-        parser = SseParser.Create(reply.Content.ReadAsStream());
-        var events = parser.EnumerateAsync(stop.Token).GetAsyncEnumerator();
+        reader = new SseReader(reply);
         do stop.CancelAfter(limit);   // start again for each event
-        while (HandleNext(eventArena, events, lastId));
-        Console.WriteLine("ended");
-    }
-    catch (Exception e)   // whatever went wrong, connect again
-    {
-        Console.WriteLine(e.Message);
-    }
-    if (parser != null && parser.ReconnectionInterval >= TimeSpan.Zero)
-        pause = parser.ReconnectionInterval;
+        while (HandleNext(eventArena, reader, stop.Token, lastId));
+    });
+    Console.WriteLine(error == null ? "ended" : error.Message);
+    reply?.Dispose();   // after an error too
+    // SAFETY: nobody uses an event, or the exception, after this.
+    unsafe { eventArena.Reset(); }
+    if (reader != null && reader.ReconnectionInterval >= TimeSpan.Zero)
+        pause = reader.ReconnectionInterval;
     if (pause < TimeSpan.FromSeconds(1))
         pause = TimeSpan.FromSeconds(1);   // the shortest wait we accept
     if (pause > TimeSpan.FromMinutes(1))
@@ -298,7 +302,7 @@ static void ReadEvents(Arena eventArena, HttpClient client,
 }
 
 static bool HandleNext(
-    Arena arena, IAsyncEnumerator<SseItem<string>> events,
+    Arena arena, SseReader reader, CancellationToken stop,
     StringBuilder lastId)
 {
     Arena.ObjectScope scope;
@@ -306,9 +310,8 @@ static bool HandleNext(
     unsafe { scope = arena.OpenObjectScope(); }
     using (scope)
     {
-        if (!events.MoveNextAsync().Result)
-            return false;
-        SseItem<string> item = events.Current;
+        var item = reader.ReadAsync(stop).Result;
+        if (item.Data == null) return false;
         Console.WriteLine(item.Data);
         if (item.EventId != null && CanSend(item.EventId, lastId.Capacity))
             lastId.Clear().Append(item.EventId);
@@ -338,12 +341,11 @@ let canSend (id: string) (longest: int) =
     good
 
 [<Safety "lastId gets the characters, not the string, and never grows">]
-let handleNext (workspace: Arena)
-               (events: IAsyncEnumerator<SseItem<string>>)
-               (lastId: StringBuilder) =
+let handleNext (workspace: Arena) (reader: SseReader)
+               (stop: CancellationToken) (lastId: StringBuilder) =
     arena workspace {
-        if events.MoveNextAsync().Result then
-            let item = events.Current
+        let item = reader.ReadAsync(stop).Result
+        if not (isNull item.Data) then
             Console.WriteLine(item.Data)
             if not (isNull item.EventId)
                && canSend item.EventId lastId.Capacity then
@@ -357,28 +359,30 @@ let handleNext (workspace: Arena)
 let readEvents (eventArena: Arena) (client: HttpClient)
                (lastId: StringBuilder) (pause: TimeSpan ref) =
     let limit = TimeSpan.FromMinutes(5.0)
-    let mutable parser: SseParser<string> = null
-    try
-        use stop = new CancellationTokenSource()
+    use stop = new CancellationTokenSource()
+    let reply: HttpResponseMessage ref = ref null
+    let reader: SseReader ref = ref null
+    let work () =
         let request =
             new HttpRequestMessage(
                 HttpMethod.Get, "http://127.0.0.1:5080/countdown")
         if lastId.Length > 0 then
             request.Headers.Add("Last-Event-ID", lastId.ToString())
-        use reply =
+        reply.Value <-
             client.Send(request, HttpCompletionOption.ResponseHeadersRead)
-        reply.EnsureSuccessStatusCode() |> ignore
-        parser <- SseParser.Create(reply.Content.ReadAsStream())
-        let events = parser.EnumerateAsync(stop.Token).GetAsyncEnumerator()
+        reader.Value <- new SseReader(reply.Value)
         stop.CancelAfter(limit)
-        while handleNext eventArena events lastId do
+        while handleNext eventArena reader.Value stop.Token lastId do
             stop.CancelAfter(limit)   // start again for each event
-        Console.WriteLine("ended")
-    with e -> Console.WriteLine(e.Message)   // connect again all the same
+    match Catch.result work with
+    | Ok () -> Console.WriteLine("ended")
+    | Error e -> Console.WriteLine(e.Message)
+    if not (isNull reply.Value) then
+        reply.Value.Dispose()   // after an error too
     eventArena.Reset()
-    if not (isNull parser)
-       && parser.ReconnectionInterval >= TimeSpan.Zero then
-        pause.Value <- parser.ReconnectionInterval
+    if not (isNull reader.Value)
+       && reader.Value.ReconnectionInterval >= TimeSpan.Zero then
+        pause.Value <- reader.Value.ReconnectionInterval
     if pause.Value < TimeSpan.FromSeconds(1.0) then
         pause.Value <- TimeSpan.FromSeconds(1.0)   // the shortest wait
     if pause.Value > TimeSpan.FromMinutes(1.0) then
@@ -389,7 +393,7 @@ let listen (work: Arena) (eventArena: Arena) (client: HttpClient)
            (lastId: StringBuilder) (pause: TimeSpan ref) =
     arena work {
         readEvents eventArena client lastId pause
-    }   // the request, the reply and the parser are freed here
+    }   // the request, the reply and the reader are freed here
 ```
 
 `Follow` makes everything that must outlive a connection once, before its loop. It runs in a
@@ -435,7 +439,7 @@ Fiber.Run()   // runs all fibers until they have ended
   memory that already exists. A `StringBuilder` that has to grow inside a scope would get its new memory from that scope, and
   lose it when the scope closes. `CanSend` prevents that. It also refuses an ID with characters that a header can't contain. The
   program then keeps the ID from before, and may get some events twice.
-- **Don't use `parser.LastEventId` here.** It already changes when the line with the ID arrives. If the connection breaks before
+- **Copy the ID from the delivered item.** `SseParser.LastEventId` already changes when the line with the ID arrives. If the connection breaks before
   the rest of the event, you would tell the server that you have an event that you never saw.
 - **`stop` ends the connection after 5 minutes without an event.** Without it, a connection that died silently, for example because
   the router restarted, would keep the program waiting for ever. Choose a time that is longer than the pauses of your server.
@@ -445,9 +449,8 @@ Fiber.Run()   // runs all fibers until they have ended
   fiber, as here. Anywhere else it stops the whole thread, with everything that runs on it.
 - **Each feed needs its own two arenas**, because the others go on while one waits. To follow a second feed, spawn a second
   fiber. Each `Follow` makes its own.
-- **A broken connection leaves nothing either.** `MoveNextAsync` then throws, and the exception ends up in `ReadEvents`, which runs
-  inside the scope of `Listen`.<span class="lang-text" data-lang="fsharp"> `arena { }` doesn't free the event that failed, so
-  `readEvents` empties the event arena with `Reset`.</span>
+- **`Reset` empties the event arena.** If a connection breaks, `ReadAsync` throws, and `HandleNext` can't close its scope. What
+  it made is then still in the arena.
 
 ## Stop waiting for the next event
 
@@ -482,11 +485,12 @@ After five minutes, the loop throws an `OperationCanceledException`.
 - An event that isn't complete when the connection ends is left out.
 - To read the data as something else than a string, pass a function as the second argument of `SseParser.Create`. It gets the
   event type and the bytes. The bytes may be used only inside this function.
-- In a program [built for .NET](../platforms/build-for-dotnet.html), use .NET's own `SseParser`. The code is the same.
+- In a program [built for .NET](../platforms/build-for-dotnet.html), use .NET's own `SseParser`.
+  `SseReader` and the native memory management examples are specific to Zero.
 
 See also: [Send server-sent events](send-server-sent-events.html).
 
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself. The code is in `sdk/ZeroCSharp.Http/SseParser.cs`, and
-`sdk/test/run.sh http_server` tests it.
+`sdk/test/run.sh http_server temporary_sse` tests it.

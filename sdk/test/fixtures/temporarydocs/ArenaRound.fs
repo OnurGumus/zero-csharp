@@ -90,14 +90,22 @@ let start (arena: Arena) (work: Action<int>) =
     use round = Temporary.Open(arena)
     Fiber.Spawn(1, work) |> ignore
 #endif
-#if ARENA_YIELD
-let suspend (arena: Arena) =
-    use round = Temporary.Open(arena)
-    Fiber.Yield()
+
+#if ARENA_YIELD_LEAK
+let mutable saved: int[] = [||]
 #endif
+let acrossYield (arena: Arena) marker =
+    use round = Temporary.Open(arena)
+    let values: int[] = Array.zeroCreate 1
+    values.[0] <- marker
+    Fiber.Yield()
+#if ARENA_YIELD_LEAK
+    saved <- values
+#endif
+    values.[0]
 
 [<Safety "The calls returned only scalars and closed their rounds.">]
-let worker () =
+let worker marker =
     let arena = Arena.Create(4096un)
     let before = arena.Used
     let result = countDistinct arena [| 0uy; 255uy; 0uy; 42uy |]
@@ -111,13 +119,16 @@ let worker () =
     let numbers =
         factorialDigits arena 100 = 158 && arena.Used = before &&
         factorialDigits arena 20 = 19 && arena.Used = before && checkNumbers 3
+    let resumed = marker = 0 || (acrossYield arena marker = marker && arena.Used = before)
     arena.Destroy()
-    if restored && used && path && numbers then result else -1
+    if restored && used && path && numbers && resumed then result else -1
 
 [<EntryPoint>]
 let main _ =
-    let mutable fiber = 0
-    Fiber.Spawn(0, fun _ -> fiber <- worker ()) |> ignore
-    let pending = Task.Run(Func<int>(worker))
+    let mutable first = 0
+    let mutable second = 0
+    Fiber.Spawn(1, fun n -> first <- worker n) |> ignore
+    Fiber.Spawn(2, fun n -> second <- worker n) |> ignore
+    let pending = Task.Run(Func<int>(fun () -> worker 0))
     Fiber.Run()
-    if fiber = 3 && pending.Result = 3 then 0 else 1
+    if first = 3 && second = 3 && pending.Result = 3 then 0 else 1

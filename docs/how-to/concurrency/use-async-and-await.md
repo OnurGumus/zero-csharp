@@ -153,7 +153,11 @@ and again grows, because Zero has no garbage collector. Each task, the variables
 waits, and each page stay in memory until the program ends. Loading these two pages once leaves about
 900 bytes in C#, and about 1,600 in F#.
 
-So load them in an ordinary function that opens an
+If you only need a number, such as the total length of both replies, use
+[a temporary group](async-memory.html#read-two-pages). The SDK checks both reads
+and frees the pages after the request.
+
+To return the combined text as a string, load both pages in a function that opens an
 [object scope](../../concepts/glossary.html#object-scope). While it is open, all new objects go into an
 [arena](../../concepts/glossary.html#arena), a block of memory that the caller made before. When it
 closes, they are freed, and the next call uses the same memory:
@@ -217,9 +221,10 @@ returning it, nothing stays.
   frees memory that the other still needs, and the program crashes. Give each task, fiber or thread
   that calls the function [an arena of its own](async-memory.html#wait-inside-an-object-scope).
 
-A [temporary scope](../memory/temporary-async.html) would check these rules during the build, but SDK
-0.27.0 refuses `Task.Delay` in it (`ZERO036`). The other examples on this page are only parts of such a
-function. A ⚠️ below an example says so.
+SDK 0.27.0 refuses `Task.Delay` inside a temporary handler. A newer build accepts
+[`Temporary.Delay`](../memory/temporary-async.html#wait-for-a-timer) there. The
+handler takes and returns integers, so keep the manual scope when you need
+to copy out a string.
 
 ### Other parts of the task API
 
@@ -305,13 +310,11 @@ It prints `failed: no reply`, and the program goes on. The `catch` handles only 
 Other exceptions pass it and move on to the caller. A `finally` block and `using` work around an
 `await` too.
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The task and the exception stay in memory. Run it in a
-function with an [object scope](#free-what-the-tasks-leave-behind), and use the error's message
-inside.
-
-</div>
+For repeated attempts, a task and the exception it holds stay in memory after
+each failure. If you need only a success flag, [make a temporary handler inside
+the scope](../errors/catch-errors-in-async-code.html#free-what-a-failed-task-leaves)
+and read its result there. The same page shows how to keep the full message
+when you need to print it.
 
 An exception travels as it does in .NET. When an async method throws, its task becomes
 **faulted**, which means that it holds the exception instead of a result. Awaiting that task
@@ -377,16 +380,19 @@ Console.WriteLine(Load("news", 10).Result);     // news page
 printfn "%s" (load "news" 10).Result     // news page
 ```
 
-<div class="leak-note">
+Every call to `Task.Run` or `Load` makes a task. For repeated reads that return
+a number, [make one temporary handler](async-memory.html#read-two-pages) and
+wait for its result on each round. For a calculation like `6 * 7`, just do the
+calculation directly if it doesn't need a separate fiber.
 
-⚠️ **`Task.Run` and `Load` leak if they run again and again**, because each call makes new tasks. Start
-them in a function with an [object scope](#free-what-the-tasks-leave-behind), and wait for them there. That
-frees the tasks, but not what the function inside `Task.Run` makes, because it runs on a new fiber, and a scope
-is only for the fiber that opened it. If that function makes objects, open
-[a scope in it too](use-fibers.html#free-what-a-fiber-makes), on an arena that only this fiber uses. In C#, keep a
-lambda that uses no variables, such as `() => 6 * 7`, in a `static readonly` field, as in the warning above.
-
-</div>
+If you need a new fiber, you can
+[start and join fibers directly](use-channels.html#free-the-pipeline).
+If you use `Task.Run`, start it and wait for it in the caller's
+[object scope](#free-what-the-tasks-leave-behind) to free the task.
+In C#, keep `() => 6 * 7` in a `static readonly` field because the compiler
+[caches the delegate](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope).
+The new fiber has its own allocator. [Open a temporary scope in the worker](use-fibers.html#free-what-a-fiber-makes)
+to free the objects it creates.
 
 One case still waits for ever, as in .NET: a method that holds a semaphore and waits for a task
 that needs the same semaphore.

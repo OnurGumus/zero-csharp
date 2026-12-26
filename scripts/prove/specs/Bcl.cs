@@ -5,6 +5,43 @@ using ZeroBitcode;
 static class BclSpecs
 {
     [Prove, NoAlloc]
+    static bool TemporaryDescriptorLifetime(int first, int second, int a, int b)
+    {
+        var origin = TemporaryFlow.Join((TemporaryOrigin)first, (TemporaryOrigin)second);
+        var array = TemporaryFlow.JoinReceiver((TemporaryReceiver)a, (TemporaryReceiver)b);
+        var descriptor = TemporaryFlow.Descriptor(origin, array);
+        var element = TemporaryFlow.Read(origin, false);
+        bool local = first == (int)TemporaryOrigin.Allocation && first == second && a == b;
+        return (descriptor == TemporaryReceiver.IPAddress) ==
+                (local && a == (int)TemporaryReceiver.Addresses) &&
+            (descriptor == TemporaryReceiver.Property) ==
+                (local && a == (int)TemporaryReceiver.Properties) &&
+            (descriptor == TemporaryReceiver.Constructor) ==
+                (local && a == (int)TemporaryReceiver.Constructors) &&
+            (descriptor == TemporaryReceiver.Unknown ||
+                (!TemporaryFlow.CanStore(TemporaryOrigin.Outside, element) &&
+                 !TemporaryFlow.CanStore(element, TemporaryOrigin.Allocation)));
+    }
+
+    [Prove, NoAlloc]
+    static bool TemporaryFiberLifetime(int first, int second)
+    {
+        // A static worker sees the parent's state as a loan. Neither
+        // direction may smuggle a reference into longer-lived storage.
+        var parent = TemporaryFlow.Join((TemporaryOrigin)first, (TemporaryOrigin)second);
+        var state = TemporaryFlow.Read(parent, false);
+        var child = TemporaryFlow.Read(state, false);
+        var total = TemporaryFlow.Read(state, true);
+        return parent != TemporaryOrigin.Allocation ||
+            (first == (int)TemporaryOrigin.Allocation && second == first &&
+             !TemporaryFlow.CanStore(TemporaryOrigin.Outside, state) &&
+             !TemporaryFlow.CanStore(TemporaryOrigin.Outside, child) &&
+             !TemporaryFlow.CanStore(state, TemporaryOrigin.Allocation) &&
+             !TemporaryFlow.CanStore(child, TemporaryOrigin.Allocation) &&
+             TemporaryFlow.CanStore(state, total) && TemporaryFlow.CanStore(TemporaryOrigin.Outside, total));
+    }
+
+    [Prove, NoAlloc]
     static bool TemporaryCallbackLifetime(int left, int right, int source, bool scalar)
     {
         // Two delegates for the same method may bind different objects.
@@ -37,6 +74,109 @@ static class BclSpecs
     }
 
     [Prove, NoAlloc]
+    static bool TemporaryBorrowedRead(int other, bool scalar)
+    {
+        // A copied element still refers to its document, even if a
+        // branch can choose a value from outside the scope instead.
+        var root = TemporaryFlow.Read(TemporaryOrigin.Allocation, false);
+        var child = TemporaryFlow.Read(root, false);
+        var selected = TemporaryFlow.Join((TemporaryOrigin)other, child);
+        var result = TemporaryFlow.Read(selected, scalar);
+        return !TemporaryFlow.CanStore(TemporaryOrigin.Outside, selected) &&
+            !TemporaryFlow.CanStore(selected, TemporaryOrigin.Allocation) &&
+            TemporaryFlow.CanStore(TemporaryOrigin.Outside, result) == scalar;
+    }
+
+    [Prove, NoAlloc]
+    static bool TemporarySerializerLifetime(int left, int right, int owner, bool scalar)
+    {
+        // The generated reader may push a name into its own path stack.
+        // An unrelated state on either branch must lose that privilege.
+        var a = (TemporaryReceiver)left;
+        var b = (TemporaryReceiver)right;
+        var receiver = TemporaryFlow.JoinReceiver(a, b);
+        var value = TemporaryFlow.Read(TemporaryOrigin.Alias, scalar);
+        var target = (TemporaryOrigin)owner;
+        return (receiver == TemporaryReceiver.JsonState) ==
+                (a == TemporaryReceiver.JsonState && b == TemporaryReceiver.JsonState) &&
+            (receiver == TemporaryReceiver.JsonReader) ==
+                (a == TemporaryReceiver.JsonReader && b == TemporaryReceiver.JsonReader) &&
+            (receiver == TemporaryReceiver.JsonComparer) ==
+                (a == TemporaryReceiver.JsonComparer && b == TemporaryReceiver.JsonComparer) &&
+            TemporaryFlow.CanStore(target, value) == (scalar || target == TemporaryOrigin.Allocation);
+    }
+
+    [Prove, NoAlloc]
+    static bool TemporaryJsonAttachment(int first, int second, int left, int right)
+    {
+        var a = (TemporaryOrigin)first;
+        var b = (TemporaryOrigin)second;
+        var x = (TemporaryReceiver)left;
+        var y = (TemporaryReceiver)right;
+        var link = TemporaryFlow.CanAttachJson(TemporaryFlow.Join(a, b), TemporaryFlow.JoinReceiver(x, y));
+        // On every path the child must be local, or both paths must
+        // supply null. An older node would retain its new parent.
+        return link == (x == y && a == b &&
+            (a == TemporaryOrigin.Allocation && x == TemporaryReceiver.JsonNode ||
+             a == TemporaryOrigin.Outside && x == TemporaryReceiver.Constant));
+    }
+
+    [Prove, NoAlloc]
+    static bool TemporaryDomLifetime(int left, int right, int origin)
+    {
+        // Only a list created by the document can produce our cursor.
+        // Both are views of the tree. Neither can own a temporary or
+        // outlive the scope, even after a branch joins two paths.
+        var a = (TemporaryReceiver)left;
+        var b = (TemporaryReceiver)right;
+        var receiver = TemporaryFlow.JoinReceiver(a, b);
+        var list = TemporaryFlow.Read(TemporaryOrigin.Allocation, false);
+        var view = TemporaryFlow.Join(list, (TemporaryOrigin)origin);
+        return (receiver == TemporaryReceiver.DomList) ==
+                (a == TemporaryReceiver.DomList && b == TemporaryReceiver.DomList) &&
+            (receiver == TemporaryReceiver.DomIterator) ==
+                (a == TemporaryReceiver.DomIterator && b == TemporaryReceiver.DomIterator) &&
+            !TemporaryFlow.CanStore(TemporaryOrigin.Outside, view) &&
+            !TemporaryFlow.CanStore(view, TemporaryOrigin.Allocation);
+    }
+
+    [Prove, NoAlloc]
+    static bool TemporaryHttpStreamLifetime(int left, int right, int other)
+    {
+        var a = (TemporaryReceiver)left;
+        var b = (TemporaryReceiver)right;
+        var joined = TemporaryFlow.JoinReceiver(a, b);
+        var result = TemporaryFlow.Join(TemporaryOrigin.Allocation, (TemporaryOrigin)other);
+        return (joined == TemporaryReceiver.StreamingReply) ==
+                (a == TemporaryReceiver.StreamingReply && b == TemporaryReceiver.StreamingReply) &&
+            (joined == TemporaryReceiver.StreamingContent) ==
+                (a == TemporaryReceiver.StreamingContent && b == TemporaryReceiver.StreamingContent) &&
+            (joined == TemporaryReceiver.ResponseStream) ==
+                (a == TemporaryReceiver.ResponseStream && b == TemporaryReceiver.ResponseStream) &&
+            !TemporaryFlow.CanStore(TemporaryOrigin.Outside, result);
+    }
+
+    [Prove, NoAlloc]
+    static bool TemporaryHeaderLifetime(int left, int right, int other)
+    {
+        var a = (TemporaryReceiver)left;
+        var b = (TemporaryReceiver)right;
+        var joined = TemporaryFlow.JoinReceiver(a, b);
+        var values = TemporaryFlow.Read(TemporaryOrigin.Allocation, false);
+        var cursor = TemporaryFlow.Read(values, false);
+        var text = TemporaryFlow.Read(cursor, false);
+        return (joined == TemporaryReceiver.HttpLookup) ==
+                (a == TemporaryReceiver.HttpLookup && b == TemporaryReceiver.HttpLookup) &&
+            (joined == TemporaryReceiver.HttpValues) ==
+                (a == TemporaryReceiver.HttpValues && b == TemporaryReceiver.HttpValues) &&
+            (joined == TemporaryReceiver.HttpIterator) ==
+                (a == TemporaryReceiver.HttpIterator && b == TemporaryReceiver.HttpIterator) &&
+            !TemporaryFlow.CanStore(TemporaryOrigin.Outside, values) &&
+            !TemporaryFlow.CanStore(TemporaryOrigin.Outside, cursor) &&
+            !TemporaryFlow.CanStore(TemporaryOrigin.Outside, TemporaryFlow.Join(text, (TemporaryOrigin)other));
+    }
+
+    [Prove, NoAlloc]
     static bool TemporaryCollectionReceiver(int first, int second, int left, int right, int expected)
     {
         var a = (TemporaryOrigin)first;
@@ -47,10 +187,30 @@ static class BclSpecs
         var origin = TemporaryFlow.Join(a, b);
         var receiver = TemporaryFlow.JoinReceiver(x, y);
         bool allowed = TemporaryFlow.CanUse(origin, receiver, required);
-        bool known = required == TemporaryReceiver.Dictionary ||
+        bool known = required == TemporaryReceiver.Dictionary || required == TemporaryReceiver.MemoryCache ||
             required == TemporaryReceiver.StringBuilder || required == TemporaryReceiver.UriBuilder ||
             required == TemporaryReceiver.AlternateLookup || required == TemporaryReceiver.Http ||
-            required == TemporaryReceiver.Stream || required == TemporaryReceiver.StreamReader;
+            required == TemporaryReceiver.Stream || required == TemporaryReceiver.StreamReader ||
+            required == TemporaryReceiver.Tls || required == TemporaryReceiver.TlsOptions ||
+            required == TemporaryReceiver.MessageCipher || required == TemporaryReceiver.Rsa ||
+            required == TemporaryReceiver.Certificate || required == TemporaryReceiver.Chain ||
+            required == TemporaryReceiver.ChainPolicy || required == TemporaryReceiver.ExtraStore ||
+            required == TemporaryReceiver.ApplicationPolicy || required == TemporaryReceiver.Oid ||
+            required == TemporaryReceiver.StreamWriter || required == TemporaryReceiver.Process ||
+            required == TemporaryReceiver.Database || required == TemporaryReceiver.Zip ||
+            required == TemporaryReceiver.PeriodicTimer || required == TemporaryReceiver.AsyncHandler ||
+            required == TemporaryReceiver.FileInfo ||
+            required == TemporaryReceiver.ByteBuffer || required == TemporaryReceiver.JsonWriter ||
+            required == TemporaryReceiver.JsonReader || required == TemporaryReceiver.StringReader ||
+            required == TemporaryReceiver.XmlSettings ||
+            required == TemporaryReceiver.XmlReader || required == TemporaryReceiver.XmlWriter ||
+            required == TemporaryReceiver.XDocument || required == TemporaryReceiver.XElement ||
+            required == TemporaryReceiver.XAttribute || required == TemporaryReceiver.DomDocument ||
+            required == TemporaryReceiver.DomNode || required == TemporaryReceiver.StringWriter ||
+            required == TemporaryReceiver.XmlSerializer || required == TemporaryReceiver.XmlNamespaces ||
+            required == TemporaryReceiver.StrBuilder || required == TemporaryReceiver.FormatHandler ||
+            required == TemporaryReceiver.AppendHandler || required == TemporaryReceiver.BoxedScalar ||
+            required == TemporaryReceiver.JsonNode || required == TemporaryReceiver.JsonSettings;
         // Both paths must allocate exactly the supported type. An element
         // read from it may refer to an older object even if its type matches.
         return allowed == (known && a == TemporaryOrigin.Allocation && b == TemporaryOrigin.Allocation &&

@@ -90,59 +90,55 @@ doesn't get smaller at all.
 
 ### Compress many files
 
-`using` closes the files, but it doesn't free the memory of the streams. A native Zero program has no garbage collector,
-so this memory stays in use until the program ends. Each call of `Pack` leaves 61 KB, mostly buffers. For one file that
-doesn't matter. A program that compresses a log every minute needs almost 90 MB more each day.
+The streams and buffers in the first example take about 61 KB. Closing the files
+leaves those objects in memory. At one log per minute, that adds up to almost
+90 MB a day.
 
-So call `Pack` in an **object scope**. While the scope is open, new objects go into an
-[arena](../../concepts/glossary.html#arena), a block of memory that you make once. When it closes, they are all freed, and the
-next file uses the same memory:
+**The examples below need a build newer than SDK 0.27.0.** Replace `Pack` above
+with this version. It opens a [temporary scope](../memory/temporary-scopes.html)
+before creating either file stream.
 
-```csharp no-sample
-Arena work = Arena.Create(64 * 1024);   // made once
-foreach (string log in new[] { "monday.txt", "tuesday.txt" })
-    PackAndFree(work, log);
-
-static void PackAndFree(Arena work, string source)
+<!-- sample: sdk/test/fixtures/temporarycompression/Program.cs pack -->
+```csharp
+static void Pack(string source, string target)
 {
-    Arena.ObjectScope scope;
-    // SAFETY: Pack returns nothing and keeps nothing.
-    unsafe { scope = work.OpenObjectScope(); }
-    using (scope)
-        Pack(source, source + ".gz");
-}   // the new name, the streams and their buffers are freed here
+    using var scope = Temporary.Open();
+    using var input = File.OpenRead(source);
+    using var output = File.Create(target);
+    using var gzip = new GZipStream(output, CompressionMode.Compress);
+    input.CopyTo(gzip);
+}
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-[<Safety "pack returns nothing and keeps nothing">]
-let packAndFree (work: Arena) (source: string) =
-    arena work {
-        pack source (source + ".gz")
-    }   // the new name, the streams and their buffers are freed here
-
-let work = Arena.Create(64un * 1024un)   // made once
-for log in [ "monday.txt"; "tuesday.txt" ] do
-    packAndFree work log
+<!-- sample: sdk/test/fixtures/temporarycompression/Program.fs pack -->
+```fsharp no-check reason="the temporary_compression SDK test builds and runs it"
+let pack (source: string) (target: string) =
+    use scope = Temporary.Open()
+    use input = File.OpenRead(source)
+    use output = File.Create(target)
+    use gzip = new GZipStream(output, CompressionMode.Compress)
+    input.CopyTo(gzip)
 ```
 
-We called it 100 times, and the heap grew 0 bytes. A [temporary scope](../memory/temporary-scopes.html) would be
-simpler, but the SDK can't check these streams in it and stops with `ZERO036`.
+The declarations close in reverse order. First gzip writes the last bytes, then
+the files close, then the scope frees the streams and buffers. The caller keeps
+the two paths and can reuse them for the next call.
 
-Calls that use the same arena must run one after another. Give each thread, and each task or fiber that can wait in the
-middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
-
-If compressing can fail and the program should go on, [catch the exception](../errors/recover-from-errors.html) inside
-the scope, so that it's freed too. In F#, `arena { }` has no `try ... with` of its own. Call a function that has one.
+The SDK checks both ends of `CopyTo`. Pass paths to the function and open the
+streams inside it. A stream supplied by the caller could keep a reference to a
+temporary buffer, so the SDK refuses it with `ZERO036`.
 
 ## Unpack it again
 
-Now the `GZipStream` goes around the input, with `CompressionMode.Decompress`, and you read from it:
+Put the `GZipStream` around the input file and select `CompressionMode.Decompress`.
 
-```csharp no-sample
+<!-- sample: sdk/test/fixtures/temporarycompression/Program.cs unpack -->
+```csharp
 static void Unpack(string source, string target)
 {
+    using var scope = Temporary.Open();
     using var input = File.OpenRead(source);
     using var gzip = new GZipStream(input, CompressionMode.Decompress);
     using var output = File.Create(target);
@@ -152,156 +148,181 @@ static void Unpack(string source, string target)
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+<!-- sample: sdk/test/fixtures/temporarycompression/Program.fs unpack -->
+```fsharp no-check reason="the temporary_compression SDK test builds and runs it"
 let unpack (source: string) (target: string) =
+    use scope = Temporary.Open()
     use input = File.OpenRead(source)
     use gzip = new GZipStream(input, CompressionMode.Decompress)
     use output = File.Create(target)
     gzip.CopyTo(output)
 ```
 
-`Unpack("log.txt.gz", "back.txt")` gives a file with the same contents as `log.txt`.
+Calling `Unpack("log.txt.gz", "back.txt")` restores all 36,000 bytes. The
+[SDK test](#in-the-zero-csharp-repository) repeats the file round trip 100 times
+after warming up. The number of bytes in use stays the same.
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Each call leaves 45 KB. Call it in an
-[object scope](#compress-many-files), as with `Pack`.
-
-</div>
-
-Always read to the end, as `CopyTo` does. A gzip file ends with a checksum, a number that is computed from the data. Only at
-the end can the stream compare it and tell you that the file is damaged.
+Read to the end, as `CopyTo` does. A gzip file ends with a checksum computed from
+the data. Only at the end can the stream compare it and report damaged data.
 
 ## Compress data in memory
 
-Use a `MemoryStream` in place of the file. You need one more argument, `leaveOpen: true`. Without it, closing the
-`GZipStream` also closes the `MemoryStream`, and you couldn't read the result from it:
+To find out how small a byte array gets, write into a `MemoryStream` and
+return its length. The caller owns the input array. The scope owns the compressed
+bytes.
 
-```csharp no-sample
-byte[] data = File.ReadAllBytes("log.txt");
-var packed = new MemoryStream();
-using (var gzip = new GZipStream(
-    packed, CompressionMode.Compress, leaveOpen: true))
-    gzip.Write(data);
-Console.WriteLine($"{packed.Length} bytes packed");
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-let data = File.ReadAllBytes("log.txt")
-let packed = new MemoryStream()
-do
-    use gzip = new GZipStream(packed, CompressionMode.Compress, true)
-    gzip.Write(data, 0, data.Length)
-printfn "%d bytes packed" packed.Length
-```
-
-```text
-516 bytes packed
-```
-
-`packed.ToArray()` gives you the bytes. To unpack from the same `MemoryStream`, set `packed.Position = 0` first, because
-the position is at the end after writing.
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The contents of the file, the `MemoryStream` and its buffer all stay. Do this in a
-function with an [object scope](#compress-many-files), and use the packed bytes there, for example to send them.
-
-</div>
-
-## Limit the size when the data comes from someone else
-
-A compressed file of a few kilobytes can unpack to gigabytes. If a stranger sends you such a file, `CopyTo` would fill
-your memory or your disk. So decide how much you accept, and stop there. This function returns nothing if the content is
-too large:
-
-```csharp no-sample
-// Returns the content, or null if it is larger than limit bytes.
-static byte[] TryUnpack(string path, int limit)
+<!-- sample: sdk/test/fixtures/temporarycompression/Program.cs memory -->
+```csharp
+static long PackedLength(byte[] data)
 {
-    using var input = File.OpenRead(path);
-    using var gzip = new GZipStream(input, CompressionMode.Decompress);
-    var room = new byte[limit + 1];
-    int count = gzip.ReadAtLeast(room, room.Length,
-        throwOnEndOfStream: false);
-    return count > limit ? null : room.AsSpan(0, count).ToArray();
+    using var scope = Temporary.Open();
+    using var packed = new MemoryStream();
+    using (var gzip = new GZipStream(
+        packed, CompressionMode.Compress, leaveOpen: true))
+        gzip.Write(data, 0, data.Length);
+    return packed.Length;
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-// Returns the content, or None if it is larger than limit bytes.
-let tryUnpack (path: string) (limit: int) =
-    use input = File.OpenRead(path)
-    use gzip = new GZipStream(input, CompressionMode.Decompress)
-    let room: byte[] = Array.zeroCreate (limit + 1)
-    let count = gzip.ReadAtLeast(Span<byte>(room), room.Length, false)
-    if count > limit then None else Some(Array.sub room 0 count)
+<!-- sample: sdk/test/fixtures/temporarycompression/Program.fs memory -->
+```fsharp no-check reason="the temporary_compression SDK test builds and runs it"
+let packedLength (data: byte[]) =
+    use scope = Temporary.Open()
+    use packed = new MemoryStream()
+    do
+        use gzip = new GZipStream(packed, CompressionMode.Compress, true)
+        gzip.Write(data, 0, data.Length)
+    packed.Length
 ```
 
-The array has room for one byte more than the limit. `ReadAtLeast` fills it, or stops earlier at the end of the data. If
-even the extra byte was filled, there was too much. With `log.txt.gz` from above, a limit of 1000 gives `null` or `None`,
-and a limit of 100,000 gives all 36,000 bytes.
+The inner `using` block (`do` with `use` in F#) finishes the gzip data before
+you measure it. The last argument, `leaveOpen`, keeps the memory stream open.
+For the bytes of `log.txt` above the result is 516.
 
-<div class="leak-note">
+To use the compressed bytes, read them inside the scope. For example, set
+`packed.Position` to zero before reading the stream back. A result from
+`packed.ToArray()` made inside the scope would also be temporary.
 
-⚠️ **This leaks if it runs again and again.** Each call makes an array of the size of the limit, and a second one for the result.
-Call it in an [object scope](#compress-many-files) and use the content there, before the scope closes.
+## Limit the size when the data comes from someone else
 
-</div>
+A few kilobytes can unpack to gigabytes. Choose a limit before you start reading.
+Give the function a reusable byte array with room for **one extra byte**. For
+example, a 1,001-byte array accepts at most 1,000 bytes.
+
+<!-- sample: sdk/test/fixtures/temporarycompression/Program.cs limit -->
+```csharp
+static int TryUnpack(string path, byte[] room)
+{
+    using var scope = Temporary.Open();
+    using var input = File.OpenRead(path);
+    using var gzip = new GZipStream(input, CompressionMode.Decompress);
+    int count = gzip.ReadAtLeast(new Span<byte>(room), room.Length,
+        throwOnEndOfStream: false);
+    return count == room.Length ? -1 : count;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarycompression/Program.fs limit -->
+```fsharp no-check reason="the temporary_compression SDK test builds and runs it"
+let tryUnpack (path: string) (room: byte[]) =
+    use scope = Temporary.Open()
+    use input = File.OpenRead(path)
+    use gzip = new GZipStream(input, CompressionMode.Decompress)
+    let count = gzip.ReadAtLeast(Span<byte>(room), room.Length, false)
+    if count = room.Length then -1 else count
+```
+
+`ReadAtLeast` stops when the array is full or the stream ends. If the extra byte
+was filled, the function returns `-1`. Ignore the contents of the array in that
+case. An oversized input can be rejected before its checksum is read.
+
+Otherwise the return value is the number of valid bytes, starting at index zero.
+The array belongs to the caller, so you can read those bytes after the scope
+closes. With `log.txt.gz`, 36,001 bytes of room gives a count of 36,000. With
+36,000 bytes of room the result is `-1`.
 
 <a id="compression-and-zip-files"></a>
 
 ## Put several files in a ZIP file
 
-gzip compresses one stream of bytes, and knows nothing about files. A ZIP file holds several files, each with a name.
-This program creates one with two entries, and then lists what is in it:
+A ZIP file holds several files, each with a name. First write the text
+`second` into `b.txt` with `File.WriteAllText`. Call this function with
+`"notes.zip"` to add the file and a second entry made in memory.
 
-```csharp no-sample
-using System;
-using System.IO;
-using System.IO.Compression;
-
-File.WriteAllText("b.txt", "second");
-using (var zip = ZipFile.Open("notes.zip", ZipArchiveMode.Create))
+<!-- sample: sdk/test/fixtures/temporarycompression/Program.cs zip -->
+```csharp
+static void MakeZip(string path)
 {
+    using var scope = Temporary.Open();
+    using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
     zip.CreateEntryFromFile("b.txt", "old/b.txt");
     using var writer =
         new StreamWriter(zip.CreateEntry("c.txt").Open());
-    writer.WriteLine("made in memory");
-}
-
-using (var zip = ZipFile.OpenRead("notes.zip"))
-{
-    foreach (ZipArchiveEntry entry in zip.Entries)
-        Console.WriteLine($"{entry.FullName}: {entry.Length} bytes");
+    writer.Write("made in memory\n");
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-open System
-open System.IO
-open System.IO.Compression
-
-let makeZip () =
-    use zip = ZipFile.Open("notes.zip", ZipArchiveMode.Create)
+<!-- sample: sdk/test/fixtures/temporarycompression/Program.fs zip -->
+```fsharp no-check reason="the temporary_compression SDK test builds and runs it"
+let makeZip (path: string) =
+    use scope = Temporary.Open()
+    use zip = ZipFile.Open(path, ZipArchiveMode.Create)
     zip.CreateEntryFromFile("b.txt", "old/b.txt") |> ignore
     use writer = new StreamWriter(zip.CreateEntry("c.txt").Open())
-    writer.WriteLine("made in memory")
+    writer.Write("made in memory\n")
+```
 
-let listZip () =
-    use zip = ZipFile.OpenRead("notes.zip")
-    for entry in zip.Entries do
-        printfn "%s: %d bytes" entry.FullName entry.Length
+- `CreateEntryFromFile` takes the path on disk and then the name inside the
+  archive. The slash in `old/b.txt` puts the entry in a folder.
+- `CreateEntry` makes an empty entry. `Open` gives you a stream for its contents.
+  Close the writer before starting another entry.
+- Closing the archive writes its directory. Only then does the temporary scope
+  free the entries and their buffers.
 
-File.WriteAllText("b.txt", "second")
-makeZip ()
-listZip ()
+**Choose a new archive path each time.** `ZipArchiveMode.Create` throws an
+`IOException` if the file already exists.
+
+Now pass `"notes.zip"` to this function. It reads the directory and prints each
+name and uncompressed size while the archive is still open.
+
+<!-- sample: sdk/test/fixtures/temporarycompression/Program.cs list -->
+```csharp
+static void ListZip(string path)
+{
+    using var scope = Temporary.Open();
+    using var zip = ZipFile.OpenRead(path);
+    var entries = zip.Entries;
+    for (int i = 0; i < entries.Count; i++)
+    {
+        var entry = entries[i];
+        Console.Write(entry.FullName);
+        Console.Write(": ");
+        Console.Write(entry.Length);
+        Console.WriteLine(" bytes");
+    }
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarycompression/Program.fs list -->
+```fsharp no-check reason="the temporary_compression SDK test builds and runs it"
+let listZip (path: string) =
+    use scope = Temporary.Open()
+    use zip = ZipFile.OpenRead(path)
+    let entries = zip.Entries
+    for i in 0 .. entries.Count - 1 do
+        let entry = entries[i]
+        Console.Write(entry.FullName)
+        Console.Write(": ")
+        Console.Write(entry.Length)
+        Console.WriteLine(" bytes")
 ```
 
 ```text
@@ -309,51 +330,46 @@ old/b.txt: 6 bytes
 c.txt: 15 bytes
 ```
 
-- `CreateEntryFromFile` takes the name of the file on your disk, and then the name that it gets in the ZIP file. A `/` in
-  that name makes a folder.
-- `CreateEntry` makes an empty entry, and `Open` gives you a stream to write its contents. Finish one entry before you
-  start the next.
-- Closing the archive writes its list of entries. So `using` or `use` is needed here too.
-
-**`ZipArchiveMode.Create` doesn't replace an existing file.** If you run the program twice, the second run stops with an
-`IOException`: `The file '/home/ann/notes.zip' already exists.` Delete the old file first with
-`File.Delete("notes.zip")`, which does nothing if there is none.
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Making a ZIP file and reading it leaves about 100 KB. Do both in a function with an
-[object scope](#compress-many-files).
-
-</div>
+The list, entries and names are temporary. You can return a number such as the
+entry count from a scope like this.
 
 ### Take one file out of a ZIP file
 
-<!-- sample: sdk/test/fixtures/optional/Program.cs archive -->
-```csharp no-check reason="Built by the optional_libraries SDK test with the NuGet packages"
-using (var file = ZipFile.Open("test.zip", ZipArchiveMode.Create))
-    file.CreateEntryFromFile("item.txt", "item");
-using (var file = ZipFile.OpenRead("test.zip"))
-    file.GetEntry("item").ExtractToFile("copy.txt");
+Pass the archive path, the name inside it and a destination path. For example,
+`Extract("notes.zip", "old/b.txt", "copy.txt")` writes `second` into `copy.txt`.
+
+<!-- sample: sdk/test/fixtures/temporarycompression/Program.cs extract -->
+```csharp
+static bool Extract(string path, string name, string target)
+{
+    using var scope = Temporary.Open();
+    using var zip = ZipFile.OpenRead(path);
+    var entry = zip.GetEntry(name);
+    if (entry == null) return false;
+    entry.ExtractToFile(target);
+    return true;
+}
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: sdk/test/fixtures/optionalfs/Program.fs archive -->
-```fsharp no-check reason="Built by the optional_libraries SDK test with the NuGet packages"
-do
-    use file = ZipFile.Open("test.zip", ZipArchiveMode.Create)
-    file.CreateEntryFromFile("item.txt", "item") |> ignore
-do
-    use file = ZipFile.OpenRead("test.zip")
-    file.GetEntry("item").ExtractToFile("copy.txt")
+<!-- sample: sdk/test/fixtures/temporarycompression/Program.fs extract -->
+```fsharp no-check reason="the temporary_compression SDK test builds and runs it"
+let extract (path: string) (name: string) (target: string) =
+    use scope = Temporary.Open()
+    use zip = ZipFile.OpenRead(path)
+    let entry = zip.GetEntry(name)
+    match entry with
+    | null -> false
+    | _ ->
+        entry.ExtractToFile(target)
+        true
 ```
 
-This puts an existing file, `item.txt`, into a new archive under the name `item`. Then it takes the entry out again as
-`copy.txt`, with the same contents.
-As above, use an [object scope](#compress-many-files) if you do this for many archives.
-
-`GetEntry` returns `null` if there is no entry with that name. `ExtractToFile` doesn't replace an existing file. To
-allow that, write `ExtractToFile("copy.txt", overwrite: true)`; in F#, `overwrite = true`.
+`GetEntry` returns `null` for a missing name, so the function returns `false`
+without writing anything. If the destination already exists, `ExtractToFile`
+throws. To allow replacement, pass `overwrite: true` in C# or `overwrite = true`
+in F#.
 
 **Choose the name of the new file yourself**, as this example does. The names in a ZIP file come from the person who made it. A
 name such as `../../settings.txt` could make your program write outside the folder that you wanted.
@@ -395,5 +411,7 @@ files](../system/copy-move-and-delete-files.html).
 ## In the zero-csharp repository
 
 This section is for people working on zero-csharp itself. The code is in `sdk/ZeroCSharp.Compression/`, and
-`sdk/test/run.sh optional_libraries` tests it. The size checks for writing ZIP files are
+`sdk/test/run.sh optional_libraries` tests it. Run `sdk/test/run.sh temporary_compression`
+for the scoped C# and F# examples, size limits and lifetime checks.
+The size checks for writing ZIP files are
 [proved](../errors/library-proofs.html#prove-the-optional-libraries-size-checks) with DotNetProve.

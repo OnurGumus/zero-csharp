@@ -574,7 +574,8 @@ this. These are the calls that the build accepts:
 | What you want | Call |
 |---|---|
 | Remove spaces at the ends | `Trim()`, `TrimStart()`, `TrimEnd()`, also with the characters to remove: `Trim(' ', '\t')` |
-| Change upper and lower case | `ToUpper()`, `ToLower()`, `ToUpperInvariant()`, `ToLowerInvariant()`, without arguments |
+| Change upper and lower case | `ToUpper()`, `ToLower()`, `ToUpperInvariant()`, `ToLowerInvariant()`, [`ToUpper(culture)` and `ToLower(culture)`](../text/use-cultures-and-sort-text.html#upper-and-lower-case) |
+| Format a number or date | [`ToString(format, culture)`](../text/use-cultures-and-sort-text.html#print-without-leaving-strings-behind) with a `CultureInfo` or matching format settings |
 | Take a part | `Substring(start)`, `Substring(start, length)` |
 | Replace | `Replace` with two characters or two strings, also with a `StringComparison` |
 | Split | `Split` with a character or a string. Read each field by its index: `fields[0]` |
@@ -595,14 +596,15 @@ as `{price:F2}`.
 <div class="lang-text" data-lang="fsharp">
 
 In F#, print each part with its own call: `Console.Write("Fruit: ")` and then `Console.WriteLine(name)`.
-F#'s `$"..."` would make a string first, in a way that the build can't check.
+F#'s `$"..."` makes a string first. Newer SDK builds can check
+[interpolation with simple values](../text/format-text.html#print-a-line-with-values-in-it).
 
 </div>
 
 The same build also accepts simple web requests in a scope ([Read a web page without
 `await`](temporary-async-waits.html#web-requests-without-await)). It still refuses to print an object of
-another type, and `Console.WriteLine("{0}", values)`. Both can call a `ToString()` that somebody wrote, and
-that code could store an object which is about to be freed.
+another type, and `Console.WriteLine("{0}", values)` with a caller-supplied `object[]`.
+Both can call a `ToString()` that somebody wrote, and that code could store an object which is about to be freed.
 
 <a id="wait-for-a-timer"></a>
 <a id="wait-for-every-child"></a>
@@ -617,8 +619,15 @@ can't have an `await` inside it, because other code could run while the function
 without `await`, and returns only when it has finished, is fine if the build accepts it. In a newer build,
 [simple web requests](temporary-async-waits.html#web-requests-without-await) are such calls.
 
-Starting other work in a scope, with `Task.Run` or `Fiber.Spawn`, is refused with `ZERO036`, because closing the
-scope doesn't wait for that work to finish.
+The SDK refuses `Task.Run` and a lone `Fiber.Spawn` with `ZERO036`. Closing a scope doesn't wait for
+that work to finish. A newer build accepts [a group of fibers](../concurrency/use-channels.html#free-the-pipeline)
+with local state and checked workers when `Fiber.Run()` immediately follows the `Spawn` calls.
+
+For a calculation on another system thread, a newer build also accepts
+[`Task.RunOnThread` with an immediate integer result](../concurrency/run-a-blocking-call.html#free-what-a-call-leaves-behind).
+If the worker completes a `ThreadCompletionSource<int>`, [wait for both
+tasks](../concurrency/run-a-blocking-call.html#free-the-source-and-the-worker-together)
+inside the scope.
 
 - If you can wait first, do that, and then call the function with the scope. In C#, the scope must be in a function
   that isn't `async`. If your program uses `await` in its top-level code, that code counts as `async` too.

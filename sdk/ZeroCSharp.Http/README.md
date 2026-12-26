@@ -175,6 +175,14 @@ and the joined data of each event are each limited to 16 MiB of UTF-8.
 To reconnect, use `parser.ReconnectionInterval` and send a nonempty
 `parser.LastEventId` in the next request's `Last-Event-ID` header.
 
+For a long feed in native Zero, pass a successful response from
+`client.Get(url, HttpCompletionOption.ResponseHeadersRead)` to
+`new SseReader(reply)`. Keep the reply open. Call `reader.Read()` inside
+a fresh `Temporary.Open()` scope per event and finish using the item there.
+Null `Data` marks the end of the feed. Empty data is a valid event.
+For cancellation use `reader.ReadAsync(token)` outside a temporary scope.
+Use `SseParser` for async enumeration or custom decoding.
+
 ## WebSocket client
 
 Use `System.Net.WebSockets.ClientWebSocket` to open a dedicated connection
@@ -187,6 +195,13 @@ host name checks. The `ws://` scheme uses plain TCP.
     byte[] text = Encoding.UTF8.GetBytes("hello");
     await socket.SendAsync(text, WebSocketMessageType.Text, true, token);
     await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", token);
+
+For a single text request and reply, use
+`ClientWebSocket.ExchangeText(url, message, maxReplyBytes, millisecondsTimeout)`.
+It waits synchronously, joins the socket tasks and closes the connection.
+Pass a nonnegative byte limit below `int.MaxValue` and a positive timeout.
+In a `Temporary.Open()` scope, consume the reply before the scope ends.
+Use `Catch.Run` inside that scope to recover from errors.
 
 For a service with subprotocols, call `socket.Options.AddSubProtocol` once
 per name in preference order before connecting. Names must be unique HTTP

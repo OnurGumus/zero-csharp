@@ -160,11 +160,9 @@ each `try` while it builds. Three things follow from that:
 - **In a native library, and in a program with GPU kernels, handlers don't run.** Use
   [`Catch.Run`](../how-to/errors/without-catch-blocks.html) there.
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** A copy leaves about 8,500 bytes, mostly the buffers of the two files. For a few files that is fine. [Free the memory of each try](../how-to/errors/recover-from-errors.html#free-the-memory-of-each-try) shows what to do in a program that copies all day.
-
-</div>
+A copy leaves about 8,500 bytes in memory, mostly the buffers of the two
+files. If you copy files in a loop, [open a temporary scope for each copy](../how-to/errors/recover-from-errors.html#free-the-memory-of-each-try).
+Check the exception inside the scope and return a status.
 
 [Recover from errors](../how-to/errors/recover-from-errors.html) has the rest.
 

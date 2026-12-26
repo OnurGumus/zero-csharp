@@ -26,7 +26,7 @@ card. A program that fits in the 38 KB has no `.BNK` file.
 
 ## Split a large method
 
-The build can only move a whole method, and only if it is at most 7 KB (7168 bytes). A larger one stays
+The build can only move a whole method, and only if it is at most 8 KB (8192 bytes). A larger one stays
 in the 38 KB, however many banks are free. `Main` gets there easily: 50 lines of C# can become 13 KB,
 because 6502 code is long, and because the compiler copies small methods, and methods that are called
 only once, into the method that calls them.
@@ -34,7 +34,7 @@ only once, into the method that calls them.
 When space is short, the build names such methods:
 
 ```text
-[cx16]   Game: Game_Program__Main is 13168 bytes, too large for a bank (7168 at most): it stays in fixed
+[cx16]   Game: Game_Program__Main is 13168 bytes, too large for a bank (8192 at most): it stays in fixed
 RAM. Split it, with [MethodImpl(MethodImplOptions.NoInlining)] on the parts, and they can move.
 ```
 
@@ -110,8 +110,10 @@ itself smaller, see [what each feature costs](fit-in-50-kb.html#what-each-featur
    program's own functions, those of the math library, and the code that calculates with floating point,
    which is about 25 KB in a program that uses `double`. (That code comes from the compiler's library,
    `libcrt.a`, in the form of LLVM IR, so it can be moved like the rest.)
-2. It moves the largest functions, from 150 bytes up to 7 KB, until the program should fit with 4 KB to
-   spare, and links again. If that wasn't enough, it moves more. Once the program links, it goes on as
+2. It moves the largest functions, from 150 bytes up to 8 KB, until the program should fit with 4 KB to
+   spare, and links again. A method that nearly fills a bank gets one to itself. If the final code
+   is too large for that bank, the build keeps the method in fixed RAM and tries other methods.
+   Once the program links, it goes on as
    long as less than 4 KB are left for the heap, and it keeps the result that left the most. So such a
    build takes a few links more.
 3. Each moved function `f` gets a new name, `f__bank`, and its code is placed at `$A000`, the start of

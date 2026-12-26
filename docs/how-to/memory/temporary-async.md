@@ -214,7 +214,9 @@ The function must be a static method, and you must pass it by its name, as above
 
 - a `ResizeArray<int>`, with `Add`, `Count` and `list[0]`. An F# list, or a `ResizeArray<string>`, is
   refused;
-- `if` and `match`. A `for` or `while` loop and `let mutable` are refused;
+- `if` and `match`. SDK 0.27.0 refuses `for`, `while` and `let mutable`. A newer build also accepts
+  [a `while` loop with a mutable integer counter](../concurrency/use-timers.html#repeat-short-delays)
+  inside the handler. The counter must stay local to the request.
 - `+`, `-`, `*` and comparisons of numbers. `/` and `%` are refused;
 - waiting with `do! Task.Yield()`, or with `let!` for the task of a `TaskCompletionSource<int>` in a
   top-level value. That is an object with which another part of the program can send one number to the
@@ -255,6 +257,12 @@ A build newer than SDK 0.27.0 also accepts strings and console output, calls tha
 file, waiting for a time, and simple web requests. [Wait for files, timers and web
 requests](temporary-async-waits.html) shows each of them. It also accepts [calls to your own async
 functions](../concurrency/async-memory.html#await-a-helper-inside-a-request).
+
+A newer build also accepts `new IOException(message)` in a handler. A failure
+copies the exception to the handler's own storage. If you often retry a failed
+request and only need to know whether it worked, [create the handler in a
+temporary scope](../errors/catch-errors-in-async-code.html#free-what-a-failed-task-leaves)
+and wait for the result there.
 
 If your function needs something else, you can manage the memory yourself: [Free the memory with an
 arena](../concurrency/async-memory.html#free-the-memory-with-an-arena) has the rules for that.

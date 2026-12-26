@@ -246,6 +246,23 @@ public static class Program
             SocketTestHooks.KeepWriteError(new NetworkStream(socket), SocketError.OperationAborted));
     }
 
+    // Use the real blocking and fiber waits without relying on a remote
+    // host to ignore packets or a local listen backlog to fill.
+    static void PendingConnect()
+    {
+        using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        var address = new IPEndPoint(IPAddress.Loopback, 0);
+        socket.Bind(address);
+        socket.Listen();
+        SocketTestHooks.HoldConnect = true;
+        long start = Environment.TickCount64;
+        bool connected = socket.TryConnect(address, 50, out SocketError error);
+        long elapsed = Environment.TickCount64 - start;
+        SocketTestHooks.HoldConnect = false;
+        Check("pending connect times out", !connected && !socket.Connected && error == SocketError.TimedOut);
+        Check("waited for the connect deadline", elapsed >= 45 && elapsed < 5000);
+    }
+
     static void PermanentPollError()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -626,6 +643,10 @@ public static class Program
         ReadBeforeWriteError();
         Check("only an empty send may return zero", SocketTestHooks.RejectZeroSend());
         Section("Socket progress");
+        PendingConnect();
+        Fiber.Spawn(0, static _ => PendingConnect());
+        Fiber.Run();
+        Section("Pending connect deadline");
         TakenWhileACallFinishes();
         RenewWhileTaken();
         RenewWhileClosing();

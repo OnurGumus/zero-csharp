@@ -66,11 +66,9 @@ For a file of three million bytes it prints:
 saved 3000000 bytes
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Each download leaves about 22 KB, however large the file is. [Download many files](#download-many-files) shows a function that frees it.
-
-</div>
+For another download, reuse the client and [give each file its own temporary
+scope](#download-many-files). In native Zero, closing the file and stream
+alone leaves the buffer and other objects in memory.
 
 `GetStream` returns as soon as the server has started to answer. The content is still on its way. Each `Read` waits for the next
 piece, puts it in `buffer`, and returns how many bytes it got. 0 means the end.
@@ -81,13 +79,68 @@ If the status is an error, such as 404, `GetStream` throws an `HttpRequestExcept
 reached](use-httpclient.html#handle-a-server-that-cant-be-reached) shows how to handle it.
 
 `GetStream` doesn't exist in .NET. If you also [build the program for .NET](../platforms/build-for-dotnet.html), use
-`GetStreamAsync` as in the next section.
+`GetStreamAsync` as in [Let other tasks run during the download](#let-other-tasks-run-during-the-download).
 
 ## Download many files
 
-A native Zero program has no garbage collector. For a program that downloads files all day, make the client once, and do
-each download inside an [object scope](../../concepts/glossary.html#object-scope). The buffer, the file and the stream then
-go into an [arena](../../concepts/glossary.html#arena), a block of memory that is freed when the scope closes:
+In native Zero builds newer than SDK 0.27.0, keep the client outside the
+loop and call this function once per file. For example, pass the client,
+the address above and `"big.bin"`. The result is the number of bytes saved.
+
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.cs download -->
+```csharp
+static long Download(HttpClient client, string url, string path)
+{
+    using var scope = Temporary.Open();
+    using var stream = client.GetStream(url);
+    using var file = File.Create(path);
+    var buffer = new byte[16384];
+    long total = 0;
+    int count;
+    while ((count = stream.Read(buffer, 0, buffer.Length)) > 0)
+    {
+        file.Write(buffer, 0, count);
+        total += count;
+    }
+    return total;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.fs download -->
+```fsharp no-check reason="the temporary_http_docs SDK test builds and runs it"
+let download (client: HttpClient) (url: string) (path: string) =
+    use scope = Temporary.Open()
+    use stream = client.GetStream(url)
+    use file = File.Create(path)
+    let buffer: byte[] = Array.zeroCreate 16384
+    let mutable total = 0L
+    let mutable count = stream.Read(buffer, 0, buffer.Length)
+    while count > 0 do
+        file.Write(buffer, 0, count)
+        total <- total + int64 count
+        count <- stream.Read(buffer, 0, buffer.Length)
+    total
+```
+
+Open the temporary scope first. On return, the file closes, the stream
+releases the connection if it still holds it, and the scope frees the
+buffer and the request objects. Only the byte count leaves the scope.
+Build a changing address inside the function if you also want the scope
+to free that string.
+
+This version waits for each piece and writes directly to the destination.
+A failure can leave a partial file. If you need to recover and continue
+after an error, use the next version. A native throw skips `using` and
+`use`, so recovery needs an explicit cleanup step.
+
+### Keep the last good copy and recover from errors
+
+Write to a separate file and give each read a timeout. This version also
+works with SDK 0.27.0. It uses two [arenas](../../concepts/glossary.html#arena)
+so that each asynchronous read can free its own objects while the stream
+stays open for the whole download.
 
 ```csharp no-sample
 static long Download(
@@ -243,7 +296,9 @@ frees them after each piece, in a second arena. In our test, the first arena nev
 
 ## Let other tasks run during the download
 
-The program above does nothing else until the file is there. If other tasks must go on, change two lines, in an `async` method:
+To let other tasks run, change these lines in the [first example](#save-an-answer-to-a-file)
+and put it in an `async` method. Keep `Temporary.Open()` out of this version.
+A synchronous scope must close before an `await`.
 
 ```csharp no-sample
 using var stream = await client.GetStreamAsync(url);
@@ -295,11 +350,39 @@ let look (client: HttpClient) (url: string) = task {
 }
 ```
 
-<div class="leak-note">
+For repeated requests in native Zero builds newer than SDK 0.27.0, use
+the synchronous overload inside a temporary scope. This example reads
+only the first byte. It returns `-1` for an unsuccessful status or an
+empty body. You can also inspect `reply.Headers` before opening the stream.
 
-⚠️ **This leaks if it runs again and again.** For many downloads, use the function in [Download many files](#download-many-files). Inside its scope, `client.Get` with the same `ResponseHeadersRead` returns the response without `await`, and `reply.Content.ReadAsStream()` opens the stream.
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.cs peek -->
+```csharp
+static int Peek(HttpClient client, string url)
+{
+    using var scope = Temporary.Open();
+    using var reply = client.Get(url, HttpCompletionOption.ResponseHeadersRead);
+    if (!reply.IsSuccessStatusCode) return -1;
+    using var stream = reply.Content.ReadAsStream();
+    return stream.ReadByte();
+}
+```
 
-</div>
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryhttpdocs/Program.fs peek -->
+```fsharp no-check reason="the temporary_http_docs SDK test builds and runs it"
+let peek (client: HttpClient) (url: string) =
+    use scope = Temporary.Open()
+    use reply = client.Get(url, HttpCompletionOption.ResponseHeadersRead)
+    if not reply.IsSuccessStatusCode then -1
+    else
+        use stream = reply.Content.ReadAsStream()
+        stream.ReadByte()
+```
+
+Keep the response in a `using` or `use` binding. That closes it even on
+the early return. If you leave unread bytes, the client closes the
+connection. Read to the end to let the client reuse it.
 
 `SendAsync` accepts the same argument. Once you have opened the stream, don't also ask for the content as a string or an array.
 

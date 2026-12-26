@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System;
 using System.IO;
 
@@ -40,6 +41,125 @@ static class Program
         file.Write(record);
     }
     // docs:end
+
+    // docs:write-log
+    static void WriteLog(string path)
+    {
+        using var scope = Temporary.Open();
+        using var writer = new StreamWriter(File.Create(path));
+        writer.WriteLine("one");
+        writer.WriteLine("two");
+    }
+    // docs:end
+
+    // docs:add-line
+    static void AddLine(string path)
+    {
+        using var scope = Temporary.Open();
+        using var writer = new StreamWriter(File.OpenAppend(path));
+        writer.WriteLine("three");
+    }
+    // docs:end
+
+    // docs:write-lines
+    static void WriteLines(string path, string[] lines)
+    {
+        using var scope = Temporary.Open();
+        using var writer = new StreamWriter(File.Create(path));
+        foreach (string line in lines)
+        {
+            writer.Write(line);
+            writer.Write("\n");
+        }
+    }
+    // docs:end
+
+    // docs:leave-open
+    static bool ReadBack()
+    {
+        using var scope = Temporary.Open();
+        using var stream = new MemoryStream();
+        using (var writer = new StreamWriter(stream, leaveOpen: true))
+            writer.WriteLine("hello");
+        stream.Position = 0;
+        using var reader = new StreamReader(stream);
+        return reader.ReadLine() == "hello";
+    }
+    // docs:end
+
+    // docs:copy
+    static void Copy(string source, string destination)
+    {
+        using var scope = Temporary.Open();
+        using var input = File.OpenRead(source);
+        using var output = File.Create(destination);
+        input.CopyTo(output);
+    }
+    // docs:end
+
+    static bool RoundTrip(string text)
+    {
+        using var scope = Temporary.Open();
+        using var from = new MemoryStream();
+        using var to = new MemoryStream();
+        using TextWriter writer = new StreamWriter(from, leaveOpen: true);
+        writer.Write(text);
+        writer.Flush();
+        from.Position = 0;
+        from.CopyTo(to, 73);
+        to.Position = 0;
+        using var reader = new StreamReader(to, leaveOpen: true);
+        return reader.ReadToEnd() == text;
+    }
+
+    static int FirstByte(string path)
+    {
+        using var scope = Temporary.Open();
+        if (!FileStream.TryOpen(path, FileMode.Open, FileAccess.Read,
+                out var stream, out _, 64)) return -1;
+        using (stream) return stream.ReadByte();
+    }
+
+#if OUTPUT
+    static FileStream? BadOpen(string path)
+    {
+        using var scope = Temporary.Open();
+        FileStream.TryOpen(path, FileMode.Open, FileAccess.Read,
+            out var stream, out _, 64);
+        return stream;
+    }
+
+    static void BadWriter(Stream outside)
+    {
+        using var scope = Temporary.Open();
+        using var writer = new StreamWriter(outside);
+    }
+
+    static void BadEncoding(System.Text.Encoding encoding)
+    {
+        using var scope = Temporary.Open();
+        using var writer = new StreamWriter(new MemoryStream(), encoding);
+    }
+
+    static void BadCopy(Stream outside, bool useLocal)
+    {
+        using var scope = Temporary.Open();
+        using var input = new MemoryStream();
+        input.CopyTo(useLocal ? new MemoryStream() : outside);
+    }
+
+    static void BadSource(Stream outside)
+    {
+        using var scope = Temporary.Open();
+        outside.CopyTo(new MemoryStream(), 16);
+    }
+
+    static StreamWriter BadReturn()
+    {
+        using var scope = Temporary.Open();
+        return new StreamWriter(new MemoryStream());
+    }
+#endif
 
     // docs:print
     static void PrintLog(string path)
@@ -135,6 +255,7 @@ static class Program
         return outer.Saved.Length;
 #else
         Edit();
+        if (FirstByte(Name) != 48 || FirstByte("missing.tmp") != -1) return 12;
         if (File.ReadAllText(Name) != "0123--6789") return 1;
         AddRecord("one\n"u8);
         if (File.ReadAllText(Name) != "0123--6789one\n") return 5;
@@ -143,10 +264,27 @@ static class Program
         byte[] room = new byte[16];
         File.WriteAllText(Name, "one\r\n\n" + new string('x', 5000));
         if (CountLines(Name) != 3 || InMemory() != 5) return 2;
+        const string copy = "copy.tmp";
+        Copy(Name, copy);
+        if (File.ReadAllText(copy) != File.ReadAllText(Name)) return 8;
+        string text = new string('x', 5000) + "世界";
+        string[] fruit = { "apple", "pear" };
+        WriteLines(copy, fruit);
+        if (File.ReadAllText(copy) != "apple\npear\n") return 11;
+        WriteLog(copy);
+        AddLine(copy);
+        PrintLog(copy);
+        if (CountLines(copy) != 3 || !ReadBack() || !RoundTrip(text)) return 9;
         long before = GC.GetTotalAllocatedBytes();
         for (int i = 0; i < 10; i++)
         {
+            if (FirstByte(Name) != 111 || FirstByte("missing.tmp") != -1) return 13;
             if (CountLines(Name) != 3 || InMemory() != 5) return 3;
+            WriteLines(copy, fruit);
+            WriteLog(copy);
+            AddLine(copy);
+            Copy(Name, copy);
+            if (!ReadBack() || !RoundTrip(text)) return 10;
             ReadWord(word);
             Fill(room);
             if (!word.AsSpan().SequenceEqual("world"u8) ||
@@ -159,6 +297,7 @@ static class Program
             PrintLog(Name);
         }
         if (GC.GetTotalAllocatedBytes() != before) return 4;
+        File.Delete(copy);
         File.Delete(Name);
         return 0;
 #endif

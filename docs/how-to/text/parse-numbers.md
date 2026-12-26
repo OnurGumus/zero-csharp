@@ -196,14 +196,36 @@ check "too large"
     (not (fst (Decimal.TryParse("1e29", NumberStyles.Float, null))))
 ```
 
-<div class="leak-note">
-
-⚠️ **One line here leaks if it runs again and again.** `ToString`, or `string` in F#, makes a new string each time. `Parse` and `TryParse` create nothing. [Format text](format-text.html#print-from-a-function-that-runs-often) shows how to print a number without a string.
-
-</div>
-
 An exponent isn't accepted unless you pass `NumberStyles.Float`. A `decimal` has room for 28 digits
 after the point. Longer text is rounded, and a value exactly in the middle goes to the even digit.
+
+### Check the trailing zero in a loop
+
+`Parse` and `TryParse` allocate nothing here. The scale check creates a string
+each time. If you repeat it, pass the parsed price to a function that opens a
+[temporary scope](../memory/temporary-scopes-newer.html). Only the answer
+leaves the function. This needs a native SDK build newer than 0.27.0.
+
+<!-- sample: sdk/test/fixtures/temporarybuilders/Program.cs scale -->
+```csharp
+static bool KeepsScale(decimal price)
+{
+    using var scope = Temporary.Open();
+    return price.ToString() == "1234.50";
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarybuilders/Program.fs scale -->
+```fsharp no-check reason="the temporary_builders SDK test builds and runs it"
+let keepsScale (price: decimal) =
+    use scope = Temporary.Open()
+    price.ToString() = "1234.50"
+```
+
+For the price above the function returns `true`. If you only want to print
+the price, [write the number directly](format-text.html#print-from-a-function-that-runs-often).
 
 ## Which decimal separator is used
 

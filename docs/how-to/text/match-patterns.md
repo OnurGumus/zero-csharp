@@ -15,30 +15,47 @@ If the text is always laid out the same way, such as `name,quantity`, `Split` on
 
 ## Find a match
 
-```csharp no-sample
-using System;
+Create the pattern once, before you start reading lines. These examples use the native Zero SDK.
+In C#, add `using System;` at the top of the file. In F#, start with `open System`.
 
-Arena arena = Arena.Create(64 * 1024);
-Regex date = Regex.Create(arena, @"(\d{4})-(\d\d)-(\d\d)");
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.cs date -->
+```csharp
+Arena work = Arena.Create(64 * 1024);
+Regex date = Regex.Create(work, @"(\d{4})-(\d\d)-(\d\d)");
+```
 
-RegexMatch m = date.Match("released on 2026-11-24, at last");
-if (m.Success)
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.fs date -->
+```fsharp no-check reason="the temporary_regex SDK test builds and runs it"
+let work = Arena.Create(64un * 1024un)
+let date = Regex.Create(work, @"(\d{4})-(\d\d)-(\d\d)")
+```
+
+Pass the pattern to a function for each line.
+
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.cs find -->
+```csharp
+static void FindDate(Regex date, string line)
 {
-    Console.WriteLine($"found {m.Value} at {m.Index}");
-    Console.WriteLine($"year {m.Groups[1].Value}");
-    Console.WriteLine($"day {m.Groups[3].Value}");
+    RegexMatch m = date.Match(line);
+    if (!m.Success) return;
+    Console.Write("found ");
+    Console.Write(m.Value);
+    Console.Write(" at ");
+    Console.WriteLine(m.Index);
+    Console.Write("year ");
+    Console.WriteLine(m.Groups[1].Value);
+    Console.Write("day ");
+    Console.WriteLine(m.Groups[3].Value);
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-open System
-
-let arena = Arena.Create(64un * 1024un)
-let date = Regex.Create(arena, @"(\d{4})-(\d\d)-(\d\d)")
-
-let findDate (line: string) =
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.fs find -->
+```fsharp no-check reason="the temporary_regex SDK test builds and runs it"
+let findDate (date: Regex) (line: string) =
     let m = date.Match(line)
     if m.Success then
         Console.Write("found ")
@@ -49,8 +66,22 @@ let findDate (line: string) =
         Console.WriteLine(m.Groups[1].Value)
         Console.Write("day ")
         Console.WriteLine(m.Groups[3].Value)
+```
 
-findDate "released on 2026-11-24, at last"
+Call the function with a line that contains a date.
+
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.cs run -->
+```csharp
+const string line = "released on 2026-11-24, at last";
+FindDate(date, line);
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.fs run -->
+```fsharp no-check reason="the temporary_regex SDK test builds and runs it"
+let line = "released on 2026-11-24, at last"
+findDate date line
 ```
 
 ```text
@@ -83,8 +114,34 @@ contents you free all at once.
 
 Create the `Regex` once, before the loop, and use it for every line. That is also why there is no
 `Regex.IsMatch(text, pattern)`, which would have to prepare the pattern at each call. Keep the arena
-until you no longer need the `Regex`. A [temporary scope](../memory/temporary-scopes.html) can't take
-the arena's place here.
+until you no longer need the `Regex`. Later you can [open a temporary scope in that same arena](#free-the-new-text)
+for a replacement string. The pattern you made before opening the scope survives.
+
+### Prepare the other patterns
+
+Here are the patterns for the rest of the page. Put the ones you need next to `date`, outside
+the loop. Pass them to the functions below. When all the calls have finished,
+[destroy the arena](../memory/work-with-an-arena.html) to free the patterns together.
+
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.cs setup -->
+```csharp
+Regex numbers = Regex.Create(work, @"\d+");
+Regex stamp = Regex.Create(work, @"(?<year>\d{4})-(?<month>\d\d)");
+Regex comma = Regex.Create(work, @"\s*,\s*");
+Regex hello = Regex.Create(work, "hello", RegexOptions.IgnoreCase);
+Regex nested = Regex.Create(work, "(a+)+b");
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.fs setup -->
+```fsharp no-check reason="the temporary_regex SDK test builds and runs it"
+let numbers = Regex.Create(work, @"\d+")
+let stamp = Regex.Create(work, @"(?<year>\d{4})-(?<month>\d\d)")
+let comma = Regex.Create(work, @"\s*,\s*")
+let hello = Regex.Create(work, "hello", RegexOptions.IgnoreCase)
+let nested = Regex.Create(work, "(a+)+b")
+```
 
 ### A match is a view of your text
 
@@ -102,19 +159,11 @@ a `findDate` function. `Console.WriteLine` takes a span, and `printfn` doesn't.
 
 ### Use a pattern in a function
 
-A `Regex` takes memory from its arena when you create it, about 3,000 bytes for the date pattern. It gives
-nothing back until you empty the arena. So don't create it in the function that matches. Create it once, and pass
-it in:
+The date pattern takes about 3,000 bytes in `work`. The same pattern can read the year from any
+number of lines. This function returns 2026 for the release date above and 0 for `"not released yet"`.
 
-```csharp no-sample
-using System;
-
-Arena patterns = Arena.Create(64 * 1024);
-Regex date = Regex.Create(patterns, @"(\d{4})-(\d\d)-(\d\d)");
-
-Console.WriteLine(YearOf(date, "released on 2026-11-24, at last"));
-Console.WriteLine(YearOf(date, "not released yet"));
-
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.cs year -->
+```csharp
 static int YearOf(Regex date, string line)
 {
     RegexMatch m = date.Match(line);
@@ -126,59 +175,57 @@ static int YearOf(Regex date, string line)
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-open System
-
-let patterns = Arena.Create(64un * 1024un)
-let date = Regex.Create(patterns, @"(\d{4})-(\d\d)-(\d\d)")
-
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.fs year -->
+```fsharp no-check reason="the temporary_regex SDK test builds and runs it"
 let yearOf (date: Regex) (line: string) =
     let m = date.Match(line)
-    if m.Success then
-        match Int32.TryParse(m.Groups[1].Value) with
-        | true, year -> year
-        | _ -> 0
-    else
-        0
-
-Console.WriteLine(yearOf date "released on 2026-11-24, at last")
-Console.WriteLine(yearOf date "not released yet")
+    let mutable year = 0
+    if m.Success && Int32.TryParse(m.Groups[1].Value, &year) then year
+    else 0
 ```
 
-```text
-2026
-0
-```
+<div class="lang-text" data-lang="fsharp">
+
+Pass `&year` explicitly. If you match on the pair returned by `TryParse`, the F# compiler can
+allocate a tuple on every successful match when optimization is off.
+
+</div>
 
 The function reads the number directly from the view of the text, so it creates nothing. You can call it for
 every line of a file. Only one thread at a time may use a `Regex`, so each thread needs
 [its own](#one-thread-at-a-time).
 
-The remaining examples come from a test program. There, `Check("name", condition)` reports a condition
-that is false, and every condition is true. `Is(a, b)` compares two texts, and `R(pattern)` is short
-for `Regex.Create(arena, pattern)`.
-
 ## Find every match
 
-`Matches` gives all matches from left to right. Here the program adds up the numbers in a text, and
-`total` becomes 60:
+`Matches` gives all matches from left to right. With the `numbers` pattern and the line
+`"10 20 30"`, this function returns 60.
 
-<!-- sample: samples/Patterns.cs matches -->
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.cs sum -->
 ```csharp
-int total = 0;
-foreach (RegexMatch number in Regex.Create(arena, @"\d+").Matches("10 20 30"))
+static int Sum(Regex numbers, string line)
 {
-    Str.TryParse(number.Value, out int value);
-    total += value;
+    int total = 0;
+    foreach (RegexMatch number in numbers.Matches(line))
+    {
+        Str.TryParse(number.Value, out int value);
+        total += value;
+    }
+    return total;
 }
-Check("foreach over the matches", total == 60);
 ```
 
-<div class="leak-note">
+<div class="fs-alt"></div>
 
-⚠️ **This leaks if it runs again and again.** `Regex.Create` puts a new pattern into the arena each time. Create it once, outside the function, and [pass it in](#use-a-pattern-in-a-function).
-
-</div>
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.fs sum -->
+```fsharp no-check reason="the temporary_regex SDK test builds and runs it"
+let sum (numbers: Regex) (line: string) =
+    let mutable total = 0
+    for number in numbers.Matches(line) do
+        let mutable value = 0
+        Str.TryParse(number.Value, &value) |> ignore
+        total <- total + value
+    total
+```
 
 `Count` tells you only how many there are. `m.NextMatch()` goes from one match to the next when you
 don't want a loop.
@@ -189,23 +236,21 @@ character, so the loop always ends.
 ## Give the groups names
 
 In a long pattern, names are easier to read than numbers. Write `(?<year>...)`, and then use the name
-where you would use the number:
+where you would use the number. The `stamp` pattern has two names, `year` and `month`. This prints `2026`.
 
-<!-- sample: samples/Patterns.cs named -->
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.cs group -->
 ```csharp
-Regex stamp = R(@"(?<year>\d{4})-(?<month>\d\d)");
-RegexMatch when = stamp.Match("since 2026-11");
-ReadOnlySpan<char> year = when.Groups["year"].Value;     // "2026"
-string? swappedNamed = stamp.Replace(arena, "2026-11", "${month}/${year}");
+RegexMatch m = stamp.Match("since 2026-11");
+if (m.Success) Console.WriteLine(m.Groups["year"].Value);
 ```
 
-<div class="leak-note">
+<div class="fs-alt"></div>
 
-⚠️ **This leaks if it runs again and again.** `R` creates a new pattern, and `Replace` a new string, and both stay in the arena. Create the pattern once, and empty the arena of the strings [after each use](#free-the-new-text).
-
-</div>
-
-`swappedNamed` is `"11/2026"`.
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.fs group -->
+```fsharp no-check reason="the temporary_regex SDK test builds and runs it"
+let m = stamp.Match("since 2026-11")
+if m.Success then Console.WriteLine(m.Groups["year"].Value)
+```
 
 Named groups have numbers too, as in .NET. They come after all groups without a name. In
 `(?<y>\d)(\d)` the second group, which has no name, is number 1, and `y` is number 2. If two groups
@@ -214,16 +259,9 @@ have the same name, they count as one group, which holds what was matched last.
 
 ## Replace what was found
 
-`Replace` creates a new string in the arena you pass, with every match replaced. In the replacement
-text, `$1` stands for the first group, so this turns the dates around. `date` is the pattern from the
-first example:
-
-<!-- sample: samples/Patterns.cs replace -->
-```csharp
-string? swapped = date.Replace(arena,
-    "on 2026-11-25 and 2025-01-02", "$3/$2/$1");
-// "on 25/11/2026 and 02/01/2025"
-```
+A replacement can put the groups in a different order. For the `date` pattern, `$1` is the year,
+`$2` the month and `$3` the day. With `stamp`, you can use `${month}/${year}` to turn
+`2026-11` into `11/2026`.
 
 These are all the special forms, which are .NET's:
 
@@ -247,103 +285,154 @@ or a `ScratchText` for text you need only briefly
 
 ### Free the new text
 
-The new string is in the arena that you passed. If you replace something in every line, use an arena only for
-that, and empty it when you have used the string:
+Each call to `Replace(work, ...)` makes a new string in the arena you pass it. If you only need the string
+while processing one line, open a [temporary scope](../memory/temporary-scopes-newer.html#reuse-an-arena-you-own)
+in that arena. Pass the same `work` parameter to `Temporary.Open` and `Replace`.
 
-```csharp no-sample
-using System;
+**These two functions need a newer native SDK build than 0.27.0.** With 0.27.0, use a
+[separate arena](../memory/work-with-an-arena.html) for the strings and reset it after
+you finish with each string. Resetting `work` would also free the patterns.
 
-Arena patterns = Arena.Create(64 * 1024);
-Regex date = Regex.Create(patterns, @"(\d{4})-(\d\d)-(\d\d)");
-Arena work = Arena.Create(4096); // once, not in the function
-
-PrintTurned(work, date, "on 2026-11-25");
-PrintTurned(work, date, "and 2025-01-02");
-
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.cs replace -->
+```csharp
 static void PrintTurned(Arena work, Regex date, string line)
 {
-    string turned = date.Replace(work, line, "$3/$2/$1")!;
-    Console.WriteLine(turned);
-    unsafe { work.Reset(); } // SAFETY: turned isn't used after this.
+    using var scope = Temporary.Open(work);
+    string? turned = date.Replace(work, line, "$3/$2/$1");
+    if (turned != null) Console.WriteLine(turned);
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-open System
-
-let patterns = Arena.Create(64un * 1024un)
-let date = Regex.Create(patterns, @"(\d{4})-(\d\d)-(\d\d)")
-let work = Arena.Create(4096un) // once, not in the function
-
-[<Safety "turned isn't used after Reset">]
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.fs replace -->
+```fsharp no-check reason="the temporary_regex SDK test builds and runs it"
 let printTurned (work: Arena) (date: Regex) (line: string) =
+    use scope = Temporary.Open(work)
     let turned = date.Replace(work, line, "$3/$2/$1")
-    Console.WriteLine(turned)
-    work.Reset()
+    if not (isNull turned) then Console.WriteLine(turned)
+```
 
-printTurned work date "on 2026-11-25"
-printTurned work date "and 2025-01-02"
+Call the function once per line. A line without a date comes through unchanged.
+
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.cs lines -->
+```csharp
+PrintTurned(work, date, "on 2026-11-25 and 2025-01-02");
+PrintTurned(work, date, "no date");
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.fs lines -->
+```fsharp no-check reason="the temporary_regex SDK test builds and runs it"
+printTurned work date "on 2026-11-25 and 2025-01-02"
+printTurned work date "no date"
 ```
 
 ```text
-on 25/11/2026
-and 02/01/2025
+on 25/11/2026 and 02/01/2025
+no date
 ```
 
-After 100 calls, neither the arena nor the rest of the memory has grown. Without `Reset`, all the new strings
-would stay in the arena. Don't use the arena of the pattern for them, because `Reset` would free the pattern
-too. Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
-can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+The same approach works for named groups. Pass `stamp` and `"2026-11"` to print `11/2026`.
+
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.cs named -->
+```csharp
+static void PrintMonth(Arena work, Regex stamp, string line)
+{
+    using var scope = Temporary.Open(work);
+    string? text = stamp.Replace(work, line, "${month}/${year}");
+    if (text != null) Console.WriteLine(text);
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.fs named -->
+```fsharp no-check reason="the temporary_regex SDK test builds and runs it"
+let printMonth (work: Arena) (stamp: Regex) (line: string) =
+    use scope = Temporary.Open(work)
+    let text = stamp.Replace(work, line, "${month}/${year}")
+    if not (isNull text) then Console.WriteLine(text)
+```
+
+```text
+before the call    [patterns]|
+during Replace     [patterns]|[builder and text]
+after the call     [patterns]|
+```
+
+Closing the scope frees everything added since it opened. Print the string inside the scope.
+The SDK rejects saving it in a field or returning it. If the arena runs out of memory, `Replace`
+returns null and these functions print nothing.
+
+Use the pattern and arena on one thread at a time. Keep the call synchronous. The checker
+recognizes a pattern passed by value, strings supplied as parameters or literals, and an
+optional constant count. A parameterless `Temporary.Open()` cannot reclaim text in `work`.
+
 ### Calculate the replacement
 
-Sometimes the new text depends on the match, for example when you want to double every number. Then
-write a function that takes the match and adds the new text to a builder:
+In C# you can supply a function to calculate the replacement for each match. To double every
+number in a line, make one builder before the loop.
 
-<!-- sample: samples/Patterns.cs evaluator -->
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.cs builder -->
 ```csharp
-// A MatchEvaluator: appends what replaces each match.
+StrBuilder output = StrBuilder.Create(work);
+```
+
+Clear it before each line and print its contents before the next call. With `numbers` and
+`"3 apples, 12 pears"` this prints `6 apples, 24 pears`.
+
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.cs evaluator -->
+```csharp
 static void Doubled(RegexMatch match, StrBuilder output)
 {
     Str.TryParse(match.Value, out long number);
     output.Append(2 * number);
 }
+
+static void PrintDoubled(StrBuilder output, Regex numbers, string line)
+{
+    output.Clear();
+    // SAFETY: Doubled uses the match and builder only during the call.
+    unsafe
+    {
+        if (numbers.Replace(output, line, &Doubled))
+            Console.WriteLine(output.AsSpan());
+    }
+}
 ```
 
-Pass it with `&` in front of its name:
-
-<!-- sample: samples/Patterns.cs evaluator-use -->
-```csharp
-string? doubled = R(@"\d+").Replace(arena, "3 apples, 12 pears", &Doubled);
-```
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** `R` creates a new pattern, and `Replace` a new string. Create the pattern once, and empty the arena of the strings [after each use](#free-the-new-text).
-
-</div>
-
-`doubled` is `"6 apples, 24 pears"`. In .NET this function is a `MatchEvaluator` and returns a string
-for each match. Here it writes directly into the result, so no string is created for each match.
+This is the equivalent of a .NET `MatchEvaluator`. The callback appends directly to the builder.
+The SDK can't check a function pointer inside a temporary scope. Here the builder keeps its
+buffer between lines and can grow for longer output. `Clear` reuses that space.
 
 ## Split a text
 
-`Split` gives you the pieces between the matches. This pattern matches a comma and any spaces around
-it:
+With the `comma` pattern, `Split` gives you the pieces between commas and trims the spaces
+around each comma. For `"a , b,c,,d"` this function counts five fields, including the empty one.
 
-<!-- sample: samples/Patterns.cs split -->
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.cs split -->
 ```csharp
-int fields = 0;
-foreach (ReadOnlySpan<char> field in R(@"\s*,\s*").Split("a , b,c,,d"))
-    fields++;           // "a", "b", "c", "", "d"
+static int Fields(Regex comma, string line)
+{
+    int fields = 0;
+    foreach (ReadOnlySpan<char> field in comma.Split(line))
+        fields++;
+    return fields;
+}
 ```
 
-<div class="leak-note">
+<div class="fs-alt"></div>
 
-⚠️ **This leaks if it runs again and again.** `R` puts a new pattern into the arena each time. Create it once, outside the function, and [pass it in](#use-a-pattern-in-a-function).
-
-</div>
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.fs split -->
+```fsharp no-check reason="the temporary_regex SDK test builds and runs it"
+let fields (comma: Regex) (line: string) =
+    let mutable count = 0
+    for field in comma.Split(line) do
+        count <- count + 1
+    count
+```
 
 The pieces are views of the input, so this creates no strings either. Two details are the same as in
 .NET:
@@ -354,19 +443,20 @@ The pieces are views of the input, so this creates no strings either. Two detail
 
 ## Ignore case, and other options
 
-Pass a `RegexOptions` value after the pattern:
+Pass a `RegexOptions` value when you create the pattern. The `hello` pattern above uses
+`RegexOptions.IgnoreCase`, so it finds `HeLLo` at position 4.
 
-<!-- sample: samples/Patterns.cs options -->
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.cs options -->
 ```csharp
-var hello = Regex.Create(arena, "hello", RegexOptions.IgnoreCase);
-Check("IgnoreCase", hello.Match("Say HeLLo").Index == 4);
+Console.WriteLine(hello.Match("Say HeLLo").Index); // 4
 ```
 
-<div class="leak-note">
+<div class="fs-alt"></div>
 
-⚠️ **This leaks if it runs again and again.** `Regex.Create` puts a new pattern into the arena each time. Create it once, outside the function, and [pass it in](#use-a-pattern-in-a-function).
-
-</div>
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.fs options -->
+```fsharp no-check reason="the temporary_regex SDK test builds and runs it"
+Console.WriteLine(hello.Match("Say HeLLo").Index) // 4
+```
 
 | Option | Effect |
 |---|---|
@@ -407,22 +497,53 @@ refused when you create the `Regex`.
 | a mistake in the pattern, such as `(abc` | `System.Text.RegularExpressions.RegexParseException` | `Invalid pattern '(abc' at offset 4. Not enough )'s.` |
 | a form that isn't supported, such as `(a)\1` | `ArgumentException` | `Regex: backreferences aren't supported at 3 in the pattern` |
 
-If the pattern comes from a user, use `TryCreate`. It throws nothing, returns false, and tells you what
-is wrong and where:
+If the pattern comes from a user, it can change on every call. Use `TryCreate` to report a
+mistake without throwing. The SDK cannot yet check pattern creation in a temporary scope.
+Here an [arena scope](../memory/work-with-an-arena.html) frees the new pattern on either
+return. You are responsible for keeping the pattern and all its matches inside the scope.
 
-<!-- sample: samples/Patterns.cs errors -->
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.cs try -->
 ```csharp
-bool valid = Regex.TryCreate(arena, "(abc", RegexOptions.None,
-    out Regex _, out string? error, out int position);
-Check("TryCreate gives the reason",
-    !valid && error == "missing )" && position == 0);
+static bool TestPattern(Arena work, string pattern, string line)
+{
+    Arena.Scope scope;
+    // SAFETY: only a bool leaves the scope.
+    unsafe { scope = work.OpenScope(); }
+    using (scope)
+    {
+        if (Regex.TryCreate(work, pattern, RegexOptions.None,
+                out Regex re, out string? error, out int position))
+            return re.IsMatch(line);
+        Console.Write(error);
+        Console.Write(" at ");
+        Console.WriteLine(position);
+        return false;
+    }
+}
 ```
 
-<div class="leak-note">
+<div class="fs-alt"></div>
 
-⚠️ **This leaks if it runs again and again.** Each user's pattern takes memory from the arena. Use an arena only for these patterns, and call `Reset` on it when you no longer need the pattern, as [`PrintTurned`](#free-the-new-text) does for its string.
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.fs try -->
+```fsharp no-check reason="the temporary_regex SDK test builds and runs it"
+[<Safety "Only a bool leaves the scope.">]
+let testPattern (work: Arena) (pattern: string) (line: string) =
+    use scope = work.OpenScope()
+    let mutable re = Unchecked.defaultof<Regex>
+    let mutable error: string = null
+    let mutable position = 0
+    if Regex.TryCreate(work, pattern, RegexOptions.None,
+                       &re, &error, &position) then
+        re.IsMatch(line)
+    else
+        Console.Write(error)
+        Console.Write(" at ")
+        Console.WriteLine(position)
+        false
+```
 
-</div>
+With `"abc"` as both the pattern and the input, the function returns true. With `"(abc"` as the
+pattern, it prints `missing ) at 0` and returns false.
 
 The two positions differ on purpose. The exception's `Offset`, 4, is where the pattern ended without
 the missing `)`. `TryCreate`'s position, 0, points to the `(` that was never closed, which is more
@@ -457,20 +578,21 @@ data. Three levels of `(?:` need about 56 bytes. When scratch memory runs out, t
 number of ways doubles with every character. This one has 40 letters `a` and no `b`, and a method like
 .NET's would try about 2^40 ways before it gives up:
 
-<!-- sample: samples/Patterns.cs linear -->
+The `nested` pattern from the setup is `(a+)+b`.
+
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.cs linear -->
 ```csharp
-// A backtracking engine tries 2^40 ways to split the a's before it
-// gives up; this one looks at each character once per instruction.
 string aaa = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-Check("no catastrophic backtracking",
-    !Regex.Create(arena, "(a+)+b").IsMatch(aaa));
+Console.WriteLine(nested.IsMatch(aaa)); // False
 ```
 
-<div class="leak-note">
+<div class="fs-alt"></div>
 
-⚠️ **This leaks if it runs again and again.** `Regex.Create` puts a new pattern into the arena each time. Create it once, outside the function, and [pass it in](#use-a-pattern-in-a-function).
-
-</div>
+<!-- sample: sdk/test/fixtures/temporaryregex/Program.fs linear -->
+```fsharp no-check reason="the temporary_regex SDK test builds and runs it"
+let aaa = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+Console.WriteLine(nested.IsMatch(aaa)) // False
+```
 
 Here `Regex` follows all possible ways at the same time, one character after another. The time
 depends on the length of the text times the size of the pattern, whatever the pattern is. So a pattern
@@ -485,5 +607,6 @@ See also: the [`Regex` reference](../../reference/regex.html).
 This section is for people working on zero-csharp itself, not for SDK projects.
 
 - The code is `lib/Regex.cs`.
-- `samples/Patterns.cs` runs the examples on this page, except the first program. Run it with
-  `./run.sh Patterns`.
+- `sdk/test/run.sh temporary_regex` runs the C# and F# examples with optimization on and off.
+  It checks the output, arena use and object allocations across repeated calls.
+- `./run.sh Patterns` runs the library's wider set of pattern tests.

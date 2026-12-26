@@ -83,6 +83,17 @@ static unsafe class Program
         _ => R.Next(-1000, 1000),
     };
 
+    static void CheckInvariantClone()
+    {
+        var z = (Z.CultureInfo)Z.CultureInfo.InvariantCulture.Clone();
+        var s = (G.CultureInfo)G.CultureInfo.InvariantCulture.Clone();
+        z.DateTimeFormat.ShortDatePattern = s.DateTimeFormat.ShortDatePattern = "dd.MM.yyyy";
+        var day = new DateTime(2026, 3, 5);
+        var zeroDay = new Z.DateTime(day.Ticks, Z.DateTimeKind.Unspecified);
+        foreach (string format in new[] { "d", "D", "ddd d MMM", "MMMM", "d MMMM" })
+            Same("invariant culture clone", format, () => zeroDay.ToString(format, z), () => day.ToString(format, s));
+    }
+
     static void CheckTimeSpanFormats()
     {
         var zc = (Z.CultureInfo)Z.CultureInfo.GetCultureInfo("fr-FR").Clone();
@@ -130,6 +141,7 @@ static unsafe class Program
         R = new Random(args.Length > 1 ? int.Parse(args[1]) : 12345);
         G.CultureInfo.CurrentCulture = G.CultureInfo.InvariantCulture;
         G.CultureInfo.CurrentUICulture = G.CultureInfo.InvariantCulture;
+        CheckInvariantClone();
         CheckTimeSpanFormats();
 
         for (int row = 0; row < Z.CultureData.Count; row++)

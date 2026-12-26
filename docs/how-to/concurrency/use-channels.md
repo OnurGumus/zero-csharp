@@ -179,8 +179,9 @@ A hundred calls leave nothing on the heap.
   [an arena of its own](async-memory.html#wait-inside-an-object-scope).
 - If the values are objects, such as strings, they are freed with the scope too.
 
-SDK 0.27.0 doesn't accept channels in a [temporary scope](../memory/temporary-scopes.html)
-(`ZERO036`), so this example uses an arena.
+The SDK rejects this async `Channel<T>` example inside a
+[temporary scope](../memory/temporary-scopes.html) with `ZERO036`. If you can run both ends
+on fibers, a newer build can [check the lifetime of an integer channel](#pass-values-through-channels).
 
 ### Choose how far the writer can get ahead
 
@@ -234,101 +235,126 @@ first fiber sends the numbers 1 to 100. The second squares each one. The third a
  sends 1..100 --> numbers --> sends n * n --> squares --> adds to the total
 ```
 
-<div class="lang-text" data-lang="csharp">
+The three fibers share one object with the two channels and a running total. Each fiber
+gets that object as its argument `p`.
 
-The three fibers share an object that holds the two channels and the total:
-
-<!-- sample: samples/Fibers.cs stages -->
+<!-- sample: sdk/test/fixtures/temporarychannels/Program.cs stages -->
 ```csharp
-public sealed class Stages
+sealed class Stages
 {
-    public FiberChannel<int> Numbers = new FiberChannel<int>(4);
-    public FiberChannel<int> Squares = new FiberChannel<int>();
-    public long Total;
+    public readonly FiberChannel<int> Numbers = new(4);
+    public readonly FiberChannel<int> Squares = new();
+    public int Total;
 }
-```
 
-Each fiber gets that object as its parameter `p`:
-
-</div>
-
-<!-- sample: samples/Fibers.cs pipeline -->
-```csharp
-// A pipeline: one fiber produces numbers, one squares them, and one
-// adds them up. Receive returns false once its channel is closed and
-// drained, which ends each loop.
-var stages = new Stages();
-Fiber.Spawn(stages, static p =>
+static void Produce(Stages p)
 {
-    for (int i = 1; i <= 100; i++)
-        p.Numbers.Send(i);
+    for (int i = 1; i <= 100; i++) p.Numbers.Send(i);
     p.Numbers.Close();
-});
-Fiber.Spawn(stages, static p =>
+}
+
+static void Square(Stages p)
 {
-    while (p.Numbers.Receive(out int n))
-        p.Squares.Send(n * n);
+    while (p.Numbers.Receive(out int n)) p.Squares.Send(n * n);
     p.Squares.Close();
-});
-Fiber.Spawn(stages, static p =>
+}
+
+static void Add(Stages p)
 {
-    while (p.Squares.Receive(out int square))
-        p.Total += square;
-});
-Fiber.Run();
+    while (p.Squares.Receive(out int n)) p.Total += n;
+}
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Fibers.fs pipeline -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// A pipeline: one fiber produces numbers, one squares them, and one adds
-// them up. Receive returns false once its channel is closed and drained,
-// which ends each loop.
-let numbers = FiberChannel<int>()
-let squares = FiberChannel<int>()
-let total = ref 0
-Fiber.Spawn((), fun () ->
-    for i in 1 .. 100 do
-        numbers.Send(i)
-    numbers.Close()) |> ignore
-Fiber.Spawn((), fun () ->
+<!-- sample: sdk/test/fixtures/temporarychannels/Program.fs stages -->
+```fsharp no-check reason="the temporary_channels SDK test builds and runs it"
+type Stages() =
+    member val Numbers = FiberChannel<int>(4)
+    member val Squares = FiberChannel<int>()
+    member val Total = 0 with get, set
+
+let produce (p: Stages) =
+    for i in 1 .. 100 do p.Numbers.Send(i)
+    p.Numbers.Close()
+
+let square (p: Stages) =
     let mutable n = 0
-    while numbers.Receive(&n) do
-        squares.Send(n * n)
-    squares.Close()) |> ignore
-Fiber.Spawn((), fun () ->
-    let mutable square = 0
-    while squares.Receive(&square) do
-        total.Value <- total.Value + square) |> ignore
-Fiber.Run()
+    while p.Numbers.Receive(&n) do p.Squares.Send(n * n)
+    p.Squares.Close()
+
+let add (p: Stages) =
+    let mutable n = 0
+    while p.Squares.Receive(&n) do p.Total <- p.Total + n
 ```
 
-When `Fiber.Run()` returns, the total is 338350, the sum of the squares of 1 to 100.
+- `Send` waits while the channel is full. The first channel can hold four numbers.
+  The second has no buffer, so the sender waits for someone to take each square.
+- `Receive` waits while the channel is empty. Once a channel is closed and empty,
+  `Receive` returns `false`, which ends the loop.
+- Each writer calls `Close` when it has sent its last value. That lets the next fiber finish.
 
-<div class="leak-note">
+<a id="free-the-pipeline"></a>
 
-⚠️ **This leaks if it runs again and again**, about 240 bytes per run in C# and 440 in F#. Do it, with its
-`Fiber.Run()`, in a function with an [object scope](#free-the-channel). In C#, keep the three functions
-in `static readonly` fields then, because the compiler
-[keeps such a lambda](../memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope)
-for the whole program, and it must not be made inside the scope.
+### Free the pipeline after all three fibers finish
 
-</div>
+To run this pipeline repeatedly, make both channels and the three actions inside one
+[temporary scope](../memory/temporary-scopes.html). This example and the pipe examples below
+need a **newer build than SDK 0.27.0**. Import `System` and `System.IO`.
 
-- `Fiber.Spawn` creates a fiber, and `Fiber.Run` runs all of them until they have ended.
-- `Send` puts a value into the channel. It waits while the channel is full.
-- `Receive` takes a value out. It waits while the channel is empty. It returns `false` when the
-  channel is closed and nothing is left, and this ends each loop.
-- `Close` says that no more values will come. Each fiber closes the channel it writes to, so the
-  end passes from one fiber to the next.
+<!-- sample: sdk/test/fixtures/temporarychannels/Program.cs pipeline -->
+```csharp
+static int Pipeline()
+{
+    using var scope = Temporary.Open();
+    var p = new Stages();
+    var produce = new Action<Stages>(Produce);
+    var square = new Action<Stages>(Square);
+    var add = new Action<Stages>(Add);
+    Fiber.Spawn(p, produce);
+    Fiber.Spawn(p, square);
+    Fiber.Spawn(p, add);
+    Fiber.Run();
+    return p.Total;
+}
+```
 
-The number you give to `new FiberChannel<int>(4)` is how many values may wait in the channel
-before `Send` has to wait. Without a number it is 0, so every `Send` waits until a receiver takes
-the value.
+<div class="fs-alt"></div>
 
-`TryReceive(out value)` never waits: it returns `false` if there is no value now. `Receive` also
-has a form with a [cancellation token](cancel-work-and-set-timeouts.html#cancel-a-fibers-wait).
+<!-- sample: sdk/test/fixtures/temporarychannels/Program.fs pipeline -->
+```fsharp no-check reason="the temporary_channels SDK test builds and runs it"
+let pipeline () =
+    use scope = Temporary.Open()
+    let p = Stages()
+    let send = Action<Stages>(produce)
+    let transform = Action<Stages>(square)
+    let sum = Action<Stages>(add)
+    Fiber.Spawn(p, send) |> ignore
+    Fiber.Spawn(p, transform) |> ignore
+    Fiber.Spawn(p, sum) |> ignore
+    Fiber.Run()
+    p.Total
+```
+
+Call `Pipeline()` in C# or `pipeline ()` in F#. The result is 338350, the sum of the squares
+from 1 to 100. Only the number leaves the scope. The channels, their buffers, the actions
+and the shared object are freed together.
+
+`Fiber.Spawn` puts a fiber on the thread's queue. **`Fiber.Run()` waits for every fiber on
+that thread to finish.** Call the function from outside a fiber. The SDK checks this pattern
+so that no fiber can still be using the shared object when the scope closes.
+
+- Make the shared object and the actions before the first `Spawn`. Use named static methods
+  in C# or module functions in F# and pass the shared object as the argument.
+- Keep the `Spawn` calls together and follow them immediately with `Fiber.Run()`. A conditional
+  return or another operation between them can leave work on the queue.
+- A worker may update the total. It can't save the shared object in a static field or put
+  a reference from its own temporary scope into that object.
+
+The SDK checks `Send`, `Receive(out value)` and `Close` on `FiberChannel<int>` here.
+For other programs, `TryReceive(out value)` returns immediately if no value is ready, and
+`Receive` also has a form with a [cancellation token](cancel-work-and-set-timeouts.html#cancel-a-fibers-wait).
+Keep those calls outside the checked scope.
 
 ### When a FiberChannel stops the program
 
@@ -346,80 +372,99 @@ Use a `Pipe` when you pass text or binary data and it doesn't matter where one w
 next begins. A pipe has a buffer of a fixed size. However much data goes through it, it never
 holds more than that.
 
-The buffer comes from an [arena](../../concepts/glossary.html#arena). An arena is a block of
-memory that you create, and that is freed all at once. This program sends three lines, 42 bytes in
-all, through a pipe of 16 bytes:
+Here the writer sends three lines of 14 bytes each. The reader has room for 100 bytes,
+but the pipe holds only 16. Each fiber gets the same `Transfer` object.
 
-```csharp no-sample
-using System;
+<!-- sample: sdk/test/fixtures/temporarychannels/Program.cs transfer -->
+```csharp
+sealed class Transfer(Pipe pipe)
+{
+    public readonly Pipe Pipe = pipe;
+    public int Total;
+}
 
-Arena arena = Arena.Create(4096);
-var pipe = new Pipe(arena, 16);
-Fiber.Spawn(pipe, static p =>
+static void Write(Transfer job)
 {
-    for (int i = 1; i <= 3; i++)
-        p.Write($"line number {i}\n");
-    p.Close();
-});
-Fiber.Spawn(pipe, static p =>
+    job.Pipe.Write("line number 1\n");
+    job.Pipe.Write("line number 2\n");
+    job.Pipe.Write("line number 3\n");
+    job.Pipe.Close();
+}
+
+static void Read(Transfer job)
 {
-    Span<byte> buffer = stackalloc byte[100];
-    int total = 0, n;
-    while ((n = p.Read(buffer)) > 0)
-    {
-        Console.WriteLine($"{n} bytes");
-        total += n;
-    }
-    Console.WriteLine($"{total} in all");
-});
-Fiber.Run();
+    using var scope = Temporary.Open();
+    var buffer = new byte[100];
+    int n;
+    while ((n = job.Pipe.Read(new Span<byte>(buffer))) > 0)
+        job.Total += n;
+}
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-open System
+<!-- sample: sdk/test/fixtures/temporarychannels/Program.fs transfer -->
+```fsharp no-check reason="the temporary_channels SDK test builds and runs it"
+type Transfer(pipe: Pipe) =
+    member val Pipe = pipe
+    member val Total = 0 with get, set
 
-let arena = Arena.Create(4096un)
-let pipe = Pipe(arena, 16)
-Fiber.Spawn((), fun () ->
-    for i in 1 .. 3 do
-        pipe.Write("line number " + string i + "\n") |> ignore
-    pipe.Close()) |> ignore
-Fiber.Spawn((), fun () ->
-    let buffer: byte[] = Array.zeroCreate 100
-    let mutable total = 0
-    let mutable n = pipe.Read(Span<byte>(buffer))
+let write (job: Transfer) =
+    job.Pipe.Write("line number 1\n") |> ignore
+    job.Pipe.Write("line number 2\n") |> ignore
+    job.Pipe.Write("line number 3\n") |> ignore
+    job.Pipe.Close()
+
+let read (job: Transfer) =
+    use scope = Temporary.Open()
+    let buffer = Array.zeroCreate<byte> 100
+    let mutable n = job.Pipe.Read(Span<byte>(buffer))
     while n > 0 do
-        printfn "%d bytes" n
-        total <- total + n
-        n <- pipe.Read(Span<byte>(buffer))
-    printfn "%d in all" total) |> ignore
-Fiber.Run()
+        job.Total <- job.Total + n
+        n <- job.Pipe.Read(Span<byte>(buffer))
 ```
 
-It prints:
+The reader runs with its own allocator. It opens a scope for its 100-byte array, adds
+the number of bytes read to the shared total and frees the array when it finishes.
 
-```text
-16 bytes
-16 bytes
-10 bytes
-42 in all
+The pipe takes its buffer from an [arena](../../concepts/glossary.html#arena). Create the
+arena once, before the loop, with `Arena.Create(16384)` in C# or `Arena.Create(16384un)`
+in F#. Pass it to each call and use the same arena for `Temporary.Open(work)` and
+`new Pipe(work, 16)`. This lets the scope reclaim both the pipe and its buffer.
+
+<!-- sample: sdk/test/fixtures/temporarychannels/Program.cs pipe -->
+```csharp
+static int SendLines(Arena work)
+{
+    using var scope = Temporary.Open(work);
+    var job = new Transfer(new Pipe(work, 16));
+    var write = new Action<Transfer>(Write);
+    var read = new Action<Transfer>(Read);
+    Fiber.Spawn(job, write);
+    Fiber.Spawn(job, read);
+    Fiber.Run();
+    return job.Total;
+}
 ```
 
-<div class="leak-note">
+<div class="fs-alt"></div>
 
-⚠️ **This leaks if it runs again and again**, because each run makes a new arena. Make the arena once and
-pass it to a function that opens an [object scope](#free-the-channel) on it, makes the pipe from the
-same arena and calls `Fiber.Run()`. The scope then frees the pipe and its buffer. In C#, keep the two
-functions in `static readonly` fields, as above. A fiber doesn't use its creator's scope, so what the
-fibers themselves make, such as the strings in F#, [needs an arena of its own](use-fibers.html#free-what-a-fiber-makes).
+<!-- sample: sdk/test/fixtures/temporarychannels/Program.fs pipe -->
+```fsharp no-check reason="the temporary_channels SDK test builds and runs it"
+let sendLines (work: Arena) =
+    use scope = Temporary.Open(work)
+    let job = Transfer(Pipe(work, 16))
+    let send = Action<Transfer>(write)
+    let receive = Action<Transfer>(read)
+    Fiber.Spawn(job, send) |> ignore
+    Fiber.Spawn(job, receive) |> ignore
+    Fiber.Run()
+    job.Total
+```
 
-</div>
-
-`Write` puts in as much as fits, and then waits until the reader has made room for the rest.
-`Read` takes whatever is there, at least one byte, and waits while the pipe is empty. That is why
-the reader gets 16 bytes at a time, and not one line at a time.
+`SendLines(work)` returns 42. The writer fills the pipe and waits for the reader to make
+space. The reader takes 16 bytes, then 16 more, then the last 10. After the writer closes
+the pipe and the reader empties it, `Read` returns zero.
 
 - Text goes in as UTF-8. `Write` also takes bytes.
 - Either side can call `Close`. After it, `Read` returns the bytes that are left and then 0, and
@@ -431,55 +476,76 @@ the reader gets 16 bytes at a time, and not one line at a time.
 
 ### Use a pipe as a stream
 
-Some code takes a `System.IO.Stream` and not a pipe. `AsStream` gives you one. Here one fiber
-writes ten bytes ten times, and another copies everything into a `MemoryStream`:
+If a method takes a `System.IO.Stream`, use `AsStream()`. Reuse the `Transfer` type and
+the arena from the previous example. Each worker opens its own scope for the stream it
+creates. The reader also makes a `MemoryStream` there.
 
-```csharp no-sample
-using System;
-using System.IO;
-
-var pipe = new Pipe(Arena.Create(4096), 16);
-var copy = new MemoryStream();
-Fiber.Spawn(pipe, static p =>
+<!-- sample: sdk/test/fixtures/temporarychannels/Program.cs streams -->
+```csharp
+static void WriteStream(Transfer job)
 {
-    using Stream output = p.AsStream();
-    for (int i = 0; i < 10; i++)
-        output.Write("0123456789"u8);
-});
-Fiber.Spawn((pipe, copy), static s =>
-    s.pipe.AsStream().CopyTo(s.copy));
-Fiber.Run();
-Console.WriteLine($"{copy.Length} bytes");
+    using var scope = Temporary.Open();
+    using var output = job.Pipe.AsStream();
+    for (int i = 0; i < 10; i++) output.Write("0123456789"u8);
+}
+
+static void ReadStream(Transfer job)
+{
+    using var scope = Temporary.Open();
+    using var input = job.Pipe.AsStream();
+    using var copy = new MemoryStream();
+    input.CopyTo(copy);
+    job.Total = (int)copy.Length;
+}
+
+static int CopyBytes(Arena work)
+{
+    using var scope = Temporary.Open(work);
+    var job = new Transfer(new Pipe(work, 16));
+    var write = new Action<Transfer>(WriteStream);
+    var read = new Action<Transfer>(ReadStream);
+    Fiber.Spawn(job, write);
+    Fiber.Spawn(job, read);
+    Fiber.Run();
+    return job.Total;
+}
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Fibers.fs pipe-stream -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// AsStream makes the pipe a System.IO.Stream, for code that takes one:
-// CopyTo here reads until the writer disposes its end.
-let streamed = Pipe(arena, 16)
-let copy = new MemoryStream()
-Fiber.Spawn((), fun () ->
-    use output = streamed.AsStream()
-    for _ in 1 .. 10 do
-        output.Write(ReadOnlySpan<byte>("0123456789"B))) |> ignore
-Fiber.Spawn((), fun () -> streamed.AsStream().CopyTo(copy)) |> ignore
-Fiber.Run()
+<!-- sample: sdk/test/fixtures/temporarychannels/Program.fs streams -->
+```fsharp no-check reason="the temporary_channels SDK test builds and runs it"
+let writeStream (job: Transfer) =
+    use scope = Temporary.Open()
+    use output = job.Pipe.AsStream()
+    for _ in 1 .. 10 do output.Write(ReadOnlySpan<byte>("0123456789"B))
+
+let readStream (job: Transfer) =
+    use scope = Temporary.Open()
+    use input = job.Pipe.AsStream()
+    use copy = new MemoryStream()
+    input.CopyTo(copy)
+    job.Total <- int copy.Length
+
+let copyBytes (work: Arena) =
+    use scope = Temporary.Open(work)
+    let job = Transfer(Pipe(work, 16))
+    let send = Action<Transfer>(writeStream)
+    let receive = Action<Transfer>(readStream)
+    Fiber.Spawn(job, send) |> ignore
+    Fiber.Spawn(job, receive) |> ignore
+    Fiber.Run()
+    job.Total
 ```
 
-<div class="leak-note">
+`CopyBytes(work)` returns 100. The writer sends ten bytes ten times. Its `using` in C# or
+`use` in F# closes the pipe when the writer finishes. That tells `CopyTo` when to stop.
+The reader records the length before its scope frees the copy. After both workers finish,
+the caller's scope frees the shared pipe and restores the arena for the next call.
 
-⚠️ **This leaks if it runs again and again.** The arena, the pipe, the `MemoryStream` and the two streams
-stay in memory. Use one arena and an [object scope](#free-the-channel), as for the pipe above. The
-stream that each fiber gets from `AsStream` is made in the fiber, so it needs
-[an arena of its own](use-fibers.html#free-what-a-fiber-makes).
-
-</div>
-
-The copy has all 100 bytes. The writer's `using` (`use` in F#) disposes its stream, which closes
-the pipe, and that is how `CopyTo` knows that it has reached the end. [Use
-streams](../system/use-streams.html) shows what else you can do with a stream.
+The workers can use the pipe while the caller waits. Keep the arena itself with the
+caller. Opening another scope on that arena from a worker could free the other worker's
+data. See [how fibers keep their own temporary memory](use-fibers.html#free-what-a-fiber-makes).
 
 ## Where channels work
 
@@ -497,3 +563,4 @@ This section is for people working on zero-csharp itself, not for SDK projects.
 - `Channel<T>` is in `lib/ChannelAsync.cs`. `FiberChannel<T>` and `Pipe` are in `lib/Fibers.cs`.
 - `samples/Tasks.cs` and `samples/Fibers.cs` test them in C#, and `samples/Fibers.fs` in F#.
   `SmallChannels` tests them on machines that are too small for those samples.
+- Run `sdk/test/run.sh temporary_channels` to test the checked pipelines and pipes in both languages.

@@ -150,33 +150,51 @@ instead, a name with a quote in it breaks the statement, and a user can add SQL 
 A parameter can be an integer, a double, a boolean, a string or a byte array. For a database null,
 pass `DBNull.Value`.
 
-To run one statement many times, keep the command and change only the values:
+For a long import, pass a batch of names to a function. It prepares the statement once,
+changes the name for each row and returns the number of rows inserted. Start with a few
+hundred names per batch. The command, parameters and results are freed together when
+the function returns.
 
-```csharp no-sample
-insert.Prepare();
-insert.Parameters[0].Value = "Bread";
-insert.Parameters[1].Value = 200;
-insert.ExecuteNonQuery();
+**The examples with `Temporary.Open()` on this page need a newer build than SDK 0.27.0.**
+Import `System` and `Microsoft.Data.Sqlite` and pass in an open connection.
+
+<!-- sample: sdk/test/fixtures/temporarydatabase/Program.cs batch -->
+```csharp
+static int InsertBatch(SqliteConnection db, string[] names)
+{
+    using var scope = Temporary.Open();
+    using var cmd = db.CreateCommand();
+    cmd.CommandText = "INSERT INTO items(name, price) VALUES(@n, @p)";
+    var name = cmd.Parameters.AddWithValue("@n", "");
+    cmd.Parameters.AddWithValue("@p", 200);
+    cmd.Prepare();
+    int rows = 0;
+    foreach (string item in names)
+    {
+        name.Value = item;
+        rows += cmd.ExecuteNonQuery();
+    }
+    return rows;
+}
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="continues the insert command above"
-insert.Prepare()
-insert.Parameters[0].Value <- "Bread"
-insert.Parameters[1].Value <- 200
-insert.ExecuteNonQuery() |> ignore
+<!-- sample: sdk/test/fixtures/temporarydatabase/Program.fs batch -->
+```fsharp no-check reason="the temporary_database SDK test builds and runs it"
+let insertBatch (db: SqliteConnection) (names: string[]) =
+    use scope = Temporary.Open()
+    use cmd = db.CreateCommand()
+    cmd.CommandText <- "INSERT INTO items(name, price) VALUES(@n, @p)"
+    let name = cmd.Parameters.AddWithValue("@n", "")
+    cmd.Parameters.AddWithValue("@p", 200) |> ignore
+    cmd.Prepare()
+    let mutable rows = 0
+    for item in names do
+        name.Value <- item
+        rows <- rows + cmd.ExecuteNonQuery()
+    rows
 ```
-
-`Prepare()` lets the database read the statement once and use it again.
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Each run leaves about 370 bytes: the result, and copies of the values, which are
-kept beside the command. For a long import, make the command inside an [object scope](#free-what-a-statement-creates),
-run it for a few hundred rows, and start again with a new scope.
-
-</div>
 
 <a id="run-a-query"></a>
 
@@ -204,83 +222,82 @@ the value would fit in an `int`.
 
 ## Free what a statement creates
 
-A zero program has no garbage collector. The command, its parameters and the result of the query above stay in
-memory until the program ends, about 500 bytes each time. In a server that counts the items for every
-visitor, they add up.
+A zero program has no garbage collector. The command and the boxed count above use about 500 bytes.
+If a server runs this query for each visitor, that memory adds up.
 
-So run the statement in an **object scope**. While the scope is open, new objects go into an
-[arena](../../concepts/glossary.html#arena), a block of memory that you make once. When it closes, they are all
-freed, and the next call uses the same memory:
+Keep the connection open and start a [temporary scope](../memory/temporary-scopes.html)
+inside the function that runs the statement. Create the command after opening the scope.
+That way `using` or `use` disposes the command before the scope frees its memory.
 
-```csharp no-sample
-static long CountItems(Arena work, SqliteConnection db)
+<!-- sample: sdk/test/fixtures/temporarydatabase/Program.cs count -->
+```csharp
+static long CountItems(SqliteConnection db)
 {
-    Arena.ObjectScope scope;
-    // SAFETY: only a number leaves the block.
-    unsafe { scope = work.OpenObjectScope(); }
-    using (scope)
-    {
-        using var count = db.CreateCommand();
-        count.CommandText = "SELECT count(*) FROM items";
-        return (long)count.ExecuteScalar();
-    }   // the command and its result are freed here
+    using var scope = Temporary.Open();
+    using var cmd = db.CreateCommand();
+    cmd.CommandText = "SELECT count(*) FROM items";
+    return (long)cmd.ExecuteScalar()!;
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-open System
-open Microsoft.Data.Sqlite
-
-[<Safety "only a number leaves the scope">]
-let countItems (work: Arena) (db: SqliteConnection) =
-    arena work {
-        use count = db.CreateCommand()
-        count.CommandText <- "SELECT count(*) FROM items"
-        return unbox<int64> (count.ExecuteScalar())
-    }   // the command and its result are freed here
+<!-- sample: sdk/test/fixtures/temporarydatabase/Program.fs count -->
+```fsharp no-check reason="the temporary_database SDK test builds and runs it"
+let countItems (db: SqliteConnection) =
+    use scope = Temporary.Open()
+    use cmd = db.CreateCommand()
+    cmd.CommandText <- "SELECT count(*) FROM items"
+    unbox<int64> (cmd.ExecuteScalar())
 ```
 
-Make the arena where you open the connection, and pass both to every call:
+The result of `ExecuteScalar()` is an object. The cast copies the number out of it, so
+the caller can use the count after the scope closes. The SDK rejects returning the
+object itself. Pass the concrete `SqliteConnection` or `NpgsqlConnection` so the SDK
+can check which provider creates the command.
 
-```csharp no-sample
-Arena work = Arena.Create(16 * 1024);   // made once
-Console.WriteLine(CountItems(work, db));
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-let work = Arena.Create(16un * 1024un)   // made once
-Console.WriteLine(countItems work db)
-```
-
-We called it 100 times, and the heap grew 0 bytes. An `INSERT` with parameters and a transaction work in the same
-way.
-
-- **The connection stays outside.** Open it once, before the first scope, because it lives longer.
-- **A number can leave the function.** To return a string, copy it out: `return scope.CopyOut(reader.GetString(0));`
-  in C#. In F#, `return` copies it.
-- **One call at a time for each arena.** Give each thread, and each task or fiber that can wait in the
-  middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
-- A [temporary scope](../memory/temporary-scopes.html) would be simpler, but the SDK can't check a command in it and
-  stops with `ZERO036`.
+The [SDK test](#run-the-tests) repeats the batch, transaction, reader, count and failure
+examples 100 times after a warm-up call. The number of bytes in use stays the same.
 
 ## Read a column that can be null
 
-A column that holds a database null has no text or number to return, and `GetString` throws
-`Column is NULL.` Ask first:
+Calling `GetString` on a database null throws `Column is NULL.` Check `IsDBNull`
+first. This function adds up the lengths of all the names, skipping nulls.
 
-```csharp no-sample
-string name = reader.IsDBNull(0) ? "(no name)" : reader.GetString(0);
+<!-- sample: sdk/test/fixtures/temporarydatabase/Program.cs reader -->
+```csharp
+static int NameLength(SqliteConnection db)
+{
+    using var scope = Temporary.Open();
+    using var cmd = db.CreateCommand();
+    cmd.CommandText = "SELECT name FROM items";
+    using var reader = cmd.ExecuteReader();
+    int total = 0;
+    while (reader.Read())
+        if (!reader.IsDBNull(0)) total += reader.GetString(0).Length;
+    return total;
+}
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="reads the row of the reader above"
-let name = if reader.IsDBNull 0 then "(no name)" else reader.GetString 0
+<!-- sample: sdk/test/fixtures/temporarydatabase/Program.fs reader -->
+```fsharp no-check reason="the temporary_database SDK test builds and runs it"
+let nameLength (db: SqliteConnection) =
+    use scope = Temporary.Open()
+    use cmd = db.CreateCommand()
+    cmd.CommandText <- "SELECT name FROM items"
+    use reader = cmd.ExecuteReader()
+    let mutable total = 0
+    while reader.Read() do
+        if not (reader.IsDBNull(0)) then
+            total <- total + reader.GetString(0).Length
+    total
 ```
+
+Keep the reader in a `using` or `use` binding. The connection remembers its open
+reader until disposal. The strings stay in memory until the function returns. For
+large results, see [Read many database rows](read-many-database-rows.html).
 
 <a id="choose-the-isolation-level"></a>
 
@@ -290,39 +307,41 @@ Sometimes two changes belong together: take money from one account and add it to
 program stops between the two, the data is wrong. A **transaction** solves this. The changes in it
 are saved together when you call `Commit()`, and if you never get there, none of them is saved.
 
-This example needs no table. It runs one query inside a transaction, in a database that exists only
-in memory (`:memory:`), so you can try it without leaving a file behind:
+Here the price of every item goes up by one. Import `System.Data` for
+`IsolationLevel`. Start the transaction inside the scope and bind it with
+`using` or `use` so that it ends before the scope closes.
 
-<!-- sample: sdk/test/fixtures/database/Program.cs sqlite -->
-```csharp no-check reason="Built by the database SDK test"
-using var db = new Microsoft.Data.Sqlite.SqliteConnection(
-    "Data Source=:memory:");
-db.Open();
-using var tx = db.BeginTransaction(IsolationLevel.Serializable);
-using var cmd = db.CreateCommand();
-cmd.Transaction = tx;
-cmd.CommandText = "SELECT @answer";
-cmd.Parameters.AddWithValue("@answer", 42);
-long answer = (long)cmd.ExecuteScalar();
-tx.Commit();
+<!-- sample: sdk/test/fixtures/temporarydatabase/Program.cs transaction -->
+```csharp
+static int RaisePrices(SqliteConnection db)
+{
+    using var scope = Temporary.Open();
+    using var tx = db.BeginTransaction(IsolationLevel.Serializable);
+    using var cmd = db.CreateCommand();
+    cmd.Transaction = tx;
+    cmd.CommandText = "UPDATE items SET price = price + 1";
+    int rows = cmd.ExecuteNonQuery();
+    tx.Commit();
+    return rows;
+}
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: sdk/test/fixtures/databasefs/Program.fs sqlite -->
-```fsharp no-check reason="Built by the database SDK test"
-use db = new SqliteConnection("Data Source=:memory:")
-db.Open()
-use tx = db.BeginTransaction(IsolationLevel.Serializable)
-use cmd = db.CreateCommand()
-cmd.Transaction <- tx
-cmd.CommandText <- "SELECT @answer"
-cmd.Parameters.AddWithValue("@answer", 42) |> ignore
-if unbox<int64> (cmd.ExecuteScalar()) <> 42L then failwith "scalar"
-tx.Commit()
+<!-- sample: sdk/test/fixtures/temporarydatabase/Program.fs transaction -->
+```fsharp no-check reason="the temporary_database SDK test builds and runs it"
+let raisePrices (db: SqliteConnection) =
+    use scope = Temporary.Open()
+    use tx = db.BeginTransaction(IsolationLevel.Serializable)
+    use cmd = db.CreateCommand()
+    cmd.Transaction <- tx
+    cmd.CommandText <- "UPDATE items SET price = price + 1"
+    let rows = cmd.ExecuteNonQuery()
+    tx.Commit()
+    rows
 ```
 
-`answer` is 42. The rules for a transaction are:
+Keep these rules in mind when you run more than one command.
 
 - Give every command in it the transaction, as `cmd.Transaction = tx` does. If you forget,
   the command throws `Command must use the current transaction.`
@@ -333,13 +352,8 @@ tx.Commit()
 - Use these methods, and not `BEGIN` or `COMMIT` in the SQL text. A transaction inside another one,
   and savepoints, are not supported.
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** A transaction with one command leaves about 1.8 KB. Put all of it, from
-`BeginTransaction` to `Commit`, in a function with an [object scope](#free-what-a-statement-creates). Open the connection
-outside.
-
-</div>
+The function returns the number of rows changed. The connection is ready for
+another statement after the transaction ends.
 
 The argument of `BeginTransaction` is the **isolation level**. It says how much this transaction sees
 of what other connections change at the same time. If you leave it out, you get the database's
@@ -374,39 +388,48 @@ Reference `ZeroCSharp.Data.PostgreSql` in place of the SQLite package, or beside
 If the build doesn't find the library, set `ZeroLibraryPath` to its folder, as for SQLite. In a build
 for .NET, the original package is `Npgsql`.
 
-Two things change in the code. You connect with the address of the server, and the parameters in a
-statement are numbers (`$1`, `$2`), which you fill in order and without names:
+Import `Npgsql` and open the connection once with the address of your server.
 
 ```csharp no-sample
-using var db = new Npgsql.NpgsqlConnection(
+using var db = new NpgsqlConnection(
     "Host=localhost;Database=example;Username=app");
 db.Open();
-using var cmd = db.CreateCommand();
-cmd.CommandText = "SELECT $1";
-cmd.Parameters.AddWithValue(42);
-int answer = (int)cmd.ExecuteScalar();
 ```
 
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="needs a PostgreSQL server"
-use db = new Npgsql.NpgsqlConnection(
+use db = new NpgsqlConnection(
     "Host=localhost;Database=example;Username=app")
 db.Open()
-use cmd = db.CreateCommand()
-cmd.CommandText <- "SELECT $1"
-cmd.Parameters.AddWithValue(42) |> ignore
-let answer = unbox<int> (cmd.ExecuteScalar())
 ```
 
-An `int` comes back as an `int` here, and not as a `long`.
+PostgreSQL numbers the parameters (`$1`, `$2`). Supply the values in order, without
+names. Here the server sends the value back. Passing 42 gives you 42 as an `int`.
 
-<div class="leak-note">
+<!-- sample: sdk/test/fixtures/temporarydatabase/Program.cs postgres -->
+```csharp
+static int Echo(NpgsqlConnection db, int value)
+{
+    using var scope = Temporary.Open();
+    using var cmd = db.CreateCommand();
+    cmd.CommandText = "SELECT $1";
+    cmd.Parameters.AddWithValue(value);
+    return (int)cmd.ExecuteScalar()!;
+}
+```
 
-⚠️ **This leaks if it runs again and again.** As with SQLite, open the connection once, and run each command in a function with an
-[object scope](#free-what-a-statement-creates).
+<div class="fs-alt"></div>
 
-</div>
+<!-- sample: sdk/test/fixtures/temporarydatabase/Program.fs postgres -->
+```fsharp no-check reason="the temporary_database SDK test builds and runs it"
+let echo (db: NpgsqlConnection) (value: int) =
+    use scope = Temporary.Open()
+    use cmd = db.CreateCommand()
+    cmd.CommandText <- "SELECT $1"
+    cmd.Parameters.AddWithValue(value) |> ignore
+    unbox<int> (cmd.ExecuteScalar())
+```
 
 The connection string can have these options: Host, Port, Database, Username, Password, SSL Mode,
 Root Certificate and Application Name. Write the values without quotes. `libpq` checks the password
@@ -430,14 +453,10 @@ long count = (long)await cmd.ExecuteScalarAsync();
 Wait for one call to finish before you start the next one on the same connection, and use a
 connection from one thread only.
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** With SQLite, a command with one async call leaves about 630 bytes. An object scope can't
-free them, because it must not stay open across an `await`. With SQLite, use the methods without `Async` in an
-[object scope](#free-what-a-statement-creates). You lose nothing, because the async ones don't let other work run either.
-In a handler of the [HTTP server](../network/serve-http.html), the server frees everything after each request.
-
-</div>
+Each async call allocates memory. A temporary scope cannot stay open across an
+`await`. For repeated SQLite queries, use the [synchronous count function](#free-what-a-statement-creates).
+For async work in an [HTTP server](../network/serve-http.html) handler, finish the
+work before the handler returns so the server can free the request's memory.
 
 The two databases differ in what happens while you wait. With PostgreSQL, other async work in your
 program continues, and a call waits for at most 30 seconds. With SQLite, the call reads the file
@@ -445,46 +464,56 @@ directly and nothing else on that thread runs until it is done.
 
 ## When a statement fails
 
-A failed statement throws, for example `no such table: item` when you mistype a name. [Catch the
-exception](../errors/recover-from-errors.html) if your program should go on:
+A failed statement throws, for example `no such table: item` when you mistype a name. With an SDK
+newer than 0.27.0, you can [catch the exception](../errors/recover-from-errors.html)
+outside a temporary scope and read its message.
 
-```csharp no-sample
-try
+For a yes or no result, call `Catch.Run` inside the scope. The helper creates the
+callback after the scope opens, so the scope frees both the callback and any error.
+Pass a statement from your program, such as `"SELECT name FROM item"`. This one
+returns `false` because the table is called `items`. Use parameters for user input.
+
+<!-- sample: sdk/test/fixtures/temporarydatabase/Program.cs failure -->
+```csharp
+static bool TryQuery(SqliteConnection db, string sql)
 {
-    using var cmd = db.CreateCommand();
-    cmd.CommandText = "SELECT name FROM item";
-    cmd.ExecuteScalar();
+    using var scope = Temporary.Open();
+    return RunQuery(db, sql);
 }
-catch (SqliteException e)
+
+static bool RunQuery(SqliteConnection db, string sql)
 {
-    Console.WriteLine(e.Message);   // no such table: item
+    return Catch.Run(() =>
+    {
+        var cmd = db.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.ExecuteScalar();
+        cmd.Dispose();
+    }) == null;
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-try
-    use cmd = db.CreateCommand()
-    cmd.CommandText <- "SELECT name FROM item"
-    cmd.ExecuteScalar() |> ignore
-with :? SqliteException as e ->
-    printfn "%s" e.Message // no such table: item
+<!-- sample: sdk/test/fixtures/temporarydatabase/Program.fs failure -->
+```fsharp no-check reason="the temporary_database SDK test builds and runs it"
+let runQuery (db: SqliteConnection) (sql: string) =
+    let error = Catch.Run(Action(fun () ->
+        let cmd = db.CreateCommand()
+        cmd.CommandText <- sql
+        cmd.ExecuteScalar() |> ignore
+        cmd.Dispose()))
+    match error with null -> true | _ -> false
+
+let tryQuery (db: SqliteConnection) (sql: string) =
+    use scope = Temporary.Open()
+    runQuery db sql
 ```
 
-The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The command and the exception stay, about 650 bytes. Put the
-`try` inside an [object scope](#free-what-a-statement-creates), and not around it, so that the exception is freed too.
-In F#, `arena { }` has no `try ... with` of its own. Call a function that has one.
-
-</div>
-
-`using` or `use` also does its work when something throws. It rolls back a transaction that you didn't commit, and
-closes a reader. Give each reader a `using` of its own: one on the command doesn't close it, and an open reader blocks
-the next command on the connection.
+On success, the callback disposes the command. On failure, `Catch.Run` closes
+any readers opened inside it, rolls back unfinished transactions and returns the
+error to the helper. Only the boolean leaves the scope. The same cleanup runs
+when an async method fails.
 
 ## Limits and differences
 
@@ -514,7 +543,9 @@ for days, see [Read many database rows](read-many-database-rows.html).
 
 This section is for people working on zero-csharp itself, with a clone of the repository.
 
-Run `sdk/test/run.sh database` with SQLite installed. To include PostgreSQL,
+Run `sdk/test/run.sh database` with SQLite installed. Run
+`sdk/test/run.sh temporary_database` with SQLite and libpq installed to check the
+temporary examples in C# and F#. To include PostgreSQL,
 set `ZERO_TEST_POSTGRES` to a **disposable test database**. The fixture
 creates and drops a table named `zero_ado_fixture`. It compares visibility
 on two connections before and after commit and checks rollback on failure.

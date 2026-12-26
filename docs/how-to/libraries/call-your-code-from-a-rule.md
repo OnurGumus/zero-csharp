@@ -13,8 +13,11 @@ There are two ways to give a rule more. You can let it **read fields** of an obj
 functions** of your program. In both cases you name exactly what the rule may use, and it can't reach anything
 else.
 
-The examples use the package `ZeroCSharp.Script` 0.27.0 in a zero program, or in a .NET 11 program. For an
-ordinary .NET 8 or 10 program there is `ZeroScript` 0.1.0-preview.9. It doesn't have `TryAddArray`, `Bind` and
+The examples use `ZeroCSharp.Script` 0.27.0 in a zero program or a .NET 11 program, except for
+the [async handler](#reclaim-each-lookup-in-a-loop) and the
+[temporary HTTP lookup](#free-the-response-after-each-price-lookup). Both need a native SDK build
+newer than 0.27.0. For an ordinary .NET 8 or 10 program there is `ZeroScript` 0.1.0-preview.9.
+It doesn't have `TryAddArray`, `Bind` and
 queries such as `Where` and `Sum`, which came later.
 
 ```xml
@@ -224,27 +227,37 @@ A price may come from a database or a web service, and that takes time. For this
 return await price(input);
 ```
 
-In this example, waiting for 10 milliseconds takes the place of a real lookup. `Quote(21)` returns 42:
+Compile the rule once and reuse the engine for one price at a time. Here a 10 ms delay
+stands in for the lookup. The example doubles the item number and returns -1 if the number
+is negative or the price would overflow. Import `System.Threading` and `System.Threading.Tasks`.
 
-<!-- sample: samples/ScriptAsync.cs quote -->
-```csharp no-check reason="Run by the ScriptAsync sample on native targets and .NET"
-static async Task<int> Quote(int item)
+<!-- sample: sdk/test/fixtures/temporaryscript/Program.cs async-price -->
+```csharp
+const uint ReadPrices = 1;
+
+static async Task<int> Lookup(int id, CancellationToken token)
 {
-    static async Task<int> Lookup(int id, CancellationToken token)
-    {
-        await Task.Delay(10, token);
-        return id * 2;
-    }
+    if (id < 0 || id > int.MaxValue / 2) return -1;
+    await Task.Delay(10, token);
+    return id * 2;
+}
 
-    const uint readPrices = 1;
+static ScriptEngine PreparePrices(
+    Func<int, CancellationToken, Task<int>> lookup)
+{
     var host = new ScriptHost();
-    if (!host.TryAddAsync("price", readPrices, 5, Lookup)) return -1;
+    if (!host.TryAddAsync("price", ReadPrices, 5, lookup))
+        throw new Exception("Could not register price");
     var vm = new ScriptEngine(host);
     if (vm.Compile("return await price(input);") != ScriptStatus.Ready)
-        return -1;
-    if (vm.Start(input: item, fuel: 7, permissions: readPrices)
-        != ScriptStatus.Running) return -1;
+        throw new Exception("Invalid rule");
+    return vm;
+}
 
+static async Task<int> QuoteAsync(ScriptEngine vm, int item)
+{
+    if (vm.Start(item, fuel: 7, permissions: ReadPrices)
+        != ScriptStatus.Running) return -1;
     var status = await vm.RunAsync(timeoutMilliseconds: 1000,
                                    maxAsyncCalls: 1);
     return status == ScriptStatus.Completed ? vm.Value : -1;
@@ -253,40 +266,55 @@ static async Task<int> Quote(int item)
 
 <div class="fs-alt"></div>
 
-<!-- sample: dotnet/ZeroCSharp.Script/Price.fsx quote -->
-```fsharp no-check reason="Run with dotnet fsi against the .NET 11 library"
-let quote (item: int) = task {
-    let lookup = Func<int, CancellationToken, Task<int>>(fun id token -> task {
+<!-- sample: sdk/test/fixtures/temporaryscript/Program.fs async-price -->
+```fsharp no-check reason="the temporary_script SDK test builds and runs it"
+let readPrices = 1u
+
+let lookup (id: int) (token: CancellationToken) = task {
+    if id < 0 || id > Int32.MaxValue / 2 then return -1
+    else
         do! Task.Delay(10, token)
         return id * 2
-    })
+}
 
-    let readPrices = 1u
+let preparePrices (lookup: int -> CancellationToken -> Task<int>) =
     let host = ScriptHost()
-    if not (host.TryAddAsync("price", readPrices, 5, lookup)) then return -1
+    let call = Func<int, CancellationToken, Task<int>>(lookup)
+    if not (host.TryAddAsync("price", readPrices, 5, call)) then
+        failwith "Could not register price"
+    let vm = ScriptEngine(host)
+    if vm.Compile("return await price(input);".AsSpan())
+       <> ScriptStatus.Ready then
+        failwith "Invalid rule"
+    vm
+
+let quoteAsync (vm: ScriptEngine) (item: int) = task {
+    if vm.Start(item, fuel = 7, permissions = readPrices)
+       <> ScriptStatus.Running then return -1
     else
-        let vm = ScriptEngine(host)
-        let rule = "return await price(input);"
-        if vm.Compile(rule.AsSpan()) <> ScriptStatus.Ready then return -1
-        elif vm.Start(input = item, fuel = 7, permissions = readPrices)
-             <> ScriptStatus.Running then return -1
-        else
-            let! status = vm.RunAsync(timeoutMilliseconds = 1000,
-                                      maxAsyncCalls = 1)
-            return if status = ScriptStatus.Completed then vm.Value else -1
+        let! status = vm.RunAsync(timeoutMilliseconds = 1000,
+                                  maxAsyncCalls = 1)
+        return if status = ScriptStatus.Completed then vm.Value else -1
 }
 ```
 
-It needs `using System.Threading;` and `using System.Threading.Tasks;` as well (`open` in F#). To keep it short, the
-example returns -1 for every failure. In your program, look at the status to tell them apart.
+In C#, create the engine with `var vm = PreparePrices(Lookup);` and call
+`await QuoteAsync(vm, 21)`. In an F# task, use `let vm = preparePrices lookup` and
+`let! price = quoteAsync vm 21`. Both give 42. Wait for each call to finish before starting
+the next one on that engine. The example returns -1 if a run fails. Check the status
+in your program if you need to distinguish a timeout from other failures.
 
 <div class="leak-note">
 
-⚠️ **This leaks if it runs again and again.** `Quote` makes a new host and a new engine each time, about 20 KB in all. Create
-them once and call only `Start` and `RunAsync` for each item. About 1.4 KB for each call is then left, for the tasks.
-An [object scope](../../concepts/glossary.html#object-scope) can't free that, because it must not stay open across an
-`await`. If you can get the price before the rule starts, do that and use a function without `await`, as in
-[the section above](#call-a-function-from-a-rule).
+⚠️ **Async tasks still take memory on every call in a native Zero program.**
+Reusing the engine saves about 18 KiB of setup per additional call. On an Arm64 Mac,
+20 more calls used an average of about 1.4 KiB each in C# and 2.3 KiB in F#.
+
+A timeout ends the wait. A lookup that ignores cancellation can still be running when
+`RunAsync` returns, so a temporary scope around the call could free memory the lookup
+still uses. For a loop, [wait for each lookup and reclaim its memory](#reclaim-each-lookup-in-a-loop).
+If you need a deadline, [keep the lookup alive until it finishes](#keep-the-deadline).
+For synchronous HTTP, [open a temporary scope inside the lookup](#free-the-response-after-each-price-lookup).
 
 </div>
 
@@ -304,34 +332,256 @@ The example gives the rule exactly the fuel it needs, 7 units: one to read `inpu
 return. With 6, the lookup would still happen, but the rule would then stop with `FuelExhausted` before it
 could return.
 
-## Let a rule use an object of yours
+### Reclaim each lookup in a loop
 
-If several functions belong to one object, such as an HTTP client, bind them to it. `Bind` takes the name for the
-rule and the object. Each function then gets the object as its first argument:
+If the rule can wait until the lookup finishes, register a regular function
+with `TryAdd`. The rule calls `price(input)`. Inside the function,
+[`Temporary.AsyncHandler`](../memory/temporary-async.html) keeps the lookup's
+objects alive across the delay and reclaims them before returning the price.
 
-```csharp no-sample
-var api = host.Bind("api", client);
-api.TryAddAsync("price", readPrices, 10, async (http, id, token) =>
-    int.Parse(await http.GetStringAsync($"price/{id}", token)));
+For both examples below, use a native SDK build newer than 0.27.0 with the
+matching `ZeroCSharp.Script` package. The experimental handler needs
+[fibers](../concurrency/use-fibers.html). Keep it on the thread that created
+it. Use `ReadPrices` (`readPrices` in F#) from the example above. In F#, the
+guard uses subtraction because the handler check rejects division.
+
+<!-- sample: sdk/test/fixtures/temporaryscript/Program.cs joined-price -->
+```csharp
+static async Task<int> LoadPrice(int id)
+{
+    if (id < 0 || id > int.MaxValue / 2) return -1;
+    await Temporary.Delay(10);
+    return id * 2;
+}
+
+static ScriptEngine PrepareJoined(Temporary.AsyncHandler prices)
+{
+    var host = new ScriptHost();
+    if (!host.TryAdd("price", ReadPrices, 5,
+                     id => prices.RunAsync(id).Result))
+        throw new Exception("Could not register price");
+    var vm = new ScriptEngine(host);
+    if (vm.Compile("return price(input);") != ScriptStatus.Ready)
+        throw new Exception("Invalid rule");
+    return vm;
+}
+
+static int JoinedQuote(ScriptEngine vm, int item)
+{
+    if (vm.Start(item, fuel: 7, permissions: ReadPrices)
+        != ScriptStatus.Running) return -1;
+    return vm.Run() == ScriptStatus.Completed ? vm.Value : -1;
+}
 ```
 
-The rule calls it as `api.price(id)`, also inside a query:
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryscript/Program.fs joined-price -->
+```fsharp no-check reason="the temporary_script SDK test builds and runs it"
+let loadPrice (id: int) = task {
+    if id < 0 || id > Int32.MaxValue - id then return -1
+    else
+        do! Temporary.Delay(10)
+        return id * 2
+}
+
+let prepareJoined (prices: Temporary.AsyncHandler) =
+    let host = ScriptHost()
+    let call = Func<int, int>(fun id -> prices.RunAsync(id).Result)
+    if not (host.TryAdd("price", readPrices, 5, call)) then
+        failwith "Could not register price"
+    let vm = ScriptEngine(host)
+    if vm.Compile("return price(input);".AsSpan())
+       <> ScriptStatus.Ready then
+        failwith "Invalid rule"
+    vm
+
+let joinedQuote (vm: ScriptEngine) (item: int) =
+    if vm.Start(item, fuel = 7, permissions = readPrices)
+       = ScriptStatus.Running && vm.Run() = ScriptStatus.Completed then
+        vm.Value
+    else -1
+```
+
+In C#, create `var prices = new Temporary.AsyncHandler(LoadPrice);` and
+`var vm = PrepareJoined(prices);` once. Then call `JoinedQuote(vm, 21)`.
+In F#, use `let prices = Temporary.AsyncHandler(fun id -> loadPrice id)`,
+`let vm = prepareJoined prices` and `joinedQuote vm 21`. Both return 42.
+
+On native Zero, `.Result` lets other fibers run while it waits. It consumes the
+result once, so the next call can reuse the handler. After warm-up, 100 quotes
+added no bytes to the lasting heap in either language. The rule still checks
+permission and fuel, but it has **no deadline**. A lookup that never finishes
+holds up the rule.
+
+### Keep the deadline
+
+If the rule must return on time, keep `PreparePrices` and `QuoteAsync` from
+the async example. Give this engine its own handler. Each call to
+`AsTask()` copies the result into a task that can outlive the lookup.
+The next call can use the handler once that task finishes.
+
+<!-- sample: sdk/test/fixtures/temporaryscript/Program.cs timed-price -->
+```csharp
+static Func<int, CancellationToken, Task<int>> TimedLookup(
+    Temporary.AsyncHandler prices)
+{
+    var busy = Task.FromResult(-1);
+    var pending = busy;
+    return (id, token) =>
+    {
+        if (!pending.IsCompleted) return busy;
+        pending = prices.RunAsync(id, token).AsTask();
+        return pending;
+    };
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryscript/Program.fs timed-price -->
+```fsharp no-check reason="the temporary_script SDK test builds and runs it"
+let timedLookup (prices: Temporary.AsyncHandler) =
+    let busy = Task.FromResult(-1)
+    let mutable pending = busy
+    fun id token ->
+        if not pending.IsCompleted then busy
+        else
+            pending <- prices.RunAsync(id, token).AsTask()
+            pending
+```
+
+Create `prices` as above. In C#, use `var vm = PreparePrices(TimedLookup(prices));`
+and `await QuoteAsync(vm, 21)`. In F#, use `let vm = preparePrices (timedLookup prices)`
+and `let! price = quoteAsync vm 21`.
+
+If the deadline expires during `Temporary.Delay`, `RunAsync` returns
+`TimedOut` and the delay keeps running. A second rule run during that wait
+returns `Completed` with a price of -1. The helper returns -1 in both cases.
+When the delay ends, the handler frees the lookup's temporary objects and
+discards the canceled result. The engine and `AsTask()` still allocate on
+each lookup.
+
+## Let a rule use an object of yours
+
+If several functions belong to one object, such as an HTTP client, bind them to it.
+`Bind` takes the name for the rule and the object. Each function gets the object
+as its first argument. The rule can use only the functions you register.
+
+For example, a rule can ask for the price of each product in an order:
 
 ```text
 return order.lines.Sum(id => await api.price(id));
 ```
 
-<div class="leak-note">
+The [.NET example](https://github.com/OnurGumus/zero-csharp/blob/master/libs/Script/README.md#bind-a-typed-host-object)
+shows how to bind the client and register an async function with `TryAddAsync`.
+In a native Zero program each request also allocates an address, a response and
+its text. A [cache](cache-values.html) can cut down the number of requests for
+products you see often.
 
-⚠️ **This leaks if it runs again and again.** `Bind` and `TryAddAsync` belong at the start of the program, once. But each call of
-`api.price` makes the address, the answer and its text. If many orders have the same products, keep the prices in
-[a cache](cache-values.html), so that most calls make no request.
+### Free the response after each price lookup
 
-</div>
+When the caller can wait for a price, use a synchronous function. The client
+and the engine live across calls. The address, request, response and text all
+live inside [the temporary scope](../memory/temporary-scopes.html).
 
-The rule can use only the functions that you added. It can't choose another address or change the client. The
-[HttpClient example](https://github.com/OnurGumus/zero-csharp/blob/master/libs/Script/README.md#bind-a-typed-host-object)
-in the repository is a complete program, with checks on the number and the size of the answer.
+This example needs a native SDK build newer than 0.27.0. Use the matching
+`ZeroCSharp.Script` and [`ZeroCSharp.Http`](../network/use-httpclient.html#add-the-package)
+packages. Import `System`, `System.Net.Http` and `ZeroScript`.
+
+Give `Price` an absolute URL ending in `/price/`. The service returns a price
+in cents as plain text. Zero is a valid price. A failed request, missing product
+or invalid price returns -1.
+
+<!-- sample: sdk/test/fixtures/temporaryscript/Program.cs lookup -->
+```csharp
+static int Price(HttpClient client, string url, int id)
+{
+    if (id <= 0) return -1;
+    using var scope = Temporary.Open();
+    using var request = new HttpRequestMessage(
+        HttpMethod.Get, url + id.ToString());
+    if (!client.TrySend(request, out var reply, out _) ||
+        !reply.IsSuccessStatusCode) return -1;
+    string text = reply.Content.ReadAsString();
+    return int.TryParse(text, out int cents) && cents >= 0 ? cents : -1;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryscript/Program.fs lookup -->
+```fsharp no-check reason="the temporary_script SDK test builds and runs it"
+let price (client: HttpClient) (url: string) (id: int) =
+    if id <= 0 then -1
+    else
+        use scope = Temporary.Open()
+        use request =
+            new HttpRequestMessage(HttpMethod.Get, url + id.ToString())
+        match client.TrySend(request) with
+        | true, reply, _ when reply.IsSuccessStatusCode ->
+            let text = reply.Content.ReadAsString()
+            let mutable cents = 0
+            if Int32.TryParse(text, &cents) && cents >= 0 then cents else -1
+        | _ -> -1
+```
+
+Register the function with `TryAdd` and run the rule with `Run`. The rule
+needs permission 1 and twelve units of fuel, ten for the call and one each to
+read the input and return the result.
+
+<!-- sample: sdk/test/fixtures/temporaryscript/Program.cs bind -->
+```csharp
+static ScriptEngine Prepare(HttpClient client, string url)
+{
+    var host = new ScriptHost();
+    var api = host.Bind("api", client);
+    if (!api.TryAdd("price", 1, 10, (http, id) => Price(http, url, id)))
+        throw new Exception("Could not register price");
+    var vm = new ScriptEngine(host);
+    if (vm.Compile("return api.price(input);") != ScriptStatus.Ready)
+        throw new Exception("Invalid rule");
+    return vm;
+}
+
+static int Quote(ScriptEngine vm, int item)
+{
+    if (vm.Start(item, fuel: 12, permissions: 1) != ScriptStatus.Running ||
+        vm.Run() != ScriptStatus.Completed) return -1;
+    return vm.Value;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryscript/Program.fs bind -->
+```fsharp no-check reason="the temporary_script SDK test builds and runs it"
+let prepare (client: HttpClient) (url: string) =
+    let host = ScriptHost()
+    let api = host.Bind("api", client)
+    if not (api.TryAdd("price", 1u, 10, fun http id -> price http url id)) then
+        failwith "Could not register price"
+    let vm = ScriptEngine(host)
+    if vm.Compile("return api.price(input);".AsSpan())
+       <> ScriptStatus.Ready then
+        failwith "Invalid rule"
+    vm
+
+let quote (vm: ScriptEngine) (item: int) =
+    if vm.Start(item, fuel = 12, permissions = 1u) = ScriptStatus.Running
+       && vm.Run() = ScriptStatus.Completed then vm.Value
+    else -1
+```
+
+Create one [HTTP client](../network/configure-httpclient.html) before the loop.
+Set its `Timeout` and `MaxResponseContentBufferSize` to suit your service.
+The test uses two seconds and 32 bytes. `Run` waits for the callback to return.
+The timeout on `RunAsync` does not apply here.
+
+Call `Prepare` once, then call `Quote` for each product. If `/price/21` sends
+`42`, the rule returns 42. The scope has already reclaimed the response by the
+time the rule sees that number. Check for -1 before adding a price to a total.
 
 ## What the limits don't cover
 

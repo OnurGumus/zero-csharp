@@ -1,16 +1,21 @@
+#nullable enable
 using System;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
 static class Program
 {
 #if SAVE_FIELD
-    static string saved;
-#elif SAVE_BYTES
-    static byte[] saved;
+    static string? saved;
+#elif SAVE_BYTES || SAVE_BUFFER
+    static byte[]? saved;
 #endif
     static async Task<int> Copy(int id)
     {
+#if SAVE_BUFFER
+        saved = new byte[id];
+#endif
         string line = await File.ReadAllTextAsync("order.txt");
         var fields = line.Trim(' ', '\t').Replace(';', ',').Split(',');
         var name = fields[0].ToUpperInvariant();
@@ -34,7 +39,7 @@ static class Program
         await Task.Yield();
         await pending;
 #elif COMPOSITE
-        Console.WriteLine(name, (object[])null);
+        Console.WriteLine(name, (object[])null!);
 #endif
         await File.WriteAllBytesAsync("copy.txt", bytes);
         await Task.Yield();
@@ -55,6 +60,44 @@ static class Program
         return id;
     }
 #endif
+
+    // docs:save
+    static async Task<int> Save(int size)
+    {
+        byte[] data = new byte[size];
+        await File.WriteAllBytesAsync("big.tmp", data);
+        byte[] back = await File.ReadAllBytesAsync("big.tmp");
+        return back.Length;
+    }
+    // docs:end
+
+    // docs:show
+    enum ReadStatus { Shown, Missing, Failed }
+
+    static async Task<int> Show(int id)
+    {
+        string path = id == 0 ? "note.txt" : "other.txt";
+        string text = await File.ReadAllTextAsync(path);
+        Console.WriteLine(text);
+        return text.Length;
+    }
+
+    static Exception? Attempt(int id) => Catch.Run(() =>
+    {
+        var reader = new Temporary.AsyncHandler(
+            new Func<int, Task<int>>(Show));
+        _ = reader.RunAsync(id).Result;
+    });
+
+    static ReadStatus TryShow(int id)
+    {
+        using var scope = Temporary.Open();
+        var error = Attempt(id);
+        if (error == null) return ReadStatus.Shown;
+        if (error is FileNotFoundException) return ReadStatus.Missing;
+        return ReadStatus.Failed;
+    }
+    // docs:end
 
     static int Main()
     {
@@ -96,7 +139,29 @@ static class Program
         var canceled = Catch.Run(() => { _ = pending.Result; });
         if (canceled is not OperationCanceledException || handler.Outstanding != 0) return 8;
         if (File.ReadAllText("copy.txt") != "APPLE: 3") return 9;
-        return handler.RunAsync(1).Result == 12 ? 0 : 10;
+        if (handler.RunAsync(1).Result != 12) return 10;
+
+        var writer = new Temporary.AsyncHandler(Save);
+        if (writer.RunAsync(0).Result != 0) return 15;
+        File.WriteAllText("note.txt", "hello");
+        if (TryShow(0) != ReadStatus.Shown) return 16;
+        File.Delete("note.txt");
+        if (TryShow(0) != ReadStatus.Missing) return 17;
+        const int size = 65_537;
+        if (writer.RunAsync(size).Result != size) return 18;
+        heap = GC.GetTotalAllocatedBytes();
+        for (int i = 0; i < 32; i++)
+        {
+            if (writer.RunAsync(size).Result != size) return 19;
+            if (TryShow(0) != ReadStatus.Missing) return 20;
+        }
+#if MEASURE
+        if (GC.GetTotalAllocatedBytes() != heap) return 21;
+#endif
+        if (writer.Outstanding != 0 || writer.LiveCapacity != 0 ||
+            writer.Completed != 34) return 22;
+        File.Delete("big.tmp");
+        return 0;
 #endif
     }
 }

@@ -147,85 +147,65 @@ catch (OperationCanceledException)
 
 The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The timer, the task and the exception stay in memory. The next section shows a function that frees them.
-
-</div>
-
 ### Connect again and again, with a time limit
 
-This function tries to connect, and gives up after 200 milliseconds. Everything it makes is in an
-[object scope](../../concepts/glossary.html#object-scope), so it is freed when the function
-returns. A scope can't stay open across an `await`, so the function waits with `Wait()`:
+In native Zero, the timer, task and any exception from the async example
+stay in memory after each attempt. A [temporary scope](../memory/temporary-scopes.html)
+can't stay open across an `await`.
 
-```csharp no-sample
-static bool CanConnect(Arena work, IPAddress address, int port)
-{
-    Arena.ObjectScope scope;
-    // SAFETY: only true or false leaves the block.
-    unsafe { scope = work.OpenObjectScope(); }
-    using (scope)
-        return ConnectInTime(address, port);
-}   // the timer, the task and the exception are freed here
+If you only need to find out whether a server answers, SDK builds newer
+than 0.27.0 let you give `Socket.TryConnect` a time limit in milliseconds.
+It waits for the socket without creating a timer or a task. In a fiber,
+other fibers can run while it waits. Outside a fiber, it waits on the
+calling thread.
 
-static bool ConnectInTime(IPAddress address, int port)
+<!-- sample: sdk/test/fixtures/temporarynetwork/Program.cs deadline -->
+```csharp
+static SocketError ConnectWithin(IPAddress address, int port, int milliseconds)
 {
-    using var limit = new CancellationTokenSource(200);   // milliseconds
-    using var client = new TcpClient(address.AddressFamily);
-    try
-    {
-        client.ConnectAsync(address, port, limit.Token).AsTask()
-            .GetAwaiter().GetResult();
-        return true;
-    }
-    catch (OperationCanceledException)
-    {
-        Console.WriteLine("No answer in time.");
-        return false;
-    }
-    catch (SocketException)
-    {
-        return false;
-    }
+    using var scope = Temporary.Open();
+    using var socket = new Socket(address.AddressFamily,
+        SocketType.Stream, ProtocolType.Tcp);
+    var server = new IPEndPoint(address, port);
+    socket.TryConnect(server, milliseconds, out SocketError error);
+    return error;
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-let connectInTime (address: IPAddress) (port: int) =
-    use limit = new CancellationTokenSource(200)   // milliseconds
-    use client = new TcpClient(address.AddressFamily)
-    try
-        client.ConnectAsync(address, port, limit.Token).AsTask()
-            .GetAwaiter().GetResult()
-        true
-    with
-    | :? OperationCanceledException ->
-        Console.WriteLine("No answer in time.")
-        false
-    | :? SocketException -> false
-
-[<Safety "only true or false leaves the scope">]
-let canConnect (work: Arena) (address: IPAddress) (port: int) =
-    arena work {
-        return connectInTime address port
-    }   // the timer, the task and the exception are freed here
+<!-- sample: sdk/test/fixtures/temporarynetwork/Program.fs deadline -->
+```fsharp no-check reason="the temporary_network SDK test builds and runs it"
+let connectWithin (address: IPAddress) (port: int) (milliseconds: int) =
+    use scope = Temporary.Open()
+    use socket = new Socket(address.AddressFamily,
+                            SocketType.Stream, ProtocolType.Tcp)
+    let server = IPEndPoint(address, port)
+    let _, error = socket.TryConnect(server, milliseconds)
+    error
 ```
 
-`address.AddressFamily` says whether the address is IPv4 or IPv6. SDK 0.27.0 and earlier need it, because `new TcpClient()`
-can connect only to IPv4 addresses there. In newer builds it connects to both.
+For a 200 ms limit, call `ConnectWithin(address, 80, 200)` in C# or
+`connectWithin address 80 200` in F#. Pass an `IPAddress` and a port
+from 0 to 65535. The socket uses the address's family, IPv4 or IPv6.
 
-Make the arena once, for example `Arena work = Arena.Create(16 * 1024);`, and pass it to every
-call. While one call waits, other tasks run, and none of them may use the same arena. Give each one
-[an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+- `SocketError.Success` means the TCP connection opened.
+- `SocketError.TimedOut` means the wait ran out. The system might still
+  be connecting, so close the socket before trying again.
+- Other errors, such as `SocketError.ConnectionRefused`, tell you why
+  the attempt failed.
 
-`TryConnect`, from [Connect again and again](use-the-network.html#connect-again-and-again), needs
-no exception, but it has no time limit of its own: it waits until the system gives up, which can
-take a minute or longer.
+The function closes the socket even on success. Only the error code
+leaves the scope. To exchange data, do it inside the scope before the
+socket closes.
 
-[Use async and await](../concurrency/use-async-and-await.html) explains tasks and cancellation.
+A limit of zero returns `TimedOut` without starting a connection. A
+value below -1 returns `InvalidArgument`. Use -1 or the
+[overload without a limit](use-the-network.html#connect-again-and-again)
+to wait until the system finishes the attempt.
+
+[Use async and await](../concurrency/use-async-and-await.html) explains tasks, cancellation and
+`Catch.RunAsync`.
 
 ## The async methods
 

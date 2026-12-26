@@ -91,22 +91,15 @@ Check("unchanged is the same string",
     ReferenceEquals(done.ToUpperInvariant(), done));
 ```
 
-<div class="leak-note">
+As on .NET, these calls change one character into one character. The German `ß`
+stays `ß`. When nothing changes, you get the original string back.
 
-⚠️ **Each changed text is a new string.** If you only need to print it, call
-`ToUpper()` or `ToLowerInvariant()` and print the result inside `Temporary.Open()`,
-as in [Print an order](strings.html#print-an-order-before-the-scope-closes).
-This needs a newer build than SDK 0.27.0. To avoid creating a string at all,
-[write into a buffer](#change-case-without-a-new-string).
-
-</div>
-
-Two details, both as in .NET:
-
-- Every character becomes exactly one character. The German `ß` therefore stays `ß` and doesn't
-  become `SS`.
-- If nothing changes, you get the same string back, and no memory is used. Otherwise you get a new
-  string, which lives [as long as any new string](strings.html#which-operations-make-a-new-string).
+**When the case changes, each call makes a new string.** In a native loop that
+prints the result, call `Temporary.Open()` before changing the case and print
+before closing the scope. [Print an order](strings.html#print-an-order-before-the-scope-closes)
+shows this in C# and F# with a build newer than SDK 0.27.0.
+If you can use a span, [write into a buffer](#change-case-without-a-new-string)
+to avoid creating the string altogether.
 
 `TextInfo.ToTitleCase` starts each word with a capital letter. Words in capitals stay as they
 are, and an apostrophe doesn't start a new word. In this sample, `text` is a culture's

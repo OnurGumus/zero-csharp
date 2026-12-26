@@ -73,7 +73,10 @@ These work inside a scope:
 - comparing two strings with `==` or `!=` in C#, or `=` or `<>` in F#;
 - calculating with `%`.
 
-A loop over a `List` or a `Dictionary` is still refused.
+You can also [sort a temporary list of strings](../text/sort-text.html#the-same-words-in-several-languages)
+with a comparison the SDK can check. Use an index to read the words. You can print
+`list[i]` inside the scope, but you can't return it from the temporary list.
+A loop that uses a list or dictionary enumerator is still refused.
 [The table at the end](#what-is-still-refused) lists the most common cases.
 
 <a id="build-a-query-and-keep-its-length"></a>
@@ -309,8 +312,9 @@ When the scope closes, the arena is as full as it was before:
 The arena still belongs to you, and you free it when you don't need it any more. While the scope is open:
 
 - **Don't change collections that were in the arena before.**
-- **Don't use `await`.** Close the scope before an `await`, and before you let another fiber run. In C#, put the scope in a
-  function that isn't `async`.
+- **Don't use `await`.** Close the scope before an `await`. In C#, put the scope in a function that isn't
+  `async`. A [synchronous wait](temporary-scopes.html#if-the-work-waits-or-uses-other-threads)
+  can let other fibers run while the calling fiber keeps its own arena.
 - **Use one arena for each worker.** If several threads or fibers do such work, each needs its own.
 
 If the code throws and a `catch` outside the scope handles it, you can still use the exception. It is copied before the memory is
@@ -318,37 +322,127 @@ freed.
 
 ## Use other objects
 
+A [buffered HTTP request](../network/use-httpclient.html#handle-a-server-that-cant-be-reached)
+can use a client created before the scope opens. Make the request inside the scope.
+To [handle malformed JSON](../network/use-httpclient.html#read-json), you can call
+`Catch.Run` with a synchronous `Action` whose body the SDK can check. Keep the
+returned exception in the scope. The callback can now
+[open and copy files](../errors/recover-from-errors.html#free-the-memory-of-each-try)
+with `using` or `use`. The checker follows `finally` blocks on normal exits.
+For native exceptions, see [cleanup after an error](../errors/clean-up-after-an-error.html). An unknown callback or one with a
+`catch` or filter is still refused.
+
+For a `JsonException`, you can read the [line and byte position](../text/read-and-write-json.html#when-the-text-isnt-json)
+or print the [property path](../text/serialize-json.html#when-the-json-doesnt-fit)
+inside the scope. Check `HasValue` before reading either position. The checker
+refuses `Exception.Message` because a subclass can override it.
+
+- **Text** can be [formatted and printed](../text/format-text.html#get-the-text-as-a-string)
+  with numeric `ToString` and numbered holes for strings, integers and floating-point values.
+  To [build and edit text](../text/build-strings.html#free-each-line-after-printing),
+  pass the same arena parameter to `Temporary.Open`, `StrBuilder.Create` and `Str.Format`.
+  Use the builder, its spans and its strings before the scope closes.
+- **Dates and times** can be [formatted inside a scope](../system/work-with-dates-and-times.html#print-dates-in-a-loop).
+  This includes `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly` and `TimeSpan`.
+  Look up the culture or create the `DateTimeFormatInfo` before the loop. Keep the
+  formatted strings in the scope. A custom `IFormatProvider` can run arbitrary code,
+  so the checker refuses it.
+- **Regular expressions** can [replace text one line at a time](../text/match-patterns.html#free-the-new-text).
+  Compile the pattern before the loop. Pass the same arena parameter to `Temporary.Open` and
+  `Regex.Replace`, then use the string before the scope closes.
+- **JSON readers** can [read one message per scope](../text/read-and-write-json.html#read).
+  Create the `Utf8JsonReader` inside the scope with the default options. You can pass in
+  a byte array or make one with `Encoding.UTF8.GetBytes` inside the scope. Use the string
+  from `GetString` there too. You can return a number from `GetInt32`.
+- **JSON documents** can be [read in a temporary scope](../text/use-json-documents.html#free-the-document).
+  You can [enumerate properties and arrays](../text/use-json-documents.html#go-through-all-properties-or-elements),
+  [write one value](../text/use-json-documents.html#write-a-value-out-again) or
+  [compare documents](../text/use-json-documents.html#compare-two-values).
+  Keep the document, enumerators, elements and strings in the scope. A number or Boolean can leave it.
+  To [change or build a document](../text/use-json-documents.html#change-a-document-jsonnode),
+  create the `JsonNode` tree and its children in the same scope.
+- **JSON writers** can [write one message per scope](../text/read-and-write-json.html#free-what-the-writer-made).
+  Create the `ArrayBufferWriter<byte>` and the `Utf8JsonWriter` in that order inside the scope.
+  Flush the writer before reading the bytes, and use the text before the scope closes.
+- **JSON serialization** can use [a generated C# context](../text/serialize-json.html#free-the-objects).
+  Pass the context property directly. In F#, you can [read and write a record](../fsharp/fsharp-json.html#process-one-point-at-a-time)
+  with a document and a writer.
+- **XML documents** can [count books, edit a tree or build an Atom feed](../text/use-xml-documents.html#free-the-document)
+  with `XDocument` and `XElement`. Keep the tree and its text inside the scope.
+  LINQ to XML keeps a copy of each distinct XML name and namespace URI.
+  You can also [read, edit and save an `XmlDocument`](../text/use-xml-documents.html#use-xmldocument).
+  Create the document and any `StringWriter` in the same scope.
+- **XML readers and writers** can [process one message per scope](../text/read-and-write-xml.html#free-what-the-writer-made).
+  Create the `StringReader` or `StringBuilder` and settings inside the scope. You can
+  [count the items in an XML order](../text/serialize-xml.html#free-the-objects) and return the number.
+- **XML serialization** can [read a whole order](../text/serialize-xml.html#deserialize-the-whole-order)
+  in a native C# executable with only the core library and BflatLib. Construct the
+  serializer inside the scope with `new XmlSerializer(typeof(Order))`. Keep the
+  order and its lines there. The SDK checks the generated serializer and its registration.
+- **Failed requests** can [return a success flag](../errors/catch-errors-in-async-code.html#free-what-a-failed-task-leaves).
+  Construct the handler in the scope, read `RunAsync(id).Result` immediately and catch the
+  error there. A pending task must never leave the scope.
+- **Fibers** can [keep objects across a sleep](../concurrency/use-fibers.html#free-what-a-fiber-makes).
+  Pass a token to `Fiber.Sleep` to [stop early](../concurrency/cancel-work-and-set-timeouts.html#cancel-a-fibers-wait)
+  or [wait for ticks on a local timer](../concurrency/use-timers.html#repeat-short-timers).
+- **Channels and pipes** can [pass integers between fibers](../concurrency/use-channels.html#free-the-pipeline)
+  and [copy bytes through a pipe](../concurrency/use-channels.html#stream-bytes-through-a-pipe).
+  You can also [pass a running total](../concurrency/protect-shared-data.html#pass-the-total)
+  between two workers. Follow the `Fiber.Spawn` calls with `Fiber.Run()` so every worker finishes before disposal.
+- **Reflection** can [read a property by name](../libraries/use-reflection.html#read-properties-many-times)
+  or call a constructor on a simple record with `int` and `string` fields. Get the descriptions
+  inside the scope and return only the number you need.
+- **Compression** can [pack and unpack files](../libraries/compress-data.html#compress-many-files)
+  and read ZIP entries. Open both ends of a copy inside the scope. To keep unpacked bytes,
+  pass in a buffer and return the count.
+- **SQLite and PostgreSQL** can [run a statement per scope](../libraries/databases.html#free-what-a-statement-creates).
+  Keep the connection open, create the command inside the scope and return a number.
+  Bind readers and transactions with `using` or `use` and keep async calls outside.
+- **Arrays** can [hold a sieve for one count](../../concepts/bits-and-bytes.html#count-primes-for-a-different-limit-each-time)
+  or [copy a range of integers](../../concepts/what-works.html#indices-and-ranges).
+  With `TensorPrimitives`, you can [calculate probabilities](../../concepts/vectors-and-tensors.html#handle-a-different-number-of-scores-each-time)
+  in a temporary array of floats and return the largest one.
+- **Tensors** can [add a row and return a total](../speed/use-tensors.html#free-the-temporaries).
+  Keep the input tables across calls. Make the intermediate `float` tensors and views inside the
+  scope and return a number. Writing through a view changes the caller's array.
+- **Child programs** can [run once per scope](../system/start-programs.html#run-a-program-again-and-again).
+  Pass a string array to `Process.Run` or `Process.RunAndCaptureText`. Read the output and wait
+  for the child inside the scope, then return the exit code. Keep `RunAsync` outside it.
+- **Files** can be [copied, moved and deleted](../system/copy-move-and-delete-files.html#build-the-paths)
+  using paths built inside the scope. Create a [`FileInfo`](../system/copy-move-and-delete-files.html#free-the-details)
+  there to print its name and last write time. You can return the length.
 - **Streams** can live in a temporary scope. Create a `FileStream` or `MemoryStream` inside it,
   then use a `StreamReader` to [count lines](../system/use-streams.html#free-each-stream).
-  Keep the reader, the stream and the text inside the scope. To keep the bytes,
+  You can also [write lines](../system/use-streams.html#read-and-write-text) with a `StreamWriter`
+  or [copy between two streams](../system/use-streams.html#copy-from-one-stream-to-another)
+  created in the same scope. Keep the streams, readers, writers and text inside it. To keep the bytes,
   [pass in your own array](../system/use-streams.html#keep-data-in-memory).
 - **`System.Uri`:** you can make one in the scope and return a number from it, such as `Port`. Its strings, such as `Host`, are temporary. That is
   true even for a `Uri` from outside the scope, because reading a property can make a new string.
-- **Your own classes:** you can make an object and read its fields. The build follows simple constructors in the same project, but it
-  refuses to call a method of the object or to read a property, such as `dish.Price`. Use a public field, or a static function that
-  takes the object. If a constructor stores the new object in a static
-  field, or in an object from outside the scope, the build stops, because the object could then be used later.
+- **Your own classes** can use fields and simple, nonvirtual properties backed by a field.
+  The SDK checks constructors and property accesses in the same project. You can return a
+  number such as `person.Age`. Storing a temporary string in a property of an older object
+  stops the build.
 
 ## What is still refused
 
 | Code | Use instead |
 |---|---|
-| A loop over a `List`, a `ResizeArray` or a `Dictionary` | a loop over an array |
-| Reading one item of a list, `list[0]` | an array |
+| Enumerating a `List`, a `ResizeArray` or a `Dictionary` | loop over an array, or use an index for a list of strings |
+| Reading `list[0]` for element types other than strings | an array |
 | `a[i]++` and `a[i] += n` in C# | `a[i] = a[i] + 1` and `a[i] = a[i] + n` |
 | `new[] { 1, 2, 3 }` in C#, an array written out with three or more fixed numbers | make the array before the scope, or make it empty and set each element |
 | `-n`, and conversions such as `(byte)n` and `(double)n`, or `byte n` and `float n` in F# | `0 - n`; do the conversions before or after the scope |
 | `text.Equals(other)`, and comparing strings with a `StringComparison` | `==` or `!=` in C#, `=` or `<>` in F# |
 | Reading one character of a string, `text[0]` | do it before or after the scope |
 | A lookup in a dictionary from outside the scope | read the value before the scope opens |
-| A method or a property of your own object | a field, or a static function that takes the object |
+| An instance method or a virtual property of your own object | a field, or a static function that takes the object |
 | LINQ; F# lists and their functions; `list.Sort()`; `HashSet` | an [object scope](temporary-scopes.html#use-an-object-scope-instead). In C#, first read what that section says about lambdas |
-| `$"{n} dishes"` with a number, `n.ToString()`; `sprintf` in F# | a `StringBuilder` with `Append(n)` |
+| `sprintf` and `arena.Sprintf` in F# | [`String.Format` with numbered holes](../text/format-text.html#get-the-text-as-a-string) |
 | `printfn` in F# | [`Console.Write`](temporary-scopes.html#process-text-inside-a-scope) with one value at a time |
-| Five or more strings joined with `+` in one expression | join up to four, and add the rest in the next line |
-| `try` with `catch`, or `try ... with` in F#, inside the scope. A `try` with only `finally` is accepted | a `try` with a `catch` around the call of the function that has the scope |
+| `try` with `catch`, or `try ... with` in F#, inside the scope. A `try` with only `finally` is accepted | a handler around the call that opens the scope, or `Catch.Run` with a checked `Action` inside it |
 | `await` | a [temporary async handler](temporary-async.html) |
-| `Task.Run`, `Fiber.Spawn` | close the scope first, and give the other task a number |
+| `Task.Run`, an unpaired `Fiber.Spawn` | pass the task a number after closing the scope, or [wait for the fibers](../concurrency/use-channels.html#free-the-pipeline) |
 
 So the C# version of `CountFood` from [the first page](temporary-scopes.html#when-the-sdk-refuses-a-scope) works in a newer build as it
 is. The F# version still needs an object scope, because it uses `List.filter`. A `for` loop over an array that adds to a `ResizeArray` works

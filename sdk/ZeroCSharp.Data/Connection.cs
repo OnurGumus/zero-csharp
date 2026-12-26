@@ -226,7 +226,19 @@ namespace System.Data.Common
         public Task RollbackAsync() => Task.Run(Rollback);
         public void Dispose()
         {
-            if (Connection != null && Connection.Active == this) Rollback();
+            if (Connection == null || Connection.Active != this) return;
+            var error = Catch.Run(Rollback);
+            if (error == null) return;
+
+            // Disposal is the last chance to remove the connection's
+            // reference before a recovery scope reclaims this transaction.
+            // The provider may already have detached it on an engine error.
+            if (Connection is { } db)
+            {
+                Detach();
+                Catch.Run(db.Close);
+            }
+            throw error;
         }
     }
 }

@@ -117,16 +117,14 @@ let addOne () =
 
 Now ten calls give 10. The calls get in one after the other, in the order in which they asked.
 
-<div class="leak-note">
+Each call allocates a task. Close `Temporary.Open()` before any `await`. The SDK also
+refuses this shared semaphore inside a `Temporary.AsyncHandler`. If you need this
+async API for repeated batches, keep the semaphore outside an
+[object scope](async-memory.html#wait-inside-an-object-scope) and wait for **all**
+the tasks in the batch before closing it. For a checked alternative with fibers,
+[pass the total through a channel](#pass-the-total).
 
-⚠️ **Each call of `AddOne` leaves its task in memory.** If you make such calls again and again, start them
-and wait for them in a function with an
-[object scope](async-memory.html#wait-inside-an-object-scope). The semaphore is made once and stays
-outside.
-
-</div>
-
-The code uses `SemaphoreSlim` and not `lock`, because C# doesn't allow an `await` inside a `lock`.
+C# does not allow an `await` inside a `lock`. A semaphore can stay held across the wait.
 
 - With a larger count, that many calls may be inside at once. For example, `new SemaphoreSlim(5)`
   can limit a program to five open connections.
@@ -137,49 +135,123 @@ The code uses `SemaphoreSlim` and not `lock`, because C# doesn't allow an `await
   .NET throws a `SemaphoreFullException` there.
 - A semaphore belongs to one thread. Threads can't share it, so don't use it in a `Parallel.For`.
 
+<a id="pass-the-total"></a>
+
+### Take turns updating a number in fibers
+
+On one thread, two [fibers](use-fibers.html) can take turns without sharing a
+variable. Put the total in a [channel](use-channels.html#pass-values-through-channels)
+with room for one number. While one fiber has the number, the other waits for it.
+Even if the first one pauses between reading and writing, the second can only read
+the updated value.
+
+This example needs a newer build than SDK 0.27.0. Import `System`. Each fiber
+increments the total five times, so the function returns 10.
+
+<!-- sample: sdk/test/fixtures/temporaryrounds/Program.cs counter -->
+```csharp
+static void AddFive(FiberChannel<int> total)
+{
+    for (int i = 0; i < 5; i++)
+    {
+        total.Receive(out int n);
+        Fiber.Sleep(1);
+        total.Send(n + 1);
+    }
+}
+
+static int AddTen()
+{
+    using var scope = Temporary.Open();
+    var total = new FiberChannel<int>(1);
+    total.Send(0);
+    var add = new Action<FiberChannel<int>>(AddFive);
+    Fiber.Spawn(total, add);
+    Fiber.Spawn(total, add);
+    Fiber.Run();
+    total.Receive(out int result);
+    return result;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryrounds/Program.fs counter -->
+```fsharp no-check reason="the temporary_rounds SDK test builds and runs it"
+let addFive (total: FiberChannel<int>) =
+    for _ in 1 .. 5 do
+        let mutable n = 0
+        total.Receive(&n) |> ignore
+        Fiber.Sleep(1)
+        total.Send(n + 1)
+
+let addTen () =
+    use scope = Temporary.Open()
+    let total = FiberChannel<int>(1)
+    total.Send(0)
+    let add = Action<FiberChannel<int>>(addFive)
+    Fiber.Spawn(total, add) |> ignore
+    Fiber.Spawn(total, add) |> ignore
+    Fiber.Run()
+    let mutable result = 0
+    total.Receive(&result) |> ignore
+    result
+```
+
+The caller puts 0 in the channel and never closes it, so every receive succeeds.
+Each worker must send the number back after taking it, or the other fiber can wait
+forever.
+Keep the two calls to `Fiber.Spawn` and the call to `Fiber.Run()` together. When
+`Run()` returns, both workers are done, so the caller can take the last number
+and the [temporary scope](../memory/temporary-scopes.html) can free the channel
+and the delegate.
+
 <a id="share-a-result"></a>
 
 ## Count or add from several threads
 
 Threads can run at the same moment, so even `count++` isn't safe. Two threads can read the same
 value, and then one of the additions is lost. `Interlocked` reads, changes and writes the value as
-one action:
+one action.
 
-<!-- sample: samples/Threads.cs interlocked -->
+For repeated runs, make the delegate once and pass the counter as a separate argument.
+The four-argument overload of `Parallel.For` is specific to Zero. Import `System`,
+`System.Threading` and `System.Threading.Tasks`.
+
+<!-- sample: sdk/test/fixtures/temporaryrounds/Program.cs hits -->
 ```csharp
-// A total that every iteration adds to needs Interlocked.
-var counter = new Counter { Hits = TestData(static () => new int[1]) };
-Parallel.For(0, 100000, counter,
-    static (c, i) => Interlocked.Increment(ref c.Hits[0]));
+static readonly Action<int[], int> addHit =
+    static (hits, _) => Interlocked.Increment(ref hits[0]);
+
+static int CountHits(int[] hits)
+{
+    hits[0] = 0;
+    Parallel.For(0, 100_000, hits, addHit);
+    return hits[0];
+}
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-let hits = [| 0 |]
-Parallel.For(0, 100_000, fun _ ->
-    Interlocked.Increment(&hits[0]) |> ignore) |> ignore
+<!-- sample: sdk/test/fixtures/temporaryrounds/Program.fs hits -->
+```fsharp no-check reason="the temporary_rounds SDK test builds and runs it"
+let addHit = Action<int[], int>(fun hits _ ->
+    Interlocked.Increment(&hits[0]) |> ignore)
+
+let countHits (hits: int[]) =
+    hits[0] <- 0
+    Parallel.For(0, 100_000, hits, addHit)
+    hits[0]
 ```
 
-<div class="lang-text" data-lang="fsharp">
+Make a one-element array once, with `var hits = new int[1];` in C# or
+`let hits = [| 0 |]` in F#. Pass it to each call. The function resets the counter
+and returns 100000. A plain read followed by a write could lose some additions.
 
-`hits[0]` ends at exactly 100000. With `hits[0] <- hits[0] + 1` it could be less.
-
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** The `fun` is an object, and each run makes a new one. Make it
-once at the top of a module, `let addHit = Action<int>(fun _ -> ...)`, and pass `addHit`.
-
-</div>
-
-</div>
-
-<div class="lang-text" data-lang="csharp">
-
-`Hits[0]` ends at exactly 100000. With `c.Hits[0]++` it could be less. `Counter` is a struct with
-the array `Hits` in it, and `TestData` is a helper of this sample that creates the array.
-
-</div>
+`Parallel.For` waits for every worker before returning. Reuse the array only after
+that point. Give overlapping runs separate arrays. The delegate takes the array
+as an argument, so you can use the same delegate for every call. Keep the
+`Parallel.For` call outside `Temporary.Open()`. The SDK cannot verify it there.
 
 `Interlocked` also has `Add`, `Decrement`, `Exchange` and `CompareExchange`, as in .NET.
 
@@ -481,3 +553,4 @@ This section is for people working on zero-csharp itself, not for SDK projects.
   `lib/SemaphoreSlim.cs`.
 - `samples/Threads.cs` tests the locks and the arenas, `samples/Tasks.cs` and `samples/Fibers.fs`
   the semaphore. The shared list is the `threads-list` case of `samples/Guards.cs`.
+- `sdk/test/run.sh temporary_rounds` checks the channel and parallel counters in both languages.

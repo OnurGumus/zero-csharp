@@ -50,6 +50,69 @@ taken.
 After a failure, `finally` runs first, and then the exception goes on to the caller's `catch`. `WithSlot` itself
 makes no objects.
 
+### Free the memory of each connection
+
+If the worker can accept the connection itself, open a
+[temporary scope](../memory/temporary-scopes.html) around `Catch.Run`.
+Keep the listener outside so it can accept the next connection. This
+version needs an SDK build newer than 0.27.0 and the namespaces
+`System`, `System.IO` and `System.Net.Sockets`.
+
+<!-- sample: sdk/test/fixtures/temporarynetwork/Program.cs serve -->
+```csharp
+static Exception? Serve(TcpListener listener) => Catch.Run(() =>
+{
+    using var client = listener.AcceptTcpClient();
+    var stream = client.GetStream();
+    var buffer = new byte[512];
+    int n;
+    while ((n = stream.Read(buffer, 0, buffer.Length)) > 0)
+    {
+        if (buffer[0] == (byte)'!')
+            throw new IOException("a bad request");
+        stream.Write(buffer, 0, n);
+    }
+});
+
+static bool ServeOne(TcpListener listener)
+{
+    using var scope = Temporary.Open();
+    return Serve(listener) == null;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarynetwork/Program.fs serve -->
+```fsharp no-check reason="the temporary_network SDK test builds and runs it"
+let serveOne (listener: TcpListener) =
+    use scope = Temporary.Open()
+    let error = Catch.Run(Action(fun () ->
+        use client = listener.AcceptTcpClient()
+        let stream = client.GetStream()
+        let buffer: byte[] = Array.zeroCreate 512
+        let mutable n = stream.Read(buffer, 0, buffer.Length)
+        while n > 0 do
+            if buffer.[0] = byte '!' then
+                raise (IOException("a bad request"))
+            stream.Write(buffer, 0, n)
+            n <- stream.Read(buffer, 0, buffer.Length)))
+    match error with null -> true | _ -> false
+```
+
+Call `ServeOne(listener)` in C# or `serveOne listener` in F# with a
+started listener. The call waits for one connection. It returns `false`
+if accepting the connection or handling it throws. A read that returns
+zero ends the loop. Check `stream.Error` if you need to distinguish a
+broken connection from a normal end of input.
+
+On a normal return, `using` or `use` closes the client. On a throw,
+`Catch.Run` closes the socket because the callback opened it. Only the
+Boolean leaves the scope, so the client, stream, buffer, callback and
+any exception can all be freed together. In the SDK test, 32 bad requests
+alternated with 32 successful ones. The heap stayed the same size across
+each call.
+
 ## What is released for you
 
 | The throw left behind | What happens to it |
@@ -148,11 +211,9 @@ let withSlot (slots: System.Threading.SemaphoreSlim) (work: unit -> unit) =
         release.Cancel() |> ignore)
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** Each call makes the functions and an object for what they use, and a failure makes an exception. [Free the memory of each call](#free-the-memory-of-each-call) shows the fix.
-
-</div>
+Each call allocates the callbacks and the objects they use. A failure also creates
+an exception. If the caller can take the slot, [use a temporary scope for the
+work](#free-the-memory-of-each-call).
 
 There are two ways through this code:
 
@@ -185,6 +246,43 @@ Some details:
   refers to.
 
 ### Free the memory of each call
+
+If the caller can take the slot, put the work that can fail in a
+[temporary scope with `Catch.Run`](recover-from-errors.html#free-the-memory-of-each-try).
+The backup function there returns a status even when a file is missing, so
+the next line can release the slot. You need `System.Threading` and a target
+with fibers.
+
+<!-- sample: sdk/test/fixtures/temporaryrecovery/Program.cs slot -->
+```csharp
+static BackupStatus BackUpWithSlot(SemaphoreSlim slots, string name)
+{
+    slots.Wait();
+    var status = BackUp(name);
+    slots.Release();
+    return status;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporaryrecovery/Program.fs slot -->
+```fsharp no-check reason="the temporary_recovery SDK test builds and runs it"
+let backUpWithSlot (slots: SemaphoreSlim) name =
+    slots.Wait()
+    let status = backUp name
+    slots.Release() |> ignore
+    status
+```
+
+Make the semaphore once, before the loop. In the test, the slot was
+available on every call. The heap stayed the same size after warm-up.
+Waiting for a busy slot can allocate a waiter outside the scope.
+
+The backup function handles file errors itself. If you replace it with
+work that can throw past the call, the release line can be skipped.
+
+### When only the worker can take the slot
 
 `WithSlot` gives the slot back, but not its memory. Each call leaves 136 bytes in C#, or 176 in F#, and
 about 450 when the work fails (measured in a Debug build on a Mac). If you call it all day, put an

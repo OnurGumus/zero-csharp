@@ -56,11 +56,8 @@ return 0;
 HTTP/1.1 200 OK
 ```
 
-<div class="leak-note">
-
-⚠️ **This leaks if it runs again and again.** One connection leaves about 40 KB. [Free the memory of each connection](#free-each-connections-memory) shows the fix.
-
-</div>
+For repeated requests, [open a temporary scope for each connection](#free-each-connections-memory).
+That lets a native Zero program reclaim the streams, the certificate and the reply text together.
 
 The important steps:
 
@@ -194,44 +191,80 @@ If your stream throws during the handshake, the exception isn't turned into `fal
 
 ## Free the memory of each connection
 
-A native Zero program has no garbage collector. The objects of one TLS connection, about 40 KB,
-normally stay in memory until the program ends. For a program that connects once, that is fine. A
-program that connects again and again would use more and more memory.
+In a native Zero program, closing the connection releases the socket.
+The streams, their buffers and the reply text still take up memory.
+Open a [temporary scope](../memory/temporary-scopes.html) before creating
+the client so each call frees those objects on return. This example needs
+a native SDK build newer than 0.27.0.
 
-The solution is an [arena](../../concepts/glossary.html#arena), a block of memory that you create
-once and reuse. An *object scope* puts all objects created inside it into the arena, and frees them
-together at the end. Create the arena at the start:
+Resolve the host once with `Dns.GetHostAddresses(host)`. If it returns
+an empty array, there is no address to connect to. Pass one address,
+port 443, the original host name and the request bytes from the first
+example. You can reuse those bytes for every call. Import `System`,
+`System.IO`, `System.Net`, `System.Net.Security` and `System.Net.Sockets`.
 
-```csharp no-sample
-Arena connection = Arena.Create(64 * 1024, "connection");
-```
-
-Then open a scope for each connection. `Fetch` is your method that connects, reads the answer,
-closes the connection and returns a number:
-
-<!-- sample: samples/Https.cs https-scope -->
+<!-- sample: sdk/test/fixtures/temporarytls/Program.cs fetch -->
 ```csharp
-Arena.ObjectScope objects;
-// SAFETY: nothing made inside is kept after the block
-unsafe { objects = connection.OpenObjectScope(); }
-using (objects)
-    result = Fetch(host, port, path);
+static bool Fetch(IPAddress address, int port, string host, byte[] request)
+{
+    using var scope = Temporary.Open();
+    using var tcp = new TcpClient();
+    var server = new IPEndPoint(address, port);
+    if (!tcp.Client!.TryConnect(server, out _)) return false;
+
+    using var tls = new SslStream(tcp.GetStream());
+    var options = new SslClientAuthenticationOptions { TargetHost = host };
+    if (!tls.TryAuthenticateAsClient(options, out string? error))
+    {
+        Console.WriteLine(error);
+        return false;
+    }
+
+    tls.Write(request, 0, request.Length);
+    using var reader = new StreamReader(tls);
+    string? line = reader.ReadLine();
+    if (line == null) return false;
+    Console.WriteLine(line);
+    return true;
+}
 ```
 
-**Nothing that was created inside may be used after the block**: not the stream, not the
-certificate, not a string from the answer. That is why `OpenObjectScope` needs `unsafe`: the
-compiler can't check it for you. Copy what you need first. Here only a number leaves the block, and
-numbers are always copied. [Run ordinary .NET code in an
-arena](../memory/run-dotnet-code-in-an-arena.html) explains this in more detail.
+<div class="fs-alt"></div>
 
-The simpler `Temporary.Open()` can't be used here, because the SDK can't check network calls inside
-it.
+<!-- sample: sdk/test/fixtures/temporarytls/Program.fs fetch -->
+```fsharp no-check reason="the temporary_tls SDK test builds and runs it"
+let fetch (address: IPAddress) (port: int) (host: string) (request: byte[]) =
+    use scope = Temporary.Open()
+    use tcp = new TcpClient()
+    let server = IPEndPoint(address, port)
+    match tcp.Client.TryConnect(server) with
+    | false, _ -> false
+    | true, _ ->
+        use tls = new SslStream(tcp.GetStream())
+        let options = SslClientAuthenticationOptions(TargetHost = host)
+        let mutable error: string = null
+        if not (tls.TryAuthenticateAsClient(options, &error)) then
+            Console.WriteLine(error)
+            false
+        else
+            tls.Write(request, 0, request.Length)
+            use reader = new StreamReader(tls)
+            match reader.ReadLine() with
+            | null -> false
+            | line ->
+                Console.WriteLine(line)
+                true
+```
 
-Connections that use the same arena must come one after another. For several at the same time, give each thread or task
-[an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+The client connects to the address and checks the certificate against
+`host`. A failed connection, a failed handshake or an empty reply returns
+`false`. Reading a line returns `true`, even if the status is `404`.
+The method prints the line or the handshake error while it is still valid.
+Only the Boolean leaves the scope.
 
-What the library keeps for the whole run, such as the list of root certificates, is stored outside
-your arena, so the first connection can be inside a scope too.
+The SDK checks this synchronous path with a new client and new options.
+It rejects a stream supplied by the caller or a custom validation callback.
+The library keeps its list of trusted roots outside the scope.
 
 <a id="whats-supported"></a>
 
@@ -257,6 +290,7 @@ an answer to a server's request for new keys may be sent with the next write ins
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
+- `sdk/test/run.sh temporary_tls` checks repeated connections and wrong host names in C# and F#.
 - `samples/Https.cs` fetches a page: `./run.sh Https github.com /`.
 - `SslStream` was checked against the handshake recorded in RFC 8448 byte for byte, against
   OpenSSL's server with each cipher suite and key type (`scripts/tls-interop.sh`), and against real

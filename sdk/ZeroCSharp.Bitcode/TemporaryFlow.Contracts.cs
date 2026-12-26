@@ -12,7 +12,15 @@ internal enum TemporaryOrigin { Outside, Allocation, Alias }
 internal enum TemporaryReceiver
 {
     Unknown, Dictionary, StringBuilder, UriBuilder, AlternateLookup, DictionarySlot, Http, Constant,
-    Stream, StreamReader, Null, CheckedStringCache
+    Stream, StreamReader, JsonDocument, ByteBuffer, JsonWriter, JsonState, JsonReader, JsonComparer, Null,
+    StringReader, XmlSettings, XmlReader, XmlWriter, XmlOutput, XmlRawWriter, XmlNameTable,
+    XDocument, XElement, XAttribute, XElements, XIterator,
+    DomDocument, DomNode, DomList, DomIterator, StringWriter, JsonNode, JsonSettings, XmlSerializer, XmlNamespaces,
+    WorkArena, StrBuilder, FormatHandler, AppendHandler, BoxedScalar, InvariantCulture, StreamWriter, Process, StringArray, Database, Zip, PeriodicTimer,
+    Properties, Constructors, Property, Constructor, ReflectedValue, AsyncHandler, FileInfo,
+    HttpValues, HttpIterator, HttpLookup, StreamingReply, StreamingContent, ResponseStream,
+    TcpClient, Socket, Endpoint, NetworkStream, Tls, TlsOptions, ConnectResult, Addresses, IPAddress, MemoryCache, CheckedStringCache, StringKey,
+    Certificate, Chain, ChainPolicy, ExtraStore, ApplicationPolicy, Oid, MessageCipher, Rsa
 }
 
 internal static class TemporaryFlow
@@ -27,9 +35,40 @@ internal static class TemporaryFlow
 
     internal static bool CanUse(TemporaryOrigin origin, TemporaryReceiver actual, TemporaryReceiver required) =>
         origin == TemporaryOrigin.Allocation && actual == required &&
-        required is TemporaryReceiver.Dictionary or TemporaryReceiver.StringBuilder or TemporaryReceiver.UriBuilder or
+        required is TemporaryReceiver.Dictionary or TemporaryReceiver.MemoryCache or TemporaryReceiver.StringBuilder or TemporaryReceiver.UriBuilder or
             TemporaryReceiver.AlternateLookup or TemporaryReceiver.Http or
-            TemporaryReceiver.Stream or TemporaryReceiver.StreamReader;
+            TemporaryReceiver.Tls or TemporaryReceiver.TlsOptions or
+            TemporaryReceiver.MessageCipher or TemporaryReceiver.Rsa or
+            TemporaryReceiver.Certificate or TemporaryReceiver.Chain or TemporaryReceiver.ChainPolicy or
+            TemporaryReceiver.ExtraStore or TemporaryReceiver.ApplicationPolicy or TemporaryReceiver.Oid or
+            TemporaryReceiver.Stream or TemporaryReceiver.StreamReader or TemporaryReceiver.StreamWriter or
+            TemporaryReceiver.Process or TemporaryReceiver.Database or TemporaryReceiver.Zip or TemporaryReceiver.PeriodicTimer or
+            TemporaryReceiver.AsyncHandler or TemporaryReceiver.FileInfo or
+            TemporaryReceiver.ByteBuffer or TemporaryReceiver.JsonWriter or TemporaryReceiver.JsonReader or
+            TemporaryReceiver.StringReader or TemporaryReceiver.XmlSettings or
+            TemporaryReceiver.XmlReader or TemporaryReceiver.XmlWriter or
+            TemporaryReceiver.XDocument or TemporaryReceiver.XElement or TemporaryReceiver.XAttribute or
+            TemporaryReceiver.DomDocument or TemporaryReceiver.DomNode or TemporaryReceiver.StringWriter or
+            TemporaryReceiver.XmlSerializer or TemporaryReceiver.XmlNamespaces or
+            TemporaryReceiver.StrBuilder or TemporaryReceiver.FormatHandler or TemporaryReceiver.AppendHandler or
+            TemporaryReceiver.BoxedScalar or TemporaryReceiver.JsonNode or TemporaryReceiver.JsonSettings;
+
+    // Only an array from a checked factory, used exclusively for
+    // indexing, yields a descriptor with a known callback.
+    internal static TemporaryReceiver Descriptor(TemporaryOrigin origin, TemporaryReceiver array) =>
+        origin != TemporaryOrigin.Allocation ? TemporaryReceiver.Unknown : array switch
+        {
+            TemporaryReceiver.Addresses => TemporaryReceiver.IPAddress,
+            TemporaryReceiver.Properties => TemporaryReceiver.Property,
+            TemporaryReceiver.Constructors => TemporaryReceiver.Constructor,
+            _ => TemporaryReceiver.Unknown
+        };
+
+    // Constant in a JsonNode slot is null. The only other constant we
+    // track, Encoding.UTF8, cannot be assigned to this reference type.
+    internal static bool CanAttachJson(TemporaryOrigin origin, TemporaryReceiver child) =>
+        CanUse(origin, child, TemporaryReceiver.JsonNode) ||
+        origin == TemporaryOrigin.Outside && child == TemporaryReceiver.Constant;
 
     // An address belongs to the current entries array, not to a future
     // replacement. A call that could edit the dictionary ends this loan.

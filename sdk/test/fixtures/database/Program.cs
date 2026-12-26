@@ -10,6 +10,37 @@ using Provider = Microsoft.Data.Sqlite.SqliteConnection;
 
 static class Program
 {
+#if !POSTGRES && !REFERENCE
+    // Use a real scalar query for begin, then fail before rollback
+    // reaches the engine, so no provider can detach the transaction.
+    sealed class BrokenRollback(Provider inner) : DbConnection("test")
+    {
+        bool started;
+        protected override void OpenCore() { }
+        protected override void CloseCore() { }
+        protected override IsolationLevel Normalize(IsolationLevel level) => level;
+        protected override string BeginSql(IsolationLevel level) => "SELECT 1";
+        protected override DbCommand CreateDbCommand()
+        {
+            if (started) throw new DbException("rollback failed");
+            started = true;
+            return inner.CreateCommand();
+        }
+    }
+
+    static void CheckRollbackFailure(Provider inner)
+    {
+        using var db = new BrokenRollback(inner);
+        db.Open();
+        var tx = db.BeginTransaction();
+        var error = Catch.Run(tx.Dispose);
+        Check(error is DbException && error.Message == "rollback failed", "rollback error");
+        Check(tx.Connection == null && db.State == ConnectionState.Closed,
+            "failed disposal left the transaction attached");
+        tx.Dispose();
+    }
+#endif
+
     static void Check(bool ok, string what)
     {
         if (!ok) throw new Exception(what);
@@ -214,6 +245,9 @@ static class Program
         using var other = new Provider(source);
         await db.OpenAsync();
         other.Open();
+#if !POSTGRES && !REFERENCE
+        CheckRollbackFailure(db);
+#endif
 #if !REFERENCE
         ParameterLifetime(db);
         CopyExample(db);

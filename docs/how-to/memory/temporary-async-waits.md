@@ -138,6 +138,8 @@ You get the same error when you never await the call.
 If you cancel the handler, it still waits for the file operation to finish. The file may therefore be
 written although the caller gets an `OperationCanceledException`.
 
+You can also [create the byte array in the handler](../system/read-files-with-async.html#reuse-the-writer)
+before calling `WriteAllBytesAsync`.
 To read a big file piece by piece, see [Read a large file in
 pieces](../system/read-files-with-async.html#read-a-large-file-in-pieces).
 
@@ -180,6 +182,12 @@ handler. `Temporary.Delay` starts the timer only when you await it. Without `awa
   `ArgumentOutOfRangeException`.
 - Canceling the handler doesn't end the wait early. If your program must react to a cancellation quickly,
   wait for a short time.
+
+To give each call a time limit, [check the elapsed time after the delay](../concurrency/cancel-work-and-set-timeouts.html#free-what-a-timeout-leaves-behind).
+
+If the caller must return before the delay ends, see how a
+[ZeroScript rule handles a late price](../libraries/call-your-code-from-a-rule.html#keep-the-deadline).
+It lets the handler finish and checks whether it is busy before starting another lookup.
 
 ### Advance time in a test
 

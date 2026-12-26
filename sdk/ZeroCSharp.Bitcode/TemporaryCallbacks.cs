@@ -1,4 +1,5 @@
 using Mono.Cecil;
+using Mono.Cecil.Cil;
 using Op = Mono.Cecil.Cil.Instruction;
 
 namespace ZeroBitcode;
@@ -15,13 +16,56 @@ static partial class TemporaryCheck
                 : null;
     }
 
+    const string CatchAction = "System.Exception Catch::Run(System.Action)";
+
+    // The native Catch.Invoke trampoline calls the invoker synchronously
+    // with a pointer into the caller's stack. Only accept the Action overload
+    // when it passes that local directly and the sealed invoker calls it.
+    static void VerifyCatchAction(ModuleDefinition module, List<string> signatures)
+    {
+        var run = module.GetType("Catch").Methods.Single(m => m.FullName == CatchAction);
+        var invoker = module.GetType("Catch/ActionInvoker");
+        var invoke = invoker.Methods.Single(m => m.Name == "Invoke");
+        if (!run.IsStatic || run.Body.HasExceptionHandlers ||
+            run.Body.Instructions is not [
+                { OpCode.Code: Code.Ldarg_0 },
+                { OpCode.Code: Code.Brtrue_S or Code.Brtrue, Operand: Op start },
+                { OpCode.Code: Code.Ldstr },
+                { OpCode.Code: Code.Newobj, Operand: MethodReference
+                    { FullName: "System.Void System.ArgumentNullException::.ctor(System.String)" } },
+                { OpCode.Code: Code.Throw },
+                { OpCode.Code: Code.Ldsfld, Operand: FieldDefinition
+                    { IsInitOnly: true, FullName: "Catch/ActionInvoker Catch/ActionInvoker::Instance" } },
+                { OpCode.Code: Code.Ldarga_S or Code.Ldarga, Operand: ParameterDefinition { Index: 0 } },
+                { OpCode.Code: Code.Call, Operand: MethodReference
+                    { FullName: "System.Void* System.Runtime.CompilerServices.Unsafe::AsPointer<System.Action>(!!0&)" } },
+                { OpCode.Code: Code.Call, Operand: MethodDefinition
+                    { FullName: "System.Exception Catch::Invoke(Catch/Invoker,System.Void*)" } },
+                { OpCode.Code: Code.Ret }] || start != run.Body.Instructions[5] ||
+            !invoker.IsSealed || !invoke.IsVirtual || invoke.IsNewSlot || invoke.Body.HasExceptionHandlers ||
+            invoker.Methods.Any(m => m.HasOverrides) ||
+            invoke.Body.Instructions is not [
+                { OpCode.Code: Code.Ldarg_1 },
+                { OpCode.Code: Code.Call, Operand: MethodReference
+                    { FullName: "!!0& System.Runtime.CompilerServices.Unsafe::AsRef<System.Action>(System.Void*)" } },
+                { OpCode.Code: Code.Ldind_Ref },
+                { OpCode.Code: Code.Callvirt, Operand: MethodReference
+                    { FullName: "System.Void System.Action::Invoke()" } },
+                { OpCode.Code: Code.Ret }])
+            throw new ToolFailure("temporary-contracts", "Cannot verify Catch.Run(Action) dispatch.");
+        signatures.Add(run.FullName);
+    }
+
     static bool IsDelegate(TypeReference type) =>
         type.Scope.Name == "System.Private.CoreLib" && type.GetElementType().FullName is
             "System.Func`1" or "System.Func`2" or "System.Func`3" or
             "System.Action" or "System.Action`1" or "System.Action`2";
 
     static bool BindsDelegate(MethodReference ctor, MethodDefinition target) =>
-        IsDelegate(ctor.DeclaringType) && ctor.Name == ".ctor" && ctor.HasThis &&
+        (IsDelegate(ctor.DeclaringType) || ctor.DeclaringType is
+            { Scope.Name: "System.Private.CoreLib", FullName: "System.Comparison`1<System.String>" } &&
+            target.ReturnType.MetadataType == MetadataType.Int32 && Takes(target, "System.String", "System.String")) &&
+        ctor.Name == ".ctor" && ctor.HasThis &&
         ctor.Parameters.Count == 2 && ctor.Parameters[0].ParameterType.MetadataType == MetadataType.Object &&
         ctor.Parameters[1].ParameterType.MetadataType == MetadataType.IntPtr &&
         !target.IsConstructor && !target.DeclaringType.IsValueType && !target.HasGenericParameters;
@@ -56,16 +100,27 @@ static partial class TemporaryCheck
         call.Name is "Initialize" or "Map" or "Filter" or "Where" or "Iterate" or "Exists" or "ForAll";
 
     static Value Apply(MethodDefinition method, Op op, Value function, Value[] arguments, int depth,
-        Lazy<HashSet<string>>? contracts)
+        Lazy<HashSet<string>>? contracts, bool catchAction = false)
     {
         if (function.Function is not { } callback || !callback.Target.HasBody ||
-            callback.Target.Body.HasExceptionHandlers || depth >= 12 ||
-            callback.Target.Parameters.Count != arguments.Length)
+            depth >= 12 || callback.Target.Parameters.Count != arguments.Length)
             throw Unknown(method, op, "an unresolved callback");
         var target = callback.Target;
+        List<ExceptionHandler>? nested = null;
+        if (target.Body.HasExceptionHandlers)
+        {
+            // Native Catch.Run skips finally on a throw. On normal exits,
+            // follow each leave through the same cleanup as a scoped using.
+            // A catch or filter has another entry path we cannot follow.
+            if (!catchAction || target.Body.ExceptionHandlers.Any(h =>
+                h.HandlerType != ExceptionHandlerType.Finally || h.HandlerEnd == null))
+                throw Unknown(method, op, "an unresolved callback");
+            nested = [.. target.Body.ExceptionHandlers];
+        }
         var receiver = callback.Bound == TemporaryOrigin.Outside
             ? default : new Value(callback.Bound, function.Source);
         Value[] inputs = target.HasThis ? [receiver, .. arguments] : arguments;
-        return Analyze(target, target.Body.Instructions.ToArray(), inputs, depth + 1, -1, contracts);
+        return Analyze(target, target.Body.Instructions.ToArray(), inputs, depth + 1, -1, contracts, nested,
+            catchAction: catchAction);
     }
 }
