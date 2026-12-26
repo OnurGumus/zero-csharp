@@ -74,8 +74,8 @@ These work inside a scope:
 - calculating with `%`.
 
 You can also [sort a temporary list of strings](../text/sort-text.html#the-same-words-in-several-languages)
-with a comparison the SDK can check. Use an index to read the words. You can print
-`list[i]` inside the scope, but you can't return it from the temporary list.
+with a comparison the SDK can check. Use an index to read the items of a list. You can return a number that you
+read with `list[i]`. A string you can print inside the scope, but you can't return it from the temporary list.
 A loop that uses a list or dictionary enumerator is still refused.
 [The table at the end](#what-is-still-refused) lists the most common cases.
 
@@ -428,8 +428,8 @@ refuses `Exception.Message` because a subclass can override it.
 
 | Code | Use instead |
 |---|---|
-| Enumerating a `List`, a `ResizeArray` or a `Dictionary` | loop over an array, or use an index for a list of strings |
-| Reading `list[0]` for element types other than strings | an array |
+| Enumerating a `List`, a `ResizeArray` or a `Dictionary` | loop over an array, or use an index for a list of numbers or strings |
+| Returning a string that you read from a temporary list, `list[0]` | use it inside the scope. A number you can return |
 | `a[i]++` and `a[i] += n` in C# | `a[i] = a[i] + 1` and `a[i] = a[i] + n` |
 | `new[] { 1, 2, 3 }` in C#, an array written out with three or more fixed numbers | make the array before the scope, or make it empty and set each element |
 | `-n`, and conversions such as `(byte)n` and `(double)n`, or `byte n` and `float n` in F# | `0 - n`; do the conversions before or after the scope |

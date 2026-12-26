@@ -57,7 +57,7 @@ scope](temporary-scopes.html#use-an-object-scope-instead) shows a complete examp
 | `if`, `? :`, `??`, and conditions joined with "and" (`&&`) or "or" | `brfalse.s`, `ble.s`, `bgt.s`, `brtrue.s` and similar | Decide before or after the scope |
 | `a > b`, `a % b` | `cgt`, `rem` | Take `a` out and do it after the scope |
 | A lambda, and LINQ calls that take one | `brtrue.s`, or a name such as `<>c__DisplayClass0_0` | An object scope, but [run the code once before the first scope](temporary-scopes.html#use-an-object-scope-instead) |
-| `list[0]`, `Sort()`, `AddRange` and other list methods | `` List`1.get_Item ``, `` List`1.Sort ``, `` List`1.AddRange `` | For `list[0]`, use an array |
+| `list[0]`, `Sort()`, `AddRange` and other list methods | `` List`1.get_Item ``, `` List`1.Sort ``, `` List`1.AddRange `` | For `list[0]`, use an array. A newer build lets you return a number that you read this way |
 | `new Dictionary<...>()`, `new HashSet<...>()`, `new StringBuilder()`, or a class of your own | `` Dictionary`2..ctor ``, `Dish..ctor`. `.ctor` means the constructor | |
 | `$"{n} dishes"` with a number, `n.ToString()` | `box`, `ldarga.s` | |
 | `try`, or a second scope inside the first | `nested exception handlers` | Close the first scope before you open the second |
@@ -85,7 +85,7 @@ scope](temporary-scopes.html#use-an-object-scope-instead) shows a complete examp
 | `List.map` and other list functions | `ListModule.Map` | |
 | `Array.map`, `Array.sum` | `br.s`, because they contain a loop | |
 | A lambda | the name of your function with a line number, such as `countFood@12` | |
-| `items[0]` on a `ResizeArray` | `` List`1.get_Item `` | Use an array of numbers |
+| `items[0]` on a `ResizeArray` | `` List`1.get_Item `` | Use an array of numbers. A newer build lets you return a number that you read this way |
 | `Dictionary<_, _>()`, or a class of your own | `` Dictionary`2..ctor ``, `Dish..ctor`. `.ctor` means the constructor | |
 | `sprintf`, `printfn`, `string n`, `$"{n} dishes"` | `` PrintfFormat`5..ctor ``, `box` | Print after the scope |
 | An array of strings written out with its items | `stelem.any`, the same name as for a long `+` | Make an empty `ResizeArray` and call `Add` |

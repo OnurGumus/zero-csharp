@@ -137,18 +137,23 @@ finally
 <div class="fs-alt"></div>
 
 ```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-try
-    let numbers = ArenaList<int>.Create(arena)
-    for i in 0 .. 999 do
-        numbers.Add(i) |> ignore
-with :? OutOfMemoryException ->
-    printfn "the request is too big"
+[<Safety "nothing from the request is kept">]
+let serve (arena: Arena) =
+    try
+        try
+            let numbers = ArenaList<int>.Create(arena)
+            for i in 0 .. 999 do
+                numbers.Add(i) |> ignore
+        with :? OutOfMemoryException ->
+            printfn "the request is too big"
+    finally
+        arena.Reset()
 ```
 
 The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../errors/without-catch-blocks.html).
 
 This prints `the request is too big`, and the program continues. The arena is as full as it was when it
-failed, so reset it before the next request. The C# code does that in `finally`, which also runs when nothing failed.
+failed, so reset it before the next request. The code does that in `finally`, which also runs when nothing failed.
 [Survive running out of memory](../errors/handle-out-of-memory.html) says more.
 
 ### Other messages
