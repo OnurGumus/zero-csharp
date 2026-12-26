@@ -33,7 +33,7 @@ for debugging.
 **The first line of the project file** names [the SDK](glossary.html#the-sdk):
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
 ```
 
 The SDK is a NuGet package. It is what makes `dotnet build` produce a native program instead of a

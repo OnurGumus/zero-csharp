@@ -35,7 +35,7 @@ The code here is C#. An F# project can export functions to the page in the same 
 Make a folder `Kanban` with this project file, `Kanban.csproj`:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>

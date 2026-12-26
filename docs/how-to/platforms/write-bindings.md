@@ -150,7 +150,7 @@ that .NET would convert them to. For the size that your program really uses, cal
 The binding is a library project, with a `ZeroLinkLibrary` item for the C library:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Library</OutputType>
   </PropertyGroup>

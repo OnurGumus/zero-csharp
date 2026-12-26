@@ -50,7 +50,7 @@ after `Main` has ended and can answer clicks:
 <div class="lang-text" data-lang="csharp">
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>
@@ -66,7 +66,7 @@ These settings came with SDK 0.22.0.
 <div class="lang-text" data-lang="fsharp">
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>

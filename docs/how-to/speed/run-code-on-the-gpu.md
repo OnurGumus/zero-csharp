@@ -70,7 +70,7 @@ Sum:   4718580 (the CPU says 4718580), 85 us on the GPU
 "us" means microseconds, millionths of a second. The project is an ordinary zero project with one more property, `ZeroGpu`:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroGpu>Metal</ZeroGpu>

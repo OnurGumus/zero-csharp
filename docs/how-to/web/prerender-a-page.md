@@ -134,7 +134,7 @@ board is the board that the module starts with.
 page. It has no `ZeroTarget`, so the program is made for the computer that you build on:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>

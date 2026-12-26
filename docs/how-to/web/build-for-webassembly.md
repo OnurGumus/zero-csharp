@@ -110,7 +110,7 @@ in the project, you don't have to repeat it on the command line:
 <div class="lang-text" data-lang="csharp">
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>
@@ -123,7 +123,7 @@ in the project, you don't have to repeat it on the command line:
 <div class="lang-text" data-lang="fsharp">
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>
@@ -254,8 +254,8 @@ way to switch between them. Timers and channels need fibers as well.
 errors](../errors/recover-from-errors.html) explains them. They also handle an index outside an
 array and the use of a null reference.
 
-This needs an SDK newer than 0.27.0, the version in the project files above. With 0.27.0, [`catch` and `finally` never
-run](../errors/without-catch-blocks.html), so use `Catch.Run` instead.
+This needs SDK 0.28.0 or later. The project files above have it. In older versions, [`catch` and `finally` never
+run](../errors/without-catch-blocks.html), so use `Catch.Run` there instead.
 
 They can't catch an error that comes from the JavaScript side, or a WebAssembly **trap**, which
 is an error such as an illegal memory access that stops the module.

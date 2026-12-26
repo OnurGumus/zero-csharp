@@ -72,6 +72,8 @@ jobs:
           ref: sdk-v${{ inputs.version }}
           path: release-fixtures
           sparse-checkout: |
+            sdk/test/fixtures/csexceptions
+            sdk/test/fixtures/fsexceptions
             sdk/test/fixtures/csreflect
             sdk/test/fixtures/fsreflect
             sdk/test/fixtures/optional
@@ -87,11 +89,13 @@ jobs:
             sdk/test/fixtures/configurationfs
             sdk/test/fixtures/logging
             sdk/test/fixtures/loggingfs
+            sdk/test/fixtures/injection
+            sdk/test/fixtures/injectionfs
             sdk/test/fixtures/sse
             sdk/test/fixtures/websocket
             sdk/test/fixtures/websocketclient
           persist-credentials: false
-      - name: Run reflection and the optional packages
+      - name: Run exception handlers, reflection and the optional packages
         env:
           VERSION: ${{ inputs.version }}
         run: |
@@ -104,7 +108,7 @@ jobs:
             if [ -d "$fixtures/script" ]; then apps+=(script); fi
             if [ -d "$fixtures/pipelines" ]; then apps+=(pipelines); fi
             if [ -d "$fixtures/httpserver" ]; then apps+=(httpserver httpserverfs); fi
-            for app in configuration configurationfs logging loggingfs authentication authenticationfs sse websocket websocketclient; do
+            for app in csexceptions fsexceptions injection injectionfs configuration configurationfs logging loggingfs authentication authenticationfs sse websocket websocketclient; do
               if [ -d "$fixtures/$app" ]; then apps+=("$app"); fi
             done
             for app in "${apps[@]}"; do

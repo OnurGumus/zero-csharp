@@ -34,7 +34,7 @@ bin/Release/zero03/uefi-x64/Hello.efi
 To always build for UEFI, put the target in the project file:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>uefi-x64</ZeroTarget>   <!-- or uefi-arm64 -->

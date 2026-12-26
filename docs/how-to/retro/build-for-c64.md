@@ -63,7 +63,7 @@ To build for the C64 every time, put the target in the project file. Then a plai
 enough:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>c64</ZeroTarget>

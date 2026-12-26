@@ -13,16 +13,16 @@ There are two ways to give a rule more. You can let it **read fields** of an obj
 functions** of your program. In both cases you name exactly what the rule may use, and it can't reach anything
 else.
 
-The examples use `ZeroCSharp.Script` 0.27.0 in a zero program or a .NET 11 program, except for
-the [async handler](#reclaim-each-lookup-in-a-loop) and the
-[temporary HTTP lookup](#free-the-response-after-each-price-lookup). Both need a native SDK build
-newer than 0.27.0. For an ordinary .NET 8 or 10 program there is `ZeroScript` 0.1.0-preview.9.
+The examples use `ZeroCSharp.Script` 0.28.0 in a zero program or a .NET 11 program. The
+[async handler](#reclaim-each-lookup-in-a-loop) and the
+[temporary HTTP lookup](#free-the-response-after-each-price-lookup) need a native build with SDK 0.28.0 or
+later. For an ordinary .NET 8 or 10 program there is `ZeroScript` 0.1.0-preview.9.
 It doesn't have `TryAddArray`, `Bind` and
 queries such as `Where` and `Sum`, which came later.
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="ZeroCSharp.Script" Version="0.27.0" />
+  <PackageReference Include="ZeroCSharp.Script" Version="0.28.0" />
 </ItemGroup>
 ```
 

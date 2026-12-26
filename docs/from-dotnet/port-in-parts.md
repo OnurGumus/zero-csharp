@@ -118,7 +118,7 @@ let toCents (text: string) =
 Next to it, create the project file, `Engine.csproj` or `Engine.fsproj`:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFrameworks>$(ZeroFramework);net11.0</TargetFrameworks>
@@ -130,7 +130,7 @@ Next to it, create the project file, `Engine.csproj` or `Engine.fsproj`:
 <div class="fs-alt" data-format="xml"></div>
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFrameworks>$(ZeroFramework);net11.0</TargetFrameworks>
@@ -189,7 +189,7 @@ Your tests run on .NET, so they don't show whether the part works in zero mode. 
 Create `EngineCheck` with this project file:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTargets>osx-arm64;dotnet</ZeroTargets>
@@ -204,7 +204,7 @@ Create `EngineCheck` with this project file:
 <div class="fs-alt" data-format="xml"></div>
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTargets>osx-arm64;dotnet</ZeroTargets>
@@ -298,7 +298,7 @@ At some point only the start of the program is left, with the code that connects
 application to the zero SDK. Remove `PublishAot` and `TargetFramework`, and list the systems that you want:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTargets>linux-x64;win-x64;osx-arm64;dotnet</ZeroTargets>
@@ -313,7 +313,7 @@ application to the zero SDK. Remove `PublishAot` and `TargetFramework`, and list
 <div class="fs-alt" data-format="xml"></div>
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.27.0">
+<Project Sdk="ZeroCSharp.Sdk/0.28.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTargets>linux-x64;win-x64;osx-arm64;dotnet</ZeroTargets>
