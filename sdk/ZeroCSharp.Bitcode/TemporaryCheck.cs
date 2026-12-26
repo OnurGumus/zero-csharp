@@ -1376,6 +1376,8 @@ static partial class TemporaryCheck
                         result = networkResult;
                     else if (contracts != null && FileCall(call, inputs, contracts, Fresh()) is { } fileResult)
                         result = fileResult;
+                    else if (contracts != null && ConsoleRead(call, contracts, Fresh()) is { } inputResult)
+                        result = inputResult;
                     else if (contracts != null && StreamCall(call, inputs, method, op, contracts) is { } streamResult)
                         result = streamResult;
                     else if (contracts != null && WriterCall(call, inputs, contracts) is { } writeResult)

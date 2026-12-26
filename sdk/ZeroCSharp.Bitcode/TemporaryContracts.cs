@@ -177,6 +177,7 @@ static partial class TemporaryCheck
         Verify(implementation, [reader, default]);
         Verify(entry, [reader]);
         VerifyFileOperations(module, signatures);
+        VerifyConsoleInput(module, signatures);
         VerifyNetwork(module, signatures);
         VerifyTls(module, signatures);
         VerifyCertificates(module, signatures);

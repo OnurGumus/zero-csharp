@@ -5233,6 +5233,7 @@ check_temporary_contracts() {
     for method in "$@"; do
         expected=$diagnostic
         if [ "$kind" = certificates ] && [ "$method" = Roots ]; then expected='ZERO035: .*X509Certificate2Collection::Add'; fi
+        if [ "$kind" = console ] && [ "$method" = Buffer ]; then expected='ZERO035: .*In::Peek.*newarr'; fi
         if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$copy/$method.dll" "$copy/new.txt" > "$LOG" 2>&1 ||
            ! grep -q "$expected" "$LOG"; then
             fail "$name" "generated a contract for retaining $method"; return 1
@@ -6753,6 +6754,52 @@ test_temporary_file_operations() {
     pass "$name"
 }
 
+# Console.ReadLine and Console.Read read standard input for a warm-up round
+# and 100 measured ones, then the end of the input.
+test_temporary_console() {
+    local name="temporary console input" lang project dir opt guard inlined
+    local fixtures=sdk/test/fixtures/temporaryconsole
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "console-$lang")
+        cp "$fixtures/Program.$lang" "$dir/Program.$lang"
+        : > "$dir/input"
+        : > "$dir/expected"
+        for _ in $(seq 101); do
+            cat "$fixtures/input.txt" >> "$dir/input"
+            cat "$fixtures/expected.txt" >> "$dir/expected"
+        done
+        echo "Your name? 0 dishes, 0" >> "$dir/expected"
+        for opt in true false; do
+            # An F# temporary { } is only allowed where the compiler inlines it.
+            inlined=()
+            if [ "$lang-$opt" = fs-true ]; then inlined=(-p:DefineConstants=INLINED); fi
+            if ! run_in "$dir" "console-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true ${inlined[@]+"${inlined[@]}"}; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" bash -c 'exec "$0" < input' "$(exe "bin/Debug/$TFM/$project")") ||
+               ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "console-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang kept console input with Optimize=$opt"; return
+            fi
+            for guard in 'Return .*after disposal' 'Save .*saved' 'Array .*an array element' \
+                'Word .*saved' 'Late .*after disposal'; do
+                if ! grep -q "ZERO035: .*[Bb]ad$guard" "$LOG"; then
+                    fail "$name" "$lang expected ZERO035 for bad$guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" console temporaryconsole/Retain.fsx Line Builder Buffer || return
+    pass "$name"
+}
+
 test_temporary_recovery() {
     local name="temporary file recovery" lang project dir opt expect
     can_build "$name" || return
@@ -8061,7 +8108,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_script temporary_compression temporary_database temporary_arrays temporary_tensors temporary_processes temporary_network temporary_tls temporary_certificates temporary_crypto temporary_file_operations temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_script temporary_compression temporary_database temporary_arrays temporary_tensors temporary_processes temporary_network temporary_tls temporary_certificates temporary_crypto temporary_file_operations temporary_console temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database
