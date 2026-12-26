@@ -123,6 +123,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
     readonly MethodReference scopeOrder = Helper(module, lib, "ScopeOrder");
     readonly MethodReference restoreScope = Helper(module, lib, "RestoreScope");
     readonly MethodReference retainScope = Helper(module, lib, "RetainScope");
+    readonly MethodReference retainLock = Helper(module, lib, "RetainLock");
     readonly MethodReference preserveObjects = Helper(module, lib, "PreserveObjectError");
     readonly MethodReference preserveScope = Helper(module, lib, "PreserveScopeError");
     readonly MethodReference resume = Helper(module, lib, "Resume");
@@ -568,6 +569,64 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             return levels;
         }
 
+        // C# nests a catch inside the try of a trailing finally. Move only
+        // acquisitions with a pending Exit past the intervening catches.
+        // An ordinary lock statement has no intervening catch.
+        int LockDepth(Op enter, MethodReference call)
+        {
+            int at = Index(enter), catches = 0;
+            // A ref flag is the last argument. A bool result can instead
+            // be stored into the flag, including after a timeout expression.
+            var input = enter.Previous;
+            object? flag = null;
+            if (call.Parameters.LastOrDefault()?.ParameterType.FullName == "System.Boolean&")
+            {
+                if (input.OpCode.Code is not (Code.Ldloca or Code.Ldarga)) return 0;
+                flag = input.Operand;
+            }
+            else if (call.ReturnType.MetadataType == MetadataType.Boolean &&
+                enter.Next.OpCode.Code is Code.Stloc or Code.Starg)
+                flag = enter.Next.Operand;
+
+            bool direct = call.Parameters.Count == (call.HasThis ? 0 : 1);
+            for (int i = regions.Count - 1; i >= 0; i--)
+            {
+                var region = regions[i];
+                if (at < region.Begin || at >= region.End) continue;
+                var handler = region.Handlers[0];
+                if (handler.HandlerType != ExceptionHandlerType.Finally)
+                {
+                    catches++;
+                    continue;
+                }
+                bool readsFlag = false;
+                for (var op = handler.HandlerStart; op != handler.HandlerEnd; op = op.Next)
+                {
+                    if (flag != null && op.OpCode.Code is Code.Ldloc or Code.Ldarg && op.Operand == flag)
+                        readsFlag = true;
+                    if (op.OpCode.Code is Code.Call or Code.Callvirt &&
+                        op.Operand is MethodReference { Name: "Exit", DeclaringType.Scope.Name: "BflatLib" } exit &&
+                        exit.DeclaringType.FullName == call.DeclaringType.FullName &&
+                        (readsFlag || direct && SameGate(input, op.Previous)))
+                        return catches;
+                }
+            }
+            return 0;
+        }
+
+        // Match the receiver too. Two different instances can have the
+        // same field definition and still hold unrelated locks.
+        static bool SameGate(Op left, Op right)
+        {
+            while (left.OpCode == Ldfld && right.OpCode == Ldfld && left.Operand == right.Operand)
+            {
+                left = left.Previous;
+                right = right.Previous;
+            }
+            return left.OpCode.Code is Code.Ldloc or Code.Ldarg or Code.Ldsfld &&
+                left.OpCode == right.OpCode && left.Operand == right.Operand;
+        }
+
         // Async steps and closures can store a local in a generated
         // field. A callback inside a using may capture the scope safely
         // when the handler never needs that field after the block.
@@ -804,6 +863,29 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                         case Code.Localloc when state == null:
                             // The pointer could outlive the outlined try body.
                             throw owner.Unsupported("stackalloc inside a protected block");
+                        case Code.Call or Code.Callvirt when op.Operand is MethodReference
+                            { DeclaringType.FullName: "System.Threading.Monitor" or "System.Threading.Lock",
+                              DeclaringType.Scope.Name: "BflatLib", Name: "Enter" or "TryEnter" } enter:
+                            Emit(Op.Create(op.OpCode, enter));
+                            int catches = owner.LockDepth(op, enter);
+                            if (catches != 0)
+                            {
+                                // A failed TryEnter must leave the preceding
+                                // acquisition alone. Keep the caller's result.
+                                var doneTaking = Op.Create(Nop);
+                                if (enter.Name == "TryEnter")
+                                {
+                                    if (enter.ReturnType.MetadataType == MetadataType.Boolean)
+                                        Emit(Op.Create(Dup));
+                                    else
+                                        Read(owner.slots[op.Previous.Operand]);
+                                    Emit(Op.Create(Brfalse, doneTaking));
+                                }
+                                Emit(Op.Create(Ldc_I4, catches));
+                                Emit(Op.Create(Call, owner.Runtime.retainLock));
+                                Emit(doneTaking);
+                            }
+                            break;
                         case Code.Leave:
                             Leave((Op)op.Operand);
                             break;
@@ -924,11 +1006,14 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     Emit(Op.Create(Call, owner.Runtime.scopeOrder));
                     Emit(Op.Create(Stloc, latest));
                 }
+                var handlers = region.Handlers;
+                bool finallyOnly = handlers[0].HandlerType == ExceptionHandlerType.Finally;
                 var error = owner.Field(owner.Runtime.protect.ReturnType);
                 Address();
                 Emit(Op.Create(Ldftn, owner.Bind(helper)));
                 Address();
                 Emit(Op.Create(Conv_U));
+                Emit(Op.Create(finallyOnly ? Ldc_I4_0 : Ldc_I4_1));
                 Emit(Op.Create(Call, owner.stateType == null ? owner.Runtime.protect : owner.Runtime.protectGeneric));
                 Emit(Op.Create(Stfld, owner.Bind(error)));
                 if (latest != null)
@@ -948,8 +1033,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     Emit(normal);
                 }
                 var success = Op.Create(Nop);
-                var handlers = region.Handlers;
-                if (handlers[0].HandlerType == ExceptionHandlerType.Finally)
+                if (finallyOnly)
                 {
                     if (TemporaryCheck.IsScopeCleanup(handlers[0]))
                     {

@@ -2379,7 +2379,7 @@ public class ZeroFSharpNative : Task
     {
         Clean = true;
         Dictionary<string, HandlerSummaryLine> summary = ReadHandlerSummaries(HandlerSummary);
-        const string protect = "System.Runtime.CompilerServices.ExceptionRegion::Protect(System.Exception,1b,0f 01)";
+        const string protect = "System.Runtime.CompilerServices.ExceptionRegion::Protect(System.Exception,1b,0f 01,02)";
         summary.TryGetValue(protect, out var recovery);
         var protectedMethods = new Dictionary<int, int>();
         foreach (string line in RecoveryMethods ?? Array.Empty<string>())
