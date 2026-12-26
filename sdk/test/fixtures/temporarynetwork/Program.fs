@@ -194,13 +194,18 @@ let main _ =
     ask port
     showAddresses "127.0.0.1"
     showAddresses "::1"
+    // Windows retries refused loopback connections. Keep a warm-up and
+    // two measured rounds of all three refusals within the 45 s limit.
+    let refusalRounds = if OperatingSystem.IsWindows() then 2 else 32
     let mutable before = 0L
     for i in 0 .. 32 do
-        if connectWithin IPAddress.Loopback port 0 <> SocketError.TimedOut ||
-           connectWithin IPAddress.Loopback port 5000 <> SocketError.ConnectionRefused then
+        if connectWithin IPAddress.Loopback port 0 <> SocketError.TimedOut then
             failwith "connect deadline"
-        if connectOnce port <> SocketError.ConnectionRefused || connected port then
-            failwith "expected refusal"
+        if i <= refusalRounds then
+            if connectWithin IPAddress.Loopback port 5000 <> SocketError.ConnectionRefused then
+                failwith "timed refusal"
+            if connectOnce port <> SocketError.ConnectionRefused || connected port then
+                failwith "expected refusal"
         if countAddresses "localhost" = 0 then failwith "resolve"
         if i = 0 then before <- GC.GetTotalAllocatedBytes()
     if GC.GetTotalAllocatedBytes() <> before then failwith "heap grew"

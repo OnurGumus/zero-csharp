@@ -249,14 +249,21 @@ static class Program
         Ask(port);
         ShowAddresses("127.0.0.1");
         ShowAddresses("::1");
+        // Windows retries refused loopback connections. Keep a warm-up and
+        // two measured rounds of all three refusals within the 45 s limit.
+        int refusalRounds = OperatingSystem.IsWindows() ? 2 : 32;
         long before = 0;
         for (int i = 0; i <= 32; i++)
         {
-            if (ConnectWithin(IPAddress.Loopback, port, 0) != SocketError.TimedOut ||
-                ConnectWithin(IPAddress.Loopback, port, 5000) != SocketError.ConnectionRefused)
+            if (ConnectWithin(IPAddress.Loopback, port, 0) != SocketError.TimedOut)
                 throw new Exception("connect deadline");
-            if (ConnectOnce(port) != SocketError.ConnectionRefused || Connected(port))
-                throw new Exception("expected refusal");
+            if (i <= refusalRounds)
+            {
+                if (ConnectWithin(IPAddress.Loopback, port, 5000) != SocketError.ConnectionRefused)
+                    throw new Exception("timed refusal");
+                if (ConnectOnce(port) != SocketError.ConnectionRefused || Connected(port))
+                    throw new Exception("expected refusal");
+            }
             if (CountAddresses("localhost") == 0) throw new Exception("resolve");
             if (i == 0) before = GC.GetTotalAllocatedBytes();
         }

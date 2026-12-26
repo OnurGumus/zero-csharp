@@ -1,5 +1,6 @@
 """Check client wire bytes independently of the SDK's WebSocket server."""
 import base64
+from contextlib import ExitStack
 import hashlib
 import os
 from pathlib import Path
@@ -145,7 +146,9 @@ def test(client, secure, mode='', selection=b'', cases=None):
 
 if __name__ == '__main__':
     exe = Path(sys.argv[1]).resolve()
-    with tempfile.TemporaryDirectory() as work:
+    with tempfile.TemporaryDirectory() as work, ExitStack() as cleanup:
+        # Windows cannot remove the process's current directory.
+        cleanup.callback(os.chdir, Path.cwd())
         os.chdir(work)
         if sys.argv[2:3] == ['temporary']:
             temporary(exe, False)
