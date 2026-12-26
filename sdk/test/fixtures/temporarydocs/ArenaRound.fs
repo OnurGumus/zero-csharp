@@ -46,6 +46,13 @@ let checkNumbers (factor: int) =
         bigint.IsNegative(bigint.CopySign(m, -n)) &&
         m.ToByteArray().Length > 8 && m.Sign = 1
 
+#if LIST_RETURN
+let leak () =
+    use round = Temporary.Open()
+    let words = ResizeArray<string>()
+    words.Add "a"
+    words.[0]
+#endif
 #if BIGINT_LEAK
 let mutable saved = 0I
 let leak (a: bigint) (b: bigint) =

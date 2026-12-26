@@ -55,7 +55,14 @@ static class Program
             m.ToByteArray().Length > 8 && m.Sign == 1;
     }
 
-#if LOCAL_PATH_LEAK
+#if LIST_RETURN
+    static string Leak()
+    {
+        using var round = Temporary.Open();
+        var words = new System.Collections.Generic.List<string> { "a" };
+        return words[0];
+    }
+#elif LOCAL_PATH_LEAK
     static string saved;
 #elif BIGINT_LEAK
     static BigInteger saved;
