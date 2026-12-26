@@ -251,14 +251,18 @@ public static class Program
 
             // Ticks at 100, 200 and 300 ms pass unwaited for: the first wait
             // returns at once, the next at the tick at 400 ms.
+            long before = Clock.Monotonic;
             periodic.Period = TimeSpan.FromMilliseconds(100);
+            long after = Clock.Monotonic;
             Fiber.Sleep(350);
+            // A busy computer can wake this late, so count the ticks that
+            // have passed. The second wait must end at a later one.
+            long passed = Milliseconds(after) / 100;
             start = Clock.Monotonic;
             periodic.WaitForNextTick();
             Check("missed ticks: at once", Milliseconds(start) < 40);
-            start = Clock.Monotonic;
             periodic.WaitForNextTick();
-            Check("missed ticks: counted once", Milliseconds(start) >= 10);
+            Check("missed ticks: counted once", passed >= 3 && Milliseconds(before) >= (passed + 1) * 100);
             periodic.Dispose();
             Check("disposed", !periodic.WaitForNextTick());
             End("Periodic");
