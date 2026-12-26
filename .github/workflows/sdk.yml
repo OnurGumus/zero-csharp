@@ -39,9 +39,10 @@ permissions:
   pull-requests: read # the changes job lists a pull request's files
 
 jobs:
-  # Not read by the packages or their tests: the .NET harnesses and other
-  # scripts (but the two scripts that tests run), the must-not-compile
-  # programs, test.sh, the other workflows and the Markdown at the top.
+  # Not read by the packages or their tests: the .NET harnesses and most
+  # other scripts, the must-not-compile programs, test.sh, the other
+  # workflows and the Markdown at the top. read_scripts lists the scripts
+  # that are read: add one here when sdk/ or --sdk-payload starts to use it.
   changes:
     runs-on: ubuntu-24.04
     outputs:
@@ -63,9 +64,12 @@ jobs:
               --jq '.[] | [.filename, .previous_filename // ""] | @tsv' > rows.txt
           rows=$(wc -l < rows.txt)
           tr '\t' '\n' < rows.txt | sed '/^$/d' > files.txt
+          # Compiled into zero-bitcode, writing the payload, copied into a
+          # template, or used by sdk/pack.sh and sdk/test/run.sh.
+          read_scripts='scripts/((il-engine|thread-capture|no-alloc|nbody-autovec|prove/\.config)/.*|llama-model-cs\.sh|doc-programs\.py)'
           not_read='scripts/.*|tests/must-not-compile/.*|test\.sh|[^/]*\.md|\.github/workflows/(test|docs)\.yml'
           if [ "$rows" -ne "$EXPECTED" ] || [ "$rows" -ge 3000 ] ||
-             grep -qxE 'scripts/(llama-model-cs\.sh|doc-programs\.py)' files.txt ||
+             grep -qxE "$read_scripts" files.txt ||
              grep -qvxE "$not_read" files.txt; then
               sdk=true
           else
