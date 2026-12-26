@@ -56,34 +56,39 @@ namespace System.Runtime.CompilerServices
                 cleanup.Call.State = state;
                 cleanup.Leaving.Error = error;
                 cleanup.Leaving.Home = Arena.CurrentAllocator();
-                return Protect(&InvokeCleanup, &cleanup) ?? cleanup.Leaving.Error;
+                return Protect(&InvokeCleanup, &cleanup, false) ?? cleanup.Leaving.Error;
             }
         }
 
-        public static unsafe Exception? ProtectGeneric(delegate*<void*, void> body, void* state)
+        public static unsafe Exception? ProtectGeneric(delegate*<void*, void> body, void* state, bool catches)
         {
             // SAFETY: Protect completes synchronously.
             unsafe
             {
                 GenericCall call = new GenericCall { Body = body, State = state };
-                return Protect(&Invoke, &call);
+                return Protect(&Invoke, &call, catches);
             }
         }
 
-        public static unsafe Exception? Protect(delegate*<void*, void> body, void* state)
+        public static unsafe Exception? Protect(delegate*<void*, void> body, void* state, bool catches)
         {
-            // An internal mark leaves locks, handles and Catch.Defer with
-            // their public owner. A handler may still need them.
+            // A finally must still own the locks it exits (including the
+            // Monitor.Enter inside a C# lock's try). Only catches start
+            // a new lock list. Files and Defer keep their public owner.
             CatchFrame mark = default;
             mark.Kind = CatchKind.Region;
             Catch.Recovery recovery = default;
             // SAFETY: the callback and its state cannot outlive this mark.
             unsafe
             {
+                Catch.HeldLocks locks = default;
+                if (catches)
+                    Catch.BeginLocks(&mark, &locks);
                 ScratchCheckpoint scratch = default;
                 recovery.Allocator = &mark.Allocator;
                 recovery.Capture(&scratch);
                 CatchFrames.Run(&mark, body, state);
+                Catch.EndLocks(&locks, mark.Exception != null);
                 if (mark.Exception != null)
                     recovery.RestoreAllocator();
                 recovery.RestoreScratch(&scratch, mark.Exception != null);
@@ -97,6 +102,8 @@ namespace System.Runtime.CompilerServices
 
         public static void RestoreScope(ref Arena.ObjectScope scope, ref ulong latest)
             => Arena.RestoreScopeAllocator(ref scope, ref latest);
+
+        public static void RetainLock(int catches) => Catch.RetainLock(catches);
 
         public static void RetainScope(ref Arena.ObjectScope scope, int levels)
         {

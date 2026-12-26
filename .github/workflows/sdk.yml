@@ -501,11 +501,14 @@ jobs:
       - name: Call the native library built on Windows
         run: sdk/test/call-native-lib.sh built/${{ matrix.rid }}/nativelib.so
 
+  # The skip-macos-tests PR label leaves bflat-macos enabled for pack.
+  # macos-built depends on the artifacts from macos and skips with it.
   # The macOS programs and native library built on Linux and Windows
   # (sdk/test/run.sh, mac_target*, native_library_cross), run on a Mac: signed
   # ad hoc, and printing (or answering the .NET caller) what they should.
   mac-programs:
     needs: [test, windows]
+    if: github.event_name != 'pull_request' || !contains(github.event.pull_request.labels.*.name, 'skip-macos-tests')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -531,6 +534,7 @@ jobs:
 
   macos:
     needs: pack
+    if: github.event_name != 'pull_request' || !contains(github.event.pull_request.labels.*.name, 'skip-macos-tests')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

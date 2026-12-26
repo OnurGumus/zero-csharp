@@ -635,15 +635,13 @@ public static partial class Catch
             // SAFETY: call and mark are locals of this frame, which outlives
             // CatchFrames.Run. mark.Handles is this Run's list of OpenHandle,
             // which only the functions below touch.
-            if (Tracker.s_instance == null)
-                Tracker.s_instance = RunTracker.Instance;
             Call call;
             call.Invoker = invoker;
             call.Frame = frame;
             CatchFrame mark = default;
             // The locks the callback takes and doesn't leave (see "locks").
             HeldLocks locks = default;
-            mark.Locks = &locks;
+            BeginLocks(&mark, &locks);
             Recovery recovery = default;
 #if ZERO_SDK
             recovery.Allocator = &mark.Allocator;
@@ -653,11 +651,7 @@ public static partial class Catch
             CatchFrames.Run(&mark, &Trampoline, &call);
 
             Exception? error = mark.Exception;
-            // Set by the first lock taken inside a Catch.Run: a program that
-            // catches but never locks has none of the code. More may be
-            // allocated even when every lock was left: freed there too.
-            if (locks.Count != 0 || locks.More != null)
-                s_locksAfter(&locks, error != null);
+            EndLocks(&locks, error != null);
             if (error != null)
                 recovery.RestoreAllocator();
             if (mark.Handles != null)
@@ -670,20 +664,17 @@ public static partial class Catch
 
     // ---- locks ------------------------------------------------------------------
     //
-    // A Lock or Monitor lock taken inside a Catch.Run and still held when a
-    // throw jumps out would stay taken for good: the jump skips lock's
-    // finally block, and every later Enter, on any thread or fiber, would
-    // wait forever. So each Enter inside a Catch.Run is listed in the
-    // innermost one's mark, each Exit takes its entry off again, and after
-    // a throw Run leaves, newest first, what its callback took and didn't
-    // leave. One entry per Enter: a lock already held, taken again inside,
-    // goes back to the count it had. A callback that returns hands what it
-    // still holds to the Catch.Run around it, as it does files.
+    // Native throws can skip a library's lock cleanup. Each Enter is
+    // listed under the innermost Catch.Run or generated catch. Each Exit
+    // removes the newest matching entry. A throw releases the remaining
+    // entries in reverse order, preserving the caller's recursion count.
+    // Normal returns pass outstanding entries to the enclosing catch.
+    // A generated finally runs before recovery and can still call Exit.
     //
     // An entry is a Lock's LockOwner address, or a Monitor lock's object
     // address with its lowest bit set (Monitor.cs). The first InMark entries
-    // are in Invoke's own frame; more go to an array from calloc, freed when
-    // Run ends. Real .NET lists none: a throw runs lock's finally there.
+    // live on the stack. The catch frees any overflow storage on both paths.
+    // On .NET, a throw runs the library's own finally.
 
     internal struct HeldLocks
     {
@@ -692,6 +683,25 @@ public static partial class Catch
         public int Capacity;            // of More
         public unsafe nint* More;       // entries past InMark
         public nint E0, E1, E2, E3;
+    }
+
+    internal static unsafe void BeginLocks(CatchFrame* mark, HeldLocks* locks)
+    {
+        if (Tracker.s_instance == null)
+            Tracker.s_instance = RunTracker.Instance;
+        // SAFETY: the caller keeps both locals alive until EndLocks.
+        unsafe { mark->Locks = locks; }
+    }
+
+    internal static unsafe void EndLocks(HeldLocks* locks, bool failed)
+    {
+        // SAFETY: the first HoldLock installs the hook. Even an empty
+        // list may still own overflow storage that the hook must free.
+        unsafe
+        {
+            if (locks->Count != 0 || locks->More != null)
+                s_locksAfter(locks, failed);
+        }
     }
 
     // Set by the first HoldLock: what Invoke calls when its list isn't empty,
@@ -704,22 +714,90 @@ public static partial class Catch
         unsafe { return index < HeldLocks.InMark ? &held->E0 + index : held->More + (index - HeldLocks.InMark); } // SAFETY: E0..E3 are laid out in order; More has Capacity entries
     }
 
-    // From Monitor.cs, when a lock is taken: listed in the innermost
-    // Catch.Run's mark, if any. leave leaves it without calling LeaveLock.
+    // Only Catch.Run and generated catches own lists. Repair marks can
+    // point to a shared list and finally-only marks have no list at all.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static unsafe CatchFrame* LockListing(CatchFrame* frame)
+    {
+#if ZERO_SDK
+        // SAFETY: the marks belong to running calls on this stack.
+        unsafe
+        {
+            while (frame != null && (frame->Kind == CatchKind.Cleanup || frame->Locks == null))
+                frame = frame->Outer;
+            return frame;
+        }
+#else
+        unsafe { return Listing(frame); } // SAFETY: same live chain.
+#endif
+    }
+
+    // From Monitor.cs, when a lock is taken: listed under the innermost
+    // catch, if any. leave leaves it without calling LeaveLock.
     static unsafe void HoldLock(nint entry, delegate*<nint, void> leave)
     {
         unsafe
         {
             // SAFETY: the marks are in running frames of this stack; a
-            // mark's Locks is its Invoke's own list.
-            CatchFrame* frame = Listing(CatchFrames.Innermost);
+            // catch owns its list until EndLocks.
+            CatchFrame* frame = LockListing(CatchFrames.Innermost);
             if (frame == null)
                 return;
             s_leaveLock = leave;
             s_locksAfter = &LocksAfter;
+#if ZERO_SDK
+            ReleaseLocksIn = &LeaveRange;
+#endif
             Push((HeldLocks*)frame->Locks, entry);
         }
     }
+
+#if ZERO_SDK
+    // Only linked by programs that track locks. The arena calls this while
+    // all the lock owners in the half-open range are still live.
+    internal static unsafe delegate*<byte*, byte*, void> ReleaseLocksIn;
+
+    static unsafe void LeaveRange(byte* low, byte* high)
+    {
+        // SAFETY: each live catch owns one list. Walk from newest to oldest
+        // so LeaveLock removes exactly this acquisition, including recursion.
+        unsafe
+        {
+            for (CatchFrame* frame = LockListing(CatchFrames.Innermost); frame != null; frame = LockListing(frame->Outer))
+            {
+                var held = (HeldLocks*)frame->Locks;
+                for (int i = held->Count - 1; i >= 0; i--)
+                {
+                    nint entry = *Slot(held, i);
+                    byte* address = (byte*)(entry & ~(nint)1);
+                    if (address < low || address >= high) continue;
+                    LeaveLock(entry);
+                    s_leaveLock(entry);
+                }
+            }
+        }
+    }
+
+    // The matching Exit is in an enclosing finally. Keep this
+    // acquisition with the catch outside it, leaving other locks alone.
+    internal static void RetainLock(int catches)
+    {
+        // SAFETY: emitted only after Monitor or Lock records a successful acquisition.
+        // Only the catch regions between that call and its finally count.
+        unsafe
+        {
+            CatchFrame* frame = LockListing(CatchFrames.Innermost);
+            if (frame == null || frame->Kind != CatchKind.Region) return;
+            var held = (HeldLocks*)frame->Locks;
+            if (held->Count == 0) return;
+            nint entry = *Slot(held, held->Count - 1);
+            held->Count--;
+            while (catches-- > 0 && frame != null && frame->Kind == CatchKind.Region)
+                frame = LockListing(frame->Outer);
+            if (frame != null) Push((HeldLocks*)frame->Locks, entry);
+        }
+    }
+#endif
 
     static unsafe void Push(HeldLocks* held, nint entry)
     {
@@ -745,13 +823,13 @@ public static partial class Catch
     }
 
     // From Monitor.cs, when a lock is left: its newest entry comes off,
-    // in whichever Catch.Run's list it is.
+    // including entries in an enclosing catch.
     static void LeaveLock(nint entry)
     {
         unsafe
         {
             // SAFETY: as in HoldLock.
-            for (CatchFrame* frame = Listing(CatchFrames.Innermost); frame != null; frame = Listing(frame->Outer))
+            for (CatchFrame* frame = LockListing(CatchFrames.Innermost); frame != null; frame = LockListing(frame->Outer))
             {
                 HeldLocks* held = (HeldLocks*)frame->Locks;
                 for (int i = held->Count - 1; i >= 0; i--)
@@ -781,8 +859,8 @@ public static partial class Catch
     {
         unsafe
         {
-            // SAFETY: the mark has ended; the list is the running Catch.Run's
-            // around it, or null if there is none.
+            // SAFETY: the mark has ended; the list belongs to this
+            // catch or an enclosing one, or is null.
             var held = (HeldLocks*)mark->Locks;
             while (held != null && held->Count > mark->LocksBefore)
                 s_leaveLock(*Slot(held, --held->Count));
@@ -790,8 +868,7 @@ public static partial class Catch
     }
 #endif
 
-    // When a Run with a list ends: after a throw, leaves each lock, newest
-    // first; after a return, hands the entries to the Catch.Run around.
+    // Release abandoned locks or pass them to the enclosing catch.
     static unsafe void LocksAfter(HeldLocks* held, bool threw)
     {
         unsafe
@@ -805,7 +882,7 @@ public static partial class Catch
             }
             else
             {
-                CatchFrame* outer = Listing(CatchFrames.Innermost);
+                CatchFrame* outer = LockListing(CatchFrames.Innermost);
                 if (outer != null)
                     for (int i = 0; i < held->Count; i++)
                         Push((HeldLocks*)outer->Locks, *Slot(held, i));
@@ -893,10 +970,10 @@ public static partial class Catch
                     mark->Allocator.Restore();
 #endif
                 if (mark->Kind == CatchKind.Cleanup)
-                {
                     mark->Home.Use();
+                // Release locks before the scope containing them closes.
+                if (mark->Inner)
                     LeaveLocksOf(mark);
-                }
 #endif
                 CloseAll(mark);
             }
@@ -919,7 +996,7 @@ public static partial class Catch
     // in Scratch.cs, for the same the other way round).
     internal abstract class Tracker
     {
-        // Installed by Catch.Run or the first protected scope.
+        // Installed by a catch or the first protected scope.
         internal static Tracker? s_instance;
 
         internal abstract unsafe Ticket Track(nint value, delegate*<nint, void> close, delegate*<nint, void> wake, OpenHandle* reserved);
@@ -1284,7 +1361,7 @@ public static partial class Catch
     }
 #endif
 
-    // Ordinary resources and locks belong to the first public Catch.Run.
+    // Ordinary resources belong to the first public Catch.Run.
     // Object and temporary scopes follow their immediate marks.
     // A Defer callback belongs to a public Run or an internal cleanup.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

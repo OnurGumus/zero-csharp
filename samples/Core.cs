@@ -290,6 +290,16 @@ public static class Program
         }
     }
 
+    static long AllocatedBytes()
+    {
+#if ZERO_DOTNET
+        // Allocations on other runtime threads can change the process total.
+        return GC.GetAllocatedBytesForCurrentThread();
+#else
+        return GC.GetTotalAllocatedBytes();
+#endif
+    }
+
     // Hides a value from the optimizer, which would otherwise do the math at
     // build time and never run the code being tested.
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -879,17 +889,17 @@ public static class Program
         // docs:default-comparers
         // The comparer for Point calls Point.Equals(Point): no boxing.
         var points = EqualityComparer<Point>.Default;
-        long before = GC.GetTotalAllocatedBytes();
+        long before = AllocatedBytes();
         bool same = points.Equals(new Point(1, 2), new Point(1, 2));
         bool different = points.Equals(new Point(1, 2), new Point(2, 1));
         Check("IEquatable<T> struct, compared without allocating",
-            same && !different && GC.GetTotalAllocatedBytes() == before);
+            same && !different && AllocatedBytes() == before);
         // docs:end
         var signedEquality = EqualityComparer<Signed>.Default;
-        before = GC.GetTotalAllocatedBytes();
+        before = AllocatedBytes();
         Check("enum equality without allocating",
             signedEquality.Equals(Signed.Negative, (Signed)Opaque(-1))
-            && GC.GetTotalAllocatedBytes() == before);
+            && AllocatedBytes() == before);
         Check("Comparer<int>.Default",
             Comparer<int>.Default.Compare(Opaque(1), 2) < 0);
         Check("unsigned enum order",
@@ -919,10 +929,10 @@ public static class Program
             HashCode.Combine(1, 2, 3, 4) == builder.ToHashCode());
         Check("order matters", HashCode.Combine(1, 2) != HashCode.Combine(2, 1));
         Check("null hashes as zero", HashCode.Combine<string?>(null) == HashCode.Combine(0));
-        before = GC.GetTotalAllocatedBytes();
+        before = AllocatedBytes();
         int pointHash = HashCode.Combine(new Point(1, 2), Opaque(3));
         Check("a struct's hash code without allocating",
-            pointHash != 0 && GC.GetTotalAllocatedBytes() == before);
+            pointHash != 0 && AllocatedBytes() == before);
         Section("HashCode");
 
         var clicks = new Counter();

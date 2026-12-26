@@ -705,8 +705,11 @@ jobs:
           name: mac-objects
           path: zero-csharp/bin/mac/obj
 
+  # During runner shortages, label the PR before pushing. This job also
+  # runs the iOS simulator. Keep compiling the objects on Linux.
   macos:
     needs: mac-objects
+    if: github.event_name != 'pull_request' || !contains(github.event.pull_request.labels.*.name, 'skip-macos-tests')
     runs-on: macos-latest # Apple Silicon
     steps:
       - uses: actions/checkout@v4

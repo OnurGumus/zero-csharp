@@ -289,15 +289,19 @@ public readonly struct Point : IEquatable<Point>
 }
 ```
 
+The sample's `AllocatedBytes()` reads `GC.GetTotalAllocatedBytes()` in zero mode.
+On .NET it reads `GC.GetAllocatedBytesForCurrentThread()` so work on other
+threads can't affect the measurement.
+
 <!-- sample: samples/Core.cs default-comparers -->
 ```csharp
 // The comparer for Point calls Point.Equals(Point): no boxing.
 var points = EqualityComparer<Point>.Default;
-long before = GC.GetTotalAllocatedBytes();
+long before = AllocatedBytes();
 bool same = points.Equals(new Point(1, 2), new Point(1, 2));
 bool different = points.Equals(new Point(1, 2), new Point(2, 1));
 Check("IEquatable<T> struct, compared without allocating",
-    same && !different && GC.GetTotalAllocatedBytes() == before);
+    same && !different && AllocatedBytes() == before);
 ```
 
 If a struct overrides only `Equals(object)`, every comparison boxes a value first, and that
