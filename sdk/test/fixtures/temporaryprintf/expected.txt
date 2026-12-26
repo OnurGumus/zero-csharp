@@ -1,0 +1,19 @@
+Order
+Soup x 2: 4.50
+Tea   |   3
+00026 1a 2.35 2.345000e+000 true z %
+1 2 3 4 26
+  26|26|-26
+piped 26
+ Bread : 7, 007, 1.25
+1 is  Bread , 1
+2 is Bread, 7
+3 is  Bread , 7
+7 of  Bread 
+3 eggs
+3 again
+3+3=6
+4 5 <4><5>
+logged 5
+small
+built 9

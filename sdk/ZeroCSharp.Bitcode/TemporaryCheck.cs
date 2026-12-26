@@ -326,7 +326,9 @@ static partial class TemporaryCheck
             Receiver == TemporaryReceiver.Null && other.Is(TemporaryReceiver.StringBuilder) ? other :
             other.Receiver == TemporaryReceiver.Null && Is(TemporaryReceiver.StringBuilder) ? this :
             new(TemporaryFlow.Join(Origin, other.Origin), Source ?? other.Source,
-                TemporaryFlow.JoinReceiver(Receiver, other.Receiver),
+                // An array a format can read stays known as one on every path.
+                Receiver != other.Receiver && (IsFormatArray(this) || IsFormatArray(other)) ?
+                    TemporaryReceiver.FormatArray : TemporaryFlow.JoinReceiver(Receiver, other.Receiver),
                 Callback.Join(Function, other.Function));
     }
 
@@ -419,6 +421,7 @@ static partial class TemporaryCheck
         var readBeforeWrite = new Dictionary<int, Op>();
         var temporaryWrites = new Dictionary<int, string?>();
         HashSet<Op>? threadSteps = null;
+        var formats = new FormatArrays();
         bool mayBorrow = body.Any(i => i.Operand is MethodReference { ReturnType.IsByReference: true });
         Value? returned = null;
         while (pending.TryDequeue(out var next))
@@ -465,10 +468,17 @@ static partial class TemporaryCheck
                 return value;
             }
             Value Fresh() => new(TemporaryOrigin.Allocation, $"allocation at {method.Name} IL_{op.Offset:x4}");
+            // Other code can now store any object in the array.
+            Value Share(Value value)
+            {
+                if (!IsFormatArray(value)) return value;
+                if (!formats.Change()) throw Unknown(method, op, "an array of format values that is used elsewhere");
+                return value with { Receiver = TemporaryReceiver.Unknown };
+            }
             Value[] Inputs(MethodReference call, bool construct = false)
             {
                 var inputs = new Value[call.Parameters.Count + (call.HasThis ? 1 : 0)];
-                for (int i = inputs.Length - 1; i >= (construct ? 1 : 0); --i) inputs[i] = Pop();
+                for (int i = inputs.Length - 1; i >= (construct ? 1 : 0); --i) inputs[i] = Share(Pop());
                 if (construct) inputs[0] = Fresh();
                 return inputs;
             }
@@ -634,6 +644,15 @@ static partial class TemporaryCheck
                     break;
                 case Code.Ldarga: case Code.Ldarga_S:
                 case Code.Ldloca: case Code.Ldloca_S:
+                    // printf's unused arena argument.
+                    if (!library && IsPrintfArena((op.Operand as VariableDefinition)?.VariableType) &&
+                        region.Contains(op.Next) && !targets.Contains(op.Next) &&
+                        op.Next is { OpCode.Code: Code.Initobj, Operand: TypeReference empty } && IsPrintfArena(empty))
+                    {
+                        Assign(local, default);
+                        Follow(op.Next.Next, frame);
+                        continue;
+                    }
                     if (!library && op.Operand is VariableDefinition { VariableType: { FullName: ProcessTimeout } timeout } &&
                         FromCore(timeout) && region.Contains(op.Next) && !targets.Contains(op.Next) &&
                         op.Next is { OpCode.Code: Code.Initobj, Operand: TypeReference { FullName: ProcessTimeout } zero } &&
@@ -962,6 +981,10 @@ static partial class TemporaryCheck
                     else if (library && op.OpCode.Code == Code.Ldfld && owner.Is(TemporaryReceiver.JsonWriter) &&
                         op.Operand is FieldDefinition { DeclaringType.FullName: Writer, Name: "_output" })
                         stack.Add(owner with { Receiver = TemporaryReceiver.ByteBuffer });
+                    // Stores to such a field are checked, below.
+                    else if (!library && op.OpCode.Code == Code.Ldfld && owner.IsAllocation &&
+                        IsPrintfSink(((FieldReference)op.Operand).FieldType))
+                        stack.Add(owner.Read() with { Receiver = TemporaryReceiver.PrintfSink });
                     else
                         stack.Add(owner.Read(scalar));
                     break;
@@ -1018,6 +1041,18 @@ static partial class TemporaryCheck
                 case Code.Newobj when op.Operand is MethodReference made && IsHttpValue(made):
                     stack.Add(NewHttpValue(method, op, made, Inputs(made, construct: true)));
                     break;
+                case Code.Newobj when !library && op.Operand is MethodReference newFormat &&
+                    IsPrintfFormat(newFormat.DeclaringType) && contracts!.Value.Contains(PrintfAssembly):
+                    if (newFormat.Parameters.Count == 3)
+                    {
+                        if (Pop().Receiver != TemporaryReceiver.Constant)
+                            throw Unknown(method, op, "a format with %A");
+                        if (Pop().Receiver != TemporaryReceiver.FormatValues || !formats.Read())
+                            throw Unknown(method, op, "an interpolated string with a value whose ToString can run the program's code");
+                    }
+                    Pop(); // the text
+                    stack.Add(Fresh() with { Receiver = TemporaryReceiver.PrintfFormat });
+                    break;
                 case Code.Newobj:
                     var ctor = (MethodReference)op.Operand;
                     if (!ctor.HasThis || ctor.Name != ".ctor")
@@ -1025,6 +1060,16 @@ static partial class TemporaryCheck
                     // newobj consumes only explicit arguments. The implicit
                     // receiver is fresh even when all arguments came from outside.
                     var init = Inputs(ctor, construct: true);
+                    if (!library && IsPrintfSink(ctor.DeclaringType))
+                    {
+                        stack.Add(NewPrintfSink(method, op, ctor, init));
+                        break;
+                    }
+                    if (contracts != null && ctor is MethodDefinition printer && PrinterInvoke(printer, init) is { } print)
+                    {
+                        stack.Add(NewPrinter(method, op, printer, print, init, depth, contracts));
+                        break;
+                    }
                     if (contracts != null && ctor.FullName == NewThreadSource &&
                         ctor.DeclaringType.Scope is AssemblyNameReference { Name: "BflatLib" } &&
                         contracts.Value.Contains(NewThreadSource))
@@ -1194,9 +1239,13 @@ static partial class TemporaryCheck
                     Pop();
                     stack.Add(Fresh() with { Receiver = TemporaryReceiver.StringArray });
                     break;
+                case Code.Newarr when !library && op.Operand is TypeReference { MetadataType: MetadataType.Object }:
+                    Pop();
+                    stack.Add(Fresh() with { Receiver = TemporaryReceiver.FormatValues });
+                    break;
                 case Code.Newarr: Pop(); stack.Add(Fresh()); break;
                 case Code.Box when !library && op.Operand is TypeReference boxed &&
-                    FromCore(boxed) && CollectionScalar(boxed):
+                    FromCore(boxed) && (CollectionScalar(boxed) || boxed.FullName == "System.Decimal"):
                     Pop();
                     stack.Add(Fresh() with { Receiver = TemporaryReceiver.BoxedScalar });
                     break;
@@ -1242,7 +1291,10 @@ static partial class TemporaryCheck
                     Pop(); Pop(); stack.Add(default);
                     break;
                 case Code.Stfld: case Code.Stsfld:
-                    var value = Pop();
+                    var value = Share(Pop());
+                    if (!library && IsPrintfSink(((FieldReference)op.Operand).FieldType) &&
+                        value.Receiver != TemporaryReceiver.PrintfSink)
+                        throw Unknown(method, op, "an unverified printf");
                     // Fill and Dispose can dispatch through this field.
                     // Its contents must satisfy the same condition as the
                     // argument at the call site, even through a helper.
@@ -1262,9 +1314,11 @@ static partial class TemporaryCheck
                 case Code.Stelem_Any:
                     // Inlined F# Array.init and Array.map store each callback
                     // result directly. Only a local array can retain it.
-                    var item = Pop();
+                    var item = Share(Pop());
                     Pop(); // index
-                    Store(item, "an array element", Pop());
+                    var items = Pop();
+                    if (!FormatItem(item, op, targets)) Share(items);
+                    Store(item, "an array element", items);
                     break;
                 case Code.Call: case Code.Callvirt:
                     var call = (MethodReference)op.Operand;
@@ -1295,11 +1349,13 @@ static partial class TemporaryCheck
                         (threadSteps ??= []).Add(threadRead);
                         result = Fresh();
                     }
+                    else if (!library && PrintfCall(method, op, call, inputs, depth, region, targets, contracts!, Fresh()) is { } printed)
+                        result = printed;
                     else if (call.HasThis && call.Name == "Invoke" &&
                         (IsDelegate(call.DeclaringType) || IsFSharpFunction(call.DeclaringType)))
                         result = Apply(method, op, inputs[0], inputs[1..], depth, contracts);
                     else if (call.HasThis && call.Name == ".ctor" && inputs.Length == 1 &&
-                             inputs[0].IsAllocation && IsFSharpFunction(call.DeclaringType))
+                             inputs[0].IsAllocation && (IsFSharpFunction(call.DeclaringType) || IsOptimizedFunction(call.DeclaringType)))
                         result = default;
                     else if (contracts != null && !call.HasThis && call.DeclaringType.Scope.Name == "BflatLib" &&
                         call.FullName == CatchAction && contracts.Value.Contains(CatchAction))
@@ -1498,7 +1554,9 @@ static partial class TemporaryCheck
                             result = Analyze(helper, helper.Body.Instructions.ToArray(), inputs,
                                 depth + 1, -1, contracts);
                         }
-                        catch (Refusal failure) when (helper.IsSetter)
+                        // F# puts an inline printf in a function of its own when it
+                        // doesn't optimize.
+                        catch (Refusal failure) when (helper.IsSetter || helper.Name.Contains(">__debug@"))
                         {
                             throw new Refusal(method, op, failure.Id, failure.Message);
                         }
@@ -1510,7 +1568,7 @@ static partial class TemporaryCheck
                     if (call.ReturnType.MetadataType != MetadataType.Void) stack.Add(result);
                     break;
                 case Code.Ret when scope < 0:
-                    var resultValue = method.ReturnType.MetadataType == MetadataType.Void ? default : Pop();
+                    var resultValue = method.ReturnType.MetadataType == MetadataType.Void ? default : Share(Pop());
                     if (stack.Count != 0) throw Unknown(method, op, "a nonempty return stack");
                     returned = returned?.Join(resultValue) ?? resultValue;
                     continue;

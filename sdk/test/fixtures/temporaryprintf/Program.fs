@@ -1,0 +1,170 @@
+module Program
+open System
+
+// The first printf of the program runs in the scope: what the library makes
+// once must not be freed with it.
+let order (dish: string) (count: int) (price: decimal) =
+    use scope = Temporary.Open()
+    printfn "Order"
+    printf "%s x %d" dish count
+    printfn ": %M" price
+
+// docs:receipt
+let receipt (dish: string) (count: int) =
+    use scope = Temporary.Open()
+    let line = sprintf "%-6s|%4d" dish count
+    printfn "%s" line
+    line.Length
+// docs:end
+
+let shapes (n: int) (x: float) =
+    use scope = Temporary.Open()
+    printfn "%05d %x %.2f %e %b %c %%" n n x x (n > 1) 'z'
+    printfn "%d %d %d %d %d" 1 2 3 4 n
+    printfn "%*d|%O|%i" 4 n (int64 n) (0 - n)
+    n |> printfn "piped %d"
+    (sprintf "none").Length
+
+let values (n: int) (dish: string) (price: decimal) =
+    use scope = Temporary.Open()
+    printfn $"{dish}: {n}, {n:D3}, {price}"
+    for i in 1 .. 3 do
+        printfn $"{i} is {(if i % 2 = 0 then dish.Trim() else dish)}, {(if i > 1 then n else i)}"
+    let text = $"{n} of {dish}"
+    printfn "%s" text
+
+let steps (n: int) (dish: string) =
+    use scope = Temporary.Open()
+    let show = printfn "%d %s"
+    let mine = show n
+    mine dish
+    mine "again"
+    let total = sprintf "%d+%d=%d" n
+    Console.WriteLine(total n (n + n))
+
+let each (counts: int[]) =
+    use scope = Temporary.Open()
+    counts |> Array.iter (printf "%d ")
+    let texts = counts |> Array.map (sprintf "<%d>")
+    printfn "%s%s" texts[0] texts[1]
+
+// More than printf's buffer holds.
+let long () =
+    use scope = Temporary.Open()
+    let text = sprintf "%6000d" 1
+    (sprintf "%s%s" text text).Length
+
+let inline log format = printfn format
+
+let logged (n: int) =
+    use scope = Temporary.Open()
+    log "logged %d" n
+    if n > 100 then printfn "big %d" n else printfn "small"
+
+#if INLINED
+let built (n: int) = temporary {
+    printfn "built %d" n
+    return (sprintf "<%d>" n).Length }
+
+// The builder copies the text out, for its caller.
+let label (n: int) = temporary { return sprintf "label %d" n }
+#else
+let built (n: int) =
+    use scope = Temporary.Open()
+    printfn "built %d" n
+    (sprintf "<%d>" n).Length
+
+let label (n: int) = "label " + string n
+#endif
+
+#if REJECT
+type Dish = { Name: string } with override this.ToString() = this.Name
+
+let mutable saved = ""
+let kept = box { Name = "Tea" }
+let mutable printer: string -> unit = ignore
+
+let badReturn (n: int) =
+    use scope = Temporary.Open()
+    sprintf "%d" n
+
+let badSave (n: int) =
+    use scope = Temporary.Open()
+    saved <- sprintf "%d" n
+
+let badPartial (n: int) =
+    use scope = Temporary.Open()
+    printer <- printfn "%d %s" n
+
+let badError (n: int) =
+    use scope = Temporary.Open()
+    eprintfn "%d" n
+
+let badObject (dish: Dish) =
+    use scope = Temporary.Open()
+    printfn "%O" dish
+
+let badFive (dish: Dish) =
+    use scope = Temporary.Open()
+    printfn "%d %d %d %d %O" 1 2 3 4 dish
+
+let badHole (dish: Dish) =
+    use scope = Temporary.Open()
+    printfn $"{dish}"
+
+let badFunction (write: unit -> unit) =
+    use scope = Temporary.Open()
+    printfn "%t" write
+
+let badThen (n: int) =
+    use scope = Temporary.Open()
+    Printf.ksprintf (fun text -> saved <- text) "%d" n
+
+let badFormat (format: PrintfFormat<unit, unit, unit, unit, unit>) =
+    use scope = Temporary.Open()
+    printfn format
+
+// The value the format reads isn't the one it was made with.
+let badArray (other: obj) =
+    use scope = Temporary.Open()
+    let values: obj[] = [| box 1 |]
+    let format = PrintfFormat<unit, unit, unit, unit, int>("%P()", values, null)
+    values[0] <- other
+    printfn format
+
+let badCaptures (other: obj) =
+    use scope = Temporary.Open()
+    let format = PrintfFormat<unit, unit, unit, unit, int>("%P()", [| box 1 |], null)
+    format.Captures[0] <- other
+    printfn format
+
+// The same array, through the sink that a function holds.
+let badSink (counts: int[]) =
+    use scope = Temporary.Open()
+    let format = PrintfFormat<unit, unit, unit, unit, int>("%P()", [| box 1 |], null)
+    let next: string -> unit = Unchecked.defaultof<_>
+    let arena = Unchecked.defaultof<Arena>
+    let sink = PrintfSink<unit, PrintfToOut>(format.Value, format.Captures, next, arena)
+    counts |> Array.iter (fun _ ->
+        sink.Captures[0] <- kept
+        PrintfRun.Run0 sink)
+#endif
+
+[<EntryPoint>]
+let main _ =
+    let counts = [| 4; 5 |]
+    let mutable before = 0L
+    for i in 0 .. 100 do
+        order "Soup" 2 4.50m
+        if receipt "Tea" 3 <> 11 then exit 1
+        if shapes 26 2.345 <> 4 then exit 2
+        values 7 " Bread " 1.25m
+        steps 3 "eggs"
+        each counts
+        if long () <> 12000 then exit 3
+        logged 5
+        if built 9 <> 3 then exit 4
+        if i = 0 then before <- GC.GetTotalAllocatedBytes()
+        if GC.GetTotalAllocatedBytes() <> before then exit 5
+    let kept = label 12
+    if built 3 <> 3 || kept <> "label 12" then 6 else 0

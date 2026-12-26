@@ -102,6 +102,9 @@ static partial class TemporaryCheck
     static Value Apply(MethodDefinition method, Op op, Value function, Value[] arguments, int depth,
         Lazy<HashSet<string>>? contracts, bool catchAction = false)
     {
+        // Array.iter (printfn "%d"): checked where it was made.
+        if (function.Receiver == TemporaryReceiver.Printer)
+            return new Value(TemporaryOrigin.Alias, "a printf's result");
         if (function.Function is not { } callback || !callback.Target.HasBody ||
             depth >= 12 || callback.Target.Parameters.Count != arguments.Length)
             throw Unknown(method, op, "an unresolved callback");

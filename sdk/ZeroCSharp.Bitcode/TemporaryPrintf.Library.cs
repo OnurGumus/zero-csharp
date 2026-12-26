@@ -1,0 +1,147 @@
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using Op = Mono.Cecil.Cil.Instruction;
+
+namespace ZeroBitcode;
+
+static partial class TemporaryCheck
+{
+    sealed class PrintfAssemblies : DefaultAssemblyResolver
+    {
+        public ModuleDefinition Read(string file)
+        {
+            var module = ModuleDefinition.ReadModule(file, new ReaderParameters { AssemblyResolver = this });
+            RegisterAssembly(module.Assembly);
+            return module;
+        }
+    }
+
+    // Follow what a printf call runs, from the functions the compiler inlines
+    // into the program down to the console and zerocore. Nothing on the way
+    // may put an object in a static or in an object that was there before.
+    // The functions in statics are made by static constructors, which
+    // allocate outside every scope.
+    static void VerifyPrintf(string library, string printf, string core, List<string> signatures)
+    {
+        using var assemblies = new PrintfAssemblies();
+        var lib = assemblies.Read(library);
+        var fsharp = assemblies.Read(core);
+        var module = assemblies.Read(printf);
+        var seen = new HashSet<MethodDefinition>();
+
+        foreach (string name in new[] { "PrintfRun", "PrintfBuilder", "PrintfSink`2",
+            "PrintfToOut", "PrintfToOutLine", "PrintfToString" })
+            foreach (var m in Type(module, name).Methods)
+                if (!(name == "PrintfBuilder" && m.IsConstructor)) Visit(m);
+        foreach (string name in new[] { "PrintfFormat`4", "PrintfFormat`5", "FSharpFunc`2" })
+            foreach (var m in Type(fsharp, name).Methods)
+                if (!m.IsAbstract && (m.IsConstructor || m.Name is "get_Value" or "get_Captures" or "InvokeFast")) Visit(m);
+        foreach (var type in Type(fsharp, "OptimizedClosures").NestedTypes)
+            if (type.Name.StartsWith("FSharpFunc`", StringComparison.Ordinal))
+                foreach (var m in type.Methods)
+                    if (!m.IsAbstract && (m.IsConstructor || m.Name == "Invoke")) Visit(m);
+        Visit(Type(fsharp, "ExtraTopLevelOperators").Methods.Single(m => m.Name == "PrintFormatToStringThen"));
+        Visit(lib.GetType("Arena/FormatScope").Methods.Single(m => m.Name == "Dispose"));
+        signatures.Add(PrintfAssembly + " " + Fingerprint(printf));
+        signatures.Add(PrintfCore + " " + Fingerprint(core));
+
+        static TypeDefinition Type(ModuleDefinition from, string name) => from.GetType(FSharpNamespace + name) ??
+            throw new ToolFailure("temporary-contracts", $"Cannot find {name} in {from.Name}");
+
+        void Visit(MethodDefinition m)
+        {
+            if (!seen.Add(m)) return;
+            if (!m.HasBody) throw new ToolFailure("temporary-contracts", $"Cannot inspect {m.FullName}");
+            bool own = m.Module != lib;
+            foreach (var op in m.Body.Instructions)
+            {
+                bool refused = op.OpCode.Code switch
+                {
+                    // What doesn't fit in the buffer goes to the scope's allocator.
+                    Code.Calli => m.FullName != "System.Void* Arena::AllocateFormatObject(System.Void*,System.UIntPtr)",
+                    Code.Ldvirtftn or Code.Stind_Ref or Code.Cpobj => true,
+                    Code.Ldftn => own,
+                    Code.Stelem_Ref or Code.Newarr or Code.Box => !own,
+                    Code.Stsfld => own || !NativeStatic((FieldReference)op.Operand),
+                    Code.Ldsflda or Code.Stobj => own,
+                    Code.Ldsfld when own => FunctionConstructor(op) == null,
+                    Code.Stfld when own => !Initializes(m, (FieldReference)op.Operand),
+                    _ => false
+                };
+                if (refused) throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {m.FullName} at {op}");
+                if (op.OpCode.Code == Code.Ldsfld && own) VisitType(FunctionConstructor(op)!.DeclaringType);
+                if (op.Operand is not MethodReference call || FromCore(call.DeclaringType) && PrintfLeaf(call, own)) continue;
+                // The program's own function and the kind of output: the
+                // check of the program follows the one, and allows only the
+                // three kinds above for the other.
+                if (own && op.OpCode.Code == Code.Callvirt && call.HasThis &&
+                    (call.Name == "Invoke" && IsFunctionType(call.DeclaringType) ||
+                     call.DeclaringType.FullName == FSharpNamespace + "IPrintfTarget")) continue;
+                var target = FromCore(call.DeclaringType) ? null : call.Resolve();
+                if (target == null || target.IsVirtual && !target.IsFinal && own ||
+                    target.Module == lib && !(own ? PrintfOutput(target) : target.IsPInvokeImpl || !target.IsVirtual))
+                    throw new ToolFailure("temporary-contracts", $"Cannot verify {m.FullName} through {call.FullName}");
+                if (target.IsPInvokeImpl) continue;
+                if (op.OpCode.Code == Code.Newobj && !target.DeclaringType.IsValueType) VisitType(target.DeclaringType);
+                else Visit(target);
+            }
+        }
+
+        // A function made here is called later, through its base type.
+        void VisitType(TypeDefinition type)
+        {
+            foreach (var m in type.Methods)
+                if (!m.IsAbstract && !m.IsStatic && (m.IsConstructor || m.Name == "Invoke")) Visit(m);
+        }
+    }
+
+    // By name alone: FSharp.Core itself is one of the assemblies.
+    static bool IsFunctionType(TypeReference type) => type.GetElementType().FullName is { } name &&
+        (name == FSharpNamespace + "FSharpFunc`2" || name.StartsWith(OptimizedFunction, StringComparison.Ordinal));
+
+    static bool Initializes(MethodDefinition m, FieldReference field) =>
+        field.DeclaringType.GetElementType().FullName == m.DeclaringType.FullName &&
+        (m.IsConstructor || m.DeclaringType.FullName == FSharpNamespace + "FSharpRef`1");
+
+    // Numbers and native memory.
+    static bool NativeStatic(FieldReference field) => field.FieldType is PointerType or FunctionPointerType ||
+        CollectionScalar(field.FieldType) || field.FieldType.MetadataType is MetadataType.IntPtr or MetadataType.UIntPtr;
+
+    static bool PrintfOutput(MethodDefinition m) => m.FullName is
+        "Arena/FormatScope Arena::OpenFormatScope()" or "System.String Arena/FormatScope::CopyOut(System.String)" or
+        "System.String Arena::ToStringOutsideFormatScope(System.Object)" or
+        "System.Void Out::Write(System.String)" or "System.Void Out::Flush()" or "System.Void Out::Line(System.String)";
+
+    // Zerocore's members on this path. Its ToString of a number and the
+    // formatting ones keep nothing; the check of the program doesn't let
+    // any other value in, so an IFormattable is one of zerocore's.
+    static bool PrintfLeaf(MethodReference call, bool own) => own
+        ? call.DeclaringType.FullName switch
+        {
+            "System.String" => call.Name is "get_Chars" or "get_Length" or "Substring" or "Concat",
+            "System.Text.StringBuilder" => call.FullName is "System.Void System.Text.StringBuilder::.ctor()" or
+                "System.Text.StringBuilder System.Text.StringBuilder::Append(System.Char)" or
+                "System.Text.StringBuilder System.Text.StringBuilder::Append(System.String)",
+            "System.Object" or "System.ArgumentException" or "System.NotSupportedException" => call.Name is ".ctor" or "ToString",
+            "System.Math" => call.Name == "Floor",
+            "System.IDisposable" => call.Name == "Dispose", // the format scope's
+            "System.Decimal" => call.Name is "ToString" or "op_Explicit",
+            var type => type.StartsWith("System.ValueTuple`", StringComparison.Ordinal) ? call.Name == ".ctor" : call.Name == "ToString"
+        }
+        : call.DeclaringType.FullName switch
+        {
+            "System.Runtime.ObjectAllocator" => call.Name is "Get" or "Set" or "AllocateFromHeap",
+            "System.Runtime.InteropServices.NativeMemory" => call.Name is "Alloc" or "Free" or "Clear" or "Fill",
+            "System.Runtime.Platform" => call.Name is "pthread_key_create" or "pthread_getspecific" or "pthread_setspecific",
+            "System.Runtime.CompilerCache" => call.Name == "ScopeOpened",
+            "System.Runtime.LeakReport" => call.Name is "get_Enabled" or "Remove",
+            "System.Threading.Volatile" => call.Name is "Read" or "Write",
+            "System.Threading.Interlocked" => call.Name == "CompareExchange",
+            "System.Runtime.CompilerServices.Unsafe" => call.Name == "AsPointer",
+            "System.Environment" => call.Name == "FailFast",
+            CharSpanName => call.Name is ".ctor" or "get_Item" or "get_Length",
+            "System.String" => call.Name is "get_Length" or "Concat" or "GetPinnableReference",
+            "System.Object" => call.Name == "ToString",
+            _ => false
+        };
+}

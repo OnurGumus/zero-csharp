@@ -6800,6 +6800,71 @@ test_temporary_console() {
     pass "$name"
 }
 
+# F#'s printf, printfn and sprintf: a warm-up round and 100 measured ones.
+test_temporary_printf() {
+    local name="temporary F# printf" dir opt guard inlined method
+    local fixtures=sdk/test/fixtures/temporaryprintf
+    can_build "$name" || return
+    dir=$(fixture fstemporary printf-fs)
+    cp "$fixtures/Program.fs" "$dir/Program.fs"
+    awk '{print; line[NR]=$0} END {for(i=0;i<100;i++) for(j=1;j<=NR;j++) print line[j]; print "built 3"}' \
+        "$fixtures/expected.txt" > "$dir/expected"
+    for opt in true false; do
+        # A temporary { } is only allowed where the compiler inlines it.
+        inlined=()
+        if [ "$opt" = true ]; then inlined=(-p:DefineConstants=INLINED); fi
+        if ! run_in "$dir" "printf-$opt" build --no-incremental -p:Optimize="$opt" \
+            -p:ZeroDebugChecks=true -p:ZeroGuardPages=true ${inlined[@]+"${inlined[@]}"}; then
+            fail "$name" "build with Optimize=$opt"; return
+        fi
+        LOG=$dir/result
+        if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/fstemporary")") ||
+           ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+            fail "$name" "execution with Optimize=$opt"; return
+        fi
+        if run_in "$dir" "printf-$opt-reject" build -p:ZeroBuildsNative=false \
+            -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+            fail "$name" "accepted unsafe printf calls with Optimize=$opt"; return
+        fi
+        for guard in '35: .*badReturn .*after disposal' "35: .*badSave .*field 'saved'" \
+            "35: .*badPartial .*field 'printer'" '36: .*badError .*eprintf' '36: .*badObject .*type Dish' \
+            '36: .*badFive .*type Dish' '36: .*badHole .*box' '36: .*badFunction .*%a or %t' \
+            '36: .*badThen .*ksprintf' '36: .*badFormat .*PrintfFormat' '36: .*badArray .*format values' \
+            '36: .*badCaptures .*get_Captures' '36: .*badSink'; do
+            if ! grep -q "ZERO0$guard" "$LOG"; then
+                fail "$name" "expected ZERO0$guard with Optimize=$opt"; return
+            fi
+        done
+    done
+    cp "$fixtures/Target.fs" "$dir/Program.fs"
+    for opt in true false; do
+        if run_in "$dir" "printf-$opt-target" build -p:ZeroBuildsNative=false -p:Optimize="$opt" ||
+           ! grep -q 'ZERO036: .*badTarget .*a printf to PrintfToOut' "$LOG"; then
+            fail "$name" "accepted an output of the program's own with Optimize=$opt"; return
+        fi
+    done
+    # The packaging pass reads the library's side of printf. It must refuse
+    # one that keeps the text, the values or the text's builder.
+    local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
+    local tools=$payload/tools/zero-bitcode
+    for method in Text Values Builder; do
+        rm -rf "$WORK/printf-$method"
+        cp -R "$payload/ref" "$WORK/printf-$method"
+    done
+    LOG=$WORK/printf-contracts.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec "$fixtures/Retain.fsx" \
+        "$payload/ref" "$WORK/printf" > "$LOG" 2>&1; then
+        fail "$name" "could not build a retaining printf"; return
+    fi
+    for method in Text Values Builder; do
+        if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$WORK/printf-$method/BflatLib.dll" \
+            "$WORK/printf-$method/new.txt" > "$LOG" 2>&1 || ! grep -q 'ZERO035: .*saved' "$LOG"; then
+            fail "$name" "generated a contract for retaining $method"; return
+        fi
+    done
+    pass "$name"
+}
+
 test_temporary_recovery() {
     local name="temporary file recovery" lang project dir opt expect
     can_build "$name" || return
@@ -8108,7 +8173,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_script temporary_compression temporary_database temporary_arrays temporary_tensors temporary_processes temporary_network temporary_tls temporary_certificates temporary_crypto temporary_file_operations temporary_console temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_script temporary_compression temporary_database temporary_arrays temporary_tensors temporary_processes temporary_network temporary_tls temporary_certificates temporary_crypto temporary_file_operations temporary_console temporary_printf temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database
