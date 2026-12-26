@@ -53,6 +53,21 @@ let leak () =
     words.Add "a"
     words.[0]
 #endif
+#if LIST_STRUCT
+// A BigInteger can hold an array, so it isn't a plain number.
+let leak (item: bigint) =
+    use round = Temporary.Open()
+    let items = ResizeArray<bigint>()
+    items.Add item
+    items.[0]
+#endif
+#if LIST_GENERIC
+let leak<'T> (item: 'T) =
+    use round = Temporary.Open()
+    let items = ResizeArray<'T>()
+    items.Add item
+    items.[0]
+#endif
 #if BIGINT_LEAK
 let mutable saved = 0I
 let leak (a: bigint) (b: bigint) =

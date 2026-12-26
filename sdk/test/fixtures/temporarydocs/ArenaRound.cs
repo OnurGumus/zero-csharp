@@ -62,6 +62,23 @@ static class Program
         var words = new System.Collections.Generic.List<string> { "a" };
         return words[0];
     }
+#elif LIST_STRUCT
+    // A BigInteger can hold an array, so it isn't a plain number.
+    static BigInteger Leak(BigInteger item)
+    {
+        using var round = Temporary.Open();
+        var items = new System.Collections.Generic.List<BigInteger>();
+        items.Add(item);
+        return items[0];
+    }
+#elif LIST_GENERIC
+    static T Leak<T>(T item)
+    {
+        using var round = Temporary.Open();
+        var items = new System.Collections.Generic.List<T>();
+        items.Add(item);
+        return items[0];
+    }
 #elif LOCAL_PATH_LEAK
     static string saved;
 #elif BIGINT_LEAK
