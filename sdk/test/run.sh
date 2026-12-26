@@ -5136,11 +5136,11 @@ test_temporary_arena() {
                 fail "$name" "$lang failed with Optimize=$opt"; return
             fi
             for guard in ARENA_LEAK ARENA_TASK ARENA_FIBER ARENA_YIELD_LEAK LOCAL_PATH_LEAK \
-                         BIGINT_LEAK BIGINT_ARRAY BIGINT_RETURN BIGINT_TEXT BIGINT_PROVIDER; do
+                         LIST_RETURN LIST_STRUCT LIST_GENERIC BIGINT_LEAK BIGINT_ARRAY BIGINT_RETURN BIGINT_TEXT BIGINT_PROVIDER; do
                 case "$guard" in
                     ARENA_LEAK|ARENA_YIELD_LEAK|LOCAL_PATH_LEAK|BIGINT_LEAK|BIGINT_TEXT) expect='ZERO035: .*saved' ;;
                     BIGINT_ARRAY) expect='ZERO035: .*array element' ;;
-                    BIGINT_RETURN) expect='ZERO035: .*after disposal' ;;
+                    LIST_RETURN|LIST_STRUCT|LIST_GENERIC|BIGINT_RETURN) expect='ZERO035: .*after disposal' ;;
                     BIGINT_PROVIDER) expect='ZERO036: .*BigInteger.Parse' ;;
                     ARENA_TASK) expect='ZERO036: .*Task.Run' ;;
                     ARENA_FIBER) expect='ZERO036: .*Fiber.Spawn' ;;
@@ -5168,7 +5168,7 @@ test_temporary_docs() {
     can_build "$name" || return
     for lang in cs fs; do
         project=${lang}temporary
-        for example in Receipt Group Orders OrdersAsync Tickets Labels Messages PrintOrder SendOrder; do
+        for example in Receipt Group Orders OrdersAsync Tickets Labels Messages PrintOrder SendOrder Requests; do
             unsafe=false
             case "$example" in
                 Orders) expected=2000 ;;
@@ -5179,6 +5179,7 @@ test_temporary_docs() {
                 Labels) expected='pineapple needs 13 columns' ;;
                 PrintOrder) expected=$'APPLE: 3\nPEAR: 12' ;;
                 SendOrder) expected='Sent order 7: APPLE x 3' ;;
+                Requests) expected=$'1000 numbers: 500500\n10000000 numbers: too many\n2000 numbers: 2001000' ;;
                 Group) expected=2 ;;
             esac
             dir=$(fixture "$project" "docs-$example-$lang")

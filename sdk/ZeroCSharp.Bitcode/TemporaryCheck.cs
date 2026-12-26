@@ -1442,7 +1442,8 @@ static partial class TemporaryCheck
                     }
                     else if (!library && IsList(call) && call.HasThis && call.Name == "get_Item" &&
                         Takes(call, "System.Int32") && call.ReturnType.FullName == "!0")
-                        result = inputs[0].Read();
+                        // A number read from a list is a copy, as from a dictionary.
+                        result = inputs[0].Read(CollectionScalar(((GenericInstanceType)call.DeclaringType).GenericArguments[0]));
                     else if (IsList(call) && call.Name == "get_Count") result = default;
                     else if (IsList(call) && call.Name == "Add" && inputs.Length == 2)
                     {
