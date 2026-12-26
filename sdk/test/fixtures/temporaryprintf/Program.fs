@@ -132,6 +132,12 @@ let badArray (other: obj) =
     values[0] <- other
     printfn format
 
+// Only one of the branches makes an array of checked values.
+let badBranch (own: bool) (other: obj[]) =
+    use scope = Temporary.Open()
+    let values: obj[] = if own then [| box 1 |] else other
+    printfn (PrintfFormat<unit, unit, unit, unit, int>("%P()", values, null))
+
 let badCaptures (other: obj) =
     use scope = Temporary.Open()
     let format = PrintfFormat<unit, unit, unit, unit, int>("%P()", [| box 1 |], null)

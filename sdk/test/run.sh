@@ -6794,6 +6794,11 @@ test_temporary_console() {
                     fail "$name" "$lang expected ZERO035 for bad$guard with Optimize=$opt"; return
                 fi
             done
+            for guard in 'Line.*Console.ReadLine' 'Char.*Console.Read\.'; do
+                if [ "$lang" = cs ] && ! grep -q "ZERO036: .*BadAsync$guard" "$LOG"; then
+                    fail "$name" "expected ZERO036 for BadAsync$guard with Optimize=$opt"; return
+                fi
+            done
         done
     done
     check_temporary_contracts "$name" console temporaryconsole/Retain.fsx Line Builder Buffer || return
@@ -6830,6 +6835,7 @@ test_temporary_printf() {
             "35: .*badPartial .*field 'printer'" '36: .*badError .*eprintf' '36: .*badObject .*type Dish' \
             '36: .*badFive .*type Dish' '36: .*badHole .*box' '36: .*badFunction .*%a or %t' \
             '36: .*badThen .*ksprintf' '36: .*badFormat .*PrintfFormat' '36: .*badArray .*format values' \
+            '36: .*badBranch .*ToString' \
             '36: .*badCaptures .*get_Captures' '36: .*badSink'; do
             if ! grep -q "ZERO0$guard" "$LOG"; then
                 fail "$name" "expected ZERO0$guard with Optimize=$opt"; return

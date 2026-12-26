@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 
 static class Program
 {
@@ -109,6 +110,21 @@ static class Program
             last = Console.ReadLine();
         }
     }
+
+    // Waiting for input stops the other fibers too.
+    static async Task<int> BadAsyncLine(int id)
+    {
+        await Temporary.Delay(0);
+        return Console.ReadLine() == null ? 0 : id;
+    }
+
+    static async Task<int> BadAsyncChar(int id)
+    {
+        await Temporary.Delay(0);
+        return Console.Read();
+    }
+
+    static readonly Temporary.AsyncHandler lines = new(BadAsyncLine), chars = new(BadAsyncChar);
 #endif
 
     static int Main()
