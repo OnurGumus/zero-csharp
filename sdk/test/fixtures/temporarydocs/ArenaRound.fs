@@ -37,6 +37,28 @@ let localPathLength (arena: Arena) (text: string) =
 #endif
     if uri.IsFile && not uri.IsUnc then uri.LocalPath.Length else -1
 
+// A value of a built-in type is a copy, so it may leave the round.
+let numberItem (item: int) =
+    use round = Temporary.Open()
+    let items = ResizeArray<int>()
+    items.Add item
+    items.[0]
+
+let boolItem (item: bool) =
+    use round = Temporary.Open()
+    let items = ResizeArray<bool>()
+    items.Add item
+    items.[0]
+
+let charItem (item: char) =
+    use round = Temporary.Open()
+    let items = ResizeArray<char>()
+    items.Add item
+    items.[0]
+
+let checkItems () =
+    numberItem -7 = -7 && boolItem true && not (boolItem false) && charItem 'é' = 'é'
+
 let checkNumbers (factor: int) =
     use round = Temporary.Open()
     let n = 12345678901234567890123I
@@ -140,7 +162,7 @@ let worker marker =
     let path = localPathLength arena "file:///a%20b" = 4 && arena.Used = before
     let numbers =
         factorialDigits arena 100 = 158 && arena.Used = before &&
-        factorialDigits arena 20 = 19 && arena.Used = before && checkNumbers 3
+        factorialDigits arena 20 = 19 && arena.Used = before && checkNumbers 3 && checkItems ()
     let resumed = marker = 0 || (acrossYield arena marker = marker && arena.Used = before)
     arena.Destroy()
     if restored && used && path && numbers && resumed then result else -1
