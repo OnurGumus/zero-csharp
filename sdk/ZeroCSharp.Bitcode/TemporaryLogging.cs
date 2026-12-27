@@ -65,8 +65,10 @@ static partial class TemporaryCheck
     // must then only compare and return.
     static string? OwnLogger(ModuleDefinition module, HashSet<string> seen)
     {
-        // By what it takes: a class may inherit it from one that isn't an ILogger itself.
-        foreach (var asked in module.GetTypes().SelectMany(t => t.Methods).Where(m => m.Name.EndsWith("IsEnabled") &&
+        IEnumerable<TypeDefinition> loggers;
+        try { loggers = module.GetTypes().SelectMany(LoggerParts).ToHashSet(); }
+        catch (AssemblyResolutionException e) { return "a logger in " + e.AssemblyReference.Name; }
+        foreach (var asked in loggers.SelectMany(t => t.Methods).Where(m => m.Name.EndsWith("IsEnabled") &&
             !(m.IsAbstract && m.DeclaringType.IsInterface) && Takes(m, Logging + "LogLevel")))
             if (!asked.HasBody || asked.Body.Instructions.Any(i => i.OpCode.Code is Code.Newobj or Code.Newarr or Code.Box or
                 Code.Call or Code.Callvirt or Code.Calli or Code.Stsfld or Code.Stfld or Code.Stobj or Code.Stind_Ref or Code.Stelem_Ref))
@@ -82,6 +84,30 @@ static partial class TemporaryCheck
             if (OwnLogger(library.MainModule, seen) is { } own) return own;
         }
         return null;
+    }
+
+    // The types that a logger's methods may come from: its own, its bases, which
+    // need not be loggers themselves, and interfaces with a body for a method.
+    // None for a type that isn't a logger, whatever its methods are called.
+    static HashSet<TypeDefinition> LoggerParts(TypeDefinition type)
+    {
+        var parts = new HashSet<TypeDefinition>();
+        bool logger = false;
+        void Add(TypeReference? from)
+        {
+            if (from == null) return;
+            if (from.Scope is AssemblyNameReference { Name: LoggingPackage })
+            {
+                // An interface of the package has no bodies, and its classes are safe to ask.
+                logger |= from.Name is "ILogger" or "ILogger`1" || !from.Resolve().IsInterface;
+                return;
+            }
+            if (FromCore(from) || from.Resolve() is not { } own || !parts.Add(own)) return;
+            foreach (var one in own.Interfaces) Add(one.InterfaceType);
+            Add(own.BaseType);
+        }
+        Add(type);
+        return logger ? parts : [];
     }
 
     // zero-bitcode boxed-scopes, too: a logger that writes to a file, as in any

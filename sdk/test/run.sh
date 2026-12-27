@@ -1175,7 +1175,8 @@ test_log_extensions() {
     fi
     local refused what
     for refused in 'VALUE:value of type Line' 'MANY:array of values' 'DIRECT:ILogger.Log' 'BEGIN:LoggerExtensions.BeginScope' \
-        'ENABLED:may call Kept.IsEnabled' 'INHERITED:may call Curious.IsEnabled' 'DEFAULT:may call ICurious.' 'GENERIC:value of type T'; do
+        'ENABLED:may call Kept.IsEnabled' 'INHERITED:may call Curious.IsEnabled' 'BASE:may call Asks.IsEnabled' \
+        'DEFAULT:may call ICurious.' 'GENERIC:value of type T'; do
         what=${refused#*:}
         refused=${refused%%:*}
         if run_in "$dir" "logscope-$refused" build -p:DefineConstants="$refused" ||

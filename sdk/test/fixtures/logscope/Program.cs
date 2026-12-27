@@ -190,7 +190,7 @@ static class Work
         using var scope = Temporary.Open();
         if (log.IsEnabled(LogLevel.Debug)) log.LogDebug("hidden");
     }
-#elif INHERITED || DEFAULT
+#elif INHERITED || DEFAULT || BASE
     public static void Refused(ILogger log)
     {
         using var scope = Temporary.Open();
@@ -296,6 +296,27 @@ sealed class Orders(ILogger<Orders> log)
         log.LogInformation("Sent {Order}", text);
     }
 }
+
+// No logger, so asking a logger in a scope doesn't run this.
+sealed class Screen
+{
+    string _asked = "";
+    public bool IsEnabled(LogLevel level) { _asked = "asked for " + level; return _asked.Length > 0; }
+}
+
+#if BASE
+// The method is from a class that isn't a logger.
+class Asks
+{
+    string _asked = "";
+    public bool IsEnabled(LogLevel level) { _asked = "asked for " + level; return true; }
+}
+class Late : Asks, ILogger
+{
+    public IDisposable? BeginScope(object state) => null;
+    public void Log(LogLevel level, EventId id, LogValues state, Exception? exception, Func<LogValues, Exception?, string> formatter) { }
+}
+#endif
 
 #if INHERITED
 // It isn't an ILogger by its own list of interfaces.
