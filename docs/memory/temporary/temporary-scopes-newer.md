@@ -330,6 +330,11 @@ In 0.28.0, put the scope in a helper and catch in the caller.
   the `try`. The handler still allocates in the scope, and the build checks it too. Saving the
   exception in a field for later gives `ZERO035`. A `catch` inside a `finally` is still refused.
 
+Code in the scope can throw a new `Exception`, `InvalidOperationException`, `ArgumentException`,
+`FormatException` or `IOException`, with a message or without. Any other `throw new`, such as one of your
+own exception classes, is refused with `ZERO036`: return a status from the scope, and throw after it
+closes. In a function that the scope gives to `Catch.Run`, only `new IOException(message)` is accepted.
+
 In F#, use `use scope = Temporary.Open()` and `try ... with`. The same placement rules apply.
 
 A `catch` or `finally` runs with the variables as they were where the exception was thrown, so a
