@@ -467,7 +467,6 @@ static partial class TemporaryCheck
         var addressed = method.Body.Instructions.Where(i => i.OpCode.Code is Code.Ldloca or Code.Ldloca_S &&
             !(region.Contains(i) && (LookupOutput(i) || IsTrySendOut(i) || StreamOutputs(i, region, targets))))
             .Select(Local).ToHashSet();
-        bool usesNull = false;
         HashSet<Op>? threadSteps = null;
         bool mayBorrow = body.Any(i => i.Operand is MethodReference { ReturnType.IsByReference: true });
         var locals = new Slot[method.Body.Variables.Count];
@@ -554,10 +553,25 @@ static partial class TemporaryCheck
             if (mayBorrow && op.OpCode.Code is Code.Call or Code.Callvirt or Code.Newobj &&
                 op.Operand is MethodReference invoked && !NullRefTest(invoked))
                 frame.EndDictionaryLoans();
-            if (Object(op) is >= 0 and var below && below < stack.Count && stack[^(below + 1)].Truth == Truth.Null)
+            // A helper of the program is checked with its null instead.
+            if (Object(op) is >= 0 and var below && below < stack.Count && stack[^(below + 1)].Truth == Truth.Null &&
+                (library || op.Operand is not MethodDefinition))
             {
-                Throws(frame);
-                usesNull = true;
+                // Nothing is stored through null. The code after it still
+                // counts: on UEFI the program goes on.
+                for (int i = 0; i <= below; i++) Pop();
+                var gives = op.Operand switch
+                {
+                    MethodReference m => m.ReturnType,
+                    FieldReference f => f.FieldType,
+                    TypeReference t => t,
+                    _ => null,
+                };
+                bool store = op.OpCode.Code is Code.Stfld or Code.Stelem_Any or >= Code.Stelem_I and <= Code.Stelem_Ref;
+                if (!store && gives?.MetadataType != MetadataType.Void)
+                    stack.Add(Fresh().Read(op.OpCode.Code is Code.Ldlen or >= Code.Ldelem_I1 and <= Code.Ldelem_R8 ||
+                        op.OpCode.Code is not (Code.Ldflda or Code.Ldelema) && gives != null && CollectionScalar(gives)));
+                Follow(op.Next, frame);
                 continue;
             }
             int local = Local(op);
@@ -1648,7 +1662,7 @@ static partial class TemporaryCheck
             if (kept.Contains(slot) && temporaryWrites.TryGetValue(slot, out var name))
                 throw new Refusal(method, read, "ZERO035",
                     $"'{name}' may be used after disposal. Use it before closing the scope.{why}");
-        return returned ?? (usesNull ? default(Value) : throw Unknown(method, body[^1], "a body without a verified exit"));
+        return returned ?? throw Unknown(method, body[^1], "a body without a verified exit");
     }
 
     // The stfld that CheckDelegates (DependencyInjection.cs) put a condition

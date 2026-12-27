@@ -431,6 +431,29 @@ static class Program
         }
     }
 
+    static string saved = "";
+
+    // On UEFI the program goes on after using a null.
+    static void BadAfterNull(string text)
+    {
+        using var scope = Temporary.Open();
+        Box box = null!;
+        box.Text = "set";
+        saved = text.Trim();
+    }
+
+    sealed class Keeper
+    {
+        public void Keep(string text) => saved = text;
+    }
+
+    static void BadNullKeeper(string text)
+    {
+        using var scope = Temporary.Open();
+        Keeper keeper = null!;
+        keeper.Keep(text.Trim());
+    }
+
     static void Replace(Box? box, string text, Box outer)
     {
         box = box == null ? outer : box;
@@ -459,6 +482,38 @@ static class Program
             {
                 Console.WriteLine(line ?? "none");
                 if (number > 1) line = null;
+            }
+        }
+    }
+
+    // Cleared, and then set again by the same finally.
+    static void BadAgain(string text, int[] numbers)
+    {
+        string? line = "";
+        using (Temporary.Open())
+        {
+            try { Console.WriteLine(numbers[0]); }
+            finally
+            {
+                line = null;
+                line = text.Trim();
+            }
+        }
+        Console.WriteLine(line);
+    }
+
+    static void BadSometimes(string text, int[] numbers)
+    {
+        string? line = null;
+        foreach (int number in numbers)
+        {
+            using var scope = Temporary.Open();
+            if (line != null) Console.WriteLine(line);
+            try { Console.WriteLine(100 / number); }
+            finally
+            {
+                line = null;
+                if (number > 1) line = text.Trim();
             }
         }
     }

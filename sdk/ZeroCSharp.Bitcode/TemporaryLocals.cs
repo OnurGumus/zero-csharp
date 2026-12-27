@@ -62,7 +62,8 @@ static partial class TemporaryCheck
         // From where the scope puts a value there. A finally in the scope can
         // have been reached in several ways: start at every way out instead.
         var puts = body.Where(i => Local(i) == slot && !IsLoad(i) && !StoresNull(method, i)).ToList();
-        if (!puts.Any(i => handlers.Any(h => InHandler(i, h))))
+        bool direct = !puts.Any(i => handlers.Any(h => InHandler(i, h)));
+        if (direct)
             foreach (var op in puts) Go(op.Next, null);
         else
             foreach (var op in body)
@@ -79,8 +80,10 @@ static partial class TemporaryCheck
             if (Local(op) == slot)
             {
                 // A store in the scope, as in a finally on the way out, can
-                // put another temporary value there, but null holds nothing.
-                if (op.OpCode.Name.StartsWith("stloc") && (!region.Contains(op) || StoresNull(method, op))) continue;
+                // put another temporary value there. A null ends the value,
+                // but from a way out the walk can meet it before the store.
+                if (op.OpCode.Name.StartsWith("stloc") &&
+                    (!region.Contains(op) || direct && StoresNull(method, op))) continue;
                 if (op.OpCode.Name.StartsWith("ldloc") && !region.Contains(op)) reads.Add(op);
             }
             if (op.OpCode.Code is Code.Leave or Code.Leave_S)
