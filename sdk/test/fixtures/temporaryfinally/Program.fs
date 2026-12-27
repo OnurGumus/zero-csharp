@@ -40,7 +40,9 @@ let fill (text: string) (numbers: int[]) (at: int) =
         cleaned <- cleaned + numbers[at]
         box <- Box()
     finally
-        if not (isNull box) then box.Text <- text.Trim()
+        match box with
+        | null -> ()
+        | box -> box.Text <- text.Trim()
 
 let nulls (text: string) (numbers: int[]) (at: int) =
     use scope = Temporary.Open()

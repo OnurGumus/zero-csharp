@@ -197,7 +197,7 @@ static class Program
         }
     }
 
-    // Null in the finally only when it isn't used, or when using it throws.
+    // Null in the finally only when it isn't used.
     static int Opened(string name)
     {
         using var scope = Temporary.Open();
@@ -210,18 +210,6 @@ static class Program
             return stream.ReadByte();
         }
         finally { if (opened) stream.Dispose(); }
-    }
-
-    static void Unset(string text, int[] numbers, int at)
-    {
-        using var scope = Temporary.Open();
-        Box box = null!;
-        try
-        {
-            cleaned += numbers[at];
-            box = new Box();
-        }
-        finally { box.Text = text.Trim(); }
     }
 
     // The check has to finish with a variable that stays null in a loop.
@@ -431,6 +419,26 @@ static class Program
         }
     }
 
+    // The finally uses the box when the try didn't get to make it.
+    static void BadUnset(string text, int[] numbers, int at)
+    {
+        using var scope = Temporary.Open();
+        Box box = null!;
+        try
+        {
+            cleaned += numbers[at];
+            box = new Box();
+        }
+        finally { box.Text = text.Trim(); }
+    }
+
+    static void BadStoreNull(string text)
+    {
+        Box box = null!;
+        using (Temporary.Open()) box.Text = text.Trim();
+        Console.WriteLine(box.Text);
+    }
+
     static string saved = "";
 
     // On UEFI the program goes on after using a null.
@@ -452,6 +460,27 @@ static class Program
         using var scope = Temporary.Open();
         Keeper keeper = null!;
         keeper.Keep(text.Trim());
+    }
+
+    sealed class Last<T>
+    {
+        static T? last;
+        public void Keep(T value) => last = value;
+        public void KeepAny<U>(U value) => Last<U>.last = value;
+    }
+
+    static void BadNullGeneric(string text)
+    {
+        using var scope = Temporary.Open();
+        Last<string> keeper = null!;
+        keeper.Keep(text.Trim());
+    }
+
+    static void BadNullMethod(string text)
+    {
+        using var scope = Temporary.Open();
+        Last<int> keeper = null!;
+        keeper.KeepAny(text.Trim());
     }
 
     static void Replace(Box? box, string text, Box outer)
@@ -625,7 +654,6 @@ static class Program
                 TryFirst("byte.txt") != 65 || TryFirst("missing.txt") != 0 || Twice("byte.txt") != 130 ||
                 Cleared("byte.txt", " tea ", numbers) != 15 || Nulls(" tea ", numbers, 0) != 10) return 8;
             if (Opened("byte.txt") != 65 || StaysNull(5) != 5) return 14;
-            Unset(" tea ", numbers, 0);
             Inner(" tea ", numbers, 0, kept);
             Choice(" tea ", 1, kept);
             Skips(" tea ", 1, kept);
@@ -650,7 +678,6 @@ static class Program
             try { Cleared("missing.txt", " tea ", numbers); return 19; } catch (FileNotFoundException) { }
             if (UsesNull(i) != "an error") return 18;
             try { Opened("missing.txt"); return 15; } catch (FileNotFoundException) { }
-            try { Unset(" tea ", numbers, 2); return 16; } catch (NullReferenceException) { }
             if (Caught(" tea ", numbers, 2) != "an error") return 7;
         }
         Console.WriteLine("finally passed");

@@ -6819,7 +6819,7 @@ test_temporary_finally() {
         dir=$(fixture "$project" "finally-$lang")
         cp "sdk/test/fixtures/temporaryfinally/Program.$lang" "$dir/Program.$lang"
         cases='Store Round PutBack Reset Before Maybe'
-        [ "$lang" = fs ] || cases='Store Round Inner Caught PutBack Reset Lookup Before Out Second Filter Clear Again Sometimes AfterNull Later Null Boxed Maybe'
+        [ "$lang" = fs ] || cases='Store Round Inner Caught PutBack Reset Lookup Before Out Second Filter Clear Again Sometimes AfterNull Unset StoreNull Later Null Boxed Maybe'
         for opt in true false; do
             if ! run_in "$dir" "finally-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
                 -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
@@ -6842,9 +6842,11 @@ test_temporary_finally() {
             if [ "$lang" = cs ] && ! grep -q 'ZERO036: .*BadGrow .*stale value reference' "$LOG"; then
                 fail "$name" "$lang expected ZERO036 for BadGrow with Optimize=$opt"; return
             fi
-            if [ "$lang" = cs ] && ! grep -q 'ZERO036: .*BadNullKeeper .*Keeper.Keep' "$LOG"; then
-                fail "$name" "$lang expected ZERO036 for BadNullKeeper with Optimize=$opt"; return
-            fi
+            for guard in $([ "$lang" = fs ] || echo NullKeeper NullGeneric NullMethod); do
+                if ! grep -q "ZERO036: .*Bad$guard .*Keep" "$LOG"; then
+                    fail "$name" "$lang expected ZERO036 for Bad$guard with Optimize=$opt"; return
+                fi
+            done
             if [ "$lang" = cs ] && ! grep -q 'ZERO036: .*Replace ' "$LOG"; then
                 fail "$name" "$lang expected ZERO036 in the helper of BadHelper with Optimize=$opt"; return
             fi

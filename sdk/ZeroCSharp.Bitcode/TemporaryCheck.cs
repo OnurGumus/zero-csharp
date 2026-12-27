@@ -255,14 +255,13 @@ static partial class TemporaryCheck
         Code.Conv_U1 or Code.Conv_I or Code.Conv_U or
         Code.Ceq or Code.Cgt or Code.Cgt_Un or Code.Clt or Code.Clt_Un);
 
-    // How far below the top of the stack the object that an instruction uses
-    // is, or -1. The instruction throws if that is null.
+    // How far below the top of the stack the object that an instruction reads
+    // or calls is, or -1. A store keeps its own rule, also through null.
     static int Object(Op op) => op.OpCode.Code switch
     {
         Code.Callvirt => ((MethodReference)op.Operand).Parameters.Count,
         Code.Ldfld or Code.Ldflda or Code.Ldlen => 0,
-        Code.Stfld or Code.Ldelema or Code.Ldelem_Any or >= Code.Ldelem_I1 and <= Code.Ldelem_Ref => 1,
-        Code.Stelem_Any or >= Code.Stelem_I and <= Code.Stelem_Ref => 2,
+        Code.Ldelema or Code.Ldelem_Any or >= Code.Ldelem_I1 and <= Code.Ldelem_Ref => 1,
         _ => -1,
     };
 
@@ -553,12 +552,14 @@ static partial class TemporaryCheck
             if (mayBorrow && op.OpCode.Code is Code.Call or Code.Callvirt or Code.Newobj &&
                 op.Operand is MethodReference invoked && !NullRefTest(invoked))
                 frame.EndDictionaryLoans();
-            // A helper of the program is checked with its null instead.
+            // Any other method is checked with its null instead: it can keep
+            // an argument without using the null.
             if (Object(op) is >= 0 and var below && below < stack.Count && stack[^(below + 1)].Truth == Truth.Null &&
-                (library || op.Operand is not MethodDefinition))
+                (library || op.Operand is not MethodReference used || FromCore(used.DeclaringType) ||
+                    used.DeclaringType.Scope is AssemblyNameReference { Name: "BflatLib" }))
             {
-                // Nothing is stored through null. The code after it still
-                // counts: on UEFI the program goes on.
+                // This throws, but the code after it still counts: on UEFI
+                // the program goes on.
                 for (int i = 0; i <= below; i++) Pop();
                 var gives = op.Operand switch
                 {
@@ -567,8 +568,7 @@ static partial class TemporaryCheck
                     TypeReference t => t,
                     _ => null,
                 };
-                bool store = op.OpCode.Code is Code.Stfld or Code.Stelem_Any or >= Code.Stelem_I and <= Code.Stelem_Ref;
-                if (!store && gives?.MetadataType != MetadataType.Void)
+                if (gives?.MetadataType != MetadataType.Void)
                     stack.Add(Fresh().Read(op.OpCode.Code is Code.Ldlen or >= Code.Ldelem_I1 and <= Code.Ldelem_R8 ||
                         op.OpCode.Code is not (Code.Ldflda or Code.Ldelema) && gives != null && CollectionScalar(gives)));
                 Follow(op.Next, frame);
