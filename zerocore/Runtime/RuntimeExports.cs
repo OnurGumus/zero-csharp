@@ -129,7 +129,7 @@ namespace System.Runtime
         {
             if (type->IsNullable)
                 Environment.FailFast("Boxing a nullable struct isn't supported");
-            object box = RhpNewFast(type);
+            object box = sizeof(nint) == 4 && type->RequiresAlign8 ? RhpNewFastMisalign(type) : RhpNewFast(type);
             ref byte target = ref Unsafe.As<RawData>(box).Data;
             for (uint i = 0; i < type->ValueTypeSize; i++)
                 Unsafe.Add(ref target, (nint)i) = Unsafe.Add(ref data, (nint)i);
