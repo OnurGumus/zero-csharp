@@ -95,6 +95,23 @@ static partial class TemporaryCheck
         return reads.MinBy(i => i.Offset);
     }
 
+    // A local that is null each time the scope opens: nothing outside the
+    // scope stores anything else there, and what the scope stores can't come
+    // back to Open. fsc leaves out the store of a first null.
+    static bool StartsNull(MethodDefinition method, Op[] body, HashSet<Op> region, int slot, bool canReopen, Op? opening)
+    {
+        var type = method.Body.Variables[slot].VariableType;
+        if (type.IsValueType || type.IsGenericParameter || type.IsByReference || type.IsPointer || !method.Body.InitLocals)
+            return false;
+        var stores = method.Body.Instructions.Where(i => Local(i) == slot && i.OpCode.Name.StartsWith("stloc")).ToList();
+        if (stores.Any(i => !region.Contains(i) && (i.Previous?.OpCode.Code != Code.Ldnull ||
+            method.Body.Instructions.Any(j => j.Operand == i || j.Operand is Op[] arms && arms.Contains(i)))))
+            return false;
+        if (!canReopen || !stores.Any(region.Contains)) return true;
+        ReadAfterScope(method, body, region, slot, opening, out bool reopens);
+        return !reopens;
+    }
+
     static bool InHandler(Op op, ExceptionHandler h) =>
         op.Offset >= h.HandlerStart.Offset && (h.HandlerEnd == null || op.Offset < h.HandlerEnd.Offset);
 

@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 
 // An exception runs a finally in a scope with the locals as they were where
 // it was thrown, not as they are at the end of the try.
@@ -70,6 +71,24 @@ static class Program
             return stream.ReadByte();
         }
         finally { stream?.Dispose(); }
+    }
+
+    // Null before the scope opens.
+    static int LastByte(string name, int rounds)
+    {
+        int last = 0;
+        for (int i = 0; i < rounds; i++)
+        {
+            Stream? stream = null;
+            using var scope = Temporary.Open();
+            try
+            {
+                stream = File.OpenRead(name);
+                last = stream.ReadByte();
+            }
+            finally { stream?.Dispose(); }
+        }
+        return last;
     }
 
     static int Nulls(string text, int[] numbers, int at)
@@ -152,6 +171,26 @@ static class Program
         {
             if (count + 1 > 0) box = first;
             else box = second;
+            cleaned += 100 / count;
+        }
+        finally { box.Text = text.Trim(); }
+    }
+
+    // The call is on one path only, and nothing throws on the other.
+    static void Skips(string text, int count, Box outer)
+    {
+        using var scope = Temporary.Open();
+        var first = new Box();
+        var second = new Box();
+        Box box = outer;
+        try
+        {
+            if (count > 1)
+            {
+                box = first;
+                Console.WriteLine("more than one");
+            }
+            box = second;
             cleaned += 100 / count;
         }
         finally { box.Text = text.Trim(); }
@@ -266,6 +305,53 @@ static class Program
         }
     }
 
+    // The box of the last round, which is only null in the first.
+    static void BadBefore(string text, int[] numbers)
+    {
+        Box? box = null;
+        foreach (int number in numbers)
+        {
+            using var scope = Temporary.Open();
+            if (box != null) Console.WriteLine(box.Text);
+            box = new Box();
+            box.Text = text.Trim();
+        }
+    }
+
+    static void BadLater(string text, int[] numbers, Box outer)
+    {
+        Box? box = null;
+        foreach (int number in numbers)
+        {
+            using var scope = Temporary.Open();
+            if (box != null) box.Text = text.Trim();
+            box = outer;
+        }
+    }
+
+    static void Grow(Dictionary<string, int> counts, int[] numbers, int at)
+    {
+        counts.EnsureCapacity(100);
+        Console.WriteLine(numbers[at]);
+    }
+
+    // Grow moves the entries and then throws: the inner try, which starts
+    // right after the call, never runs.
+    static void BadGrow(int[] numbers, int at)
+    {
+        using var scope = Temporary.Open();
+        var counts = new Dictionary<string, int>();
+        var keys = counts.GetAlternateLookup<ReadOnlySpan<char>>();
+        ref int count = ref CollectionsMarshal.GetValueRefOrAddDefault(keys, "a".AsSpan(), out _);
+        try
+        {
+            Grow(counts, numbers, at);
+            try { Console.WriteLine("grown"); }
+            finally { count = ref CollectionsMarshal.GetValueRefOrAddDefault(keys, "b".AsSpan(), out _); }
+        }
+        finally { count++; }
+    }
+
     static bool Find(out Box box, Box outer) { box = outer; return true; }
 
     // Set through its address, so it isn't null any more.
@@ -312,11 +398,12 @@ static class Program
         {
             if (Work(" tea ", numbers, 0) != 10 || Work(" tea ", numbers, 1) != 6) return 1;
             if (Rounds(" tea ", numbers) != 21) return 2;
-            if (FirstByte("byte.txt") != 65 || Nulls(" tea ", numbers, 0) != 10) return 8;
+            if (FirstByte("byte.txt") != 65 || LastByte("byte.txt", 2) != 65 || Nulls(" tea ", numbers, 0) != 10) return 8;
             if (Opened("byte.txt") != 65 || StaysNull(5) != 5) return 14;
             Unset(" tea ", numbers, 0);
             Inner(" tea ", numbers, 0, kept);
             Choice(" tea ", 1, kept);
+            Skips(" tea ", 1, kept);
             if (kept.Text != "" || Reset(" tea ", numbers) != 21) return 9;
             if (i == 0) before = GC.GetTotalAllocatedBytes();
             if (GC.GetTotalAllocatedBytes() != before) return 4;

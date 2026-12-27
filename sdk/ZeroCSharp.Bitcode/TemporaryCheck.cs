@@ -455,9 +455,8 @@ static partial class TemporaryCheck
         // can reuse the current frame without copying the locals and stack.
         var entries = new Dictionary<(Op, Exit?), Frame>();
         var pending = new Queue<(Op At, Exit? Exit, Frame Frame)>();
-        pending.Enqueue((body[0], null, new Frame(new Slot[method.Body.Variables.Count], [])));
         bool canReopen = scope >= 0 && CanReopen(body[0]);
-        var readBeforeWrite = new Dictionary<int, Op>();
+        var readBeforeWrite = new Dictionary<int, (Op Read, string Why)>();
         var temporaryWrites = new Dictionary<int, string?>();
         // Locals that can still hold a value of the last round when the
         // scope opens again.
@@ -468,6 +467,13 @@ static partial class TemporaryCheck
             .Select(Local).ToHashSet();
         HashSet<Op>? threadSteps = null;
         bool mayBorrow = body.Any(i => i.Operand is MethodReference { ReturnType.IsByReference: true });
+        var locals = new Slot[method.Body.Variables.Count];
+        if (!library)
+            for (int i = 0; i < locals.Length; i++)
+                if (!addressed.Contains(i) && StartsNull(method, body, region, i, canReopen, opening))
+                    locals[i] = new Slot(new Value(TemporaryOrigin.Outside, null, TemporaryReceiver.Constant,
+                        Truth: Truth.Null), false);
+        pending.Enqueue((body[0], null, new Frame(locals, [])));
         Value? returned = null;
         var cleanups = nested?.Select(h => h.HandlerStart).ToHashSet() ?? [];
         while (pending.TryDequeue(out var next))
@@ -485,22 +491,26 @@ static partial class TemporaryCheck
                 else entries.Add((op, exit), frame.Copy());
             }
             // An exception runs the finally around it with the locals as they
-            // are here, which can still hold what they held before the try. A
-            // call can also store through an address and then throw.
-            void Throws(bool ends = false)
+            // are here, which can still hold what they held before the try.
+            void Throws(Frame state)
             {
                 var h = nested?.Where(h => Within(op, h.TryStart, h.TryEnd))
                     .MinBy(h => h.TryEnd.Offset - h.TryStart.Offset);
-                if (h != null && (ends || CanThrow(op) ||
-                    op != h.TryStart && op.Previous.OpCode.FlowControl == FlowControl.Call))
-                    pending.Enqueue((h.HandlerStart, null, new Frame([.. frame.Locals], [])));
+                if (h != null) pending.Enqueue((h.HandlerStart, null, new Frame([.. state.Locals], [])));
             }
-            Throws();
+            if (CanThrow(op)) Throws(frame);
+            // Only an exception gets into a finally without a way out.
+            string afterThrow = exit == null && nested != null && nested.Any(h => InHandler(op, h))
+                ? " An exception can run this finally before the try has set its variables." : "";
             var stack = frame.Stack;
             void Follow(Op? target, Frame state)
             {
                 if (target == null || !region.Contains(target))
                     throw Unknown(method, op, "control flow outside the checked body");
+                // A call can change what a local holds and then throw.
+                if (nested != null && op.OpCode.FlowControl is not (FlowControl.Branch or FlowControl.Cond_Branch) &&
+                    Range(op, target).Any(i => i.OpCode.FlowControl == FlowControl.Call))
+                    Throws(state);
                 pending.Enqueue((target, exit, state));
             }
             // To the next finally on the way out, or to where the leave goes.
@@ -536,14 +546,14 @@ static partial class TemporaryCheck
             void Store(Value value, string target, Value receiver = default)
             {
                 if (!TemporaryFlow.CanStore(receiver.Origin, value.Origin))
-                    throw new Refusal(method, op, "ZERO035", $"'{value.Source}' can outlive its temporary scope through {target}. Keep it local or copy it to longer-lived storage.");
+                    throw new Refusal(method, op, "ZERO035", $"'{value.Source}' can outlive its temporary scope through {target}. Keep it local or copy it to longer-lived storage.{afterThrow}");
             }
             if (mayBorrow && op.OpCode.Code is Code.Call or Code.Callvirt or Code.Newobj &&
                 op.Operand is MethodReference invoked && !NullRefTest(invoked))
                 frame.EndDictionaryLoans();
             if (Object(op) is >= 0 and var below && below < stack.Count && stack[^(below + 1)].Truth == Truth.Null)
             {
-                Throws(ends: true);
+                Throws(frame);
                 continue;
             }
             int local = Local(op);
@@ -552,7 +562,7 @@ static partial class TemporaryCheck
                 int index = Local(load);
                 if (index == scope && scope >= 0) throw Unknown(method, load, "a scope copy");
                 if (index >= 0 && canReopen && !frame.Locals[index].Written)
-                    readBeforeWrite.TryAdd(index, load);
+                    readBeforeWrite.TryAdd(index, (load, afterThrow));
             }
 
             void Assign(int local, Value source)
@@ -646,7 +656,7 @@ static partial class TemporaryCheck
                 // Reached by an exception, which goes on to the next finally
                 // with what this one stored.
                 case Code.Endfinally when nested != null:
-                    Throws(ends: true);
+                    Throws(frame);
                     continue;
                 case Code.Ldarg_0: case Code.Ldarg_1: case Code.Ldarg_2: case Code.Ldarg_3:
                 case Code.Ldarg_S: case Code.Ldarg:
@@ -1284,6 +1294,11 @@ static partial class TemporaryCheck
                     stack.Add(Fresh() with { Receiver = TemporaryReceiver.StringArray });
                     break;
                 case Code.Newarr: Pop(); stack.Add(Fresh()); break;
+                // F#'s isNull: the box is only tested, so the value stays as it
+                // is for the branch.
+                case Code.Box when !library && !targets.Contains(op.Next) &&
+                    op.Next?.OpCode.Code is Code.Brtrue or Code.Brtrue_S or Code.Brfalse or Code.Brfalse_S:
+                    break;
                 case Code.Box when !library && op.Operand is TypeReference boxed &&
                     FromCore(boxed) && CollectionScalar(boxed):
                     Pop();
@@ -1597,7 +1612,7 @@ static partial class TemporaryCheck
                         }
                         catch (Refusal failure) when (helper.IsSetter)
                         {
-                            throw new Refusal(method, op, failure.Id, failure.Message);
+                            throw new Refusal(method, op, failure.Id, failure.Message + afterThrow);
                         }
                     }
                     else
@@ -1619,10 +1634,10 @@ static partial class TemporaryCheck
         }
         // A loop around the scope can reuse a local from a disposed round.
         // The read and write can be on different paths, visited in either order.
-        foreach (var (slot, read) in readBeforeWrite)
+        foreach (var (slot, (read, why)) in readBeforeWrite)
             if (kept.Contains(slot) && temporaryWrites.TryGetValue(slot, out var name))
                 throw new Refusal(method, read, "ZERO035",
-                    $"'{name}' may be used after disposal. Use it before closing the scope.");
+                    $"'{name}' may be used after disposal. Use it before closing the scope.{why}");
         return returned ?? throw Unknown(method, body[^1], "a body without a verified exit");
     }
 

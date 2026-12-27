@@ -6818,8 +6818,8 @@ test_temporary_finally() {
         project=${lang}temporary
         dir=$(fixture "$project" "finally-$lang")
         cp "sdk/test/fixtures/temporaryfinally/Program.$lang" "$dir/Program.$lang"
-        cases='Store Round'
-        [ "$lang" = fs ] || cases='Store Round Inner Caught PutBack Reset Lookup Null Maybe'
+        cases='Store Round PutBack Reset Before Maybe'
+        [ "$lang" = fs ] || cases='Store Round Inner Caught PutBack Reset Lookup Before Later Null Maybe'
         for opt in true false; do
             if ! run_in "$dir" "finally-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
                 -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
@@ -6837,6 +6837,14 @@ test_temporary_finally() {
             for guard in $cases; do
                 if ! grep -q "ZERO035: .*[Bb]ad$guard" "$LOG"; then
                     fail "$name" "$lang expected ZERO035 for bad$guard with Optimize=$opt"; return
+                fi
+            done
+            if [ "$lang" = cs ] && ! grep -q 'ZERO036: .*BadGrow .*stale value reference' "$LOG"; then
+                fail "$name" "$lang expected ZERO036 for BadGrow with Optimize=$opt"; return
+            fi
+            for guard in Store Round; do
+                if ! grep -q "ZERO035: .*[Bb]ad$guard.*An exception can run this finally" "$LOG"; then
+                    fail "$name" "$lang didn't name the exception for bad$guard with Optimize=$opt"; return
                 fi
             done
         done
