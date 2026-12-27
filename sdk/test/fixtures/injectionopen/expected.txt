@@ -98,8 +98,11 @@ swapped, with a constraint, alone: ArgumentException: GenericArguments[0], 'Syst
 a list of the program's own: 1
 another class, with a constraint: 1
 long type: True
+long type through generic code: TrueTrueTrue
+variance, a delegate: a texta text
 an overload that isn't called: holds a struct
 variance, an object: shown: text
+variance, an array: shown: textshown:  in a class1
 variance, null in a list: True,False
 variance, a class: shown: textshown:  in a list
 open generics passed

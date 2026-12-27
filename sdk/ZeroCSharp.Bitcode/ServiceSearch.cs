@@ -25,12 +25,14 @@ sealed partial class Reflection
         // class that needs itself with a longer type until an exact registration ends that. If
         // the program needs one after all, the container says that it isn't registered.
         const int Deepest = 12;
-        // A longer one may be in the source: then what it needs may be a little longer still.
-        const int DeeperThanWritten = 4;
+        // One that is in the source, with its parts, counts as if it had none: the program
+        // can be that long, and only what is made of it has to end.
+        readonly HashSet<string> written = new();
         int deepest;
         // Virtual methods that each return a longer type multiply. After this many, only
         // short types are followed further.
         const int Most = 100_000, DeepestOfMany = 4;
+        const int DeeperThanWritten = 4;
 
         // By name: two references with different versions are resolved to two of it.
         readonly HashSet<string> modules;
@@ -60,21 +62,30 @@ sealed partial class Reflection
             Any = methods.Any(m => KindOf(m).Registers);
             if (!Any) return; // typeof(List<>) for something else
             foreach (var method in methods) FindOpen(method, [], []);
-            var written = methods.SelectMany(m => m.Body.Instructions).Select(i => i.Operand).OfType<MemberReference>().SelectMany(Mentioned)
-                .Where(t => t is GenericInstanceType && !t.ContainsGenericParameter && Depth(t) > Deepest - DeeperThanWritten).ToArray();
+            // Also what only a constructor takes or a class derives from.
+            var types = from.SelectMany(m => m.GetTypes()).ToArray();
+            var longOpen = new List<TypeReference>();
+            foreach (var type in methods.SelectMany(m => m.Body.Instructions).Select(i => i.Operand).OfType<MemberReference>().SelectMany(Mentioned)
+                .Concat(types.SelectMany(t => t.Methods).Where(m => m.IsConstructor).SelectMany(m => m.Parameters).Select(p => p.ParameterType))
+                .Concat(types.SelectMany(t => t.Interfaces.Select(i => i.InterfaceType).Append(t.BaseType)).Where(t => t != null)))
+            {
+                if (type is not (GenericInstanceType or ArrayType) || Depth(type) <= DeepestOfMany) continue;
+                if (!type.ContainsGenericParameter) AddWritten(type);
+                else if (Depth(type) > Deepest - DeeperThanWritten) longOpen.Add(type);
+            }
             // Again if generic code named more open types: what was read may ask for those.
             for (int known = -1; known != Open.Count;)
             {
                 known = Open.Count;
-                // Only for a service: another long type would let classes multiply for nothing.
-                deepest = written.Where(t => Generics(t).Any(IsOpenService)).Select(t => Depth(t) + DeeperThanWritten).Append(Deepest).Max();
+                // Generic code may close a long one with an argument that is a little longer still.
+                deepest = longOpen.Where(t => Generics(t).Any(IsOpenService)).Select(t => Depth(t) + DeeperThanWritten).Append(Deepest).Max();
                 queued.Clear();
                 seen.Clear();
                 Closed.Clear();
                 Keys.Clear();
                 Asked.Clear();
                 foreach (var method in methods) Read(method, [], []);
-                foreach (var type in from.SelectMany(m => m.GetTypes()).Where(t => !t.HasGenericParameters))
+                foreach (var type in types.Where(t => !t.HasGenericParameters))
                     IfFound(() => SeeBases(type));
                 while (code.TryDequeue(out var next)) Read(next.Method, next.Types, next.Methods);
             }
@@ -320,12 +331,20 @@ sealed partial class Reflection
             _ => 0
         };
 
+        void AddWritten(TypeReference type)
+        {
+            if (type is not (GenericInstanceType or ArrayType) || !written.Add(Id(type))) return;
+            if (type is ArrayType array) AddWritten(array.ElementType);
+            else foreach (var argument in ((GenericInstanceType)type).GenericArguments) AddWritten(argument);
+        }
+
         // Neither deep nor wide: (T, T, T) of (T, T, T) of... has ever more parts.
         bool IsShort(TypeReference type)
         {
             int parts = 0;
             bool Look(TypeReference part, int depth) => ++parts <= 1000 && depth <= deepest && part switch
             {
+                GenericInstanceType or ArrayType when written.Count > 0 && written.Contains(Id(part)) => true,
                 GenericInstanceType generic => generic.GenericArguments.All(a => Look(a, depth + 1)),
                 ArrayType array => Look(array.ElementType, depth + 1),
                 _ => true

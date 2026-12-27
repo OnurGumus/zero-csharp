@@ -278,17 +278,26 @@ namespace System.Runtime
         internal static T? AsInterface<T>(object value) where T : class =>
             Assignable(value.m_pEEType, MethodTable.Of<T>(), null) ? Unsafe.As<T>(value) : null;
 
-        // The same for a package that looks after objects by their Type. Not
-        // where calls don't know variance either: the cast says so at once.
-        internal static bool Is<T>(object value)
-        {
-            MethodTable* type = MethodTable.Of<T>();
-            return !InterfaceDispatch.VariantDispatch || type->IsValueType || type->IsNullable ? value is T : Assignable(value.m_pEEType, type, null);
-        }
+        // The same for a package that looks after objects by their Type.
+        internal static bool Is<T>(object value) => NeedsCast(MethodTable.Of<T>())
+            ? value is T : Assignable(value.m_pEEType, MethodTable.Of<T>(), null);
 
         internal static T To<T>(object? value) =>
-            InterfaceDispatch.VariantDispatch && value != null && MethodTable.Of<T>()->HasGenericVariance && Is<T>(value)
+            value != null && !NeedsCast(MethodTable.Of<T>()) && Assignable(value.m_pEEType, MethodTable.Of<T>(), null)
                 ? Unsafe.As<object, T>(ref value) : (T)value!;
+
+        // A struct has to be unboxed. And where interface calls don't know
+        // variance, the ordinary cast says so at once, also for an array of them.
+        private static bool NeedsCast(MethodTable* type)
+        {
+            if (type->IsValueType || type->IsNullable)
+                return true;
+            if (InterfaceDispatch.VariantDispatch)
+                return false;
+            while (type->IsParameterized)
+                type = type->ElementType;
+            return type->IsInterface;
+        }
 
         // Runtime casts still stop where variance could change the answer.
         // Implicit interface calls take the separate dispatch path above.

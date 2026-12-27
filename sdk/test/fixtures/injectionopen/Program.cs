@@ -460,6 +460,18 @@ static class Program
             using var p = Build(s => s.AddSingleton(typeof(IRepo<>), typeof(Repo<>)));
             return "" + (p.GetRequiredService<IRepo<int[][][][][][][][][][][][][][]>>() != null);
         });
+        Case("long type through generic code", () =>
+        {
+            using var p = Build(s => s.AddSingleton(typeof(IRepo<>), typeof(Repo<>)).AddSingleton(typeof(LongShop)));
+            return "" + (GenericJobs.Repo<List<int[][][][][][][][][][][][][]>>(p) != null) + (GenericJobs.LongRepo<long>(p) != null) +
+                p.GetRequiredService<LongShop>().HasRepo;
+        });
+        Case("variance, a delegate", () =>
+        {
+            Func<string> text = () => "a text";
+            using var p = Build(s => s.AddSingleton<Func<object>>(text).AddSingleton(typeof(Func<IComparable>), text));
+            return "" + p.GetRequiredService<Func<object>>()() + p.GetRequiredService<Func<IComparable>>()();
+        });
         Case("an overload that isn't called", () =>
         {
             using var p = Build(s => GenericJobs.Register(s, new Registers()));
@@ -470,6 +482,13 @@ static class Program
         {
             using var p = Build(s => s.AddSingleton(typeof(IShow<string>), new ShowAny()));
             return p.GetRequiredService<IShow<string>>().Show("text");
+        });
+        Case("variance, an array", () =>
+        {
+            IShow<object>[] shows = [new ShowAny()];
+            using var p = Build(s => s.AddSingleton(typeof(IShow<string>[]), shows).AddSingleton<ShowAll>());
+            return p.GetRequiredService<IShow<string>[]>()[0].Show("text") + p.GetRequiredService<ShowAll>().Text +
+                p.GetServices<IShow<string>[]>().First().Length;
         });
         Case("variance, null in a list", () =>
         {
@@ -489,6 +508,8 @@ static class Program
 class NoRepo<T> where T : struct { }
 interface IShow<in T> { string Show(T value); }
 class ShowAny : IShow<object> { public string Show(object value) => "shown: " + value; }
+class LongShop(IRepo<byte[][][][][][][][][][][][][][]> repo) { public bool HasRepo => repo != null; }
+class ShowAll(IShow<string>[] shows) { public string Text => shows[0].Show(" in a class"); }
 class Holder<T> where T : struct { public string Name => "holds a struct"; }
 class ClassHolder<T> where T : class { }
 interface IRegisters
@@ -526,6 +547,8 @@ struct Visitor : IVisitor
 static class GenericJobs
 {
     public static string Static<J>(IServiceProvider p) where J : IGenericJob => J.Run<AskedByStatic>(p);
+    public static IRepo<T> Repo<T>(IServiceProvider p) => p.GetRequiredService<IRepo<T>>();
+    public static object LongRepo<T>(IServiceProvider p) => p.GetRequiredService<IRepo<T[][][][][][][][][][][][][]>>();
     public static void Register<R>(IServiceCollection s, R registers) where R : struct, IRegisters => registers.Add(s, 1);
     public static string Visit<V>(IServiceProvider p, V visitor) where V : struct, IVisitor => visitor.Visit<AskedByVisitor>(p);
 }
