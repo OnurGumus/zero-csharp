@@ -242,6 +242,12 @@ static partial class TemporaryCheck
     // can't change what is known about a local on the normal path.
     sealed record Exit(Op Leave, int Started, Exit? Outer);
 
+    // Moving values between the stack and the locals, and jumps, can't.
+    static bool CanThrow(Op op) => op.OpCode.Code is not (Code.Nop or Code.Dup or Code.Pop or
+        Code.Br or Code.Br_S or Code.Leave or Code.Leave_S or Code.Endfinally or Code.Ldnull or Code.Ldstr or
+        >= Code.Ldarg_0 and <= Code.Stloc_3 or Code.Ldarg or Code.Ldarg_S or Code.Ldloc or Code.Ldloc_S or
+        Code.Stloc or Code.Stloc_S or >= Code.Ldc_I4_M1 and <= Code.Ldc_R8);
+
     static IEnumerable<Op> Range(Op start, Op end)
     {
         for (var op = start; op != end; op = op.Next)
@@ -421,10 +427,11 @@ static partial class TemporaryCheck
         HashSet<Op>? threadSteps = null;
         bool mayBorrow = body.Any(i => i.Operand is MethodReference { ReturnType.IsByReference: true });
         Value? returned = null;
+        var cleanups = nested?.Select(h => h.HandlerStart).ToHashSet() ?? [];
         while (pending.TryDequeue(out var next))
         {
             var (op, exit, frame) = next;
-            if (targets.Contains(op))
+            if (targets.Contains(op) || cleanups.Contains(op))
             {
                 if (entries.TryGetValue((op, exit), out var saved))
                 {
@@ -435,6 +442,14 @@ static partial class TemporaryCheck
                 }
                 else entries.Add((op, exit), frame.Copy());
             }
+            // An exception runs the finally blocks around it with the locals
+            // as they are here, which can still hold what they held before
+            // the try. It has no way out: the finally around the next one is
+            // followed from here as well.
+            if (nested != null && CanThrow(op))
+                foreach (var h in nested)
+                    if (Within(op, h.TryStart, h.TryEnd))
+                        pending.Enqueue((h.HandlerStart, null, new Frame([.. frame.Locals], [])));
             var stack = frame.Stack;
             void Follow(Op? target, Frame state)
             {
@@ -574,6 +589,8 @@ static partial class TemporaryCheck
                 case Code.Endfinally when exit != null:
                     Leave(exit);
                     continue;
+                // Reached by an exception, which goes on from here.
+                case Code.Endfinally when nested != null: continue;
                 case Code.Ldarg_0: case Code.Ldarg_1: case Code.Ldarg_2: case Code.Ldarg_3:
                 case Code.Ldarg_S: case Code.Ldarg:
                     int arg = op.Operand is ParameterDefinition p ? p.Index + (method.HasThis ? 1 : 0)
