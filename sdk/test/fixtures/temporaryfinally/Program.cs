@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.IO;
 
 // An exception runs a finally in a scope with the locals as they were where
@@ -88,6 +89,42 @@ static class Program
             if (box != null) box.Text = text.Trim();
             if (!(line == null)) cleaned += line.Length;
         }
+    }
+
+    // Null in the finally only when it isn't used, or when using it throws.
+    static int Opened(string name)
+    {
+        using var scope = Temporary.Open();
+        Stream stream = null!;
+        bool opened = false;
+        try
+        {
+            stream = File.OpenRead(name);
+            opened = true;
+            return stream.ReadByte();
+        }
+        finally { if (opened) stream.Dispose(); }
+    }
+
+    static void Unset(string text, int[] numbers, int at)
+    {
+        using var scope = Temporary.Open();
+        Box box = null!;
+        try
+        {
+            cleaned += numbers[at];
+            box = new Box();
+        }
+        finally { box.Text = text.Trim(); }
+    }
+
+    // The check has to finish with a variable that stays null in a loop.
+    static int StaysNull(int count)
+    {
+        using var scope = Temporary.Open();
+        string? label = null;
+        for (int i = 0; i < count; i++) label = i % 2 == 0 ? label : null;
+        return label == null ? count : 0;
     }
 
     // The inner finally always sets what the outer one uses.
@@ -215,6 +252,20 @@ static class Program
         }
     }
 
+    // TryGetValue throws for a null key before it sets the variable.
+    static void BadLookup(string text, string[] keys)
+    {
+        string? last = "";
+        foreach (string key in keys)
+        {
+            using var scope = Temporary.Open();
+            var words = new Dictionary<string, string>();
+            words["a"] = text.Trim();
+            try { words.TryGetValue(key, out last); }
+            finally { Console.WriteLine(last); }
+        }
+    }
+
     static bool Find(out Box box, Box outer) { box = outer; return true; }
 
     // Set through its address, so it isn't null any more.
@@ -262,6 +313,8 @@ static class Program
             if (Work(" tea ", numbers, 0) != 10 || Work(" tea ", numbers, 1) != 6) return 1;
             if (Rounds(" tea ", numbers) != 21) return 2;
             if (FirstByte("byte.txt") != 65 || Nulls(" tea ", numbers, 0) != 10) return 8;
+            if (Opened("byte.txt") != 65 || StaysNull(5) != 5) return 14;
+            Unset(" tea ", numbers, 0);
             Inner(" tea ", numbers, 0, kept);
             Choice(" tea ", 1, kept);
             if (kept.Text != "" || Reset(" tea ", numbers) != 21) return 9;
@@ -281,6 +334,8 @@ static class Program
             try { Inner(" tea ", numbers, 2, kept); return 11; } catch (IndexOutOfRangeException) { }
             try { FirstByte("missing.txt"); return 12; } catch (FileNotFoundException) { }
             if (kept.Text != "") return 13;
+            try { Opened("missing.txt"); return 15; } catch (FileNotFoundException) { }
+            try { Unset(" tea ", numbers, 2); return 16; } catch (NullReferenceException) { }
             if (Caught(" tea ", numbers, 2) != "an error") return 7;
         }
         Console.WriteLine("finally passed");

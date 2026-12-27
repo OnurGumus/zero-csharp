@@ -243,16 +243,28 @@ static partial class TemporaryCheck
     sealed record Exit(Op Leave, int Started, Exit? Outer);
 
     // Moves between the stack and the locals, jumps and plain arithmetic
-    // can't throw. Division and the checked forms can.
+    // can't throw. Division and the checked forms can, and so can taking an
+    // address: the check handles it together with the call that uses it.
     static bool CanThrow(Op op) => op.OpCode.FlowControl is not (FlowControl.Branch or FlowControl.Cond_Branch) &&
         op.OpCode.Code is not (Code.Nop or Code.Dup or Code.Pop or Code.Endfinally or Code.Ldnull or Code.Ldstr or
-        >= Code.Ldarg_0 and <= Code.Stloc_3 or Code.Ldarg or Code.Ldarg_S or Code.Ldarga or Code.Ldarga_S or
-        Code.Starg or Code.Starg_S or Code.Ldloc or Code.Ldloc_S or Code.Ldloca or Code.Ldloca_S or
+        >= Code.Ldarg_0 and <= Code.Stloc_3 or Code.Ldarg or Code.Ldarg_S or
+        Code.Starg or Code.Starg_S or Code.Ldloc or Code.Ldloc_S or
         Code.Stloc or Code.Stloc_S or >= Code.Ldc_I4_M1 and <= Code.Ldc_R8 or
         Code.Add or Code.Sub or Code.Mul or Code.And or Code.Or or Code.Xor or Code.Shl or Code.Shr or Code.Shr_Un or
         Code.Neg or Code.Not or >= Code.Conv_I1 and <= Code.Conv_U8 or Code.Conv_R_Un or Code.Conv_U2 or
         Code.Conv_U1 or Code.Conv_I or Code.Conv_U or
         Code.Ceq or Code.Cgt or Code.Cgt_Un or Code.Clt or Code.Clt_Un);
+
+    // How far below the top of the stack the object that an instruction uses
+    // is, or -1. The instruction throws if that is null.
+    static int Object(Op op) => op.OpCode.Code switch
+    {
+        Code.Callvirt => ((MethodReference)op.Operand).Parameters.Count,
+        Code.Ldfld or Code.Ldflda or Code.Ldlen => 0,
+        Code.Stfld or Code.Ldelema or Code.Ldelem_Any or >= Code.Ldelem_I1 and <= Code.Ldelem_Ref => 1,
+        Code.Stelem_Any or >= Code.Stelem_I and <= Code.Stelem_Ref => 2,
+        _ => -1,
+    };
 
     static IEnumerable<Op> Range(Op start, Op end)
     {
@@ -352,8 +364,8 @@ static partial class TemporaryCheck
             Receiver == TemporaryReceiver.Null && other.Is(TemporaryReceiver.StringBuilder) ? other :
             other.Receiver == TemporaryReceiver.Null && Is(TemporaryReceiver.StringBuilder) ? this :
             // Nothing can be stored through null, and it holds nothing.
-            Truth == Truth.Null ? other with { Truth = other.Truth == Truth.Null ? Truth.Null : Truth.Unknown } :
-            other.Truth == Truth.Null ? this with { Truth = Truth.Unknown } :
+            Truth == Truth.Null && other.Truth != Truth.Null ? other with { Truth = Truth.Unknown } :
+            other.Truth == Truth.Null && Truth != Truth.Null ? this with { Truth = Truth.Unknown } :
             new(TemporaryFlow.Join(Origin, other.Origin), Source ?? other.Source,
                 TemporaryFlow.JoinReceiver(Receiver, other.Receiver),
                 Callback.Join(Function, other.Function), Truth == other.Truth ? Truth : Truth.Unknown);
@@ -529,6 +541,11 @@ static partial class TemporaryCheck
             if (mayBorrow && op.OpCode.Code is Code.Call or Code.Callvirt or Code.Newobj &&
                 op.Operand is MethodReference invoked && !NullRefTest(invoked))
                 frame.EndDictionaryLoans();
+            if (Object(op) is >= 0 and var below && below < stack.Count && stack[^(below + 1)].Truth == Truth.Null)
+            {
+                Throws(ends: true);
+                continue;
+            }
             int local = Local(op);
             void CheckRead(Op load)
             {
