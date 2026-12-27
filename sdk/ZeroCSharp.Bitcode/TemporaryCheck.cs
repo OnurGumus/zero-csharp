@@ -553,10 +553,12 @@ static partial class TemporaryCheck
                 op.Operand is MethodReference invoked && !NullRefTest(invoked))
                 frame.EndDictionaryLoans();
             // Any other method is checked with its null instead: it can keep
-            // an argument without using the null.
+            // an argument without using the null. So is a call that gets a
+            // temporary value.
             if (Object(op) is >= 0 and var below && below < stack.Count && stack[^(below + 1)].Truth == Truth.Null &&
                 (library || op.Operand is not MethodReference used || FromCore(used.DeclaringType) ||
-                    used.DeclaringType.Scope is AssemblyNameReference { Name: "BflatLib" }))
+                    used.DeclaringType.Scope is AssemblyNameReference { Name: "BflatLib" }) &&
+                stack.TakeLast(below).All(v => v.Origin == TemporaryOrigin.Outside))
             {
                 // This throws, but the code after it still counts: on UEFI
                 // the program goes on.

@@ -439,6 +439,13 @@ static class Program
         Console.WriteLine(box.Text);
     }
 
+    static void BadNullList(string text)
+    {
+        List<string> words = null!;
+        using (Temporary.Open()) words.Add(text.Trim());
+        Console.WriteLine(words[0]);
+    }
+
     static string saved = "";
 
     // On UEFI the program goes on after using a null.

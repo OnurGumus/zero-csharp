@@ -6819,7 +6819,7 @@ test_temporary_finally() {
         dir=$(fixture "$project" "finally-$lang")
         cp "sdk/test/fixtures/temporaryfinally/Program.$lang" "$dir/Program.$lang"
         cases='Store Round PutBack Reset Before Maybe'
-        [ "$lang" = fs ] || cases='Store Round Inner Caught PutBack Reset Lookup Before Out Second Filter Clear Again Sometimes AfterNull Unset StoreNull Later Null Boxed Maybe'
+        [ "$lang" = fs ] || cases='Store Round Inner Caught PutBack Reset Lookup Before Out Second Filter Clear Again Sometimes AfterNull Unset StoreNull NullList Later Null Boxed Maybe'
         for opt in true false; do
             if ! run_in "$dir" "finally-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
                 -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
