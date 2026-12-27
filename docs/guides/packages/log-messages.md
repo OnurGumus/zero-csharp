@@ -351,6 +351,10 @@ It is a promise. While `Log` runs, everything it creates goes to memory that is 
 not store the message, a value or a new string, and must not hand them to something that does. Get the text by calling
 the formatter, as above. Don't call `ToString()` on a value of a class yourself: that class may keep its text.
 
+`BeginScope` runs in the memory of the code that opens the scope. The logger may keep the state and what it creates
+there until the scope is disposed, but not longer. So create a list of the open scopes in the constructor, not when the
+first scope opens.
+
 .NET has no `IKeepsNothing`: put it in `#if !ZERO_DOTNET` in code that is also built for .NET.
 
 ## What differs from .NET

@@ -202,6 +202,14 @@ sealed class Named(ILogger<Named> log, ILoggerFactory factory)
     readonly object _number = s_count * 1.5, _native = (nint)s_count;
     readonly string _category = "category " + s_count;
     readonly Money _sum = new(s_count, "pound " + s_count);
+    readonly bool _logged = s_count == 1 && FromConstructor(log);
+    // The message, its text and its box are all in the scope's memory.
+    static bool FromConstructor(ILogger log)
+    {
+        log.Log(LogLevel.Information, 7, new LogValues("Its own {Text} {Number}", "text " + s_count, s_count + 1.5), null,
+            static (state, _) => state.ToString());
+        return true;
+    }
     public void Say()
     {
         log.LogInformation("From a service: {Name} {Number} {Native}", _name, _number, _native);

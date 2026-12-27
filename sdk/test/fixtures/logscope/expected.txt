@@ -150,6 +150,10 @@ Information 0/ In an arena: order 8 8
 Information 0/ Paid 12.0 euro 8 
   Sum=12.0 euro 8
   {OriginalFormat}=Paid {Sum}
+Information 7/ Its own text 1 2.5 
+  Text=text 1
+  Number=2.5
+  {OriginalFormat}=Its own {Text} {Number}
 Information 0/ From a service: name 1 1.5 1 
   Name=name 1
   Number=1.5

@@ -46,6 +46,8 @@ namespace Microsoft.Extensions.Logging
     /// call is then used again after it. So Log must not keep what it is given, nor an object made while it runs: not the
     /// message, not a new string. That goes for the program's other objects, too. Get the text from the formatter, which
     /// takes care of a ToString() that keeps its text. One that Log calls itself runs in the call's memory.
+    /// BeginScope, too, runs in the memory of its caller. It may keep the state and what it makes until the scope is
+    /// disposed, but not longer: make a list of the open scopes in the constructor, not when the first one opens.
     /// .NET has no such interface, as its garbage collector finds out.
     /// </summary>
     public interface IKeepsNothing { }
@@ -89,6 +91,9 @@ namespace Microsoft.Extensions.Logging
             if (_answered || asked.Category != logger || asked.Level != level) return false;
             return _answered = true;
         }
+
+        /// <summary>Whether it was made for a provider that may keep it, and not by the program or for one call.</summary>
+        internal bool IsCopy => _caller.Needed && !_caller.KeepsNothing;
 
         /// <summary>For a provider that may keep it.</summary>
         internal LogValues Copy(Caller caller) => new(Caller.Copy(_message), caller.Copy(_values));

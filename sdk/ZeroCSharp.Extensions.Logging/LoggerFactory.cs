@@ -339,10 +339,10 @@ namespace Microsoft.Extensions.Logging
             {
                 asked = Caller.Of(this, Volatile.Read(ref Sinks), logLevel);
                 if (!asked.Needed) return;
-                // From a logger that keeps nothing, but passes its messages on to one that may.
-                if (caller.KeepsNothing && !asked.KeepsNothing)
+                // The program's own, or from a logger that keeps nothing but passes its messages on.
+                if (!asked.KeepsNothing && state is { IsCopy: false })
                 {
-                    state!.LogCopy(asked, this, logLevel, eventId, exception, formatter);
+                    state.LogCopy(asked, this, logLevel, eventId, exception, formatter);
                     return;
                 }
             }
