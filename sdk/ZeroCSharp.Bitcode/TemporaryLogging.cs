@@ -133,9 +133,9 @@ static partial class TemporaryCheck
         foreach (var method in type.Methods.Where(m => m.Name is "Write" or "WriteAll"))
         {
             string caller = Logging + "Caller";
-            if (!Calls(method, Logging + "Round").Contains("IsNeeded") ||
-                Calls(method, caller) is not ["Of", "LogCopy"] || !method.Body.Instructions.Any(i =>
-                    i.Operand is FieldReference { Name: "KeepsNothing" })) throw Bad(method.FullName);
+            string[] fields = method.Body.Instructions.Select(i => i.Operand).OfType<FieldReference>()
+                .Where(f => f.DeclaringType.FullName == caller).Select(f => f.Name).ToArray();
+            if (Calls(method, caller) is not ["Of", "LogCopy"] || fields is not ["Needed", "KeepsNothing"]) throw Bad(method.FullName);
         }
         signatures.Add(LoggingPackage + " " + Fingerprint(file));
     }

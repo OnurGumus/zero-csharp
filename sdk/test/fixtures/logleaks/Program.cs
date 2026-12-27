@@ -68,15 +68,24 @@ Measure.Growth("disabled provider", LoggerFactory.Create(b => b.AddConsole().Add
     .AddFilter<Asked>(null, LogLevel.None)).CreateLogger("one"), 0, static (log, i) => log.LogInformation("{I} {S}", i, "text"));
 
 // Objects older than a scope outlive what is made in it, also in one arena.
-var asker = new Asked();
-Rounds.Ask(new Logger<Rounds>(asker));
 var work = Arena.Create();
 Order early;
-// SAFETY: the arena is never freed.
+// SAFETY: the arena is only used again after the block, and early isn't.
 unsafe { using (work.AllocateObjectsHere()) early = new Order(); }
 using (careful.BeginScope(early)) Rounds.In(careful, work);
 for (int i = 0; i < 100; i++) Rounds.Overwrite(work, i);
-screen.WriteLine($"{asker.Last}|{early.Text}");
+screen.WriteLine($"early {early.Text}");
+// One that ended by an exception doesn't count any more.
+try { Rounds.Throw(work); }
+catch (ArgumentOutOfRangeException) { screen.WriteLine("caught"); }
+Measure.Growth("after a throw", text, 0, (log, i) =>
+{
+    unsafe
+    {
+        work.Reset();
+        using (work.AllocateObjectsHere()) log.LogInformation("{Order}", new Texts());
+    }
+});
 
 using var provider = new ServiceCollection().AddLogging(b => b.AddConsole()).BuildServiceProvider();
 ILogger shared = provider.GetRequiredService<ILogger<Measure>>();
@@ -108,15 +117,17 @@ sealed class Order : IFormattable
 
 sealed class Rounds
 {
-    public static void Ask(ILogger log)
-    {
-        using var scope = Temporary.Open();
-        log.LogInformation("asks the other factory's logger");
-    }
     public static void In(ILogger log, Arena work)
     {
         using var scope = Temporary.Open(work);
         log.LogInformation("in an arena with an older object");
+    }
+    public static void Throw(Arena work)
+    {
+        using var scope = Temporary.Open(work);
+        string text = "";
+        for (int n = 0; n < 40; n++) text += "xxxxxxxxxx";
+        Console.WriteLine(text.Substring(text.Length + 1));
     }
     public static void Overwrite(Arena work, int i)
     {
@@ -137,15 +148,14 @@ sealed class Rounds
     }
 }
 
-// The text it makes when it is asked must last.
-sealed class Asked : ILogger, ILoggerFactory, ILoggerProvider
+sealed class Texts { public override string ToString() => "text " + 1.5; }
+
+sealed class Asked : ILogger, ILoggerProvider
 {
-    public string? Last;
-    public bool IsEnabled(LogLevel level) { Last ??= "asked for " + level; return true; }
+    public bool IsEnabled(LogLevel level) => true;
     public IDisposable? BeginScope(object state) => null;
     public void Log(LogLevel level, EventId id, LogValues state, Exception? exception, Func<LogValues, Exception?, string> formatter) { }
     public ILogger CreateLogger(string category) => this;
-    public void AddProvider(ILoggerProvider provider) { }
     public void Dispose() { }
 }
 

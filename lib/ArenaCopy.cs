@@ -110,11 +110,24 @@ public partial struct Arena
     }
 
 #if !ZERO_DOTNET
-    /// <summary>A new box of a number or another struct without references, wherever the old one is.</summary>
-    internal static object CopyBox(object box)
+    internal static bool IsBox(object value)
     {
-        // SAFETY: only the struct's bytes are copied, and box keeps them in use.
-        unsafe { return RuntimeExports.RhBox(box.m_pEEType, ref Unsafe.As<RawData>(box).Data); }
+        unsafe { return value.m_pEEType->IsValueType; } // SAFETY: a live object's type
+    }
+
+    /// <summary>
+    /// A new box, wherever the old one is. If it is in this arena, so are new
+    /// copies of the arena's objects that the struct refers to.
+    /// </summary>
+    internal object CopyBox(object box)
+    {
+        // SAFETY: only addresses are compared, or the struct's bytes copied, and box keeps them in use.
+        unsafe
+        {
+            if (box.m_pEEType->HasPointers && IsLive((void*)Unsafe.As<object, nint>(ref box)))
+                return CopyOut(box)!;
+            return RuntimeExports.RhBox(box.m_pEEType, ref Unsafe.As<RawData>(box).Data);
+        }
     }
 
     // CopyOut for an exception that leaves a dependency injection scope.

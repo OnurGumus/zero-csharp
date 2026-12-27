@@ -255,6 +255,8 @@ namespace Microsoft.Extensions.Logging
         internal readonly Console.ConsoleLogger? Console = logger as Console.ConsoleLogger;
         internal readonly bool KeepsNothing = logger as Console.ConsoleLogger != null || logger is IKeepsNothing;
 
+        /// <summary>LogLevel.None: it doesn't get scopes either.</summary>
+        internal bool IsOff => minimum >= LogLevel.None;
         /// <summary>Never at levels below its minimum, whatever the filter says.</summary>
         internal bool MayWrite(LogLevel level) => level >= minimum && level < LogLevel.None;
         internal bool IsEnabled(LogLevel level) => MayWrite(level) &&
@@ -265,13 +267,13 @@ namespace Microsoft.Extensions.Logging
     {
         internal Sink[] Sinks = [];
 
-        public Caller CallerAt(LogLevel level) => Caller.Of(this, NothingKept(Volatile.Read(ref Sinks), level), level);
+        public Caller CallerAt(LogLevel level) => Caller.Of(this, Volatile.Read(ref Sinks), level);
 
-        static Sink[]? NothingKept(Sink[] sinks, LogLevel level)
+        static bool MayKeep(Sink[] sinks, LogLevel level)
         {
             foreach (Sink sink in sinks)
-                if (!sink.KeepsNothing && sink.MayWrite(level)) return null;
-            return sinks;
+                if (!sink.KeepsNothing && sink.MayWrite(level)) return true;
+            return false;
         }
 
         public bool UsesScopes
@@ -279,7 +281,7 @@ namespace Microsoft.Extensions.Logging
             get
             {
                 foreach (Sink sink in Volatile.Read(ref Sinks))
-                    if (sink.Console == null || sink.Console.IncludeScopes) return true;
+                    if (sink.Console == null ? !sink.IsOff : sink.Console.IncludeScopes) return true;
                 return false;
             }
         }
@@ -318,19 +320,22 @@ namespace Microsoft.Extensions.Logging
             string? errors = null;
             var call = new Call { Level = logLevel, Event = eventId, State = state, Exception = exception, Formatter = formatter, Scopes = scopes };
             Caller caller = state?.Caller ?? Caller.Here();
-            bool own = caller.Category == this && caller.Level == logLevel;
-            Sink[] sinks = own ? caller.Sinks! : Volatile.Read(ref Sinks);
+            Caller asked = state?.Asked ?? default;
+            bool own = asked.Category == this && asked.Level == logLevel;
+            Sink[] sinks = own ? asked.Sinks! : Volatile.Read(ref Sinks);
             // From a logger that keeps nothing, but forwards its messages here.
-            if (caller.KeepsNothing && !own && NothingKept(sinks, logLevel) == null)
+            if (caller.KeepsNothing && !own && MayKeep(sinks, logLevel))
             {
                 state!.LogCopy(this, logLevel, eventId, exception, formatter);
                 return;
             }
-            foreach (Sink sink in sinks)
+            for (int i = 0; i < sinks.Length; i++)
             {
-                using (Caller.EnterHeap())
-                    if (!sink.IsEnabled(logLevel)) continue;
-                call.Sink = sink;
+                if (own) { if (!asked.Writes(i)) continue; }
+                else
+                    using (Caller.EnterHeap())
+                        if (!sinks[i].IsEnabled(logLevel)) continue;
+                call.Sink = sinks[i];
                 if (Catch.Run(ref call, s_write) is not { } error) continue;
                 failed ??= error;
                 errors += " (" + caller.Message(error) + ")";
@@ -349,7 +354,17 @@ namespace Microsoft.Extensions.Logging
             internal IDisposable? Scope;
         }
         static readonly CatchAction<Opening> s_open = static (ref Opening opening) => opening.Scope = opening.Logger.BeginScope(opening.State);
-        static readonly CatchAction<IDisposable> s_close = static (ref IDisposable scope) => scope.Dispose();
+        // As in Log: a provider that may keep the state may keep what it makes for it.
+        static readonly CatchAction<Opening> s_openOnHeap = static (ref Opening opening) =>
+        {
+            IDisposable? scope;
+            using (Caller.EnterHeap()) scope = opening.Logger.BeginScope(opening.State);
+            opening.Scope = scope;
+        };
+        static readonly CatchAction<IDisposable> s_close = static (ref IDisposable scope) =>
+        {
+            using (Caller.EnterHeap()) scope.Dispose();
+        };
 
         public IDisposable? BeginScope(object state)
         {
@@ -358,14 +373,16 @@ namespace Microsoft.Extensions.Logging
             var others = new List<IDisposable>();
             Exception? failed = null;
             string? errors = null;
+            Caller caller = Caller.Here();
+            object? copy = null;
             foreach (Sink sink in Volatile.Read(ref Sinks))
             {
-                if (sink.Console != null) continue;
-                var opening = new Opening { Logger = sink.Logger, State = state };
-                if (Catch.Run(ref opening, s_open) is { } error)
+                if (sink.Console != null || sink.IsOff) continue;
+                var opening = new Opening { Logger = sink.Logger, State = sink.KeepsNothing ? state : copy ??= caller.Kept(state) };
+                if (Catch.Run(ref opening, sink.KeepsNothing ? s_open : s_openOnHeap) is { } error)
                 {
                     failed ??= error;
-                    errors += " (" + Caller.Here().Message(error) + ")";
+                    errors += " (" + caller.Message(error) + ")";
                 }
                 else if (opening.Scope != null) others.Add(opening.Scope);
             }
@@ -396,6 +413,7 @@ namespace Microsoft.Extensions.Logging
                 if (_closed) return;
                 _closed = true;
                 scopes._current.Value = Outer;
+                using var own = Caller.EnterHeap();
                 foreach (IDisposable other in others) other.Dispose();
             }
         }
@@ -427,12 +445,5 @@ namespace Microsoft.Extensions.Logging
     static class Round
     {
         internal static Temporary.Scope Open() => new(Arena.TemporaryPool.Take());
-
-        /// <summary>False if nothing listens at this level. Another ILogger decides for itself in Log, as in .NET.</summary>
-        internal static bool IsNeeded(ILogger logger, LogLevel level)
-        {
-            ArgumentNullException.ThrowIfNull(logger);
-            return logger is not IFilteredLogger filtered || filtered.IsEnabled(level);
-        }
     }
 }

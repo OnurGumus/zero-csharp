@@ -325,9 +325,9 @@ member _.Log(logLevel, eventId, state, error, formatter) =
 ```
 
 Your class may keep what it is given, for longer than the web request or the
-[temporary scope](../../memory/temporary/temporary-scopes.html) that logged it. So it gets copies of the text and the
-plain values, and nothing frees those: the program grows with each message. An object of a class is not copied, and is
-gone when the memory it was made in is freed.
+[temporary scope](../../memory/temporary/temporary-scopes.html) that logged it. So it gets copies of the text,
+the numbers and other structs, and nothing frees those: the program grows with each message. An object of a class is not
+copied, and is gone when the memory it was made in is freed.
 
 A logger that writes to a file or a socket doesn't keep anything. Say so with `IKeepsNothing`, and a call leaves nothing
 behind, as with the console. The build reminds you with the warning ZERO042 if the class doesn't have it:

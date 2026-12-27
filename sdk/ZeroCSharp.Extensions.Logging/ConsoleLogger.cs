@@ -174,11 +174,11 @@ namespace Microsoft.Extensions.Logging.Console
             };
             if (colored) text.Append(color).Append(name).Append("\e[39m\e[22m\e[49m");
             else text.Append(name);
-            text.Append(": ").Append(category).Append('[').Append(id.Id).Append(']').Append(end);
+            text.Append(": ").Append(Harmless(category)).Append('[').Append(id.Id).Append(']').Append(end);
             if (scopes != null)
             {
                 if (!options.SingleLine) text.Append(Padding, 0, Padding.Length - 1);
-                foreach (object scope in scopes) text.Append(" => ").Append(caller.Text(scope));
+                foreach (object scope in scopes) text.Append(" => ").Append(Harmless(caller.Text(scope)));
                 text.Append(end);
             }
             AddText(text, message);
@@ -192,10 +192,27 @@ namespace Microsoft.Extensions.Logging.Console
         void AddText(StringBuilder text, string? message)
         {
             if (string.IsNullOrEmpty(message)) return;
+            message = Harmless(message);
             string line = Environment.NewLine;
             if (settings.Simple.SingleLine) text.Append(' ').Append(message.Replace(line, " "));
             else text.Append(Padding).Append(message.Replace(line, line + Padding)).Append(line);
         }
+
+        // A text from outside could move the cursor, clear the screen or hide lines.
+        // As .NET, all control characters but tabs and line ends: \u001B.
+        static string Harmless(string text)
+        {
+            int i = 0;
+            while (i < text.Length && !IsHarmful(text[i])) i++;
+            if (i == text.Length) return text;
+            var shown = new StringBuilder();
+            foreach (char c in text)
+                if (IsHarmful(c)) shown.Append("\\u").Append(((int)c).ToString("X4"));
+                else shown.Append(c);
+            return shown.ToString();
+        }
+
+        static bool IsHarmful(char c) => char.IsControl(c) && c is not ('\t' or '\n' or '\r');
 
         // .NET starts with the class's name, which isn't in the program here.
         static string Describe(Exception exception, Caller caller)

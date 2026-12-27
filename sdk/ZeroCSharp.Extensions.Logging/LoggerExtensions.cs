@@ -19,8 +19,8 @@ namespace Microsoft.Extensions.Logging
 
         static void Write(ILogger logger, LogLevel level, EventId id, Exception? error, string? message)
         {
-            if (!Round.IsNeeded(logger, level)) return;
             Caller caller = Caller.Of(logger, level);
+            if (!caller.Needed) return;
             if (!caller.KeepsNothing)
             {
                 caller.LogCopy(logger, level, id, error, message, null, Text);
@@ -33,8 +33,8 @@ namespace Microsoft.Extensions.Logging
 
         static void Write<T0>(ILogger logger, LogLevel level, EventId id, Exception? error, string? message, T0 arg0)
         {
-            if (!Round.IsNeeded(logger, level)) return;
             Caller caller = Caller.Of(logger, level);
+            if (!caller.Needed) return;
             if (!caller.KeepsNothing)
             {
                 caller.LogCopy(logger, level, id, error, message, Spread(arg0), Text);
@@ -47,8 +47,8 @@ namespace Microsoft.Extensions.Logging
 
         static void Write<T0, T1>(ILogger logger, LogLevel level, EventId id, Exception? error, string? message, T0 arg0, T1 arg1)
         {
-            if (!Round.IsNeeded(logger, level)) return;
             Caller caller = Caller.Of(logger, level);
+            if (!caller.Needed) return;
             if (!caller.KeepsNothing)
             {
                 caller.LogCopy(logger, level, id, error, message, [arg0, arg1], Text);
@@ -61,8 +61,8 @@ namespace Microsoft.Extensions.Logging
 
         static void Write<T0, T1, T2>(ILogger logger, LogLevel level, EventId id, Exception? error, string? message, T0 arg0, T1 arg1, T2 arg2)
         {
-            if (!Round.IsNeeded(logger, level)) return;
             Caller caller = Caller.Of(logger, level);
+            if (!caller.Needed) return;
             if (!caller.KeepsNothing)
             {
                 caller.LogCopy(logger, level, id, error, message, [arg0, arg1, arg2], Text);
@@ -75,8 +75,8 @@ namespace Microsoft.Extensions.Logging
 
         static void Write<T0, T1, T2, T3>(ILogger logger, LogLevel level, EventId id, Exception? error, string? message, T0 arg0, T1 arg1, T2 arg2, T3 arg3)
         {
-            if (!Round.IsNeeded(logger, level)) return;
             Caller caller = Caller.Of(logger, level);
+            if (!caller.Needed) return;
             if (!caller.KeepsNothing)
             {
                 caller.LogCopy(logger, level, id, error, message, [arg0, arg1, arg2, arg3], Text);
@@ -89,8 +89,8 @@ namespace Microsoft.Extensions.Logging
 
         static void Write<T0, T1, T2, T3, T4>(ILogger logger, LogLevel level, EventId id, Exception? error, string? message, T0 arg0, T1 arg1, T2 arg2, T3 arg3, T4 arg4)
         {
-            if (!Round.IsNeeded(logger, level)) return;
             Caller caller = Caller.Of(logger, level);
+            if (!caller.Needed) return;
             if (!caller.KeepsNothing)
             {
                 caller.LogCopy(logger, level, id, error, message, [arg0, arg1, arg2, arg3, arg4], Text);
@@ -103,8 +103,8 @@ namespace Microsoft.Extensions.Logging
 
         static void Write<T0, T1, T2, T3, T4, T5>(ILogger logger, LogLevel level, EventId id, Exception? error, string? message, T0 arg0, T1 arg1, T2 arg2, T3 arg3, T4 arg4, T5 arg5)
         {
-            if (!Round.IsNeeded(logger, level)) return;
             Caller caller = Caller.Of(logger, level);
+            if (!caller.Needed) return;
             if (!caller.KeepsNothing)
             {
                 caller.LogCopy(logger, level, id, error, message, [arg0, arg1, arg2, arg3, arg4, arg5], Text);
@@ -117,8 +117,8 @@ namespace Microsoft.Extensions.Logging
 
         static void WriteAll(ILogger logger, LogLevel level, EventId id, Exception? error, string? message, object?[]? args)
         {
-            if (!Round.IsNeeded(logger, level)) return;
             Caller caller = Caller.Of(logger, level);
+            if (!caller.Needed) return;
             if (!caller.KeepsNothing)
             {
                 caller.LogCopy(logger, level, id, error, message, args, Text);

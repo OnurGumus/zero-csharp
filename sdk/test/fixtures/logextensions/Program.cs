@@ -47,6 +47,12 @@ Part("filters", b => b.AddConsole().AddFilter<ConsoleLoggerProvider>("X", LogLev
     f.CreateLogger("Y").LogTrace("shown");
     f.CreateLogger("Z").LogError("hidden");
 });
+Part("text from outside", b => b.AddSimpleConsole(o => o.IncludeScopes = true), f =>
+{
+    ILogger log = f.CreateLogger("cat\u001Begory");
+    using (log.BeginScope("scope\u001B[1m"))
+        log.LogError("a\u001B[2J {Name}\tb\nc\u007F d\u0085 e\u009F f\0 g\u00A0h", "Bob\u001B[1;1H");
+});
 Part("calls", b => b.AddConsole(), f =>
 {
     ILogger log = f.CreateLogger("Calls");
@@ -99,6 +105,24 @@ using (var factory = LoggerFactory.Create(b => b.AddProvider(new FailProvider())
 }
 foreach (string line in own.Lines) Console.WriteLine(line);
 
+// The rules decide, each once: not what the provider's IsEnabled says.
+Console.WriteLine("== a filter that samples");
+own.Lines.Clear();
+int asked = 0;
+using (var factory = LoggerFactory.Create(b => b.AddFilter(level => ++asked % 2 == 1).AddProvider(new KeepProvider(own.Lines, false))))
+{
+    ILogger log = factory.CreateLogger("S");
+    for (int i = 0; i < 4; i++) log.LogInformation("sampled {I}", i);
+    Console.WriteLine($"asked {asked}, enabled {log.IsEnabled(LogLevel.Information)}");
+}
+foreach (string line in own.Lines) Console.WriteLine(line);
+
+Console.WriteLine("== a provider that is switched off");
+own.Lines.Clear();
+using (var factory = LoggerFactory.Create(b => b.AddProvider(own).AddFilter<KeepProvider>(null, LogLevel.None)))
+using (factory.CreateLogger("O").BeginScope("off")) factory.CreateLogger("O").LogCritical("off");
+foreach (string line in own.Lines) Console.WriteLine(line);
+
 Console.WriteLine("== a provider that is added later");
 own.Lines.Clear();
 using (var factory = LoggerFactory.Create(b => b.AddProvider(own)))
@@ -115,6 +139,15 @@ Console.WriteLine("== no logger");
 NullLogger<int>.Instance.LogError("nothing");
 new Shop.Sender(NullLogger<Shop.Sender>.Instance).Send(1);
 Console.WriteLine(NullLoggerFactory.Instance.CreateLogger("x").IsEnabled(LogLevel.Critical));
+
+Console.WriteLine("== numbers in another culture");
+var before = System.Globalization.CultureInfo.CurrentCulture;
+var comma = (System.Globalization.CultureInfo)before.Clone();
+comma.NumberFormat.NumberDecimalSeparator = ",";
+System.Globalization.CultureInfo.CurrentCulture = comma;
+Console.WriteLine(1.5);
+Part("lists", b => b.AddConsole(), f => f.CreateLogger("L").LogInformation("{A} {B} {C}", new[] { 1.5m, 2.5m }, new object?[] { DateTime.UnixEpoch, null, 1.5 }, 2.5));
+System.Globalization.CultureInfo.CurrentCulture = before;
 
 Console.WriteLine("== scopes across await");
 await Flow();
@@ -201,21 +234,21 @@ class FailProvider(string? closing = null) : ILoggerProvider
     public void Dispose() { if (closing != null) throw new InvalidOperationException(closing); }
 }
 
-class KeepProvider(List<string>? lines = null) : ILoggerProvider
+class KeepProvider(List<string>? lines = null, bool enabled = true) : ILoggerProvider
 {
     public readonly List<string> Lines = lines ?? new();
     public int Made;
     public ILogger CreateLogger(string categoryName)
     {
         Made++;
-        return new Keep(categoryName, Lines);
+        return new Keep(categoryName, Lines, enabled);
     }
     public void Dispose() => Lines.Add("disposed");
 }
 
-class Keep(string category, List<string>? lines) : ILogger
+class Keep(string category, List<string>? lines, bool enabled = true) : ILogger
 {
-    public bool IsEnabled(LogLevel logLevel) => true;
+    public bool IsEnabled(LogLevel logLevel) => enabled;
 
 #if ZERO && !ZERO_DOTNET
     public IDisposable? BeginScope(object state) => Scope(state);

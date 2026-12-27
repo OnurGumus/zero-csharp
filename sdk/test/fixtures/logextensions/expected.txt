@@ -131,6 +131,11 @@ fail: X[0]
       shown
 trce: Y[0]
       shown
+== text from outside
+fail: cat\u001Begory[0]
+      => scope\u001B[1m
+      a\u001B[2J Bob\u001B[1;1H	b
+      c\u007F d\u0085 e\u009F f\u0000 g h
 == calls
 fail: Calls[0]
       null exception 5
@@ -182,11 +187,25 @@ An error occurred while writing to logger(s). (no scope here)
 F Information kept by the other
   {OriginalFormat}=kept by the other
 scope seen by the other
+== a filter that samples
+asked 4, enabled False
+S Information sampled 0
+  I=0
+  {OriginalFormat}=sampled {I}
+S Information sampled 2
+  I=2
+  {OriginalFormat}=sampled {I}
+== a provider that is switched off
 == a provider that is added later
-loggers made: 5
+loggers made: 6
 disposed
 == no logger
 False
+== numbers in another culture
+1,5
+== lists
+info: L[0]
+      1.5, 2.5 01/01/1970 00:00:00, (null), 1.5 2.5
 == scopes across await
 info: Flow[0] => outer => inner 1 after a wait
 info: Flow[0] => outer back

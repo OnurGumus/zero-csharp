@@ -34,6 +34,8 @@ kept.Print();
 kept.Clear();
 var work = Arena.Create();
 Work.InArena(log, work, 8);
+// SAFETY: the arena is reused only after the block.
+unsafe { using (work.OpenObjectScope()) Work.Struct(log, 8); }
 for (int i = 0; i < 100; i++) Work.OverwriteArena(work, i);
 var named = new ServiceCollection().AddLogging(b => b.AddProvider(kept)).AddScoped<Named>().BuildServiceProvider();
 using (var scope = named.CreateScope()) scope.ServiceProvider.GetRequiredService<Named>().Say();
@@ -95,6 +97,8 @@ static class Work
         log.LogInformation("Reading {Text}", text);
         log.LogInformation("Shortened {Text}", text.Substring(9));
     }
+
+    public static void Struct(ILogger log, int id) => log.LogInformation("Paid {Sum}", new Money(id * 1.5m, "euro " + id));
 
     public static void InArena(ILogger log, Arena work, int id)
     {
@@ -237,6 +241,7 @@ interface ICurious : ILogger
 #endif
 
 /// <summary>Keeps every message and its values, as an in-memory log or a queue to a file does.</summary>
+record struct Money(decimal Amount, string Unit) { public override string ToString() => Amount + " " + Unit; }
 interface IAppLogger : ILogger { }
 sealed class Kept : ILoggerProvider, IAppLogger
 {

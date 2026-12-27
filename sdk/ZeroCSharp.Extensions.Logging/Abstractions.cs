@@ -78,6 +78,12 @@ namespace Microsoft.Extensions.Logging
         /// <summary>Whose code the values are. If no round is open, whoever asks.</summary>
         internal Caller Caller => _caller.KeepsNothing ? _caller : Caller.Here();
 
+        /// <summary>Who was asked about this message, whether or not it may be kept.</summary>
+        internal Caller Asked => _caller;
+
+        /// <summary>For a provider that may keep it.</summary>
+        internal LogValues Copy(Caller caller) => new(Caller.Copy(_message), caller.Copy(_values));
+
         /// <summary>For a logger that may keep it, although the first one said it doesn't.</summary>
         internal void LogCopy(ILogger logger, LogLevel level, EventId id, Exception? error, Func<LogValues, Exception?, string> formatter) =>
             Caller.Here().LogCopy(logger, level, id, error, _message, _values, formatter);
@@ -136,7 +142,7 @@ namespace Microsoft.Extensions.Logging
             {
                 if (!first) text.Append(", ");
                 first = false;
-                text.Append(item == null ? "(null)" : caller.Text(item));
+                text.Append(item == null ? "(null)" : caller.Text(item, null, CultureInfo.InvariantCulture));
             }
             return text.ToString();
         }
@@ -203,7 +209,7 @@ namespace Microsoft.Extensions.Logging.Abstractions
             Func<LogValues, Exception?, string> formatter) { }
         public bool IsEnabled(LogLevel logLevel) => false;
         public IDisposable? BeginScope(object state) => NullScope.Instance;
-        Caller IFilteredLogger.CallerAt(LogLevel level) => Caller.Of(null, null, level);
+        Caller IFilteredLogger.CallerAt(LogLevel level) => Caller.Nobody();
         bool IFilteredLogger.UsesScopes => false;
     }
 

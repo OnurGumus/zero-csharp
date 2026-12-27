@@ -163,6 +163,9 @@ public partial struct Arena
         internal uint Generation;
 #if ZERO_DOTNET
         internal int HandleCount;
+#elif ZERO_SDK
+        internal void* ScopeBlock; // the arena's when it was saved
+        internal byte* ScopePtr;
 #endif
     }
 
@@ -1012,6 +1015,9 @@ public partial struct Arena
                 Generation = state->Generation,
 #if ZERO_DOTNET
                 HandleCount = state->HandleCount,
+#elif ZERO_SDK
+                ScopeBlock = state->ScopeBlock,
+                ScopePtr = state->ScopePtr,
 #endif
             };
         }
@@ -1074,6 +1080,10 @@ public partial struct Arena
 
 #if ZERO_DOTNET
             FreeHandles(state, mark.HandleCount);
+#elif ZERO_SDK
+            // A scope that began since the mark is over, also if a throw left it.
+            state->ScopeBlock = (Block*)mark.ScopeBlock;
+            state->ScopePtr = mark.ScopePtr;
 #endif
             if (state->BeforeFree != null)
                 state->BeforeFree(state, &mark, false);
@@ -1397,23 +1407,18 @@ public partial struct Arena
         internal void* State;
         internal AllocatorSetting Parent;
         internal ulong Opened;
-        internal void* OuterBlock; // the arena's ScopeBlock and ScopePtr before
-        internal byte* OuterPtr;
 #endif
     }
 
 #if ZERO_SDK && !ZERO_DOTNET
-    // Notes where a scope that frees what is made in it begins. A throw can
-    // leave the note of a scope that is gone: it then says of too few objects
-    // that they are in the scope, never of too many.
+    // Notes where a scope that frees what is made in it begins. Restoring its
+    // mark puts back the note of the scope around it.
     internal static void BeginScopeAt(ObjectScope scope)
     {
         // SAFETY: a scope that was just opened: its arena and record are its own.
         unsafe
         {
             State* state = (State*)scope.State;
-            scope.Record->OuterBlock = state->ScopeBlock;
-            scope.Record->OuterPtr = state->ScopePtr;
             state->ScopeBlock = (Block*)scope.Mark.Block;
             state->ScopePtr = scope.Mark.Ptr;
         }
@@ -1753,17 +1758,6 @@ public partial struct Arena
             if (!Open)
                 return;
             Open = false;
-#if ZERO_SDK && !ZERO_DOTNET
-            // Before another thread can take the record.
-            void* outerBlock;
-            byte* outerPtr;
-            unsafe
-            {
-                // SAFETY: records are never freed.
-                outerBlock = Record->OuterBlock;
-                outerPtr = Record->OuterPtr;
-            }
-#endif
             if (!ScopeRecords.Close(Record, Generation))
                 return; // closed already, through another copy
             // SAFETY: puts back what AllocateObjectsHere found.
@@ -1772,14 +1766,7 @@ public partial struct Arena
             {
                 // SAFETY: OpenObjectScope's caller promised that nothing created
                 // inside the scope is used after it.
-                unsafe
-                {
-#if ZERO_SDK && !ZERO_DOTNET
-                    ((State*)State)->ScopeBlock = (Block*)outerBlock;
-                    ((State*)State)->ScopePtr = outerPtr;
-#endif
-                    new Arena { _state = (State*)State }.Restore(Mark);
-                }
+                unsafe { new Arena { _state = (State*)State }.Restore(Mark); }
             }
         }
     }
@@ -2114,6 +2101,9 @@ public partial struct Arena
         {
 #if ZERO_DOTNET
             FreeHandles(state, 0);
+#elif ZERO_SDK
+            state->ScopeBlock = null;
+            state->ScopePtr = null;
 #endif
             if (state->BeforeFree != null)
                 state->BeforeFree(state, null, false);
