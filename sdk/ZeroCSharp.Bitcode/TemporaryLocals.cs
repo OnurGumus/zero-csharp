@@ -129,8 +129,9 @@ static partial class TemporaryCheck
 
     static bool IsLoad(Op op) => op.OpCode.Name == "ldloc" || op.OpCode.Name.StartsWith("ldloc.");
 
+    // The null can also be an argument in front of an out one.
     static bool StoresNull(MethodDefinition method, Op store) =>
-        store.Previous?.OpCode.Code == Code.Ldnull &&
+        store.OpCode.Name.StartsWith("stloc") && store.Previous?.OpCode.Code == Code.Ldnull &&
         !method.Body.Instructions.Any(i => i.Operand == store || i.Operand is Op[] arms && arms.Contains(store));
 
     static bool InHandler(Op op, ExceptionHandler h) =>

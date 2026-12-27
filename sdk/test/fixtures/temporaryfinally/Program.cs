@@ -406,6 +406,32 @@ static class Program
         }
     }
 
+    // The null is the key, not what the local gets.
+    static string BadNullKey(string text)
+    {
+        string? found;
+        using (Temporary.Open())
+        {
+            var words = new Dictionary<string, string>();
+            words["a"] = text.Trim();
+            words.TryGetValue(null!, out found);
+        }
+        return found ?? "";
+    }
+
+    static void BadKeyRound(string text, int[] numbers)
+    {
+        string? last = null;
+        foreach (int number in numbers)
+        {
+            using var scope = Temporary.Open();
+            if (last != null) Console.WriteLine(last);
+            var words = new Dictionary<string, string>();
+            words["a"] = text.Trim();
+            words.TryGetValue(null!, out last);
+        }
+    }
+
     // Null again on one of the two ways to the second scope.
     static void BadSecond(string text, bool clear, Box outer)
     {
