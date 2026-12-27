@@ -1,0 +1,394 @@
+// The factory, its loggers and the filters.
+//
+//   ILogger<Orders> --- CategoryLogger "Shop.Orders" --- a sink per provider,
+//                                                        with its level
+//
+// Memory: a program may log millions of lines, and nothing frees a box or a
+// string here. So while only the built-in console listens, a call puts its
+// values and text in a Round, which is freed when the call returns. A
+// provider of the program's own may keep what it is given. Then they are
+// made where the caller's objects are, as any other object.
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Microsoft.Extensions.Logging
+{
+    // What the extension methods ask before they make any object.
+    interface IFilteredLogger : ILogger
+    {
+        /// <summary>The sinks, if all are consoles, which keep nothing of what Log is given. Otherwise null.</summary>
+        Sink[]? OnlyConsoles { get; }
+        /// <summary>Whether anything shows the scopes.</summary>
+        bool UsesScopes { get; }
+    }
+
+    /// <summary>A category for a class: ILogger&lt;Orders&gt; writes as Shop.Orders.</summary>
+    public class Logger<T> : ILogger<T>, IFilteredLogger
+    {
+        readonly ILogger _logger;
+
+        public Logger(ILoggerFactory factory)
+        {
+            ArgumentNullException.ThrowIfNull(factory);
+            // The build writes down the name of each ILogger<...> it finds.
+            _logger = factory.CreateLogger(CategoryName.Of(ServiceContract.NameOf<ILogger<T>>()));
+        }
+
+        Sink[]? IFilteredLogger.OnlyConsoles => (_logger as IFilteredLogger)?.OnlyConsoles;
+        bool IFilteredLogger.UsesScopes => _logger is not IFilteredLogger { UsesScopes: false };
+        public bool IsEnabled(LogLevel logLevel) => _logger.IsEnabled(logLevel);
+        public IDisposable? BeginScope(object state) => _logger.BeginScope(state);
+        public void Log(LogLevel logLevel, EventId eventId, LogValues state, Exception? exception,
+            Func<LogValues, Exception?, string> formatter) => _logger.Log(logLevel, eventId, state, exception, formatter);
+    }
+
+    static class CategoryName
+    {
+        // From Microsoft.Extensions.Logging.ILogger`1[Shop.Pair`2+Part[System.Int32,...]]
+        // to Shop.Pair.Part, as .NET names a category.
+        internal static string Of(string? service)
+        {
+            if (service == null) return "Unknown";
+            int start = service.IndexOf('[') + 1;
+            ReadOnlySpan<char> type = service.AsSpan(start, service.Length - start - 1);
+            int bracket = type.IndexOf('[');
+            ReadOnlySpan<char> name = bracket < 0 ? type : type.Slice(0, bracket);
+            ReadOnlySpan<char> ranks = bracket < 0 ? default : type.Slice(bracket);
+            if (name.IndexOf('`') >= 0)
+            {
+                // The type arguments are left out. After them may come [] of an array.
+                int depth = 0, i = 0;
+                do
+                {
+                    if (ranks[i] == '[') depth++;
+                    else if (ranks[i] == ']') depth--;
+                    i++;
+                } while (depth > 0);
+                ranks = ranks.Slice(i);
+            }
+            else if (Keyword(name) is { } keyword) name = keyword;
+            var text = new System.Text.StringBuilder();
+            for (int i = 0; i < name.Length; i++)
+            {
+                if (name[i] == '`')
+                    while (i + 1 < name.Length && char.IsAsciiDigit(name[i + 1])) i++;
+                else text.Append(name[i] == '+' ? '.' : name[i]);
+            }
+            return text.Append(ranks).ToString();
+        }
+
+        static string? Keyword(ReadOnlySpan<char> name) => name switch
+        {
+            "System.Boolean" => "bool", "System.Byte" => "byte", "System.Char" => "char",
+            "System.Decimal" => "decimal", "System.Double" => "double", "System.Single" => "float",
+            "System.Int32" => "int", "System.Int64" => "long", "System.Object" => "object",
+            "System.SByte" => "sbyte", "System.Int16" => "short", "System.String" => "string",
+            "System.UInt32" => "uint", "System.UInt64" => "ulong", "System.UInt16" => "ushort",
+            _ => null
+        };
+    }
+
+    /// <summary>One line of the levels: which provider and category, and what to write.</summary>
+    public class LoggerFilterRule(string? providerName, string? categoryName, LogLevel? logLevel,
+        Func<string?, string?, LogLevel, bool>? filter)
+    {
+        internal Type? ProviderType; // of AddFilter<TProvider>: a Type has no name here
+        public string? ProviderName { get; } = providerName;
+        public string? CategoryName { get; } = categoryName;
+        public LogLevel? LogLevel { get; } = logLevel;
+        public Func<string?, string?, LogLevel, bool>? Filter { get; } = filter;
+
+        internal bool ForProvider => ProviderName != null || ProviderType != null;
+    }
+
+    public class LoggerFilterOptions
+    {
+        public LogLevel MinLevel { get; set; } = LogLevel.Information;
+        public IList<LoggerFilterRule> Rules { get; } = new List<LoggerFilterRule>();
+
+        /// <summary>The rule for a category: one for this provider first, then the longest name, then the last.</summary>
+        internal LoggerFilterRule? Select(ILoggerProvider provider, string category)
+        {
+            LoggerFilterRule? best = null;
+            foreach (LoggerFilterRule rule in Rules)
+                if (Applies(rule, provider, category) && IsBetter(rule, best)) best = rule;
+            return best;
+        }
+
+        static bool Applies(LoggerFilterRule rule, ILoggerProvider provider, string category)
+        {
+            if (rule.ProviderType != null && rule.ProviderType != provider.GetType()) return false;
+            if (rule.ProviderName != null && !(provider is Console.ConsoleLoggerProvider &&
+                rule.ProviderName is "Console" or "Microsoft.Extensions.Logging.Console.ConsoleLoggerProvider")) return false;
+            if (rule.CategoryName is not { } name) return true;
+            int star = name.IndexOf('*');
+            if (star >= 0 && name.IndexOf('*', star + 1) >= 0)
+                throw new InvalidOperationException("Only one wildcard character is allowed in category name.");
+            ReadOnlySpan<char> prefix = star < 0 ? name : name.AsSpan(0, star), suffix = star < 0 ? default : name.AsSpan(star + 1);
+            return category.AsSpan().StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+                category.AsSpan().EndsWith(suffix, StringComparison.OrdinalIgnoreCase);
+        }
+
+        static bool IsBetter(LoggerFilterRule rule, LoggerFilterRule? best)
+        {
+            if (best == null) return true;
+            if (best.ForProvider != rule.ForProvider) return rule.ForProvider;
+            return best.CategoryName == null ||
+                rule.CategoryName != null && rule.CategoryName.Length >= best.CategoryName.Length;
+        }
+    }
+
+    public class LoggerFactory : ILoggerFactory
+    {
+        readonly CollectionHome _home = CollectionHome.Here();
+        readonly Lock _gate = new();
+        readonly LoggerFilterOptions _filters;
+        readonly List<ILoggerProvider> _providers = new();
+        readonly List<ILoggerProvider> _owned = new();
+        readonly Dictionary<string, CategoryLogger> _loggers = new(StringComparer.Ordinal);
+        internal readonly LogScopes Scopes = new();
+        bool _disposed;
+
+        public LoggerFactory() : this([]) { }
+        public LoggerFactory(IEnumerable<ILoggerProvider> providers) : this(providers, new LoggerFilterOptions()) { }
+
+        /// <summary>Whoever made the providers disposes them. The factory disposes those of AddProvider.</summary>
+        public LoggerFactory(IEnumerable<ILoggerProvider> providers, LoggerFilterOptions filterOptions)
+        {
+            ArgumentNullException.ThrowIfNull(providers);
+            ArgumentNullException.ThrowIfNull(filterOptions);
+            _filters = filterOptions;
+            foreach (ILoggerProvider provider in providers) _providers.Add(provider);
+        }
+
+        /// <summary>A factory without a container: dispose it when the program ends.</summary>
+        public static ILoggerFactory Create(Action<ILoggingBuilder> configure)
+        {
+            var provider = new ServiceCollection().AddLogging(configure).BuildServiceProvider();
+            return new OwnFactory(provider, provider.GetRequiredService<ILoggerFactory>());
+        }
+
+        sealed class OwnFactory(ServiceProvider provider, ILoggerFactory factory) : ILoggerFactory
+        {
+            public ILogger CreateLogger(string categoryName) => factory.CreateLogger(categoryName);
+            public void AddProvider(ILoggerProvider added) => factory.AddProvider(added);
+            public void Dispose() => provider.Dispose();
+        }
+
+        public ILogger CreateLogger(string categoryName)
+        {
+            ArgumentNullException.ThrowIfNull(categoryName);
+            lock (_gate)
+            {
+                if (_disposed) throw new ObjectDisposedException(nameof(LoggerFactory));
+                if (_loggers.TryGetValue(categoryName, out CategoryLogger? known)) return known;
+                // It lives as long as the factory, whatever scope is open here.
+                using var home = _home.Enter();
+                if (home.Changed) categoryName = new string(categoryName.AsSpan());
+                var logger = new CategoryLogger(Scopes);
+                logger.Sinks = Sinks(categoryName);
+                _loggers.Add(categoryName, logger);
+                return logger;
+            }
+        }
+
+        Sink[] Sinks(string category)
+        {
+            var sinks = new Sink[_providers.Count];
+            for (int i = 0; i < sinks.Length; i++) sinks[i] = NewSink(_providers[i], category);
+            return sinks;
+        }
+
+        Sink NewSink(ILoggerProvider provider, string category)
+        {
+            LoggerFilterRule? rule = _filters.Select(provider, category);
+            return new Sink(provider.CreateLogger(category), category,
+                rule == null ? _filters.MinLevel : rule.LogLevel ?? LogLevel.Trace, rule?.Filter);
+        }
+
+        public void AddProvider(ILoggerProvider provider)
+        {
+            ArgumentNullException.ThrowIfNull(provider);
+            lock (_gate)
+            {
+                if (_disposed) throw new ObjectDisposedException(nameof(LoggerFactory));
+                using var home = _home.Enter();
+                _providers.Add(provider);
+                _owned.Add(provider);
+                // The loggers of the other providers stay: one may hold a file.
+                foreach (var logger in _loggers)
+                    Volatile.Write(ref logger.Value.Sinks, [.. logger.Value.Sinks, NewSink(provider, logger.Key)]);
+            }
+        }
+
+        static readonly CatchAction<ILoggerProvider> s_dispose = static (ref ILoggerProvider provider) => provider.Dispose();
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            foreach (ILoggerProvider provider in _owned)
+            {
+                // One that fails doesn't keep the others open. As in .NET, nobody hears of it.
+                ILoggerProvider closing = provider;
+                Catch.Run(ref closing, s_dispose);
+            }
+        }
+    }
+
+    /// <summary>One provider's logger for one category, with what it wants to see.</summary>
+    sealed class Sink(ILogger logger, string category, LogLevel minimum, Func<string?, string?, LogLevel, bool>? filter)
+    {
+        internal readonly ILogger Logger = logger;
+        internal readonly Console.ConsoleLogger? Console = logger as Console.ConsoleLogger;
+
+        internal bool IsEnabled(LogLevel level) => level >= minimum && level < LogLevel.None &&
+            (filter == null || filter(Console == null ? null : "Microsoft.Extensions.Logging.Console.ConsoleLoggerProvider", category, level));
+    }
+
+    sealed class CategoryLogger(LogScopes scopes) : IFilteredLogger
+    {
+        internal Sink[] Sinks = [];
+
+        public Sink[]? OnlyConsoles
+        {
+            get
+            {
+                Sink[] sinks = Volatile.Read(ref Sinks);
+                foreach (Sink sink in sinks)
+                    if (sink.Console == null) return null;
+                return sinks;
+            }
+        }
+
+        public bool UsesScopes
+        {
+            get
+            {
+                foreach (Sink sink in Volatile.Read(ref Sinks))
+                    if (sink.Console == null || sink.Console.IncludeScopes) return true;
+                return false;
+            }
+        }
+
+        public bool IsEnabled(LogLevel logLevel)
+        {
+            foreach (Sink sink in Volatile.Read(ref Sinks))
+                if (sink.IsEnabled(logLevel) && sink.Logger.IsEnabled(logLevel)) return true;
+            return false;
+        }
+
+        struct Call
+        {
+            internal Sink Sink;
+            internal LogLevel Level;
+            internal EventId Event;
+            internal LogValues State;
+            internal Exception? Exception;
+            internal Func<LogValues, Exception?, string> Formatter;
+            internal LogScopes Scopes;
+        }
+
+        static readonly CatchAction<Call> s_write = static (ref Call call) =>
+        {
+            if (call.Sink.Console is { } console)
+                console.Write(call.Level, call.Event, call.State, call.Exception, call.Formatter, call.Scopes);
+            else call.Sink.Logger.Log(call.Level, call.Event, call.State, call.Exception, call.Formatter);
+        };
+
+        // Every provider gets the message, even after another one failed.
+        public void Log(LogLevel logLevel, EventId eventId, LogValues state, Exception? exception,
+            Func<LogValues, Exception?, string> formatter)
+        {
+            Exception? failed = null;
+            string? errors = null;
+            var call = new Call { Level = logLevel, Event = eventId, State = state, Exception = exception, Formatter = formatter, Scopes = scopes };
+            Caller caller = state?.Caller ?? Caller.Here();
+            foreach (Sink sink in caller.Sinks ?? Volatile.Read(ref Sinks))
+            {
+                using (caller.Enter())
+                    if (!sink.IsEnabled(logLevel)) continue;
+                call.Sink = sink;
+                if (Catch.Run(ref call, s_write) is not { } error) continue;
+                failed ??= error;
+                errors += " (" + caller.Message(error) + ")";
+            }
+            // .NET throws an AggregateException, which there is none of here.
+            if (failed != null)
+                throw new InvalidOperationException("An error occurred while writing to logger(s)." + errors, failed);
+        }
+
+        public IDisposable? BeginScope(object state)
+        {
+            ArgumentNullException.ThrowIfNull(state);
+            if (!UsesScopes) return NullScope.Instance;
+            var others = new List<IDisposable>();
+            foreach (Sink sink in Volatile.Read(ref Sinks))
+                if (sink.Console == null && sink.Logger.BeginScope(state) is { } other) others.Add(other);
+            return scopes.Push(state, others);
+        }
+    }
+
+    /// <summary>The scopes open now. Each async flow and thread has its own.</summary>
+    sealed class LogScopes
+    {
+        readonly AsyncLocal<Open?> _current = new();
+
+        sealed class Open(LogScopes scopes, object state, Open? outer, List<IDisposable> others) : IDisposable
+        {
+            internal readonly object State = state;
+            internal readonly Open? Outer = outer;
+            bool _closed;
+
+            public void Dispose()
+            {
+                if (_closed) return;
+                _closed = true;
+                scopes._current.Value = Outer;
+                foreach (IDisposable other in others) other.Dispose();
+            }
+        }
+
+        internal IDisposable Push(object state, List<IDisposable> others)
+        {
+            var scope = new Open(this, state, _current.Value, others);
+            _current.Value = scope;
+            return scope;
+        }
+
+        /// <summary>From the outermost to the innermost, or null.</summary>
+        internal List<object>? List()
+        {
+            Open? scope = _current.Value;
+            if (scope == null) return null;
+            var states = new List<object>();
+            for (; scope != null; scope = scope.Outer) states.Add(scope.State);
+            states.Reverse();
+            return states;
+        }
+    }
+
+    /// <summary>
+    /// The memory of one call, freed when it returns. Disposed without a
+    /// finally: a throw then leaves it to the Catch.Run or try it goes to,
+    /// which copies the exception out of the round first.
+    /// </summary>
+    static class Round
+    {
+        // A round that isn't open changes nothing: while a program's own
+        // provider listens, objects go where the caller's do.
+        internal static Temporary.Scope For(Caller caller) => caller.Sinks != null ? Open() : default;
+
+        internal static Temporary.Scope Open() => new(Arena.TemporaryPool.Take());
+
+        /// <summary>False if nothing listens at this level. Another ILogger decides for itself in Log, as in .NET.</summary>
+        internal static bool IsNeeded(ILogger logger, LogLevel level)
+        {
+            ArgumentNullException.ThrowIfNull(logger);
+            return logger is not IFilteredLogger filtered || filtered.IsEnabled(level);
+        }
+    }
+}

@@ -1,0 +1,245 @@
+// What Microsoft.Extensions.Logging prints, line by line: expected.txt is
+// .NET 11's output. .NET's console writes from a thread of its own, so each
+// part closes its provider before anything else is printed.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging.Console;
+
+if (args.Length > 0)
+{
+    // On its own: only the test knows which of the two streams a line came from.
+    Part("standard error", b => b.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Error), f =>
+    {
+        f.CreateLogger("E").LogInformation("on standard output");
+        f.CreateLogger("E").LogError("on standard error");
+    });
+    return;
+}
+
+var levels = Settings("""{"LogLevel":{"Default":"Information","Shop":"Debug","Shop.Quiet":"Error","Sh*Star":"trace"}}""");
+Messages("simple", b => b.AddConsole());
+Messages("single line", b => b.AddSimpleConsole(o => { o.SingleLine = true; o.IncludeScopes = true; o.TimestampFormat = "'T' "; }));
+Messages("scopes", b => b.AddSimpleConsole(o => o.IncludeScopes = true));
+Messages("json", b => b.AddJsonConsole(o => o.IncludeScopes = true));
+Messages("cleared", b => b.AddConsole().ClearProviders());
+Messages("minimum", b => b.AddConsole().SetMinimumLevel(LogLevel.Trace).AddFilter("Shop.Orders", LogLevel.Critical));
+
+Part("from the settings", b => b.AddConsole().AddConfiguration(Settings(
+    """{"LogLevel":{"Default":"Warning"},"Console":{"FormatterName":"json","LogLevel":{"A.B":"Debug"},"FormatterOptions":{"IncludeScopes":true}}}""")), f =>
+{
+    f.CreateLogger("A.B").LogDebug("shown");
+    f.CreateLogger("A").LogInformation("hidden");
+});
+Part("code after settings", b => b.AddConfiguration(Settings("""{"Console":{"FormatterName":"json"}}"""))
+    .AddSimpleConsole(o => o.SingleLine = true), f => f.CreateLogger("A").LogInformation("simple"));
+Part("filters", b => b.AddConsole().AddFilter<ConsoleLoggerProvider>("X", LogLevel.Error)
+    .AddFilter((category, level) => category == "Y" || level >= LogLevel.Critical), f =>
+{
+    f.CreateLogger("X").LogWarning("hidden");
+    f.CreateLogger("X").LogError("shown");
+    f.CreateLogger("Y").LogTrace("shown");
+    f.CreateLogger("Z").LogError("hidden");
+});
+Part("calls", b => b.AddConsole(), f =>
+{
+    ILogger log = f.CreateLogger("Calls");
+    log.LogError(null, "null exception {A}", 5);
+    log.LogError(null, "null exception");
+    log.LogInformation(5, "id {A}", "x");
+    log.LogInformation("array {A} {B}", new[] { "p", "q" });
+    log.LogInformation("numbers {A}", new[] { 1, 2 });
+    log.LogInformation("seven {A}{B}{C}{D}{E}{F}{G}", 1, 2, 3, 4, 5, 6, 7);
+    log.Log(LogLevel.Warning, "log {A}", 1.5);
+    log.LogInformation("{{x}} {A,-4}|{B:X4}|{{{A}}}", 1, 255, 3);
+    log.LogInformation("null {A}", (string?)null);
+    log.LogInformation("");
+});
+Part("colors", b => b.AddSimpleConsole(o => { o.ColorBehavior = LoggerColorBehavior.Enabled; o.SingleLine = true; })
+    .SetMinimumLevel(LogLevel.Trace), f =>
+{
+    for (LogLevel level = LogLevel.Trace; level < LogLevel.None; level++) f.CreateLogger("C").Log(level, "color");
+});
+
+Console.WriteLine("== a provider of the program's own");
+var own = new KeepProvider();
+var services = new ServiceCollection();
+services.AddLogging(b => b.AddProvider(own).AddFilter("Hidden", LogLevel.None));
+services.AddScoped<Shop.Sender>();
+using (var provider = services.BuildServiceProvider())
+{
+    using (var scope = provider.CreateScope()) scope.ServiceProvider.GetRequiredService<Shop.Sender>().Send(7);
+    provider.GetRequiredService<ILoggerFactory>().CreateLogger("Hidden").LogCritical("hidden");
+    var late = new KeepProvider();
+    provider.GetRequiredService<ILoggerFactory>().AddProvider(late);
+    provider.GetRequiredService<ILogger<Shop.Sender>>().LogInformation("both");
+    Console.WriteLine($"late {late.Lines.Count}");
+}
+foreach (string line in own.Lines) Console.WriteLine(line);
+
+Console.WriteLine("== a provider that fails");
+own.Lines.Clear();
+using (var factory = LoggerFactory.Create(b => b.AddProvider(new FailProvider()).AddProvider(own)))
+    Try(() => factory.CreateLogger("F").LogInformation("kept by the other"));
+foreach (string line in own.Lines) Console.WriteLine(line);
+
+Console.WriteLine("== a provider that is added later");
+own.Lines.Clear();
+using (var factory = LoggerFactory.Create(b => b.AddProvider(own)))
+{
+    var log = factory.CreateLogger("A");
+    factory.AddProvider(new FailProvider("closing failed"));
+    factory.AddProvider(new KeepProvider(own.Lines));
+    factory.CreateLogger("B");
+    Console.WriteLine($"loggers made: {own.Made}");
+}
+foreach (string line in own.Lines) Console.WriteLine(line);
+
+Console.WriteLine("== no logger");
+NullLogger<int>.Instance.LogError("nothing");
+new Shop.Sender(NullLogger<Shop.Sender>.Instance).Send(1);
+Console.WriteLine(NullLoggerFactory.Instance.CreateLogger("x").IsEnabled(LogLevel.Critical));
+
+Console.WriteLine("== scopes across await");
+await Flow();
+Console.WriteLine("logging passed");
+
+static IConfiguration Settings(string json) =>
+    new ConfigurationBuilder().AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(json))).Build();
+
+static void Try(Action action)
+{
+    try { action(); }
+    catch (Exception e) { Console.WriteLine(e.Message); }
+}
+
+static void Part(string title, Action<ILoggingBuilder> configure, Action<ILoggerFactory> run)
+{
+    Console.WriteLine("== " + title);
+    using ILoggerFactory factory = LoggerFactory.Create(configure);
+    run(factory);
+}
+
+void Messages(string title, Action<ILoggingBuilder> add)
+{
+    Console.WriteLine("== " + title);
+    string enabled;
+    string? failed = null;
+    using (var provider = new ServiceCollection().AddLogging(b => { b.AddConfiguration(levels); add(b); }).BuildServiceProvider())
+    {
+        var log = provider.GetRequiredService<ILogger<Shop.Orders>>();
+        log.LogDebug("debug {A} and {B}", 1, "two");
+        log.LogTrace("hidden");
+        log.LogInformation("Order {Id} costs {Price:F2} at {When:yyyy-MM-dd} {{braces}} {Missing}", 7, 12.5, new DateTime(2026, 12, 27), null);
+        log.LogInformation("list {Items} {Aligned,6}|{Left,-6}|", "1, 2", 5, "ab");
+        log.LogWarning(new EventId(5, "Named"), "with id");
+        log.LogCritical("line one\nline two");
+        log.LogInformation("no values {Really}");
+        log.LogInformation(null);
+        using (log.BeginScope("request {Id}", 42))
+        using (log.BeginScope("inner")) log.LogInformation("in a scope");
+        log.LogInformation("after it");
+        var factory = provider.GetRequiredService<ILoggerFactory>();
+        var quiet = factory.CreateLogger("Shop.Quiet.Deep");
+        quiet.LogWarning("hidden");
+        quiet.LogError("shown");
+        factory.CreateLogger("ShopX").LogDebug("shown");
+        factory.CreateLogger("ShXStar.Y").LogTrace("hidden");
+        factory.CreateLogger("Sh.Star").LogTrace("shown");
+        factory.CreateLogger<Dictionary<string, Shop.Orders.Inner<int>>>().LogInformation("generic");
+        factory.CreateLogger<Shop.Orders.Inner<int[]>>().LogInformation("nested");
+        factory.CreateLogger<int[]>().LogInformation("array");
+        enabled = $"{log.IsEnabled(LogLevel.Debug)} {log.IsEnabled(LogLevel.Trace)} {log.IsEnabled(LogLevel.None)} "
+            + ReferenceEquals(factory.CreateLogger("a"), factory.CreateLogger("a"));
+        try { log.LogInformation("{A} {B}", 1); }
+        catch (Exception e) { failed = e.Message; }
+    }
+    Console.WriteLine(enabled);
+    Console.WriteLine(failed ?? "nothing thrown");
+}
+
+static async Task Flow()
+{
+    using ILoggerFactory factory = LoggerFactory.Create(b => b.AddSimpleConsole(o => { o.IncludeScopes = true; o.SingleLine = true; }));
+    ILogger log = factory.CreateLogger("Flow");
+    using (log.BeginScope("outer"))
+    {
+        await Inner(log);
+        log.LogInformation("back");
+    }
+    log.LogInformation("outside");
+}
+
+static async Task Inner(ILogger log)
+{
+    using (log.BeginScope("inner {N}", 1))
+    {
+        await Task.Delay(1);
+        log.LogInformation("after a wait");
+    }
+}
+
+class FailProvider(string? closing = null) : ILoggerProvider
+{
+    public ILogger CreateLogger(string categoryName) => new Keep(categoryName, null);
+    public void Dispose() { if (closing != null) throw new InvalidOperationException(closing); }
+}
+
+class KeepProvider(List<string>? lines = null) : ILoggerProvider
+{
+    public readonly List<string> Lines = lines ?? new();
+    public int Made;
+    public ILogger CreateLogger(string categoryName)
+    {
+        Made++;
+        return new Keep(categoryName, Lines);
+    }
+    public void Dispose() => Lines.Add("disposed");
+}
+
+class Keep(string category, List<string>? lines) : ILogger
+{
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+#if ZERO && !ZERO_DOTNET
+    public IDisposable? BeginScope(object state) => Scope(state);
+    public void Log(LogLevel logLevel, EventId eventId, LogValues state, Exception? exception,
+        Func<LogValues, Exception?, string> formatter) => Write(logLevel, state, formatter(state, exception));
+#else
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => Scope(state);
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+        Func<TState, Exception?, string> formatter) => Write(logLevel, state, formatter(state, exception));
+#endif
+
+    IDisposable? Scope(object state)
+    {
+        lines!.Add("scope " + state);
+        return null;
+    }
+
+    void Write(LogLevel level, object? state, string text)
+    {
+        if (lines == null) throw new InvalidOperationException("the disk is full");
+        lines.Add(category + " " + level + " " + text);
+        foreach (var value in (IEnumerable<KeyValuePair<string, object?>>)state!) lines.Add("  " + value.Key + "=" + value.Value);
+    }
+}
+
+namespace Shop
+{
+    class Orders { public class Inner<T> { } }
+
+    class Sender(ILogger<Sender> log)
+    {
+        public void Send(int id)
+        {
+            using (log.BeginScope("order {Id}", id)) log.LogInformation("sent {Id}", id);
+        }
+    }
+}

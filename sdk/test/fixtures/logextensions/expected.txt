@@ -1,0 +1,182 @@
+== simple
+dbug: Shop.Orders[0]
+      debug 1 and two
+info: Shop.Orders[0]
+      Order 7 costs 12.50 at 2026-12-27 {braces} (null)
+info: Shop.Orders[0]
+      list 1, 2      5|ab    |
+warn: Shop.Orders[5]
+      with id
+crit: Shop.Orders[0]
+      line one
+      line two
+info: Shop.Orders[0]
+      no values {Really}
+info: Shop.Orders[0]
+      [null]
+info: Shop.Orders[0]
+      in a scope
+info: Shop.Orders[0]
+      after it
+fail: Shop.Quiet.Deep[0]
+      shown
+dbug: ShopX[0]
+      shown
+trce: Sh.Star[0]
+      shown
+info: System.Collections.Generic.Dictionary[0]
+      generic
+info: Shop.Orders.Inner[0]
+      nested
+info: int[][0]
+      array
+True False False True
+An error occurred while writing to logger(s). (Index (zero based) must be greater than or equal to zero and less than the size of the argument list.)
+== single line
+T dbug: Shop.Orders[0] debug 1 and two
+T info: Shop.Orders[0] Order 7 costs 12.50 at 2026-12-27 {braces} (null)
+T info: Shop.Orders[0] list 1, 2      5|ab    |
+T warn: Shop.Orders[5] with id
+T crit: Shop.Orders[0] line one line two
+T info: Shop.Orders[0] no values {Really}
+T info: Shop.Orders[0] [null]
+T info: Shop.Orders[0] => request 42 => inner in a scope
+T info: Shop.Orders[0] after it
+T fail: Shop.Quiet.Deep[0] shown
+T dbug: ShopX[0] shown
+T trce: Sh.Star[0] shown
+T info: System.Collections.Generic.Dictionary[0] generic
+T info: Shop.Orders.Inner[0] nested
+T info: int[][0] array
+True False False True
+An error occurred while writing to logger(s). (Index (zero based) must be greater than or equal to zero and less than the size of the argument list.)
+== scopes
+dbug: Shop.Orders[0]
+      debug 1 and two
+info: Shop.Orders[0]
+      Order 7 costs 12.50 at 2026-12-27 {braces} (null)
+info: Shop.Orders[0]
+      list 1, 2      5|ab    |
+warn: Shop.Orders[5]
+      with id
+crit: Shop.Orders[0]
+      line one
+      line two
+info: Shop.Orders[0]
+      no values {Really}
+info: Shop.Orders[0]
+      [null]
+info: Shop.Orders[0]
+      => request 42 => inner
+      in a scope
+info: Shop.Orders[0]
+      after it
+fail: Shop.Quiet.Deep[0]
+      shown
+dbug: ShopX[0]
+      shown
+trce: Sh.Star[0]
+      shown
+info: System.Collections.Generic.Dictionary[0]
+      generic
+info: Shop.Orders.Inner[0]
+      nested
+info: int[][0]
+      array
+True False False True
+An error occurred while writing to logger(s). (Index (zero based) must be greater than or equal to zero and less than the size of the argument list.)
+== json
+{"EventId":0,"LogLevel":"Debug","Category":"Shop.Orders","Message":"debug 1 and two","State":{"A":1,"B":"two","{OriginalFormat}":"debug {A} and {B}"},"Scopes":[]}
+{"EventId":0,"LogLevel":"Information","Category":"Shop.Orders","Message":"Order 7 costs 12.50 at 2026-12-27 {braces} (null)","State":{"Id":7,"Price":12.5,"When":"12/27/2026 00:00:00","Missing":null,"{OriginalFormat}":"Order {Id} costs {Price:F2} at {When:yyyy-MM-dd} {{braces}} {Missing}"},"Scopes":[]}
+{"EventId":0,"LogLevel":"Information","Category":"Shop.Orders","Message":"list 1, 2      5|ab    |","State":{"Items":"1, 2","Aligned":5,"Left":"ab","{OriginalFormat}":"list {Items} {Aligned,6}|{Left,-6}|"},"Scopes":[]}
+{"EventId":5,"LogLevel":"Warning","Category":"Shop.Orders","Message":"with id","State":{"{OriginalFormat}":"with id"},"Scopes":[]}
+{"EventId":0,"LogLevel":"Critical","Category":"Shop.Orders","Message":"line one\nline two","State":{"{OriginalFormat}":"line one\nline two"},"Scopes":[]}
+{"EventId":0,"LogLevel":"Information","Category":"Shop.Orders","Message":"no values {Really}","State":{"{OriginalFormat}":"no values {Really}"},"Scopes":[]}
+{"EventId":0,"LogLevel":"Information","Category":"Shop.Orders","Message":"[null]","State":{"{OriginalFormat}":"[null]"},"Scopes":[]}
+{"EventId":0,"LogLevel":"Information","Category":"Shop.Orders","Message":"in a scope","State":{"{OriginalFormat}":"in a scope"},"Scopes":[{"Message":"request 42","Id":42,"{OriginalFormat}":"request {Id}"},"inner"]}
+{"EventId":0,"LogLevel":"Information","Category":"Shop.Orders","Message":"after it","State":{"{OriginalFormat}":"after it"},"Scopes":[]}
+{"EventId":0,"LogLevel":"Error","Category":"Shop.Quiet.Deep","Message":"shown","State":{"{OriginalFormat}":"shown"},"Scopes":[]}
+{"EventId":0,"LogLevel":"Debug","Category":"ShopX","Message":"shown","State":{"{OriginalFormat}":"shown"},"Scopes":[]}
+{"EventId":0,"LogLevel":"Trace","Category":"Sh.Star","Message":"shown","State":{"{OriginalFormat}":"shown"},"Scopes":[]}
+{"EventId":0,"LogLevel":"Information","Category":"System.Collections.Generic.Dictionary","Message":"generic","State":{"{OriginalFormat}":"generic"},"Scopes":[]}
+{"EventId":0,"LogLevel":"Information","Category":"Shop.Orders.Inner","Message":"nested","State":{"{OriginalFormat}":"nested"},"Scopes":[]}
+{"EventId":0,"LogLevel":"Information","Category":"int[]","Message":"array","State":{"{OriginalFormat}":"array"},"Scopes":[]}
+True False False True
+An error occurred while writing to logger(s). (Index (zero based) must be greater than or equal to zero and less than the size of the argument list.)
+== cleared
+False False False True
+nothing thrown
+== minimum
+crit: Shop.Orders[0]
+      line one
+      line two
+fail: Shop.Quiet.Deep[0]
+      shown
+dbug: ShopX[0]
+      shown
+trce: Sh.Star[0]
+      shown
+info: System.Collections.Generic.Dictionary[0]
+      generic
+info: int[][0]
+      array
+False False False True
+nothing thrown
+== from the settings
+{"EventId":0,"LogLevel":"Debug","Category":"A.B","Message":"shown","State":{"{OriginalFormat}":"shown"},"Scopes":[]}
+== code after settings
+info: A[0] simple
+== filters
+fail: X[0]
+      shown
+trce: Y[0]
+      shown
+== calls
+fail: Calls[0]
+      null exception 5
+fail: Calls[0]
+      null exception
+info: Calls[5]
+      id x
+info: Calls[0]
+      array p q
+info: Calls[0]
+      numbers 1, 2
+info: Calls[0]
+      seven 1234567
+warn: Calls[0]
+      log 1.5
+info: Calls[0]
+      {x} 1   |00FF|{3}
+info: Calls[0]
+      null (null)
+info: Calls[0]
+== colors
+[40m[37mtrce[39m[22m[49m: C[0] color
+[40m[37mdbug[39m[22m[49m: C[0] color
+[40m[32minfo[39m[22m[49m: C[0] color
+[40m[1m[33mwarn[39m[22m[49m: C[0] color
+[41m[30mfail[39m[22m[49m: C[0] color
+[41m[1m[37mcrit[39m[22m[49m: C[0] color
+== a provider of the program's own
+late 2
+scope order 7
+Shop.Sender Information sent 7
+  Id=7
+  {OriginalFormat}=sent {Id}
+Shop.Sender Information both
+  {OriginalFormat}=both
+== a provider that fails
+An error occurred while writing to logger(s). (the disk is full)
+F Information kept by the other
+  {OriginalFormat}=kept by the other
+== a provider that is added later
+loggers made: 5
+disposed
+== no logger
+False
+== scopes across await
+info: Flow[0] => outer => inner 1 after a wait
+info: Flow[0] => outer back
+info: Flow[0] outside
+logging passed

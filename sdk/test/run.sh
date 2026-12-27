@@ -1124,6 +1124,65 @@ test_logging() {
     pass "$name"
 }
 
+# ILogger<T> and its console: what they print is .NET 11's output.
+test_log_extensions() {
+    local name="Microsoft.Extensions.Logging in C# and F#" dir app
+    can_build "$name" || return
+    for app in logextensions logguide logguidefs; do
+        dir=$(fixture "$app")
+        if ! run_in "$dir" "$app-build" build; then fail "$name" "$app failed to build"; return; fi
+        LOG=$WORK/$app-run.log
+        if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe "bin/Debug/$TFM/$app")"); then fail "$name" "$app failed to run"; return; fi
+        if ! same_output "$LOG" "$dir/expected.txt" "$WORK/$app.diff"; then
+            LOG=$WORK/$app.diff; fail "$name" "$app printed something else than on .NET"; return
+        fi
+    done
+    LOG=$WORK/logextensions-error.log
+    if ! "$(exe "$WORK/logextensions/bin/Debug/$TFM/logextensions")" error 2> "$LOG" | grep -q 'on standard output' ||
+        ! grep -q 'on standard error' "$LOG" || grep -q 'on standard output' "$LOG"; then
+        fail "$name" "LogToStandardErrorThreshold"; return
+    fi
+    pass "$name"
+
+    name="Microsoft.Extensions.Logging leaves nothing behind"
+    dir=$(fixture logleaks)
+    if ! run_in "$dir" logleaks-build build; then fail "$name" "logleaks failed to build"; return; fi
+    LOG=$WORK/logleaks-run.log
+    if ! run_limited 60 "$LOG" "$(exe "$dir/bin/Debug/$TFM/logleaks")" || ! grep -q '^logging leaves nothing behind' "$LOG"; then
+        fail "$name" "memory grew"; return
+    fi
+    if ! grep -q '^order 1|order 1 as x|line 2|own error 1.5|asked for own3' "$LOG" || ! grep -q '^20 errors in the writer' "$LOG"; then
+        fail "$name" "the program's own code lost what it kept"; return
+    fi
+    if [ "$(tr -d '\r' < "$LOG" | grep -cE '^      thread [0-3] [0-9]+$')" != 4000 ]; then fail "$name" "threads cut each other's lines"; return; fi
+    pass "$name"
+
+    name="Microsoft.Extensions.Logging on WebAssembly"
+    if [ "$HOST_OS" = Darwin ] && ! docker info > /dev/null 2>&1; then
+        skip "$name" "WebAssembly needs Docker on macOS"
+    else
+        dir=$(fixture logguide logguide-wasm)
+        if ! run_in "$dir" logguide-wasm run -p:ZeroTarget=wasm || ! grep -q 'Order 42 sent to Alice' "$LOG"; then
+            fail "$name" "the WASI program failed"; return
+        fi
+        pass "$name"
+    fi
+
+    # The same programs with Microsoft's packages.
+    name="Microsoft.Extensions.Logging on .NET 11"
+    if ! dotnet_target_usable; then skip "$name" "$DOTNET_TARGET_NEEDS"; return; fi
+    for app in logextensions logguide logguidefs; do
+        dir=$(fixture "$app" "$app-net")
+        if ! run_in "$dir" "$app-net-build" build -p:ZeroTarget=dotnet; then fail "$name" "$app failed to build for .NET"; return; fi
+        LOG=$WORK/$app-net-run.log
+        if ! (cd "$dir" && run_limited 60 "$LOG" dotnet run --no-build -p:ZeroTarget=dotnet) ||
+            ! same_output "$LOG" "$dir/expected.txt" "$WORK/$app-net.diff"; then
+            fail "$name" "$app: expected.txt isn't what .NET prints"; return
+        fi
+    done
+    pass "$name"
+}
+
 test_script() {
     test_package_apps "ZeroScript package" script
 
@@ -1215,7 +1274,7 @@ test_injection() {
     fi
     dir=$(fixture injection injection-lifetime)
     for kind in SCOPE_OUT SCOPE_REF SCOPE_FIELD SCOPE_STATIC SCOPE_ALIAS SCOPE_HOLDER SCOPE_CAPTURE \
-                SCOPE_SAVE SCOPE_IDENTITY SCOPE_FORWARD SCOPE_ARRAY BOX_ARRAY BOX_OUT BOX_FIELD BOX_STEP; do
+                SCOPE_SAVE SCOPE_IDENTITY SCOPE_FORWARD SCOPE_ARRAY BOX_ARRAY BOX_OUT BOX_FIELD BOX_STEP BOX_CAPTURE; do
         if run_in "$dir" "injection-$kind" build -p:Case="$kind" ||
            ! grep -q 'ZERO039.*Indirect.*Recover.*ServiceScope' "$LOG"; then
             fail "$name" "missing service scope lifetime diagnostic ($kind)"; return
@@ -8154,7 +8213,7 @@ test_fsharp_native_library_errors() {
 
 ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_script temporary_compression temporary_database temporary_arrays temporary_tensors temporary_processes temporary_network temporary_tls temporary_certificates temporary_crypto temporary_file_operations temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
-    pipelines http_server authentication script logging
+    pipelines http_server authentication script logging log_extensions
     database
     fsharp_wasm
     generic_witness

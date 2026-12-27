@@ -1,0 +1,274 @@
+// The console, as text or as JSON: what .NET's simple and json formatters
+// print. .NET writes from a thread of its own, up to a queue later. Here a
+// line is out when LogInformation returns, in order with Console.WriteLine,
+// and none is lost when the program stops.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using Microsoft.Extensions.Configuration;
+
+namespace Microsoft.Extensions.Logging.Console
+{
+    public static class ConsoleFormatterNames
+    {
+        public const string Simple = "simple", Json = "json";
+    }
+
+    public class ConsoleLoggerOptions
+    {
+        /// <summary>"simple" or "json".</summary>
+        public string? FormatterName { get; set; }
+        /// <summary>From this level on, write to standard error.</summary>
+        public LogLevel LogToStandardErrorThreshold { get; set; } = LogLevel.None;
+    }
+
+    public class ConsoleFormatterOptions
+    {
+        public bool IncludeScopes { get; set; }
+        /// <summary>Such as "HH:mm:ss ". Null leaves the time out.</summary>
+        public string? TimestampFormat { get; set; }
+        public bool UseUtcTimestamp { get; set; }
+    }
+
+    /// <summary>Default: colors on a terminal that shows them, none in a file or a pipe.</summary>
+    public enum LoggerColorBehavior { Default, Enabled, Disabled }
+
+    public class SimpleConsoleFormatterOptions : ConsoleFormatterOptions
+    {
+        public LoggerColorBehavior ColorBehavior { get; set; }
+        public bool SingleLine { get; set; }
+    }
+
+    public class JsonConsoleFormatterOptions : ConsoleFormatterOptions
+    {
+        public JsonWriterOptions JsonWriterOptions { get; set; }
+    }
+
+    sealed class ConsoleSettings
+    {
+        internal readonly ConsoleLoggerOptions Logger = new();
+        internal readonly SimpleConsoleFormatterOptions Simple = new();
+        internal readonly JsonConsoleFormatterOptions Json = new();
+
+        internal bool IsJson => Logger.FormatterName == ConsoleFormatterNames.Json;
+        internal ConsoleFormatterOptions Formatter => IsJson ? Json : Simple;
+
+        // The configuration first, then the code, as .NET's options.
+        internal static ConsoleSettings From(LoggingSettings settings)
+        {
+            var result = new ConsoleSettings();
+            foreach (IConfiguration configuration in settings.Configurations) result.Read(configuration.GetSection("Console"));
+            foreach (Action<ConsoleSettings> configure in settings.Console) configure(result);
+            string? name = result.Logger.FormatterName;
+            result.Logger.FormatterName = ConsoleFormatterNames.Json.Equals(name, StringComparison.OrdinalIgnoreCase)
+                ? ConsoleFormatterNames.Json : ConsoleFormatterNames.Simple;
+            return result;
+        }
+
+        void Read(IConfigurationSection console)
+        {
+            Logger.FormatterName = console["FormatterName"] ?? Logger.FormatterName;
+            if (console["LogToStandardErrorThreshold"] is { } level)
+                Logger.LogToStandardErrorThreshold = LoggingBuilderExtensions.ParseLevel(level);
+            IConfigurationSection format = console.GetSection("FormatterOptions");
+            foreach (ConsoleFormatterOptions options in (ConsoleFormatterOptions[])[Simple, Json])
+            {
+                options.IncludeScopes = format.GetValue("IncludeScopes", options.IncludeScopes);
+                options.TimestampFormat = format["TimestampFormat"] ?? options.TimestampFormat;
+                options.UseUtcTimestamp = format.GetValue("UseUtcTimestamp", options.UseUtcTimestamp);
+            }
+            Simple.SingleLine = format.GetValue("SingleLine", Simple.SingleLine);
+            if (format["ColorBehavior"] is { } color)
+                Simple.ColorBehavior = Enum.TryParse(color, true, out LoggerColorBehavior behavior) ? behavior
+                    : throw new InvalidOperationException("Configuration value '" + color + "' is not supported.");
+            JsonWriterOptions writer = Json.JsonWriterOptions;
+            writer.Indented = format.GetValue("JsonWriterOptions:Indented", writer.Indented);
+            Json.JsonWriterOptions = writer;
+        }
+    }
+
+    public sealed class ConsoleLoggerProvider : ILoggerProvider
+    {
+        readonly ConsoleSettings _settings;
+        readonly bool _colors, _errorColors;
+
+        internal ConsoleLoggerProvider(ConsoleSettings settings)
+        {
+            _settings = settings;
+            LoggerColorBehavior colors = settings.Simple.ColorBehavior;
+            _colors = colors == LoggerColorBehavior.Enabled || colors == LoggerColorBehavior.Default && In.ShowsColors(1);
+            _errorColors = colors == LoggerColorBehavior.Enabled || colors == LoggerColorBehavior.Default && In.ShowsColors(2);
+        }
+
+        public ILogger CreateLogger(string categoryName) => new ConsoleLogger(categoryName, _settings, _colors, _errorColors);
+        public void Dispose() { }
+    }
+
+    sealed class ConsoleLogger(string category, ConsoleSettings settings, bool colors, bool errorColors) : ILogger
+    {
+        static readonly Lock s_console = new(); // a message isn't cut in two by another thread's
+
+        internal bool IncludeScopes => settings.Formatter.IncludeScopes;
+        public bool IsEnabled(LogLevel logLevel) => logLevel != LogLevel.None;
+        public IDisposable? BeginScope(object state) => Abstractions.NullScope.Instance;
+        public void Log(LogLevel logLevel, EventId eventId, LogValues state, Exception? exception,
+            Func<LogValues, Exception?, string> formatter) => Write(logLevel, eventId, state, exception, formatter, null);
+
+        internal void Write(LogLevel level, EventId id, LogValues state, Exception? exception,
+            Func<LogValues, Exception?, string> formatter, LogScopes? scopes)
+        {
+            Caller caller = state?.Caller ?? Caller.Here();
+            Temporary.Scope round = Round.Open(); // no finally: see Round
+            string? message;
+            if (ReferenceEquals(formatter, LoggerExtensions.Text)) message = state!.Text(caller);
+            else
+                using (caller.Enter()) message = formatter(state!, exception);
+            if (message != null || exception != null) Print(level, id, state!, message, exception, scopes, caller);
+            round.Dispose();
+        }
+
+        void Print(LogLevel level, EventId id, LogValues state, string? message, Exception? exception, LogScopes? scopes, Caller caller)
+        {
+            bool error = level >= settings.Logger.LogToStandardErrorThreshold;
+            List<object>? open = IncludeScopes ? scopes?.List() : null;
+            string text = settings.IsJson ? Json(level, id, state, message, exception, open, caller)
+                : Simple(level, id, message, exception, open, error ? errorColors : colors, caller);
+            lock (s_console)
+            {
+                if (error && System.Console.HasOwnError)
+                {
+                    // The program's writer may keep the text, or grow to hold it.
+                    using var own = caller.Enter();
+                    System.Console.Error.Write(new string(text.AsSpan()));
+                }
+                else if (error) System.Console.Error.Write(text);
+                else System.Console.Write(text);
+            }
+        }
+
+        static string? Time(ConsoleFormatterOptions options) => options.TimestampFormat == null ? null :
+            (options.UseUtcTimestamp ? DateTimeOffset.UtcNow : DateTimeOffset.Now).ToString(options.TimestampFormat);
+
+        // info: Shop.Orders[0]
+        //       => request 42
+        //       Order 7 was sent
+        string Simple(LogLevel level, EventId id, string? message, Exception? exception, List<object>? scopes, bool colored, Caller caller)
+        {
+            SimpleConsoleFormatterOptions options = settings.Simple;
+            string end = options.SingleLine ? "" : Environment.NewLine;
+            var text = new StringBuilder();
+            text.Append(Time(options));
+            (string name, string color) = level switch
+            {
+                LogLevel.Trace => ("trce", "\e[40m\e[37m"),
+                LogLevel.Debug => ("dbug", "\e[40m\e[37m"),
+                LogLevel.Information => ("info", "\e[40m\e[32m"),
+                LogLevel.Warning => ("warn", "\e[40m\e[1m\e[33m"),
+                LogLevel.Error => ("fail", "\e[41m\e[30m"),
+                _ => ("crit", "\e[41m\e[1m\e[37m")
+            };
+            if (colored) text.Append(color).Append(name).Append("\e[39m\e[22m\e[49m");
+            else text.Append(name);
+            text.Append(": ").Append(category).Append('[').Append(id.Id).Append(']').Append(end);
+            if (scopes != null)
+            {
+                if (!options.SingleLine) text.Append(Padding, 0, Padding.Length - 1);
+                foreach (object scope in scopes) text.Append(" => ").Append(caller.Text(scope));
+                text.Append(end);
+            }
+            AddText(text, message);
+            if (exception != null) AddText(text, Describe(exception, caller));
+            if (options.SingleLine) text.Append(Environment.NewLine);
+            return text.ToString();
+        }
+
+        const string Padding = "      "; // as wide as "info: "
+
+        void AddText(StringBuilder text, string? message)
+        {
+            if (string.IsNullOrEmpty(message)) return;
+            string line = Environment.NewLine;
+            if (settings.Simple.SingleLine) text.Append(' ').Append(message.Replace(line, " "));
+            else text.Append(Padding).Append(message.Replace(line, line + Padding)).Append(line);
+        }
+
+        // .NET starts with the class's name, which isn't in the program here.
+        static string Describe(Exception exception, Caller caller)
+        {
+            string text = caller.Message(exception), line = Environment.NewLine;
+            if (exception.InnerException is { } inner)
+                text += line + " ---> " + Describe(inner, caller) + line + "   --- End of inner exception stack trace ---";
+            return exception.StackTrace is { } trace ? text + line + "   " + trace : text;
+        }
+
+        string Json(LogLevel level, EventId id, LogValues state, string? message, Exception? exception, List<object>? scopes, Caller caller)
+        {
+            JsonConsoleFormatterOptions options = settings.Json;
+            using var bytes = new MemoryStream();
+            using (var json = new Utf8JsonWriter(bytes, options.JsonWriterOptions))
+            {
+                json.WriteStartObject();
+                if (Time(options) is { } time) json.WriteString("Timestamp", time);
+                json.WriteNumber("EventId", id.Id);
+                json.WriteString("LogLevel", level switch
+                {
+                    LogLevel.Trace => "Trace", LogLevel.Debug => "Debug", LogLevel.Information => "Information",
+                    LogLevel.Warning => "Warning", LogLevel.Error => "Error", _ => "Critical"
+                });
+                json.WriteString("Category", category);
+                json.WriteString("Message", message!);
+                if (exception != null) json.WriteString("Exception", Describe(exception, caller));
+                json.WriteStartObject("State");
+                for (int i = 0; i < state.Count; i++) WriteItem(json, state[i], caller);
+                json.WriteEndObject();
+                if (options.IncludeScopes)
+                {
+                    json.WriteStartArray("Scopes");
+                    if (scopes != null) foreach (object scope in scopes) WriteScope(json, scope, caller);
+                    json.WriteEndArray();
+                }
+                json.WriteEndObject();
+            }
+            return Encoding.UTF8.GetString(bytes.GetBuffer(), 0, (int)bytes.Length) + Environment.NewLine;
+        }
+
+        static void WriteScope(Utf8JsonWriter json, object scope, Caller caller)
+        {
+            if (scope is IEnumerable<KeyValuePair<string, object?>> items)
+            {
+                json.WriteStartObject();
+                json.WriteString("Message", caller.Text(scope));
+                foreach (KeyValuePair<string, object?> item in caller.Items(items)) WriteItem(json, item, caller);
+                json.WriteEndObject();
+            }
+            else json.WriteStringValue(caller.Text(scope, null, CultureInfo.InvariantCulture));
+        }
+
+        static void WriteItem(Utf8JsonWriter json, KeyValuePair<string, object?> item, Caller caller)
+        {
+            json.WritePropertyName(item.Key);
+            switch (item.Value)
+            {
+                case null: json.WriteNullValue(); break;
+                case bool value: json.WriteBooleanValue(value); break;
+                case byte value: json.WriteNumberValue(value); break;
+                case sbyte value: json.WriteNumberValue(value); break;
+                case short value: json.WriteNumberValue(value); break;
+                case ushort value: json.WriteNumberValue(value); break;
+                case int value: json.WriteNumberValue(value); break;
+                case uint value: json.WriteNumberValue(value); break;
+                case long value: json.WriteNumberValue(value); break;
+                case ulong value: json.WriteNumberValue(value); break;
+                case float value when float.IsFinite(value): json.WriteNumberValue(value); break;
+                case double value when double.IsFinite(value): json.WriteNumberValue(value); break;
+                case decimal value: json.WriteNumberValue(value); break;
+                case { } value: json.WriteStringValue(caller.Text(value, null, CultureInfo.InvariantCulture)); break;
+            }
+        }
+    }
+}

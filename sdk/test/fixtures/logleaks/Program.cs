@@ -1,0 +1,115 @@
+// What a call to the logger leaves in memory, and whether threads cut each
+// other's lines. Its log goes to standard output, its results to the other.
+using System;
+using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+ILogger text = LoggerFactory.Create(b => b.AddConsole()).CreateLogger("text");
+ILogger json = LoggerFactory.Create(b => b.AddJsonConsole()).CreateLogger("json");
+Measure.Growth("plain", text, 0, static (log, i) => log.LogInformation("no values"));
+Measure.Growth("values", text, 0, static (log, i) => log.LogInformation("{I} {D} {S} {B}", i, i * 0.5, "text", true));
+Measure.Growth("json", json, 0, static (log, i) => log.LogInformation("{I} {D} {S} {B}", i, i * 0.5, "text", true));
+Measure.Growth("date", json, 0, static (log, i) => log.LogInformation("{T:yyyy-MM-dd} {G}", DateTime.UnixEpoch, default(Guid)));
+Measure.Growth("exception", json, 0, static (log, i) => log.LogError(Measure.Error, "failed {I}", i));
+Measure.Growth("hidden", text, 0, static (log, i) => log.LogDebug("hidden {I}", i));
+Measure.Growth("unused scope", text, 0, static (log, i) => { using (log.BeginScope("request {I}", i)) { } });
+// The exception itself is the caller's.
+Measure.Growth("too few values", text, 1500, static (log, i) =>
+{
+    try { log.LogInformation("{A} {B}", i); }
+    catch (InvalidOperationException) { return; }
+    Console.Error.WriteLine("nothing thrown");
+});
+
+// The program's own code keeps what it makes, and it must still be there
+// after the next calls have used the logger's memory again.
+var order = new Order();
+var lines = new Lines();
+var bad = new OwnError();
+string? asked = null;
+var errors = new System.IO.StringWriter();
+Console.Error.WriteLine("own code");
+ILogger careful = LoggerFactory.Create(b => b.AddSimpleConsole(o => o.IncludeScopes = true)
+    .AddFilter((name, category, level) => { asked ??= "asked for " + category + category!.Length; return true; })).CreateLogger("own");
+ILogger strict = LoggerFactory.Create(b => b.AddJsonConsole(o => o.IncludeScopes = true)).CreateLogger("own");
+foreach (ILogger log in (ILogger[])[careful, strict])
+{
+    using (log.BeginScope(new Order()))
+    using (log.BeginScope("order {Order}", order))
+        log.LogError(bad, "{Order} {Order:x} {Lines}", order, order, lines);
+    for (int i = 0; i < 100; i++) log.LogInformation("{I} {Text}", i, "other text in the same memory");
+}
+Console.SetError(errors);
+ILogger toWriter = LoggerFactory.Create(b => b.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Error)).CreateLogger("writer");
+for (int i = 0; i < 20; i++) toWriter.LogError("error number {I} is longer than the writer's first array", i);
+using var screen = new System.IO.StreamWriter(Console.OpenStandardError()) { AutoFlush = true };
+screen.WriteLine($"{order.Text}|{order.Special}|{lines.Last}|{bad.Text}|{asked}");
+string written = errors.ToString()!;
+int found = 0;
+for (int i = 0; i < 20; i++) if (written.Contains($"error number {i} is longer")) found++;
+screen.WriteLine($"{found} errors in the writer");
+Console.SetError(screen);
+// A class whose text is always there leaves nothing.
+Measure.Growth("own class", text, 0, static (log, i) => log.LogInformation("{A}", Fixed.Value));
+Measure.Growth("array", text, 0, static (log, i) => log.LogInformation("{A}", Fixed.Numbers));
+
+using var provider = new ServiceCollection().AddLogging(b => b.AddConsole()).BuildServiceProvider();
+ILogger shared = provider.GetRequiredService<ILogger<Measure>>();
+var tasks = new Task[4];
+for (int t = 0; t < tasks.Length; t++)
+{
+    int n = t;
+    tasks[t] = Task.RunOnThread(() => { for (int i = 0; i < 1000; i++) shared.LogInformation("thread {N} {I}", n, i); });
+}
+Task.WaitAll(tasks);
+Console.Error.WriteLine("logging leaves nothing behind");
+
+sealed class Fixed
+{
+    public static readonly Fixed Value = new();
+    public static readonly object Numbers = new[] { 1, 2, 3 };
+    public override string ToString() => "fixed";
+}
+
+sealed class Order : IFormattable
+{
+    static int s_count;
+    readonly int _id = ++s_count;
+    public string? Text, Special;
+    public override string ToString() => Text ??= "order " + _id;
+    public string ToString(string? format, IFormatProvider? culture) =>
+        format == null ? ToString() : Special ??= "order " + _id + " as " + format;
+}
+
+sealed class Lines : System.Collections.IEnumerable
+{
+    public string? Last;
+    public System.Collections.IEnumerator GetEnumerator()
+    {
+        for (int i = 0; i < 3; i++) yield return Last = "line " + i;
+    }
+}
+
+sealed class OwnError : Exception
+{
+    public string? Text;
+    public override string Message => Text ??= "own error " + 1.5;
+}
+
+class Measure
+{
+    public static readonly Exception Error = new Exception("bad");
+
+    public static void Growth(string name, ILogger log, long allowed, Action<ILogger, int> run)
+    {
+        for (int i = 0; i < 50; i++) run(log, i);
+        long before = GC.GetTotalAllocatedBytes();
+        for (int i = 0; i < 1000; i++) run(log, i);
+        // The heap grows by blocks: less than one a call is none.
+        long growth = (GC.GetTotalAllocatedBytes() - before) / 1000;
+        if (growth <= allowed) return;
+        Console.Error.WriteLine($"{name}: {growth} bytes a call");
+        Environment.Exit(1);
+    }
+}

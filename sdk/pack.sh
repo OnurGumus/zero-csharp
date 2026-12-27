@@ -12,6 +12,7 @@
 #   ZeroCSharp.HttpServer and ZeroCSharp.Authentication
 #   ZeroCSharp.Data, ZeroCSharp.Data.Sqlite and ZeroCSharp.Data.PostgreSql
 #   ZeroCSharp.Logging           JSON Lines for zero03 and, with SDK 11, .NET 11
+#   ZeroCSharp.Extensions.Logging  Microsoft.Extensions.Logging's API: ILogger<T>, levels, the console
 #   ZeroCSharp.Script            ZeroScript for zero03 and, with SDK 11, .NET 11
 #   ZeroCSharp.Templates         dotnet new zero, zerolib, zerollama, zerosdl, zeropico, zerotodo and zerogpu
 #
@@ -97,7 +98,7 @@ EOF
 rm -rf "$stage-packages"
 NUGET_PACKAGES=$PWD/$stage-packages dotnet pack "$stage/ZeroCSharp.Stories260K.csproj" -o sdk/feed -v:q -nologo
 # Pack Pipelines, Http, HttpServer and Authentication in dependency order.
-for library in Configuration Compression DependencyInjection Logging MemoryCache Pipelines Http HttpServer Authentication Data Data.Sqlite Data.PostgreSql; do
+for library in Configuration Compression DependencyInjection Logging Extensions.Logging MemoryCache Pipelines Http HttpServer Authentication Data Data.Sqlite Data.PostgreSql; do
     id=ZeroCSharp.$library
     dest=sdk/$id/obj/stage
     rm -rf "$dest" && mkdir -p "$dest"

@@ -1,0 +1,65 @@
+open System.Collections.Generic
+open Microsoft.Extensions.Configuration
+open Microsoft.Extensions.DependencyInjection
+open Microsoft.Extensions.Logging
+
+// docs:class
+type Orders(log: ILogger<Orders>) =
+    member _.Send(id: int, customer: string) =
+        log.LogInformation("Order {Id} sent to {Customer}", id, customer)
+        log.LogDebug "The cart was checked"
+// docs:end
+
+// docs:setup
+let shop () =
+    let services = ServiceCollection()
+    services.AddLogging(fun logging -> logging.AddConsole() |> ignore)
+    |> ignore
+    services.AddScoped<Orders>() |> ignore
+
+    use provider = services.BuildServiceProvider()
+    use scope = provider.CreateScope()
+    scope.ServiceProvider.GetRequiredService<Orders>().Send(42, "Alice")
+// docs:end
+
+// docs:factory
+let start () =
+    use factory =
+        LoggerFactory.Create(fun logging -> logging.AddConsole() |> ignore)
+    let startup = factory.CreateLogger "Startup"
+    startup.LogInformation("Listening on port {Port}", 8080)
+// docs:end
+
+// docs:json
+let json () =
+    use factory =
+        LoggerFactory.Create(fun logging ->
+            logging.AddJsonConsole(fun o -> o.IncludeScopes <- true)
+            |> ignore)
+    let log = factory.CreateLogger "Shop"
+    use _ = log.BeginScope("request {RequestId}", 7)
+    log.LogInformation("Order {Id} costs {Price}", 42, 12.5)
+// docs:end
+
+// docs:levels
+let levels () =
+    let settings = Dictionary<string, string>()
+    settings["Logging:LogLevel:Default"] <- "Warning"
+    settings["Logging:LogLevel:Shop"] <- "Debug"
+    let config =
+        ConfigurationBuilder().AddInMemoryCollection(settings).Build()
+
+    use factory =
+        LoggerFactory.Create(fun logging ->
+            logging
+                .AddConfiguration(config.GetSection "Logging")
+                .AddConsole()
+            |> ignore)
+    factory.CreateLogger("Shop.Orders").LogDebug "shown"
+    factory.CreateLogger("Mail").LogInformation "left out"
+// docs:end
+
+shop ()
+start ()
+json ()
+levels ()

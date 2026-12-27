@@ -30,6 +30,42 @@ public static partial class In
     /// <summary>Whether standard input, output or error (0, 1, 2) isn't a terminal.</summary>
     internal static bool IsRedirected(int stream) => isatty(stream) != 1;
 
+    /// <summary>
+    /// Whether standard output or error (1, 2) is a terminal that turns escape
+    /// codes such as "\e[32m" into colors. The screens of DOS, UEFI and the
+    /// Commodore 64 print them as they are.
+    /// </summary>
+    internal static bool ShowsColors(int stream)
+    {
+        if (IsRedirected(stream)) return false;
+        if (OperatingSystem.IsWindows()) return WindowsColors(stream);
+        return OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsAndroid() || OperatingSystem.IsWasi();
+    }
+
+#if ZERO_DOTNET
+    const string Windows = "kernel32.dll";
+#else
+    const string Windows = "*"; // linked in
+#endif
+
+    // A console window has the codes off until a program asks for them.
+    static bool WindowsColors(int stream)
+    {
+        const uint EnableVirtualTerminalProcessing = 4;
+        unsafe
+        {
+            // SAFETY: a handle of this process, and a local for the mode.
+            nint console = GetStdHandle(stream == 1 ? unchecked((uint)-11) : unchecked((uint)-12));
+            uint mode;
+            return GetConsoleMode(console, &mode) != 0 && ((mode & EnableVirtualTerminalProcessing) != 0
+                || SetConsoleMode(console, mode | EnableVirtualTerminalProcessing) != 0);
+        }
+    }
+
+    [DllImport(Windows)] static unsafe extern nint GetStdHandle(uint which);
+    [DllImport(Windows)] static unsafe extern int GetConsoleMode(nint console, uint* mode);
+    [DllImport(Windows)] static unsafe extern int SetConsoleMode(nint console, uint mode);
+
     struct PollFd
     {
         public int Fd;
