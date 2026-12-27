@@ -462,9 +462,12 @@ static partial class TemporaryCheck
         // scope opens again.
         var kept = new HashSet<int>();
         // A call can store through an address, so what a test of such a
-        // local gives isn't known.
-        var addressed = method.Body.Instructions.Where(i => i.OpCode.Code is Code.Ldloca or Code.Ldloca_S)
+        // local gives isn't known. The out arguments that are assigned
+        // together with their call are.
+        var addressed = method.Body.Instructions.Where(i => i.OpCode.Code is Code.Ldloca or Code.Ldloca_S &&
+            !(region.Contains(i) && (LookupOutput(i) || IsTrySendOut(i) || StreamOutputs(i, region, targets))))
             .Select(Local).ToHashSet();
+        bool usesNull = false;
         HashSet<Op>? threadSteps = null;
         bool mayBorrow = body.Any(i => i.Operand is MethodReference { ReturnType.IsByReference: true });
         var locals = new Slot[method.Body.Variables.Count];
@@ -554,6 +557,7 @@ static partial class TemporaryCheck
             if (Object(op) is >= 0 and var below && below < stack.Count && stack[^(below + 1)].Truth == Truth.Null)
             {
                 Throws(frame);
+                usesNull = true;
                 continue;
             }
             int local = Local(op);
@@ -1294,10 +1298,12 @@ static partial class TemporaryCheck
                     stack.Add(Fresh() with { Receiver = TemporaryReceiver.StringArray });
                     break;
                 case Code.Newarr: Pop(); stack.Add(Fresh()); break;
-                // F#'s isNull: the box is only tested, so the value stays as it
-                // is for the branch.
+                // F#'s isNull: the box is only tested. That of a null is null,
+                // but a known false makes one that isn't.
                 case Code.Box when !library && !targets.Contains(op.Next) &&
                     op.Next?.OpCode.Code is Code.Brtrue or Code.Brtrue_S or Code.Brfalse or Code.Brfalse_S:
+                    var tested = Pop();
+                    stack.Add(tested.Truth == Truth.Null ? tested : tested with { Truth = Truth.Unknown });
                     break;
                 case Code.Box when !library && op.Operand is TypeReference boxed &&
                     FromCore(boxed) && CollectionScalar(boxed):
@@ -1638,7 +1644,7 @@ static partial class TemporaryCheck
             if (kept.Contains(slot) && temporaryWrites.TryGetValue(slot, out var name))
                 throw new Refusal(method, read, "ZERO035",
                     $"'{name}' may be used after disposal. Use it before closing the scope.{why}");
-        return returned ?? throw Unknown(method, body[^1], "a body without a verified exit");
+        return returned ?? (usesNull ? default(Value) : throw Unknown(method, body[^1], "a body without a verified exit"));
     }
 
     // The stfld that CheckDelegates (DependencyInjection.cs) put a condition

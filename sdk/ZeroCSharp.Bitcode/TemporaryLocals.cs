@@ -10,9 +10,10 @@ static partial class TemporaryCheck
     // first one that can still see the value. An optimized build gives two
     // foreach loops one local, so a loop before or after the scope reads the
     // same local, but only after storing its own value there. reopens: the
-    // value can still be there when the scope opens again.
+    // value can still be there when the scope opens again. stores: also
+    // follow what these put there.
     static Op? ReadAfterScope(MethodDefinition method, Op[] body, HashSet<Op> region, int slot, Op? opening,
-        out bool reopens)
+        out bool reopens, List<Op>? stores = null)
     {
         reopens = true;
         var code = method.Body.Instructions;
@@ -64,6 +65,7 @@ static partial class TemporaryCheck
             if (op.OpCode.Code is Code.Leave or Code.Leave_S && !region.Contains((Op)op.Operand))
                 Leave(new Exit(op, 0, null));
         }
+        foreach (var op in stores ?? []) Go(op.Next, null);
         while (work.TryPop(out var next))
         {
             var (op, exit) = next;
@@ -95,20 +97,25 @@ static partial class TemporaryCheck
         return reads.MinBy(i => i.Offset);
     }
 
-    // A local that is null each time the scope opens: nothing outside the
-    // scope stores anything else there, and what the scope stores can't come
-    // back to Open. fsc leaves out the store of a first null.
+    // A local that is null each time the scope opens: no other value stored
+    // outside the scope or in it can still be there at Open. fsc leaves out
+    // the store of a first null.
     static bool StartsNull(MethodDefinition method, Op[] body, HashSet<Op> region, int slot, bool canReopen, Op? opening)
     {
         var type = method.Body.Variables[slot].VariableType;
         if (type.IsValueType || type.IsGenericParameter || type.IsByReference || type.IsPointer || !method.Body.InitLocals)
             return false;
-        var stores = method.Body.Instructions.Where(i => Local(i) == slot && i.OpCode.Name.StartsWith("stloc")).ToList();
-        if (stores.Any(i => !region.Contains(i) && (i.Previous?.OpCode.Code != Code.Ldnull ||
-            method.Body.Instructions.Any(j => j.Operand == i || j.Operand is Op[] arms && arms.Contains(i)))))
-            return false;
-        if (!canReopen || !stores.Any(region.Contains)) return true;
-        ReadAfterScope(method, body, region, slot, opening, out bool reopens);
+        var code = method.Body.Instructions;
+        var stores = code.Where(i => Local(i) == slot && i.OpCode.Name.StartsWith("stloc")).ToList();
+        var others = stores.Where(i => !region.Contains(i) && (i.Previous?.OpCode.Code != Code.Ldnull ||
+            code.Any(j => j.Operand == i || j.Operand is Op[] arms && arms.Contains(i)))).ToList();
+        // Where a finally or catch goes on depends on what ran it.
+        if (others.Any(i => method.Body.ExceptionHandlers.Any(h => InHandler(i, h)))) return false;
+        // An out argument in the scope is a store as well.
+        bool comesBack = canReopen && body.Any(i => Local(i) == slot && !i.OpCode.Name.StartsWith("ldloc.") &&
+            i.OpCode.Code is not (Code.Ldloc or Code.Ldloc_S));
+        if (others.Count == 0 && !comesBack) return true;
+        ReadAfterScope(method, comesBack ? body : [], region, slot, opening, out bool reopens, others);
         return !reopens;
     }
 

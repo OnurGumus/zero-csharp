@@ -91,6 +91,57 @@ static class Program
         return last;
     }
 
+    // An out variable that is still null when the open fails.
+    static int TryFirst(string name)
+    {
+        using var scope = Temporary.Open();
+        FileStream? stream = null;
+        try
+        {
+            if (!FileStream.TryOpen(name, FileMode.Open, FileAccess.Read, out stream, out _, 64)) return 0;
+            return stream.ReadByte();
+        }
+        finally { stream?.Dispose(); }
+    }
+
+    // Two scopes use one variable, which is null again before the second.
+    static int Twice(string name)
+    {
+        int total = 0;
+        Stream? stream = null;
+        using (Temporary.Open())
+        {
+            try
+            {
+                stream = File.OpenRead(name);
+                total += stream.ReadByte();
+            }
+            finally { stream?.Dispose(); }
+        }
+        stream = null;
+        using (Temporary.Open())
+        {
+            try
+            {
+                stream = File.OpenRead(name);
+                total += stream.ReadByte();
+            }
+            finally { stream?.Dispose(); }
+        }
+        return total;
+    }
+
+    static string UsesNull(int number)
+    {
+        using var scope = Temporary.Open();
+        var error = Catch.Run(() =>
+        {
+            string? line = null;
+            Console.WriteLine(line!.Length + number);
+        });
+        return error == null ? "no error" : "an error";
+    }
+
     static int Nulls(string text, int[] numbers, int at)
     {
         using var scope = Temporary.Open();
@@ -318,6 +369,32 @@ static class Program
         }
     }
 
+    static void BadOut(string text, int[] numbers)
+    {
+        string? last = null;
+        foreach (int number in numbers)
+        {
+            using var scope = Temporary.Open();
+            if (last != null) Console.WriteLine(last);
+            var words = new Dictionary<string, string>();
+            words["a"] = text.Trim();
+            words.TryGetValue("a", out last);
+        }
+    }
+
+    // Null again on one of the two ways to the second scope.
+    static void BadSecond(string text, bool clear, Box outer)
+    {
+        Box? box = null;
+        using (Temporary.Open()) Console.WriteLine(text.Trim());
+        box = outer;
+        if (clear) box = null;
+        using (Temporary.Open())
+        {
+            if (box != null) box.Text = text.Trim();
+        }
+    }
+
     static void BadLater(string text, int[] numbers, Box outer)
     {
         Box? box = null;
@@ -363,6 +440,15 @@ static class Program
         if (box != null) box.Text = text.Trim();
     }
 
+    // A boxed false isn't null.
+    static void BadBoxed(string text, Box outer)
+    {
+        using var scope = Temporary.Open();
+        string? line = null;
+        bool set = line != null;
+        if ((object)set != null) outer.Text = text.Trim();
+    }
+
     static void BadMaybe(string text, bool mine, Box outer)
     {
         using var scope = Temporary.Open();
@@ -398,7 +484,8 @@ static class Program
         {
             if (Work(" tea ", numbers, 0) != 10 || Work(" tea ", numbers, 1) != 6) return 1;
             if (Rounds(" tea ", numbers) != 21) return 2;
-            if (FirstByte("byte.txt") != 65 || LastByte("byte.txt", 2) != 65 || Nulls(" tea ", numbers, 0) != 10) return 8;
+            if (FirstByte("byte.txt") != 65 || LastByte("byte.txt", 2) != 65 ||
+                TryFirst("byte.txt") != 65 || TryFirst("missing.txt") != 0 || Twice("byte.txt") != 130 || Nulls(" tea ", numbers, 0) != 10) return 8;
             if (Opened("byte.txt") != 65 || StaysNull(5) != 5) return 14;
             Unset(" tea ", numbers, 0);
             Inner(" tea ", numbers, 0, kept);
@@ -421,6 +508,8 @@ static class Program
             try { Inner(" tea ", numbers, 2, kept); return 11; } catch (IndexOutOfRangeException) { }
             try { FirstByte("missing.txt"); return 12; } catch (FileNotFoundException) { }
             if (kept.Text != "") return 13;
+            try { Twice("missing.txt"); return 17; } catch (FileNotFoundException) { }
+            if (UsesNull(i) != "an error") return 18;
             try { Opened("missing.txt"); return 15; } catch (FileNotFoundException) { }
             try { Unset(" tea ", numbers, 2); return 16; } catch (NullReferenceException) { }
             if (Caught(" tea ", numbers, 2) != "an error") return 7;
