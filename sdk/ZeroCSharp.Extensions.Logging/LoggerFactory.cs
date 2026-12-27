@@ -4,10 +4,11 @@
 //                                                        with its level
 //
 // Memory: a program may log millions of lines, and nothing frees a box or a
-// string here. So while only the built-in console listens, a call puts its
-// values and text in a Round, which is freed when the call returns. A
-// provider of the program's own may keep what it is given. Then they are
-// made where the caller's objects are, as any other object.
+// string here. So while only the built-in console listens, or a provider that
+// says it keeps nothing, a call puts its values and text in a Round, which is
+// freed when the call returns. Any other provider may keep what it is given.
+// Then they are made where the caller's objects are, as any other object, or
+// on the heap if those are in a scope (Caller.cs).
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -19,8 +20,8 @@ namespace Microsoft.Extensions.Logging
     // What the extension methods ask before they make any object.
     interface IFilteredLogger : ILogger
     {
-        /// <summary>The sinks, if all are consoles, which keep nothing of what Log is given. Otherwise null.</summary>
-        Sink[]? OnlyConsoles { get; }
+        /// <summary>The sinks, if none keeps what Log is given: consoles, and those marked IKeepsNothing. Otherwise null.</summary>
+        Sink[]? NothingKept { get; }
         /// <summary>Whether anything shows the scopes.</summary>
         bool UsesScopes { get; }
     }
@@ -37,7 +38,7 @@ namespace Microsoft.Extensions.Logging
             _logger = factory.CreateLogger(CategoryName.Of(ServiceContract.NameOf<ILogger<T>>()));
         }
 
-        Sink[]? IFilteredLogger.OnlyConsoles => (_logger as IFilteredLogger)?.OnlyConsoles;
+        Sink[]? IFilteredLogger.NothingKept => (_logger as IFilteredLogger)?.NothingKept;
         bool IFilteredLogger.UsesScopes => _logger is not IFilteredLogger { UsesScopes: false };
         public bool IsEnabled(LogLevel logLevel) => _logger.IsEnabled(logLevel);
         public IDisposable? BeginScope(object state) => _logger.BeginScope(state);
@@ -244,6 +245,7 @@ namespace Microsoft.Extensions.Logging
     {
         internal readonly ILogger Logger = logger;
         internal readonly Console.ConsoleLogger? Console = logger as Console.ConsoleLogger;
+        internal readonly bool KeepsNothing = logger as Console.ConsoleLogger != null || logger is IKeepsNothing;
 
         internal bool IsEnabled(LogLevel level) => level >= minimum && level < LogLevel.None &&
             (filter == null || filter(Console == null ? null : "Microsoft.Extensions.Logging.Console.ConsoleLoggerProvider", category, level));
@@ -253,13 +255,13 @@ namespace Microsoft.Extensions.Logging
     {
         internal Sink[] Sinks = [];
 
-        public Sink[]? OnlyConsoles
+        public Sink[]? NothingKept
         {
             get
             {
                 Sink[] sinks = Volatile.Read(ref Sinks);
                 foreach (Sink sink in sinks)
-                    if (sink.Console == null) return null;
+                    if (!sink.KeepsNothing) return null;
                 return sinks;
             }
         }
@@ -276,6 +278,7 @@ namespace Microsoft.Extensions.Logging
 
         public bool IsEnabled(LogLevel logLevel)
         {
+            using var own = Caller.Here().EnterLogger();
             foreach (Sink sink in Volatile.Read(ref Sinks))
                 if (sink.IsEnabled(logLevel) && sink.Logger.IsEnabled(logLevel)) return true;
             return false;
@@ -309,7 +312,7 @@ namespace Microsoft.Extensions.Logging
             Caller caller = state?.Caller ?? Caller.Here();
             foreach (Sink sink in caller.Sinks ?? Volatile.Read(ref Sinks))
             {
-                using (caller.Enter())
+                using (caller.EnterLogger())
                     if (!sink.IsEnabled(logLevel)) continue;
                 call.Sink = sink;
                 if (Catch.Run(ref call, s_write) is not { } error) continue;

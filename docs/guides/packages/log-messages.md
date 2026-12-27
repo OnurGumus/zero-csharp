@@ -268,6 +268,42 @@ in the memory that the logger frees.
 
 What stays is an ordinary object of your code, so an [arena](../../memory/index.html) around the work frees it.
 
+### Log inside a temporary scope
+
+A [temporary scope](../../memory/temporary/temporary-scopes.html) frees everything your code creates in it. You can log
+there with `LogInformation` and the other methods:
+
+```csharp no-sample
+static void Send(ILogger log, int id)
+{
+    using var scope = Temporary.Open();
+    string name = "order " + id;
+    log.LogInformation("Sent {Name}", name);
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="The same as the C# program, which the log_extensions SDK test builds"
+let send (log: ILogger) (id: int) =
+    use scope = Temporary.Open()
+    let name = "order " + string id
+    log.LogInformation("Sent {Name}", name)
+```
+
+The build refuses these calls there with error ZERO036, because something from the scope could be kept for too long:
+
+| Refused in the scope | Write instead |
+|---|---|
+| A value of a class of your own, or a list | its text or a number from it: `order.Id` |
+| More than six values | two messages |
+| `BeginScope` | open it before the temporary scope |
+| `log.Log(...)` with a formatter, as `ILogger` declares it | `LogInformation`, or `Log` with a message |
+| `IsEnabled`, if a logger class of your own does more there than compare | the call without it: a message below the level costs little |
+
+A method with a temporary scope can't have a `try` as well. Put the scope in a method of its own, and log the exception
+where you catch it.
+
 ## Send messages somewhere else
 
 Write a class that implements `ILoggerProvider`, and one that implements `ILogger`, and add the first with
@@ -287,8 +323,28 @@ member _.Log(logLevel, eventId, state, error, formatter) =
     lines.Add(formatter.Invoke(state, error))
 ```
 
-Your class may keep what it is given. That is why the table above holds for the console only: with a provider of your
-own, the message and its values stay until you free them.
+Your class may keep what it is given. That is why the first table above holds for the console only: with a provider of
+your own, the message and its values stay until you free them. If the call comes from a temporary scope, or from a
+service scope such as a web request, the provider gets copies of the text and the plain values. The copies stay, too. An
+object of a class is not copied, and is gone when its scope ends.
+
+A provider that writes to a file or a socket doesn't keep anything. Say so with `IKeepsNothing`, and a call leaves
+nothing behind, as with the console:
+
+```csharp no-sample
+sealed class FileLogger(StreamWriter file) : ILogger, IKeepsNothing
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="A fragment. The logscope SDK test has a whole class in C#"
+type FileLogger(file: StreamWriter) =
+    interface IKeepsNothing
+    interface ILogger with
+```
+
+It is a promise. `Log` must then not store the message, a value, or an object it creates, because their memory is used
+again after the call. .NET has no `IKeepsNothing`: put it in `#if !ZERO_DOTNET` in code that is also built for .NET.
 
 ## What differs from .NET
 
@@ -300,8 +356,9 @@ own, the message and its values stay until you free them.
   effect, because the program doesn't know the names of its classes. Write
   `AddFilter<FileProvider>("Shop", LogLevel.Error)` instead. `[ProviderAlias]` is missing for the same reason.
 - **A failing provider** makes the call throw an `InvalidOperationException`. .NET throws an `AggregateException`.
-- **Not in a [temporary scope](../../memory/temporary/temporary-scopes.html).** The build refuses a call to a logger
-  there (ZERO036), because a provider could keep a value from the scope. Log after it.
+- **Not every call works in a temporary scope.** See [the list above](#log-inside-a-temporary-scope).
+- **A nullable number stops the program**, as in `log.LogInformation("{Count}", count)` with an `int? count`. zero mode
+  [can't store one in an `object`](../../from-dotnet/limits.html). Check `HasValue`, and log `count.Value`.
 - **Not included:** `[LoggerMessage]`, `LoggerMessage.Define`, the systemd format, formatters of your own, and reading
   the settings again when their file changes.
 

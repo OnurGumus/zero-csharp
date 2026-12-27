@@ -1,0 +1,201 @@
+// Logging inside a Temporary scope. Each value that comes from the scope must
+// still be right for a provider that keeps it, after the scope's memory has
+// been used again.
+using System;
+using System.Collections.Generic;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+var kept = new Kept();
+ILoggerFactory both = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Debug).AddConsole().AddProvider(kept));
+ILogger log = both.CreateLogger("both");
+var problem = new InvalidOperationException("from before the scope");
+for (int i = 1; i <= 3; i++) Work.Send(log, i, problem);
+new Orders(both.CreateLogger<Orders>()).Send("Alice");
+try { Work.Shorten(log, "4x"); }
+catch (ArgumentOutOfRangeException e) { log.LogError(e, "Too short"); }
+for (int i = 0; i < 100; i++) Work.Overwrite(i);
+kept.Print();
+
+// A scope of the container uses the same memory.
+var services = new ServiceCollection().AddLogging(b => b.AddProvider(kept)).BuildServiceProvider();
+kept.Clear();
+using (var scope = services.CreateScope())
+{
+    ILogger inScope = scope.ServiceProvider.GetRequiredService<ILogger<Orders>>();
+    string text = "order " + args.Length;
+    inScope.LogInformation("{A} {B} {C} {D} {E} {F} {G}", text, 1, 2.5, 3m, State.Sent, DateTime.UnixEpoch.Year, text + "!");
+}
+for (int i = 0; i < 100; i++) Work.Overwrite(i);
+kept.Print();
+
+// A provider that says it keeps nothing leaves nothing behind.
+var counter = new Counter();
+ILogger counted = LoggerFactory.Create(b => b.AddProvider(counter)).CreateLogger("counted");
+Work.Growth(counted);
+Console.WriteLine($"{counter.Messages} messages, {counter.Length} characters");
+
+// Nor does the console alone.
+ILogger console = LoggerFactory.Create(b => b.AddConsole().AddFilter((name, category, level) => level > LogLevel.Debug)).CreateLogger("console");
+Work.Growth(console);
+Console.WriteLine("done");
+
+enum State { New, Sent }
+
+static class Work
+{
+    static readonly EventId s_paid = new(7, "Paid");
+    static readonly decimal s_price = 1.50m;
+
+    public static void Send(ILogger log, int id, Exception problem)
+    {
+        using var scope = Temporary.Open();
+        string name = "order " + id;
+        log.LogInformation("Sent {Name}", name);
+        log.LogInformation("{Id} {State} {Price} {At}", id, State.Sent, s_price, DateTime.UnixEpoch);
+        log.LogWarning(problem, "Failed {Name}", name);
+        log.Log(LogLevel.Error, s_paid, "Paid " + name);
+        log.LogInformation(new EventId(id, "Event " + name), "With id");
+        log.LogDebug(5, "Number {Id:D3}", id);
+        if (log.IsEnabled(LogLevel.Trace)) log.LogTrace("Hidden {Name}", name);
+    }
+
+    // What fails in the scope is logged after it, by the caller.
+    public static void Shorten(ILogger log, string code)
+    {
+        using var scope = Temporary.Open();
+        string text = code + "2";
+        log.LogInformation("Reading {Text}", text);
+        log.LogInformation("Shortened {Text}", text.Substring(9));
+    }
+
+    public static void Overwrite(int i)
+    {
+        using var scope = Temporary.Open();
+        string text = "";
+        for (int n = 0; n < 40; n++) text += "xxxxxxxxxx" + i;
+        if (text.Length == 0) Console.WriteLine("no text");
+    }
+
+    public static void Growth(ILogger log)
+    {
+        for (int i = 0; i < 50; i++) Round(log, i);
+        long before = GC.GetTotalAllocatedBytes();
+        for (int i = 0; i < 1000; i++) Round(log, i);
+#if !ZERO_DOTNET
+        // The heap grows by blocks: less than one a call is none.
+        long growth = (GC.GetTotalAllocatedBytes() - before) / 1000;
+        if (growth != 0) Console.WriteLine($"{growth} bytes a call");
+#endif
+    }
+
+    public static void Round(ILogger log, int i)
+    {
+        using var scope = Temporary.Open();
+        string name = "round " + i;
+        log.LogInformation("{Name} {I}", name, i);
+        if (log.IsEnabled(LogLevel.Debug)) log.LogDebug("hidden {Name}", name);
+        log.LogDebug("hidden {Name}", name);
+    }
+
+#if VALUE
+    public static void Refused(ILogger log)
+    {
+        using var scope = Temporary.Open();
+        log.LogInformation("{Order}", Line.Last);
+    }
+#elif MANY
+    public static void Refused(ILogger log)
+    {
+        using var scope = Temporary.Open();
+        log.LogInformation("{A} {B} {C} {D} {E} {F} {G}", 1, 2, 3, 4, 5, 6, 7);
+    }
+#elif DIRECT
+    public static void Refused(ILogger log, LogValues values)
+    {
+        using var scope = Temporary.Open();
+        log.Log(LogLevel.Information, new EventId(1), values, null, (v, e) => "text");
+    }
+#elif BEGIN
+    public static void Refused(ILogger log)
+    {
+        using var scope = Temporary.Open();
+        using var open = log.BeginScope("order {Id}", 1);
+        log.LogInformation("in it");
+    }
+#elif ENABLED
+    public static void Refused(ILogger log)
+    {
+        using var scope = Temporary.Open();
+        if (log.IsEnabled(LogLevel.Debug)) log.LogDebug("hidden");
+    }
+#elif GENERIC
+    public static void Refused<T>(ILogger log, T value)
+    {
+        using var scope = Temporary.Open();
+        log.LogInformation("{Value}", value);
+    }
+#endif
+}
+
+sealed class Line { public static readonly Line Last = new(); }
+
+sealed class Orders(ILogger<Orders> log)
+{
+    public void Send(string name)
+    {
+        using var scope = Temporary.Open();
+        string text = name + "'s order";
+        log.LogInformation("Sent {Order}", text);
+    }
+}
+
+/// <summary>Keeps every message and its values, as an in-memory log or a queue to a file does.</summary>
+sealed class Kept : ILoggerProvider, ILogger
+{
+    readonly List<(LogLevel, EventId, LogValues, string, Exception?)> _calls = new();
+
+    public ILogger CreateLogger(string category) => this;
+    public void Dispose() { }
+    public IDisposable? BeginScope(object state) => null;
+#if ENABLED
+    string _asked = "";
+    public bool IsEnabled(LogLevel level) { _asked = "asked for " + level; return true; }
+#else
+    public bool IsEnabled(LogLevel level) => true;
+#endif
+    public void Log(LogLevel level, EventId id, LogValues state, Exception? exception, Func<LogValues, Exception?, string> formatter) =>
+        _calls.Add((level, id, state, formatter(state, exception), exception));
+
+    public void Clear() => _calls.Clear();
+
+    public void Print()
+    {
+        for (int i = 0; i < _calls.Count; i++)
+        {
+            var (level, id, state, text, exception) = _calls[i];
+            Console.WriteLine($"{level} {id.Id}/{id.Name} {text} " + exception?.Message);
+            for (int n = 0; n < state.Count; n++) Console.WriteLine("  " + state[n].Key + "=" + state[n].Value);
+        }
+    }
+}
+
+/// <summary>As a provider that writes to a file: it is done with a message when Log returns.</summary>
+sealed class Counter : ILoggerProvider, ILogger
+#if !ZERO_DOTNET
+    , IKeepsNothing
+#endif
+{
+    public int Messages, Length;
+
+    public ILogger CreateLogger(string category) => this;
+    public void Dispose() { }
+    public IDisposable? BeginScope(object state) => null;
+    public bool IsEnabled(LogLevel level) => true;
+
+    public void Log(LogLevel level, EventId id, LogValues state, Exception? exception, Func<LogValues, Exception?, string> formatter)
+    {
+        Messages++;
+        Length += (level + " " + formatter(state, exception)).Length;
+    }
+}

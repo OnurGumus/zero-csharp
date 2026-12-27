@@ -127,7 +127,7 @@ namespace Microsoft.Extensions.Logging.Console
             string? message;
             if (ReferenceEquals(formatter, LoggerExtensions.Text)) message = state!.Text(caller);
             else
-                using (caller.Enter()) message = formatter(state!, exception);
+                using (caller.EnterCaller()) message = formatter(state!, exception);
             if (message != null || exception != null) Print(level, id, state!, message, exception, scopes, caller);
             round.Dispose();
         }
@@ -143,7 +143,7 @@ namespace Microsoft.Extensions.Logging.Console
                 if (error && System.Console.HasOwnError)
                 {
                     // The program's writer may keep the text, or grow to hold it.
-                    using var own = caller.Enter();
+                    using var own = caller.EnterLogger();
                     System.Console.Error.Write(new string(text.AsSpan()));
                 }
                 else if (error) System.Console.Error.Write(text);

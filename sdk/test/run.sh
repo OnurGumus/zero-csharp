@@ -1157,6 +1157,28 @@ test_log_extensions() {
     if [ "$(tr -d '\r' < "$LOG" | grep -cE '^      thread [0-3] [0-9]+$')" != 4000 ]; then fail "$name" "threads cut each other's lines"; return; fi
     pass "$name"
 
+    # A provider that keeps everything finds it unharmed after the scope.
+    name="Microsoft.Extensions.Logging in a temporary scope"
+    dir=$(fixture logscope)
+    if ! run_in "$dir" logscope-build build; then fail "$name" "logscope failed to build"; return; fi
+    LOG=$WORK/logscope-run.log
+    if ! run_limited 60 "$LOG" "$(exe "$dir/bin/Debug/$TFM/logscope")"; then fail "$name" "logscope failed to run"; return; fi
+    grep -v '^         at ' "$LOG" > "$WORK/logscope.txt" # code addresses
+    if ! same_output "$WORK/logscope.txt" "$dir/expected.txt" "$WORK/logscope.diff"; then
+        LOG=$WORK/logscope.diff; fail "$name" "a value was lost with the scope"; return
+    fi
+    local refused what
+    for refused in 'VALUE:value of type Line' 'MANY:array of values' 'DIRECT:ILogger.Log' 'BEGIN:LoggerExtensions.BeginScope' \
+        'ENABLED:may call Kept.IsEnabled' 'GENERIC:value of type T'; do
+        what=${refused#*:}
+        refused=${refused%%:*}
+        if run_in "$dir" "logscope-$refused" build -p:DefineConstants="$refused" ||
+            ! grep -q "ZERO036: Work.Refused .*$what" "$LOG"; then
+            fail "$name" "$refused wasn't refused"; return
+        fi
+    done
+    pass "$name"
+
     name="Microsoft.Extensions.Logging on WebAssembly"
     if [ "$HOST_OS" = Darwin ] && ! docker info > /dev/null 2>&1; then
         skip "$name" "WebAssembly needs Docker on macOS"

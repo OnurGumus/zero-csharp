@@ -41,6 +41,13 @@ namespace Microsoft.Extensions.Logging
     /// <summary>A logger whose category is T's name.</summary>
     public interface ILogger<out TCategoryName> : ILogger { }
 
+    /// <summary>
+    /// For the ILogger of a provider that is done with a message when Log returns, such as one that writes to a file.
+    /// The memory of a call is then used again after it. So Log must not keep what it is given, nor an object it makes:
+    /// not the message, not a new string. .NET has no such interface, as its garbage collector finds out.
+    /// </summary>
+    public interface IKeepsNothing { }
+
     public interface ILoggerProvider : IDisposable
     {
         ILogger CreateLogger(string categoryName);

@@ -18,8 +18,10 @@ class Orders(ILogger<Orders> log)
 ```
 
 `AddJsonConsole` writes one JSON object a line. With the console, a call with
-up to six values leaves nothing in memory. A class that implements `ILogger`
-writes `Log` and `BeginScope` without .NET's `<TState>`.
+up to six values leaves nothing in memory, and may be made in a `Temporary`
+scope. A class that implements `ILogger` writes `Log` and `BeginScope` without
+.NET's `<TState>`. Add `IKeepsNothing` to one that is done with a message when
+`Log` returns.
 
 For small targets and logs of a fixed size, see ZeroCSharp.Logging.
 

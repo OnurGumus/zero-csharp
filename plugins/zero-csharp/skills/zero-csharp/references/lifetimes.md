@@ -23,8 +23,9 @@ formatting outside the scope because they can call user code.
 
 - **ZERO035** indicates a possible escape or use after disposal. Look for
   stores in outer objects, callbacks, static fields and returned values.
-- **ZERO036** means the checker couldn't verify the operation. Move logging
-  and opaque calls outside. With F# optimization off, a retained builder
+- **ZERO036** means the checker couldn't verify the operation. Move opaque
+  calls outside. `LogInformation` and the like of ZeroCSharp.Extensions.Logging
+  may stay, with up to six values that are text, numbers, dates or enums. With F# optimization off, a retained builder
   closure may allocate before the scope opens. Use lexical `use`.
 - Start tasks and fibers outside. Pass a scalar or data live for the whole
   job. A worker can open a scope in a synchronous helper and close it

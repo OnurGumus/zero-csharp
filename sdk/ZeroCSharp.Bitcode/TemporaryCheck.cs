@@ -44,9 +44,9 @@ static partial class TemporaryCheck
             string refs = Path.GetDirectoryName(Path.GetFullPath(controlFile))!;
             resolver.AddSearchDirectory(refs);
             resolver.AddSearchDirectory(Path.Combine(refs, "fsharp"));
-            foreach (string dir in (references ?? []).Select(r => Path.GetDirectoryName(Path.GetFullPath(r))!).Distinct())
-                resolver.AddSearchDirectory(dir);
         }
+        foreach (string dir in (references ?? []).Select(r => Path.GetDirectoryName(Path.GetFullPath(r))!).Distinct())
+            resolver.AddSearchDirectory(dir);
         using var module = ModuleDefinition.ReadModule(file, new ReaderParameters { AssemblyResolver = resolver });
         var calls = module.GetMemberReferences().OfType<MethodReference>();
         // One binding per compilation. Do no reference I/O unless a
@@ -1015,6 +1015,12 @@ static partial class TemporaryCheck
                     stack.Add(Fresh() with { Receiver = TemporaryReceiver.MemoryCache });
                     Follow(op.Next.Next, frame);
                     continue;
+                // The name may be the scope's. The package copies it with the message.
+                case Code.Newobj when op.Operand is MethodReference eventId && NewEventId(eventId, contracts):
+                    var eventName = Pop();
+                    Pop();
+                    stack.Add(eventName.Read());
+                    break;
                 case Code.Newobj when op.Operand is MethodReference made && IsHttpValue(made):
                     stack.Add(NewHttpValue(method, op, made, Inputs(made, construct: true)));
                     break;
@@ -1389,6 +1395,8 @@ static partial class TemporaryCheck
                         result = streaming;
                     else if (contracts != null && CacheCall(call, inputs, contracts) is { } cached)
                         result = cached;
+                    else if (contracts != null && LogCall(method, op, call, inputs, contracts) is { } logged)
+                        result = logged;
                     // Validation does not change ownership of the cache.
                     else if (CheckedCache(call) && contracts != null && contracts.Value.Contains(CachePackage))
                         result = inputs[0] with { Receiver = TemporaryReceiver.CheckedStringCache };
