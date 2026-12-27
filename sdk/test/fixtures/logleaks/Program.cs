@@ -49,9 +49,12 @@ foreach (ILogger log in (ILogger[])[careful, strict])
         log.LogError(bad, "{Order} {Order:x} {Lines}", order, order, lines);
     for (int i = 0; i < 100; i++) log.LogInformation("{I} {Text}", i, "other text in the same memory");
 }
+System.IO.TextWriter normal = Console.Error;
 Console.SetError(errors);
 ILogger toWriter = LoggerFactory.Create(b => b.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Error)).CreateLogger("writer");
 for (int i = 0; i < 20; i++) toWriter.LogError("error number {I} is longer than the writer's first array", i);
+Console.SetError(normal);
+Measure.Growth("error output put back", toWriter, 0, static (log, i) => log.LogError("{I} to the normal error output", i));
 using var screen = new System.IO.StreamWriter(Console.OpenStandardError()) { AutoFlush = true };
 screen.WriteLine($"{order.Text}|{order.Special}|{lines.Last}|{bad.Text}|{asked}");
 string written = errors.ToString()!;

@@ -186,8 +186,8 @@ namespace System
         /// <summary>Standard output, as a stream of bytes: written as they are, at once, after what Out holds.</summary>
         public static IO.Stream OpenStandardOutput() => new StandardStream(1);
 
-        /// <summary>The program's own writer, which may keep what it is given. null if Error is StandardError.</summary>
-        internal static IO.TextWriter? OwnError => s_error;
+        /// <summary>The program's own writer, which may keep what it is given. null if Error is StandardError, also when it was put back.</summary>
+        internal static IO.TextWriter? OwnError => s_error == ErrorHolder.Value ? null : s_error;
         internal static IO.TextWriter StandardError => ErrorHolder.Value;
 
         [ScopeSafe("the program's own writer, passed in: the program decides where it lives, as with any value it stores", nameof(SetError))]
