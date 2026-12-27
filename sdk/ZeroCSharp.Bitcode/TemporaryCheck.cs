@@ -499,14 +499,13 @@ static partial class TemporaryCheck
                     // Check outside uses and address aliases once per slot.
                     if (scope >= 0 && temporaryWrites.TryAdd(local, source.Source))
                     {
-                        var read = method.Body.Instructions.FirstOrDefault(i => Local(i) == local &&
-                            i.OpCode.Name.StartsWith("ldloc") && !region.Contains(i));
-                        if (read != null)
+                        if (ReadAfterScope(method, body, region, local) is { } read)
                             throw new Refusal(method, read, "ZERO035",
                                 $"'{source.Source}' may be used after disposal. Use it before closing the scope.");
                         if (method.Body.Instructions.Any(i => Local(i) == local &&
                             (i.OpCode.Code is Code.Ldloca or Code.Ldloca_S) && !LookupOutput(i) && !IsTrySendOut(i) &&
-                            !StreamOutputs(i, region, targets) &&
+                            !StreamOutputs(i, region, targets) && (library || ListStep(i, region, targets) == null) &&
+                            !IsOuterListStep(method, i, region) &&
                             !ProcessAddress(i, region, targets) && !TensorAddress(i, region, targets) &&
                             BigIntegerRead(i, region, targets) == null && JsonRead(i, region, targets, contracts) == null &&
                             EventProperty(i, region, targets, contracts) == null &&
@@ -755,6 +754,19 @@ static partial class TemporaryCheck
                         if (mayBorrow) frame.EndDictionaryLoans();
                         stack.Add(default);
                         Follow(op.Next.Next, frame);
+                        continue;
+                    }
+                    if (!library && ListStep(op, region, targets) is { } step)
+                    {
+                        CheckRead(op);
+                        if (mayBorrow) frame.EndDictionaryLoans();
+                        var called = (MethodReference)step.Operand;
+                        // An item has the list's lifetime, as from words[i].
+                        if (called.Name == "get_Current")
+                            stack.Add(frame.Locals[local].Value.Read(CollectionScalar(
+                                ((GenericInstanceType)called.DeclaringType).GenericArguments[0])));
+                        else if (called.Name == "MoveNext") stack.Add(default);
+                        Follow(step.Next, frame);
                         continue;
                     }
                     if (!library && DateRead(op, region, targets) is { } date)
@@ -1444,6 +1456,10 @@ static partial class TemporaryCheck
                         Takes(call, "System.Int32") && call.ReturnType.FullName == "!0")
                         // A number read from a list is a copy, as from a dictionary.
                         result = inputs[0].Read(CollectionScalar(((GenericInstanceType)call.DeclaringType).GenericArguments[0]));
+                    // foreach: ListStep checks what the loop does with it.
+                    else if (!library && IsList(call) && call.HasThis && call.Name == "GetEnumerator" &&
+                        call.Parameters.Count == 0)
+                        result = inputs[0].Read();
                     else if (IsList(call) && call.Name == "get_Count") result = default;
                     else if (IsList(call) && call.Name == "Add" && inputs.Length == 2)
                     {
@@ -1489,12 +1505,13 @@ static partial class TemporaryCheck
                     }
                     else if (call is MethodDefinition helper &&
                              (op.OpCode.Code == Code.Call || contracts != null && AccessorField(helper) != null) &&
-                             helper.HasBody && !helper.Body.HasExceptionHandlers && depth < 12)
+                             helper.HasBody && (!helper.Body.HasExceptionHandlers ||
+                                 !library && ListLoops(helper) != null) && depth < 12)
                     {
                         try
                         {
-                            result = Analyze(helper, helper.Body.Instructions.ToArray(), inputs,
-                                depth + 1, -1, contracts);
+                            result = Analyze(helper, helper.Body.Instructions.ToArray(), inputs, depth + 1, -1,
+                                contracts, helper.Body.HasExceptionHandlers ? ListLoops(helper) : null);
                         }
                         catch (Refusal failure) when (helper.IsSetter)
                         {
