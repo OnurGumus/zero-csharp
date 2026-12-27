@@ -20,7 +20,9 @@ static partial class TemporaryCheck
     // into the program down to the console and zerocore. Nothing on the way
     // may put an object in a static or in an object that was there before.
     // The functions in statics are made by static constructors, which
-    // allocate outside every scope.
+    // allocate outside every scope. What isn't known to be safe is refused.
+    // This believes the types in the IL, which the compilers check: it's for a
+    // mistake in these libraries, not for one that calls an object a number.
     static void VerifyPrintf(string library, string printf, string core, List<string> signatures)
     {
         using var assemblies = new PrintfAssemblies();
@@ -42,6 +44,16 @@ static partial class TemporaryCheck
                     if (!m.IsAbstract && (m.IsConstructor || m.Name == "Invoke")) Visit(m);
         Visit(Type(fsharp, "ExtraTopLevelOperators").Methods.Single(m => m.Name == "PrintFormatToStringThen"));
         Visit(lib.GetType("Arena/FormatScope").Methods.Single(m => m.Name == "Dispose"));
+        // The check of the program takes the result of these for what it gave.
+        foreach (var (type, name) in new[] { (Type(module, "PrintfRun"), "Keep"),
+            (Type(fsharp, "PrintfFormat`4"), "get_Value"), (Type(fsharp, "PrintfFormat`4"), "get_Captures") })
+        {
+            var m = type.Methods.Single(m => m.Name == name);
+            var il = m.Body.Instructions.Where(op => op.OpCode.Code != Code.Nop).ToArray();
+            if (!(il[0].OpCode.Code == Code.Ldarg_0 && il[^1].OpCode.Code == Code.Ret &&
+                (name == "Keep" ? il.Length == 2 : il.Length == 3 && il[1].OpCode.Code == Code.Ldfld)))
+                throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {m.FullName}: it must only return what it was given");
+        }
         signatures.Add(PrintfAssembly + " " + Fingerprint(printf));
         signatures.Add(PrintfCore + " " + Fingerprint(core));
 
@@ -54,36 +66,54 @@ static partial class TemporaryCheck
             if (!m.HasBody) throw new ToolFailure("temporary-contracts", $"Cannot inspect {m.FullName}");
             bool own = m.Module != lib;
             var targets = JumpTargets(m);
+            bool opens = m.Body.Instructions.Any(OpensFormatScope);
+            // What opens a format scope also closes it, so no caller works in one unseen.
+            if (own && opens && !ClosesFormatScope(m))
+                throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {m.FullName}: it leaves a format scope open");
             foreach (var op in m.Body.Instructions)
             {
-                bool refused = op.OpCode.Code switch
+                bool allowed = op.OpCode.Code switch
                 {
+                    Code.Call or Code.Callvirt or Code.Newobj => true, // checked below
                     // What doesn't fit in the buffer goes to the scope's allocator.
-                    Code.Calli => m.FullName != "System.Void* Arena::AllocateFormatObject(System.Void*,System.UIntPtr)",
-                    Code.Ldvirtftn or Code.Stind_Ref or Code.Cpobj => true,
-                    Code.Ldftn => own,
-                    Code.Newarr or Code.Box => !own,
-                    Code.Stelem_Ref or Code.Stelem_Any when own => !FillsNewArray(op, targets),
-                    Code.Stelem_Ref => true,
-                    Code.Ldsfld when own => FunctionConstructor(op) == null,
-                    Code.Stfld when own => !Initializes(m, op, targets),
+                    Code.Calli => m.FullName == "System.Void* Arena::AllocateFormatObject(System.Void*,System.UIntPtr)",
+                    Code.Ldfld => true,
+                    // default(T) in a local of that type, so not over an open scope.
+                    Code.Initobj => !own || op.Operand is GenericParameter cleared && !targets.Contains(op) &&
+                        op.Previous is { OpCode.Code: Code.Ldloca or Code.Ldloca_S, Operand: VariableDefinition local } && local.VariableType == cleared,
                     // A constructor's this is new. It must stay that.
-                    Code.Starg or Code.Starg_S or Code.Ldarga or Code.Ldarga_S when own =>
-                        m.IsConstructor && ((ParameterDefinition)op.Operand).Index < 0,
-                    Code.Stsfld or Code.Ldsflda or Code.Stobj when own => true,
+                    Code.Ldarga or Code.Ldarga_S when own => !m.IsConstructor || ((ParameterDefinition)op.Operand).Index >= 0,
+                    Code.Ldarga or Code.Ldarga_S => true,
+                    Code.Ldsfld when own => FunctionConstructor(op) != null,
+                    Code.Stfld when own => Initializes(m, op, targets),
+                    Code.Stelem_Ref or Code.Stelem_Any when own => FillsNewArray(op, targets),
+                    // A value of the printf, or a text: no struct of the library's.
+                    Code.Box when own => op.Operand is GenericParameter or TypeReference { MetadataType: MetadataType.String },
+                    Code.Newarr or Code.Ldlen or Code.Ldelem_Any or Code.Ldelem_U2 or Code.Stelem_I2 or Code.Isinst or Code.Unbox_Any or
+                        Code.Constrained or Code.Tail or Code.Throw or Code.Leave or Code.Leave_S or Code.Endfinally when own => true,
                     // The library works on numbers and native memory: no
                     // object that was there before, and none to keep.
                     Code.Ldsfld or Code.Ldsflda or Code.Stsfld or Code.Ldflda or Code.Stfld when !own =>
-                        !NativeType(((FieldReference)op.Operand).FieldType),
-                    Code.Stobj or Code.Stelem_Any when !own => !NativeType((TypeReference)op.Operand),
-                    _ => false
+                        NativeType(((FieldReference)op.Operand).FieldType),
+                    Code.Ldftn or Code.Sizeof or (>= Code.Ldind_I1 and <= Code.Ldind_R8) or (>= Code.Stind_I1 and <= Code.Stind_R8) => !own,
+                    var code => Plain(code)
                 };
-                if (refused) throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {m.FullName} at {op}");
+                // A builder that stays would grow into the scope's memory. So one
+                // is only ever in a local or an argument, and not around a
+                // format scope, which takes back what it grew into.
+                if (own && op.Operand is MemberReference used && (KeepsBuilder(used) || opens &&
+                    (IsBuilder(used.DeclaringType) || used is MethodReference to && to.Parameters.Any(p => IsBuilder(p.ParameterType))))) allowed = false;
+                if (!allowed) throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {m.FullName} at {op}");
                 if (op.OpCode.Code == Code.Ldsfld && own) VisitType(FunctionConstructor(op)!.DeclaringType);
                 // A struct's own ToString or Dispose, called without a box.
                 if (op.OpCode.Code == Code.Constrained && own && op.Operand is TypeReference constrained &&
                     !FromCore(constrained) && constrained.Resolve() is { } called && called.Module != lib)
                     VisitType(called);
+                // Generic code can call the ToString of a struct it's given.
+                if (own && op.Operand is MemberReference user)
+                    foreach (var given in TypeArguments(user).Concat(TypeArguments(user.DeclaringType)).SelectMany(AllTypes))
+                        if (given is not GenericParameter && !FromCore(given) && given.Resolve() is { IsValueType: true } value && value.Module != lib)
+                            VisitType(value);
                 if (op.Operand is MethodReference { Name: "Dispose", DeclaringType.FullName: "System.IDisposable" } &&
                     op.Previous is not { OpCode.Code: Code.Constrained, Operand: TypeReference
                         { FullName: "Arena/FormatScope", Scope.Name: "BflatLib" } })
@@ -113,7 +143,7 @@ static partial class TemporaryCheck
                     target.Module == lib && !(own ? PrintfOutput(target) : target.IsPInvokeImpl || !target.IsVirtual))
                     throw new ToolFailure("temporary-contracts", $"Cannot verify {m.FullName} through {call.FullName}");
                 if (target.IsPInvokeImpl) continue;
-                if (op.OpCode.Code == Code.Newobj) VisitType(target.DeclaringType);
+                if (target.IsConstructor) VisitType(target.DeclaringType);
                 Visit(target);
             }
         }
@@ -128,6 +158,57 @@ static partial class TemporaryCheck
                         m.IsVirtual && m.Overrides.Select(o => o.Name).Append(m.Name).Any(n => n is "Invoke" or "ToString"))) Visit(m);
         }
     }
+
+    // Numbers, locals, arguments and jumps.
+    static bool Plain(Code code) => code is Code.Nop or (>= Code.Ldarg_0 and <= Code.Ldarg_S) or Code.Ldarg or
+        (>= Code.Ldloc_S and <= Code.Pop) or Code.Ldloc or Code.Ldloca or Code.Stloc or Code.Ret or
+        (>= Code.Br_S and <= Code.Switch) or (>= Code.Add and <= Code.Conv_U8) or Code.Ldstr or
+        Code.Conv_R_Un or Code.Conv_U2 or Code.Conv_U1 or Code.Conv_I or Code.Conv_U or
+        Code.Ceq or Code.Cgt or Code.Cgt_Un or Code.Clt or Code.Clt_Un;
+
+    // use scope = Arena.OpenFormatScope(): one in the method, in a local of its
+    // own, and a finally right after it that does nothing but close it.
+    static bool ClosesFormatScope(MethodDefinition m)
+    {
+        var il = m.Body.Instructions.Where(op => op.OpCode.Code != Code.Nop).ToArray();
+        int open = Array.FindIndex(il, OpensFormatScope);
+        if (il.Count(OpensFormatScope) != 1 || open + 2 >= il.Length || Stored(m, il[open + 1]) is not { } scope ||
+            il.Count(op => Stored(m, op) == scope) != 1) return false;
+        foreach (var h in m.Body.ExceptionHandlers)
+            if (h.HandlerType == ExceptionHandlerType.Finally && After(h.TryStart) == open + 2 && After(h.HandlerStart) is var f &&
+                After(h.HandlerEnd) == f + 4 && il[f] is { OpCode.Code: Code.Ldloca or Code.Ldloca_S } close && close.Operand == scope &&
+                il[f + 1] is { OpCode.Code: Code.Constrained, Operand: TypeReference { FullName: "Arena/FormatScope" } } &&
+                il[f + 2].Operand is MethodReference { Name: "Dispose" } && il[f + 3].OpCode.Code == Code.Endfinally) return true;
+        return false;
+
+        int After(Op? op)
+        {
+            while (op?.OpCode.Code == Code.Nop) op = op.Next;
+            return op == null ? il.Length : Array.IndexOf(il, op);
+        }
+    }
+
+    static bool OpensFormatScope(Op op) => op.Operand is MethodReference { Name: "OpenFormatScope" };
+
+    static bool IsBuilder(TypeReference? type) => type?.FullName == "System.Text.StringBuilder";
+
+    static VariableDefinition? Stored(MethodDefinition m, Op op) => op.OpCode.Code switch
+    {
+        >= Code.Stloc_0 and <= Code.Stloc_3 and var code => m.Body.Variables[code - Code.Stloc_0],
+        Code.Stloc or Code.Stloc_S => (VariableDefinition)op.Operand,
+        _ => null
+    };
+
+    // A field, an array, a cast or a type argument that has a builder in it.
+    static bool KeepsBuilder(MemberReference used) => (used switch
+    {
+        TypeReference type => AllTypes(type),
+        FieldReference field => AllTypes(field.FieldType).Concat(AllTypes(field.DeclaringType)),
+        _ => TypeArguments(used).Concat(TypeArguments(used.DeclaringType)).SelectMany(AllTypes)
+    }).Any(IsBuilder);
+
+    static IEnumerable<TypeReference> AllTypes(TypeReference type) =>
+        TypeArguments(type).Concat(type is TypeSpecification of ? [of.ElementType] : []).SelectMany(AllTypes).Append(type);
 
     // By name alone: FSharp.Core itself is one of the assemblies.
     static bool IsFunctionType(TypeReference type) => type.GetElementType().FullName is { } name &&

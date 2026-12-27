@@ -196,6 +196,180 @@ let earlier label =
 
 for label in [ "Other"; "Again"; "Cell"; "Output"; "Choice" ] do earlier label
 
+// A member whose result the check of a program relies on, which makes a new
+// text: the program would take it for the one it gave.
+let renew label file typeName methodName (load: ILProcessor -> MethodDefinition -> Instruction list) (result: MethodDefinition -> TypeReference) =
+    use lib = ModuleDefinition.ReadModule(Path.Combine(args.[1], file))
+    let m = lib.GetType("Microsoft.FSharp.Core." + typeName).Methods |> Seq.find (fun m -> m.Name = methodName)
+    let text = lib.TypeSystem.String
+    let concat = MethodReference("Concat", text, text)
+    for _ in 1..2 do concat.Parameters.Add(ParameterDefinition text)
+    let il = m.Body.GetILProcessor()
+    let load = load il m
+    il.Clear()
+    for op in load do il.Append op
+    for op in [ il.Create(OpCodes.Ldstr, "!"); il.Create(OpCodes.Call, concat); il.Create(OpCodes.Unbox_Any, result m); il.Create OpCodes.Ret ] do
+        il.Append op
+    lib.Write(Path.Combine(args.[2] + "-" + label, file))
+
+renew "Keep" "FSharp.Printf.dll" "PrintfRun" "Keep"
+    (fun il m -> [ il.Create OpCodes.Ldarg_0; il.Create(OpCodes.Box, m.GenericParameters.[0]); il.Create(OpCodes.Unbox_Any, m.Module.TypeSystem.String) ])
+    (fun m -> m.ReturnType)
+renew "Value" "fsharp/FSharp.Core.dll" "PrintfFormat`4" "get_Value"
+    (fun il m -> m.Body.Instructions |> Seq.take 2 |> List.ofSeq) (fun m -> m.ReturnType)
+
+// Text kept without a store to a field: copied over the field of an object
+// in a static, by the ToString of a struct, which has a constructor or a
+// caller for any type, or in the buffer of a builder that stays.
+let hidden label =
+    use lib = ModuleDefinition.ReadModule(Path.Combine(args.[1], "FSharp.Printf.dll"))
+    let core = lib.TypeSystem.Object.Scope
+    let text, nothing = lib.TypeSystem.String, lib.TypeSystem.Void
+    let m = lib.GetType("Microsoft.FSharp.Core.PrintfRun").Methods |> Seq.find (fun m -> m.Name = "Deliver")
+    let objectCtor = MethodReference(".ctor", nothing, lib.TypeSystem.Object, HasThis = true)
+    let toString = MethodReference("ToString", text, lib.TypeSystem.Object, HasThis = true)
+    let ctorFlags = MethodAttributes.Public ||| MethodAttributes.HideBySig ||| MethodAttributes.SpecialName ||| MethodAttributes.RTSpecialName
+    let fill (m: MethodDefinition) (ops: ILProcessor -> Instruction list) =
+        let il = m.Body.GetILProcessor()
+        for op in ops il do il.Append op
+    let start = m.Body.Instructions.[0]
+    let insert (ops: ILProcessor -> Instruction list) =
+        let il = m.Body.GetILProcessor()
+        for op in ops il do il.InsertBefore(start, op)
+    let builder = TypeReference("System.Text", "StringBuilder", lib, core)
+    // The library's function without captures: one object, in a static.
+    let once (field: FieldDefinition) (init: ILProcessor -> Instruction list) =
+        let run = lib.GetType("Microsoft.FSharp.Core.PrintfRun").Methods |> Seq.find (fun m -> m.Name = "get_ValueText")
+        let instance = (run.Body.Instructions |> Seq.find (fun op -> op.OpCode = OpCodes.Ldsfld)).Operand :?> FieldReference
+        let t = instance.DeclaringType.Resolve()
+        t.Fields.Add field
+        let ctor = t.Methods |> Seq.find (fun m -> m.Name = ".ctor")
+        let il = ctor.Body.GetILProcessor()
+        let last = ctor.Body.Instructions |> Seq.last
+        for op in init il do il.InsertBefore(last, op)
+        instance
+    let keeper (withText: bool) =
+        let t = TypeDefinition("", "Keeper", TypeAttributes.Sealed ||| TypeAttributes.SequentialLayout, TypeReference("System", "ValueType", lib, core))
+        let held = FieldDefinition("Held", FieldAttributes.Private, text)
+        let saved = FieldDefinition("saved", FieldAttributes.Static ||| FieldAttributes.Private, text)
+        t.Fields.Add held
+        t.Fields.Add saved
+        let ctor = MethodDefinition(".ctor", ctorFlags, nothing)
+        ctor.Parameters.Add(ParameterDefinition text)
+        fill ctor (fun il -> [ il.Create OpCodes.Ldarg_0; il.Create OpCodes.Ldarg_1; il.Create(OpCodes.Stfld, held); il.Create OpCodes.Ret ])
+        if withText then t.Methods.Add ctor
+        let show = MethodDefinition("ToString", MethodAttributes.Public ||| MethodAttributes.HideBySig ||| MethodAttributes.Virtual, text)
+        let concat = MethodReference("Concat", text, text)
+        for _ in 1..2 do concat.Parameters.Add(ParameterDefinition text)
+        fill show (fun il ->
+            [ il.Create OpCodes.Ldarg_0; il.Create(OpCodes.Ldfld, held); il.Create(OpCodes.Ldstr, "!"); il.Create(OpCodes.Call, concat)
+              il.Create(OpCodes.Stsfld, saved); il.Create OpCodes.Ldnull; il.Create OpCodes.Ret ])
+        t.Methods.Add show
+        lib.Types.Add t
+        let local = VariableDefinition t
+        m.Body.Variables.Add local
+        m.Body.InitLocals <- true
+        t, ctor, local
+    match label with
+    | "Copy" ->
+        let field = FieldDefinition("Held", FieldAttributes.Public, text)
+        let instance = once field (fun _ -> [])
+        insert (fun il ->
+            [ il.Create(OpCodes.Ldsfld, instance); il.Create(OpCodes.Ldflda, field); il.Create(OpCodes.Ldarga_S, m.Parameters.[1])
+              il.Create OpCodes.Ldc_I4_8; il.Create OpCodes.Cpblk ])
+    | "Struct" ->
+        let t, ctor, local = keeper true
+        insert (fun il ->
+            [ il.Create(OpCodes.Ldloca, local); il.Create OpCodes.Ldarg_1; il.Create(OpCodes.Call, ctor)
+              il.Create(OpCodes.Ldloc, local); il.Create(OpCodes.Box, t); il.Create(OpCodes.Callvirt, toString); il.Create OpCodes.Pop ])
+    | "Generic" ->
+        let t, _, local = keeper false
+        let show = MethodDefinition("Show", MethodAttributes.Static ||| MethodAttributes.Assembly, nothing)
+        let any = GenericParameter("T", show)
+        show.GenericParameters.Add any
+        show.Parameters.Add(ParameterDefinition any)
+        fill show (fun il ->
+            [ il.Create OpCodes.Ldarg_0; il.Create(OpCodes.Box, any); il.Create(OpCodes.Callvirt, toString); il.Create OpCodes.Pop; il.Create OpCodes.Ret ])
+        m.DeclaringType.Methods.Add show
+        let call = GenericInstanceMethod show
+        call.GenericArguments.Add t
+        insert (fun il -> [ il.Create(OpCodes.Ldloc, local); il.Create(OpCodes.Call, call) ])
+    | "Around" ->
+        // A builder from before the format scope, given to a helper inside it.
+        let pad = MethodDefinition("Fill", MethodAttributes.Static ||| MethodAttributes.Assembly, nothing)
+        pad.Parameters.Add(ParameterDefinition builder)
+        let append = MethodReference("Append", builder, builder, HasThis = true)
+        append.Parameters.Add(ParameterDefinition text)
+        fill pad (fun il ->
+            [ il.Create OpCodes.Ldarg_0; il.Create(OpCodes.Ldstr, "text"); il.Create(OpCodes.Callvirt, append); il.Create OpCodes.Pop; il.Create OpCodes.Ret ])
+        let make = MethodDefinition("New", MethodAttributes.Static ||| MethodAttributes.Assembly, builder)
+        fill make (fun il -> [ il.Create(OpCodes.Newobj, MethodReference(".ctor", nothing, builder, HasThis = true)); il.Create OpCodes.Ret ])
+        m.DeclaringType.Methods.Add pad
+        m.DeclaringType.Methods.Add make
+        let run = m.DeclaringType.Methods |> Seq.find (fun m -> m.Name = "Run0")
+        let local = VariableDefinition builder
+        run.Body.Variables.Add local
+        let il = run.Body.GetILProcessor()
+        let first = run.Body.Instructions.[0]
+        let opened = run.Body.Instructions |> Seq.find (calls "OpenFormatScope")
+        for op in [ il.Create(OpCodes.Call, make); il.Create(OpCodes.Stloc, local) ] do il.InsertBefore(first, op)
+        // Inside the try, which starts after the scope is stored.
+        let after = opened.Next.Next.Next
+        for op in [ il.Create(OpCodes.Ldloc, local); il.Create(OpCodes.Call, pad) ] do il.InsertBefore(after, op)
+    | "Open" ->
+        // A helper that opens the scope for its caller, who has the builder.
+        let run = m.DeclaringType.Methods |> Seq.find (fun m -> m.Name = "Run0")
+        let opened = run.Body.Instructions |> Seq.find (calls "OpenFormatScope")
+        let call = opened.Operand :?> MethodReference
+        let start = MethodDefinition("Start", MethodAttributes.Static ||| MethodAttributes.Assembly, call.ReturnType)
+        fill start (fun il -> [ il.Create(OpCodes.Call, call); il.Create OpCodes.Ret ])
+        m.DeclaringType.Methods.Add start
+        opened.Operand <- start
+        let append = MethodReference("Append", builder, builder, HasThis = true)
+        append.Parameters.Add(ParameterDefinition text)
+        let local = VariableDefinition builder
+        run.Body.Variables.Add local
+        let il = run.Body.GetILProcessor()
+        let first, after = run.Body.Instructions.[0], opened.Next.Next.Next
+        for op in [ il.Create(OpCodes.Newobj, MethodReference(".ctor", nothing, builder, HasThis = true)); il.Create(OpCodes.Stloc, local) ] do
+            il.InsertBefore(first, op)
+        for op in [ il.Create(OpCodes.Ldloc, local); il.Create(OpCodes.Ldstr, "text"); il.Create(OpCodes.Callvirt, append); il.Create OpCodes.Pop ] do
+            il.InsertBefore(after, op)
+    | "Twice" | "Lost" | "Clear" ->
+        // A scope that stays open: a second one, or one whose local is
+        // cleared, there or by a helper for any type.
+        let run = m.DeclaringType.Methods |> Seq.find (fun m -> m.Name = "Run0")
+        let opened = run.Body.Instructions |> Seq.find (calls "OpenFormatScope")
+        let call = opened.Operand :?> MethodReference
+        let il = run.Body.GetILProcessor()
+        let place, ops =
+            if label = "Twice" then run.Body.Instructions.[0], [ il.Create(OpCodes.Call, call); il.Create OpCodes.Pop ]
+            else
+                let clear = MethodDefinition("Zero", MethodAttributes.Static ||| MethodAttributes.Assembly, nothing)
+                let any = GenericParameter("T", clear)
+                clear.GenericParameters.Add any
+                clear.Parameters.Add(ParameterDefinition(ByReferenceType any))
+                fill clear (fun il -> [ il.Create OpCodes.Ldarg_0; il.Create(OpCodes.Initobj, any); il.Create OpCodes.Ret ])
+                m.DeclaringType.Methods.Add clear
+                let zero = GenericInstanceMethod clear
+                zero.GenericArguments.Add call.ReturnType
+                let scope = run.Body.ExceptionHandlers.[0].HandlerStart.Operand :?> VariableDefinition
+                let last = if label = "Lost" then il.Create(OpCodes.Initobj, call.ReturnType) else il.Create(OpCodes.Call, zero)
+                opened.Next.Next.Next, [ il.Create(OpCodes.Ldloca, scope); last ]
+        for op in ops do il.InsertBefore(place, op)
+    | _ ->
+        let field = FieldDefinition("Buffer", FieldAttributes.Public, builder)
+        let instance = once field (fun il ->
+            [ il.Create OpCodes.Ldarg_0; il.Create(OpCodes.Newobj, MethodReference(".ctor", nothing, builder, HasThis = true)); il.Create(OpCodes.Stfld, field) ])
+        let append = MethodReference("Append", builder, builder, HasThis = true)
+        append.Parameters.Add(ParameterDefinition text)
+        insert (fun il ->
+            [ il.Create(OpCodes.Ldsfld, instance); il.Create(OpCodes.Ldfld, field); il.Create OpCodes.Ldarg_1
+              il.Create(OpCodes.Callvirt, append); il.Create OpCodes.Pop ])
+    lib.Write(Path.Combine(args.[2] + "-" + label, "FSharp.Printf.dll"))
+
+for label in [ "Copy"; "Struct"; "Generic"; "Around"; "Open"; "Twice"; "Lost"; "Clear"; "Grow" ] do hidden label
+
 // The console's side: put the text in an object that a static holds, and in
 // one that comes from anywhere else.
 let hold label (load: FieldDefinition -> Instruction) =
