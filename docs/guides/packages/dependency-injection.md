@@ -311,6 +311,44 @@ A constructor parameter of type `IEnumerable<IRule>` gets all of them, in the or
 If a class has several constructors, the container uses the one with the most parameters that it can provide. A
 parameter with a default value may be missing.
 
+## Register one generic class for many types
+
+Suppose each kind of data has a store: `IStore<Order>`, `IStore<Customer>`, and more to come. The class `Store<T>` is
+the same for all of them, but you would have to register it again for each type, and a type you forget fails only
+when somebody asks for it.
+
+Register the generic class once instead, without its type argument:
+
+```csharp no-sample
+services.AddScoped(typeof(IStore<>), typeof(Store<>));
+
+sealed class Checkout(IStore<Order> orders, IStore<Customer> customers);
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="A fragment. The injectionopenfs SDK test builds the same calls"
+services.AddScoped(typedefof<IStore<_>>, typedefof<Store<_>>) |> ignore
+
+type Checkout(orders: IStore<Order>, customers: IStore<Customer>) = class end
+```
+
+This is called an open generic type, and you need an SDK newer than 0.28.0 for it. `Checkout` gets a `Store<Order>`
+and a `Store<Customer>`. The build sees which ones your program asks for, and prepares those:
+
+```text
+ typeof(IStore<>) -> typeof(Store<>)        you register this
+           |
+           +-- Checkout asks for IStore<Order>      -> new Store<Order>(...)
+           +-- Checkout asks for IStore<Customer>   -> new Store<Customer>(...)
+```
+
+If one type needs something else, register that one, too: `services.AddScoped<IStore<Order>, OrderStore>()`. It is used
+for `IStore<Order>`, whichever you add first, and `Store<T>` for the rest.
+
+A library can register its generic classes this way, for example in a method `AddStores(this IServiceCollection services)`.
+The classes can be internal.
+
 ## When something is wrong
 
 | Mistake | What happens |
@@ -344,11 +382,20 @@ measured on Linux.
 
 ## Limits and differences from .NET
 
-- **Register classes in the program itself.** A call such as `AddScoped<IStore, Store>()` inside a library isn't
-  seen by the build, and throws. A library can offer a method that registers objects or functions. Don't write a
-  lambda inside such a function: the compiler may keep it after the scope that made it is gone.
-- **Not included:** open generic types (`typeof(IRepository<>)`), keyed services, registering by `Type`,
-  `ActivatorUtilities` and `CreateAsyncScope`. A class that has only `DisposeAsync` can't be closed by a scope.
+- **In a library, register classes with `typeof`:** `services.AddScoped(typeof(IStore), typeof(Store))`. The build doesn't
+  see the form `AddScoped<IStore, Store>()` inside a library, and that call throws. A library can also register objects
+  or functions. Don't write a lambda inside such a function: the compiler may keep it after the scope that made it is
+  gone.
+- **Write `typeof(Store)` in the method that registers it.** The build looks there for the classes it has to prepare. If
+  the type comes from somewhere else, such as a list, the call throws. For an open generic type any place in the program
+  or the library is fine.
+- **A library can't register with `typeof` in a `[ModuleInitializer]`.** That runs before the program can say which
+  types it has, and the call throws. Do it in a method that the program calls.
+- **The build must see each type that you ask for.** It finds `IStore<Order>` in the parameters of constructors and in
+  the code of the program and of the libraries that use the container, also in a generic method that is called with
+  `Order`.
+- **Not included:** keyed services, `ActivatorUtilities` and `CreateAsyncScope`. A class that has only `DisposeAsync`
+  can't be closed by a scope.
 - **`GetService(typeof(IEnumerable<IRule>))`** returns null if there is no `IRule`. The generic form,
   `GetService<IEnumerable<IRule>>()`, returns an empty list, as in .NET. Inside a library, use
   `GetServices<IRule>()` instead: the build doesn't change the calls in a library.
