@@ -125,7 +125,7 @@ public struct StrDict<TValue>
             if (_header->FreeCount == 0 && _header->Used == _header->Capacity && !Grow(_header))
                 return false;
 
-            string? copy = Str.ToArenaString(_header->Arena, key);
+            string? copy = Str.InArena(_header->Arena, key);
             if (copy is null)
                 return false;
             Insert(_header, copy, value, hash);
@@ -234,7 +234,7 @@ public struct StrDict<TValue>
                 copy = source;
                 if (source.Next < -1)
                     continue;
-                copy.Key = Str.ToArenaString(target, source.Key);
+                copy.Key = Str.InArena(target, source.Key);
                 if (copy.Key is null)
                     return default;
                 SetValue(header, i, GetValue(_header, i));
@@ -304,7 +304,7 @@ public struct StrDict<TValue>
             // SAFETY: slot is below a SlotCount read earlier, and the
             // entries only grow.
             ref Entry entry = ref At(_header, slot);
-            pair = new Pair { Key = entry.Key!, Value = GetValue(_header, slot) };
+            pair = new Pair { Key = Str.HandOut(_header->Arena, entry.Key)!, Value = GetValue(_header, slot) };
             return slot < _header->Used && entry.Next >= -1; // as in Dict
         }
     }
@@ -345,7 +345,7 @@ public struct StrDict<TValue>
                 {
                     // SAFETY: MoveNext returned true, so _index names a used entry.
                     ref Entry entry = ref At(_dict._header, _index);
-                    return new Pair { Key = entry.Key!, Value = GetValue(_dict._header, _index) };
+                    return new Pair { Key = Str.HandOut(_dict._header->Arena, entry.Key)!, Value = GetValue(_dict._header, _index) };
                 }
             }
         }

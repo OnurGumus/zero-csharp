@@ -215,7 +215,7 @@ public struct Regex
             return default;
         for (int i = 0; i < compiler.NameCount; i++)
         {
-            string? name = Str.ToArenaString(arena, compiler.NameAt(i));
+            string? name = Str.InArena(arena, compiler.NameAt(i));
             if (name == null)
                 return default;
             unsafe { names[compiler.FirstNamed + i] = Unsafe.As<string, nint>(ref name); } // SAFETY: groups slots.
@@ -289,7 +289,7 @@ public struct Regex
             if ((uint)number >= (uint)_header->Groups)
                 return null;
             nint slot = _header->Names[number];
-            return slot == 0 ? null : Unsafe.As<nint, string>(ref slot);
+            return slot == 0 ? null : Str.HandOut(_header->Arena, Unsafe.As<nint, string>(ref slot));
         }
     }
 

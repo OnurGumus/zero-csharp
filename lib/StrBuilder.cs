@@ -325,7 +325,11 @@ public struct StrBuilder
     {
         if (_header == null)
             return null;
+#if ZERO_DOTNET
+        unsafe { return Str.HandOut(_header->Arena, Str.MakeString(_header->Object, _header->Length)); } // SAFETY: Object has room for Capacity >= Length chars.
+#else
         unsafe { return Str.MakeString(_header->Object, _header->Length); } // SAFETY: Object has room for Capacity >= Length chars.
+#endif
     }
 
     // Under Arena.DebugChecks, stops the program if the builder's memory was freed.

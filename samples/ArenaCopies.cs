@@ -391,6 +391,97 @@ public static class Program
         string result = Temporary.Run(arena, () => pattern.Replace(arena, "x", "Ada")!);
         _ = pattern.Replace(arena, "x", "Eve");
         if (result != "Ada") Environment.FailFast("temporary regex result overwritten");
+
+        // Everything an exception carries leaves the round with it, from
+        // Run and from a scope that using closes on the way out.
+        CheckThrownStrings(arena, static work => Temporary.Run(work, () => Fail(work)));
+        CheckThrownStrings(arena, static work =>
+        {
+            using var round = Temporary.Open(work);
+            Fail(round.Arena);
+        });
+        CheckThrownStrings(arena, static work =>
+        {
+            using var round = Temporary.Open();
+            Fail(round.Arena);
+        });
+
+        // A map's keys and a pattern's group names are in the arena too.
+        string key = Temporary.Run(arena, () =>
+        {
+            var map = StrDict<int>.Create(arena);
+            map.Set("Ada", 1);
+            foreach (var pair in map) return pair.Key;
+            return "";
+        });
+        string group = Temporary.Run(arena, () => Regex.Create(arena, "(?<Ada>x)").GroupNameFromNumber(1)!);
+        // Workers read the keys on threads where no round is open.
+        Temporary.Run(arena, () => CheckWorkerKeys(arena));
+        using (var round = Temporary.Open()) CheckWorkerKeys(round.Arena);
+        Overwrite(arena);
+        if (key != "Ada" || group != "Ada") Environment.FailFast("temporary key overwritten");
+    }
+
+    static int CheckWorkerKeys(Arena arena)
+    {
+        var map = StrDict<int>.Create(arena);
+        for (int i = 0; i < 5000; i++) map.Set($"key {i}", i);
+        var keys = new string[5000];
+        map.AsParallel().Where(pair => { keys[pair.Value] = pair.Key; return true; }).Count();
+        for (int i = 0; i < keys.Length; i++)
+        {
+            // SAFETY: only compares the address, of a string held in place.
+            unsafe
+            {
+                fixed (char* chars = keys[i])
+                    if (arena.IsLive(chars)) Environment.FailFast("a worker's key is in the round's arena");
+            }
+            if (keys[i] != $"key {i}") Environment.FailFast("a worker's key is wrong");
+        }
+        return keys.Length;
+    }
+
+    static int Fail(Arena arena)
+    {
+        var map = StrDict<int>.Create(arena);
+        map.Set("key", 1);
+        string key = "";
+        foreach (var pair in map) key = pair.Key;
+        var text = StrBuilder.Create(arena);
+        text.Append("inner");
+        var inner = new FormatException(text.ToArenaString());
+        var error = new ArgumentException(Str.Format(arena, $"outer {42}"), Str.ToArenaString(arena, "name".AsSpan()), inner);
+        error.Data["key"] = key;
+        throw error;
+    }
+
+    static void CheckThrownStrings(Arena arena, Action<Arena> round)
+    {
+        nuint before = arena.Used;
+        try
+        {
+            round(arena);
+            Environment.FailFast("nothing thrown");
+        }
+        catch (ArgumentException error)
+        {
+            if (arena.Used != before) Environment.FailFast("owner not restored after a throw");
+            Overwrite(arena);
+            if (!error.Message.StartsWith("outer 42") || error.ParamName != "name" ||
+                error.InnerException!.Message != "inner" || (string?)error.Data["key"] != "key")
+                Environment.FailFast("thrown arena string overwritten");
+        }
+    }
+
+    // Fills what the closed rounds used, the caller's arena and the pool's.
+    static void Overwrite(Arena arena)
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            using var round = i == 0 ? Temporary.Open(arena) : Temporary.Open();
+            // SAFETY: 4096 bytes just allocated, filled before the round ends.
+            unsafe { new Span<byte>(round.Arena.Alloc(4096), 4096).Fill(0x5A); }
+        }
     }
 
     // .NET doesn't run the SDK lifetime check. Even a handle obtained

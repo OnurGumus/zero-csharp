@@ -315,8 +315,9 @@ If the callback returns a string or array that existed before the call, you get 
 object back, even if it lives in the supplied arena.
 On native targets the copy goes to the caller's allocator. If that allocator uses the very arena
 about to be rewound, the copy goes to the heap.
-On .NET, `Run` copies a string built in the round's arena by `Str.ToArenaString` or
-`Regex.Replace` into GC-owned memory before the round closes.
+On .NET, a string that `Str.ToArenaString`, `Regex.Replace` and the like build in an open scope's
+arena is an ordinary GC string. It stays valid after the scope closes, also in the message of an
+exception that leaves the scope.
 
 This function counts how many different byte values a packet has. For `0, 255, 0, 42` the answer is 3:
 

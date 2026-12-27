@@ -10,6 +10,9 @@
 // local to the round. The caller owns the copy.
 #nullable enable annotations
 using System;
+#if ZERO_DOTNET
+using System.Runtime.CompilerServices;
+#endif
 using System.Threading;
 
 /// <summary>Short-lived work with pooled or caller-owned storage.</summary>
@@ -127,15 +130,9 @@ public static partial class Temporary
             }
         }
 
+#if !ZERO_DOTNET
         internal readonly T CopyResult<T>(T value) where T : class
         {
-#if ZERO_DOTNET
-            // Str and Regex can build a string in native arena memory.
-            // Only copy strings that this round is about to reclaim.
-            if (value is string text && _memory.CreatedSince(text, _objects.Mark))
-                return (T)(object)new string(text.AsSpan());
-            return value;
-#else
             // Run and the F# builder call this while the scope is current.
             var current = Arena.CurrentAllocator();
             Arena.AllocatorSetting parent;
@@ -159,8 +156,8 @@ public static partial class Temporary
             T result = _memory.CopyOut(value);
             Arena.SetAllocator(current);
             return result;
-#endif
         }
+#endif
 
         /// <summary>End the round once, even if a copy already ended it.</summary>
         public void Dispose()
@@ -259,7 +256,11 @@ public static partial class Temporary
         unsafe
         {
             using var round = Open(arena);
+#if ZERO_DOTNET
+            return body();
+#else
             return round.CopyResult(body());
+#endif
         }
     }
 
@@ -296,6 +297,7 @@ public partial struct Arena
             record->BorrowState = state;
             record->BorrowId = 0;
             t_temporary = record;
+            ((State*)state)->OpenRounds++;
         }
     }
 
@@ -314,6 +316,20 @@ public partial struct Arena
         }
     }
 
+    // Whether an open round will rewind this arena. A parallel query's workers
+    // ask too, on threads that can't resolve a borrowed handle: that there is
+    // one is the answer then.
+    internal readonly bool InTemporary
+    {
+        get
+        {
+            Arena self = this;
+            // SAFETY: an Arena is one word; any other than a borrowed handle
+            // is the address of its live state.
+            unsafe { return IsBorrowHandle(Unsafe.As<Arena, nuint>(ref self)) || _state->OpenRounds != 0; }
+        }
+    }
+
     static State* ResolveBorrow(nuint id)
     {
         unsafe
@@ -329,8 +345,12 @@ public partial struct Arena
     {
         if (record != t_temporary)
             Environment.FailFast("Temporary.Open: close the innermost scope first");
-        // SAFETY: unlink before the object scope returns its record.
-        unsafe { t_temporary = record->PreviousTemporary; }
+        unsafe
+        {
+            // SAFETY: unlink before the object scope returns its record.
+            t_temporary = record->PreviousTemporary;
+            ((State*)record->BorrowState)->OpenRounds--;
+        }
     }
 #endif
 

@@ -125,6 +125,7 @@ public partial struct Arena
         public nint* Handles;
         public int HandleCount;
         public int HandleCapacity;
+        public int OpenRounds;     // Temporary scopes that will rewind this arena (InTemporary)
 #endif
         // Set once an object scope has sent objects here: runs before memory
         // is freed (a mark: Restore; null: everything, for Reset or Destroy).

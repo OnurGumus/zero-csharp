@@ -28,8 +28,8 @@
 // It works for any type without code for it: the compiler writes for every
 // type with references where they are (zerocore/Runtime/MethodTable.cs), as
 // .NET's collector needs, and zero mode has that too. On .NET (ZERO_DOTNET)
-// CopyOut returns the value itself. Ordinary objects are GC-owned.
-// Temporary.Run handles explicitly allocated arena strings separately.
+// objects aren't in arenas, the collector frees what nothing reaches, and
+// CopyOut returns the value itself.
 
 #nullable enable annotations
 #if !ZERO_DOTNET
@@ -109,18 +109,7 @@ public partial struct Arena
 #endif
     }
 
-#if ZERO_DOTNET
-    internal readonly bool CreatedSince(string text, Mark mark)
-    {
-        unsafe
-        {
-            // SAFETY: pin a possible GC string while comparing addresses.
-            // An explicit arena string includes even an empty string's terminator.
-            fixed (char* chars = text)
-                return InTail(_state, (Block*)mark.Block, mark.Ptr, (nint)chars);
-        }
-    }
-#else
+#if !ZERO_DOTNET
     // Temporary.Run only returns strings or flat arrays here. Nothing
     // reachable from an older result can point into the new tail.
     internal readonly bool CreatedSince(object? value, Mark mark)
@@ -132,7 +121,6 @@ public partial struct Arena
                 Unsafe.As<object?, nint>(ref value));
         }
     }
-#endif
 
     static bool InTail(State* state, Block* first, byte* from, nint address)
     {
@@ -152,7 +140,6 @@ public partial struct Arena
         }
     }
 
-#if !ZERO_DOTNET
     // CopyOut for an exception that leaves a dependency injection scope.
     // Nobody can be told to make it in the scope: one outside this arena
     // isn't refused, but gets the copies of the arena's objects it points at.

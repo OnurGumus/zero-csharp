@@ -606,6 +606,11 @@ public static class Str
 
     /// <summary>The replacement for a + b + c. Returns null if the arena is out of memory.</summary>
     public static string? Concat(Arena arena, ReadOnlySpan<char> a, ReadOnlySpan<char> b, ReadOnlySpan<char> c)
+#if ZERO_DOTNET
+        => HandOut(arena, InArena(arena, a, b, c));
+
+    static string? InArena(Arena arena, ReadOnlySpan<char> a, ReadOnlySpan<char> b, ReadOnlySpan<char> c)
+#endif
     {
         long length = (long)a.Length + b.Length + c.Length;
         if (length > StrBounds.MaxLength)
@@ -622,6 +627,35 @@ public static class Str
         c.CopyTo(chars.Slice(a.Length + b.Length));
         unsafe { return MakeString(obj, (int)length); } // SAFETY: obj has room for length chars.
     }
+
+    /// <summary>
+    /// ToArenaString for a string that stays in the arena's own memory, where
+    /// .NET's collector doesn't look (a StrDict's keys, a Regex's names). Pass
+    /// it through HandOut before a caller gets it.
+    /// </summary>
+    internal static string? InArena(Arena arena, ReadOnlySpan<char> text)
+#if ZERO_DOTNET
+        => InArena(arena, text, default, default);
+#else
+        => ToArenaString(arena, text);
+#endif
+
+    /// <summary>
+    /// A string from <paramref name="arena"/>'s memory, for the caller to keep.
+    /// </summary>
+    /// <remarks>
+    /// Natively that is the string itself: the SDK checks what leaves a
+    /// temporary round, and copies results and exceptions out of it. Nothing
+    /// does on .NET, where an exception can take a string along in a message,
+    /// its Data or a field of its own. There the collector gets a copy of any
+    /// string whose arena an open round will rewind.
+    /// </remarks>
+    internal static string? HandOut(Arena arena, string? text)
+#if ZERO_DOTNET
+        => text != null && arena.InTemporary ? new string(text.AsSpan()) : text;
+#else
+        => text;
+#endif
 
     // A zero-mode string object is [MethodTable*][int length][chars...]: the core
     // library allocates objects with plain calloc, no header in front, and the layout is
