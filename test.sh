@@ -221,6 +221,7 @@ SAMPLES=(
     TensorTypes
     NetCollections
     OrderedCollections
+    LeetCode75
     Linq
     LinqErrors
     Unboxing
@@ -347,6 +348,7 @@ DOS_SAMPLES=(
     NBody
     NetCollections
     OrderedCollections
+    LeetCode75
     Linq
     LinqErrors
     Unboxing
@@ -536,6 +538,7 @@ ARM_SAMPLES=(
     NBody
     NetCollections
     OrderedCollections
+    LeetCode75
     Linq
     LinqErrors
     Unboxing

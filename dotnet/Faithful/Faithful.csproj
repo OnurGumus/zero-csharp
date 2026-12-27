@@ -26,6 +26,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../samples/$(SampleFile).cs" />
+    <Compile Include="../../samples/LeetCode75/*.cs" Condition="'$(Sample)' == 'LeetCode75'" />
     <Compile Include="../../bin/gen/Stories260K.cs" Condition="'$(Sample)' == 'Llama'" />
     <!-- The Kanban page's rules and HTML, which KanbanRules tests (build.sh's sample_sources). -->
     <Compile Include="../../web/Kanban/KanbanBoard.cs;../../web/Kanban/KanbanHtml.cs" Condition="'$(Sample)' == 'KanbanRules'" />

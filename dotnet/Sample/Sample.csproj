@@ -22,6 +22,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../samples/$(SampleFile).cs" />
+    <Compile Include="../../samples/LeetCode75/*.cs" Condition="'$(Sample)' == 'LeetCode75'" />
     <Compile Include="ZeroStartup.cs" />
     <RuntimeHostConfigurationOption Include="Zero.UseThisThreadForContinuations" Value="true" />
     <!-- Llama's model, as C# (scripts/llama-model-cs.sh, as build.sh). -->
