@@ -178,7 +178,17 @@ public partial struct Arena
         }
     }
 
+#if ZERO_DOTNET
+    // Keep Arena one word even in small fixed-size scratch buffers.
+    // A real state is aligned, and the debug poison ends in 01.
+    State* _state
+    {
+        readonly get => IsBorrowHandle((nuint)field) ? ResolveBorrow((nuint)field) : field;
+        set;
+    }
+#else
     State* _state;
+#endif
 
     /// <summary>
     /// Debugging aid, off by default, except in the SDK's Debug builds for
@@ -1385,6 +1395,11 @@ public partial struct Arena
         internal ScopeRecord* Next;  // on the free list
         internal Catch.Ticket Ticket; // its place on a Catch.Run's list, if any
         internal uint Generation;
+#if ZERO_DOTNET
+        internal nuint BorrowId;
+        internal void* BorrowState;
+        internal ScopeRecord* PreviousTemporary;
+#endif
 #if ZERO_SDK
         internal void* State;
         internal AllocatorSetting Parent;

@@ -71,7 +71,19 @@ let testPattern (work: Arena) (pattern: string) (line: string) =
         false
 // docs:end
 
+let pooled (date: Regex) (line: string) =
+    use scope = Temporary.Open()
+    date.Replace(scope.Arena, line, "today") = "today"
+
+let borrowed (work: Arena) (date: Regex) (line: string) =
+    use scope = Temporary.Open(work)
+    date.Replace(scope.Arena, line, "today") = "today"
+
 #if REJECT
+let badScopeReturn (date: Regex) (line: string) =
+    use scope = Temporary.Open()
+    date.Replace(scope.Arena, line, "today")
+
 let mutable saved: string = null
 
 let badSave (work: Arena) (date: Regex) (line: string) =
@@ -122,6 +134,7 @@ let main _ =
         if m.Success then Console.WriteLine(m.Groups["year"].Value)
         // docs:end
         printMonth work stamp "2026-11"
+        if not (pooled date "2026-11-24" && borrowed work date "2026-11-24") then exit 6
         if work.Used <> used then exit 2
         // docs:lines
         printTurned work date "on 2026-11-25 and 2025-01-02"

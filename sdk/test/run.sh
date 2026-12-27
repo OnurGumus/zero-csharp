@@ -5135,12 +5135,13 @@ test_temporary_arena() {
                ! run_limited 30 "$dir/result" "$(exe "$dir/bin/Debug/$TFM/$project")"; then
                 fail "$name" "$lang failed with Optimize=$opt"; return
             fi
-            for guard in ARENA_LEAK ARENA_TASK ARENA_FIBER ARENA_YIELD_LEAK LOCAL_PATH_LEAK \
+            for guard in ARENA_LEAK ARENA_RUN_LEAK ARENA_HANDLE ARENA_RETURN \
+                         ARENA_TASK ARENA_FIBER ARENA_YIELD_LEAK LOCAL_PATH_LEAK \
                          LIST_RETURN LIST_STRUCT LIST_GENERIC BIGINT_LEAK BIGINT_ARRAY BIGINT_RETURN BIGINT_TEXT BIGINT_PROVIDER; do
                 case "$guard" in
-                    ARENA_LEAK|ARENA_YIELD_LEAK|LOCAL_PATH_LEAK|BIGINT_LEAK|BIGINT_TEXT) expect='ZERO035: .*saved' ;;
+                    ARENA_LEAK|ARENA_RUN_LEAK|ARENA_HANDLE|ARENA_YIELD_LEAK|LOCAL_PATH_LEAK|BIGINT_LEAK|BIGINT_TEXT) expect='ZERO035: .*saved' ;;
                     BIGINT_ARRAY) expect='ZERO035: .*array element' ;;
-                    LIST_RETURN|LIST_STRUCT|LIST_GENERIC|BIGINT_RETURN) expect='ZERO035: .*after disposal' ;;
+                    ARENA_RETURN|LIST_RETURN|LIST_STRUCT|LIST_GENERIC|BIGINT_RETURN) expect='ZERO035: .*after disposal' ;;
                     BIGINT_PROVIDER) expect='ZERO036: .*BigInteger.Parse' ;;
                     ARENA_TASK) expect='ZERO036: .*Task.Run' ;;
                     ARENA_FIBER) expect='ZERO036: .*Fiber.Spawn' ;;
@@ -5354,7 +5355,7 @@ test_temporary_regex() {
         project=${lang}temporary
         dir=$(fixture "$project" "regex-$lang")
         cp "sdk/test/fixtures/temporaryregex/Program.$lang" "$dir/Program.$lang"
-        guards="Save Return Other Pool Builder"
+        guards="Save Return ScopeReturn Other Pool Builder"
         if [ "$lang" = cs ]; then guards="$guards Callback"; fi
         for i in {1..11}; do
             if [ "$lang" = cs ]; then cat sdk/test/fixtures/temporaryregex/expected.txt
@@ -5378,7 +5379,7 @@ test_temporary_regex() {
             for guard in $guards; do
                 case "$guard" in
                     Save) code=035; expect=saved ;;
-                    Return) code=035; expect='after disposal' ;;
+                    Return|ScopeReturn) code=035; expect='after disposal' ;;
                     *) code=036; expect='Regex call' ;;
                 esac
                 if ! grep -q "ZERO$code: .*[Bb]ad$guard .*$expect" "$LOG"; then

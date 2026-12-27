@@ -108,7 +108,25 @@ static class Program
     }
     // docs:end
 
+    static bool Pooled(Regex date, string line)
+    {
+        using var scope = Temporary.Open();
+        return date.Replace(scope.Arena, line, "today") == "today";
+    }
+
+    static bool Borrowed(Arena work, Regex date, string line)
+    {
+        using var scope = Temporary.Open(work);
+        return date.Replace(scope.Arena, line, "today") == "today";
+    }
+
 #if REJECT
+    static string? BadScopeReturn(Regex date, string line)
+    {
+        using var scope = Temporary.Open();
+        return date.Replace(scope.Arena, line, "today");
+    }
+
     static string? saved;
     static void BadSave(Arena work, Regex date, string line)
     {
@@ -179,6 +197,8 @@ static class Program
             if (m.Success) Console.WriteLine(m.Groups["year"].Value);
             // docs:end
             PrintMonth(work, stamp, "2026-11");
+            if (!Pooled(date, "2026-11-24") || !Borrowed(work, date, "2026-11-24"))
+                return 6;
             if (work.Used != used) return 2;
             // docs:lines
             PrintTurned(work, date, "on 2026-11-25 and 2025-01-02");

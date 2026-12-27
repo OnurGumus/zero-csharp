@@ -16,6 +16,14 @@ static partial class TemporaryCheck
     const string CopyText = "System.String StrBuilder::ToArenaString(Arena)";
     const string LowerHex = "Hex Hex::get_Lower()";
 
+    // Accept just the getter on the scope whose disposal we checked.
+    // No jump may substitute a different receiver at the call.
+    static bool ScopeArena(Op op, int scope, HashSet<Op> region, HashSet<Op> targets) =>
+        scope >= 0 && op.OpCode.Code is Code.Ldloca or Code.Ldloca_S && Local(op) == scope &&
+        region.Contains(op.Next) && !targets.Contains(op.Next) &&
+        op.Next is { OpCode.Code: Code.Call, Operand: MethodReference
+            { FullName: "Arena Temporary/Scope::get_Arena()", DeclaringType.Scope.Name: "BflatLib" } };
+
     // Only reload the unchanged parameter used for this Open. In
     // particular a second Arena, even of the same size, is not restored.
     static ParameterDefinition? WorkArena(MethodDefinition method, Op? open)

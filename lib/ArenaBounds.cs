@@ -5,6 +5,13 @@ public partial struct Arena
     // The core library's nuint has no MaxValue.
     static nuint MaxSize => ~(nuint)0;
 
+    // .NET borrowed handles occupy the two low bits that are clear
+    // in a state address. Never truncate a sequence number on overflow.
+    static nuint BorrowHandle(ulong sequence) =>
+        sequence > (MaxSize >> 2) ? 0 : ((nuint)sequence << 2) | 3;
+
+    static bool IsBorrowHandle(nuint handle) => (handle & 3) == 3;
+
     static bool ValidAlign(nuint align)
         => align != 0 && (align & (align - 1)) == 0;
 

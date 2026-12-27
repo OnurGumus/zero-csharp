@@ -362,6 +362,47 @@ public static class Program
         }
     }
 
+    static void ReadClosedArena()
+    {
+        // SAFETY: the stale scope must refuse access before returning a handle.
+        unsafe
+        {
+            var round = Temporary.Open();
+            var copy = round;
+            round.Dispose();
+            using var next = Temporary.Open();
+            _ = copy.Arena;
+        }
+    }
+
+#if ZERO_DOTNET
+    // .NET doesn't run the SDK lifetime check. Even a handle obtained
+    // before disposal must refuse access once its record is reused.
+    static void CheckClosedHandle(Arena owner)
+    {
+        Arena saved;
+        using (var round = owner.IsCreated ? Temporary.Open(owner) : Temporary.Open())
+            saved = round.Arena;
+        using var next = owner.IsCreated ? Temporary.Open(owner) : Temporary.Open();
+        Arena current = next.Arena;
+        nuint before = current.Used;
+        try
+        {
+            _ = StrBuilder.Create(saved);
+            Environment.FailFast("accepted a closed arena handle");
+        }
+        catch (ObjectDisposedException) { }
+        using (var inner = Temporary.Open())
+        {
+            nuint innerBefore = inner.Arena.Used;
+            if (current.Used != before || !StrBuilder.Create(current).Append(42) ||
+                next.Arena.Used <= before || inner.Arena.Used != innerBefore)
+                Environment.FailFast("wrong arena in nested round");
+        }
+        if (current.Used <= before) Environment.FailFast("outer handle expired");
+    }
+#endif
+
     static void TemporaryResults()
     {
         // SAFETY: all delegates already exist or are created outside Run.
@@ -372,6 +413,8 @@ public static class Program
             Func<int> nested = Nested;
             Action failNested = FailingRound;
             Action fail = static () => { Temporary.Run(s_failure); };
+            if (Catch.Run(ReadClosedArena) is not ObjectDisposedException)
+                Environment.FailFast("stale temporary arena");
             if (!ReferenceEquals(Temporary.Run(input), s_input))
                 Environment.FailFast("input identity");
             Temporary.Run(nested);
@@ -421,6 +464,13 @@ public static class Program
     static void BorrowedRounds()
     {
         var scratch = Arena.Create(1024);
+#if ZERO_DOTNET
+        CheckClosedHandle(default);
+        CheckClosedHandle(scratch);
+        if (scratch.Used != 0) Environment.FailFast("owner not restored");
+#endif
+        Func<int> count = () => In(scratch, new int[1]) ? 42 : -1;
+        Func<int[]> input = static () => s_input;
         CatchAction<Arena> fail = static (ref Arena arena) =>
         {
             // SAFETY: only the promoted exception leaves this scope.
@@ -436,12 +486,24 @@ public static class Program
         {
             int[] sentinel;
             using (Into(scratch))
+            {
                 sentinel = new int[] { Echo(42) };
+                string original = s_name();
+                Func<int[]> existingArray = () => sentinel;
+                Func<string> existingString = () => original;
+                if (!ReferenceEquals(Temporary.Run(scratch, existingArray), sentinel) ||
+                    !ReferenceEquals(Temporary.Run(scratch, existingString), original))
+                    Environment.FailFast("copied an input older than the mark");
+            }
             nuint before = scratch.Used;
             using (Into(s_first))
             {
                 var first = Temporary.Open(scratch);
                 var stale = first;
+                nuint used = scratch.Used;
+                var text = StrBuilder.Create(first.Arena);
+                if (!text.Append(42) || scratch.Used <= used)
+                    Environment.FailFast("wrong borrowed arena");
                 if (!In(scratch, new byte[2048])) Environment.FailFast("wrong arena");
                 first.Dispose();
                 using (Temporary.Open(scratch))
@@ -452,15 +514,27 @@ public static class Program
                 if (!In(s_first, new int[1]) || scratch.Used != before)
                     Environment.FailFast("borrowed allocator restoration");
 
+                int[] row = Temporary.Run(scratch, s_row);
+                string name = Temporary.Run(scratch, s_name);
+                if (Temporary.Run(scratch, count) != 42 || scratch.Used != before ||
+                    !In(s_first, row) || !In(s_first, name) ||
+                    !ReferenceEquals(Temporary.Run(scratch, input), s_input))
+                    Environment.FailFast("borrowed result destination");
+
                 var error = Catch.Run(ref scratch, fail);
                 if (error is not InvalidOperationException || !In(s_first, error) ||
                     !In(s_first, error.Message) || scratch.Used != before)
                     Environment.FailFast("borrowed exception destination");
                 using (Temporary.Open(scratch)) _ = new byte[2048];
                 if (error.Message != "borrowed 42") Environment.FailFast("borrowed message");
+                if (row[2] != 20 || name != "Ada 42")
+                    Environment.FailFast("borrowed result after reuse");
             }
             using (Into(scratch))
             {
+                string name = Temporary.Run(scratch, s_name);
+                if (!NotIn(scratch, name) || name != "Ada 42" || scratch.Used != before)
+                    Environment.FailFast("borrowed result with same parent");
                 var error = Catch.Run(ref scratch, fail);
                 if (error is not InvalidOperationException || error.Message != "borrowed 42" ||
                     !NotIn(scratch, error) || scratch.Used != before || !In(scratch, new int[1]))

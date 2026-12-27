@@ -65,8 +65,8 @@ static partial class TemporaryCheck
 
     // Consume the receiver address and the entire call together. Both
     // compilers load the pattern by address and pass two strings as spans.
-    // Only a direct reload of the parameter passed to Open owns the output.
-    static Op? RegexReplacement(MethodDefinition method, Op open, Op address,
+    // The output must belong to this round, via its getter or Open's argument.
+    static Op? RegexReplacement(MethodDefinition method, Op open, int scope, Op address,
         HashSet<Op> region, HashSet<Op> targets, Lazy<HashSet<string>> contracts)
     {
         bool Direct(Op op) => region.Contains(op) && !targets.Contains(op);
@@ -75,9 +75,11 @@ static partial class TemporaryCheck
             load.Next.OpCode.Code == Code.Call && load.Next.Operand is MethodReference view &&
             StringSlice(view) && view.Parameters.Count == 1;
         var arena = address.Next;
-        if (!Direct(arena) ||
-            LoadedParameter(method, arena) is not { ParameterType: { FullName: "Arena", Scope.Name: "BflatLib" } } work ||
-            WorkArena(method, open) != work)
+        if (!Direct(arena)) return null;
+        if (ScopeArena(arena, scope, region, targets))
+            arena = arena.Next;
+        else if (LoadedParameter(method, arena) is not
+            { ParameterType: { FullName: "Arena", Scope.Name: "BflatLib" } } work || WorkArena(method, open) != work)
             return null;
         var input = arena.Next;
         if (!Text(input)) return null;
