@@ -339,15 +339,24 @@ sealed partial class Reflection
         }
 
         // How deep the source's types are in this one: 0 for one of those, however long it is.
-        // A wide one counts as too long: (T, T, T) of (T, T, T) of... has ever more parts.
+        // A wide one counts as too long: (T, T, T) of (T, T, T) of... has ever more parts. Those
+        // of the source's types count when one is there again.
         int Growth(TypeReference type)
         {
             int parts = 0;
+            var once = new HashSet<string>();
+            static int Parts(TypeReference part) => 1 + (part is ArrayType array ? Parts(array.ElementType) :
+                part is GenericInstanceType generic ? generic.GenericArguments.Sum(Parts) : 0);
             int Of(TypeReference part)
             {
                 if (parts > 1000) return int.MaxValue / 2;
-                if (part is not (GenericInstanceType or ArrayType) || written.Contains(Id(part))) return 0;
                 parts++;
+                if (part is not (GenericInstanceType or ArrayType)) return 0;
+                if (Id(part) is var id && written.Contains(id))
+                {
+                    if (!once.Add(id)) parts += Parts(part);
+                    return 0;
+                }
                 return 1 + (part is ArrayType array ? Of(array.ElementType) : ((GenericInstanceType)part).GenericArguments.Max(Of));
             }
             return Of(type);

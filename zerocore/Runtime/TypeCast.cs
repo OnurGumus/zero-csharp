@@ -286,31 +286,11 @@ namespace System.Runtime
             value != null && !NeedsCast(MethodTable.Of<T>()) && Assignable(value.m_pEEType, MethodTable.Of<T>(), null)
                 ? Unsafe.As<object, T>(ref value) : (T)value!;
 
-        // A struct has to be unboxed. And where interface calls don't know
-        // variance, the ordinary cast says so at once, also for an array of them.
+        // A struct has to be unboxed. And a program that turned variance off
+        // (ZeroVariantDispatch) has none here either: the ordinary cast says
+        // so at once, not a call of what was converted.
         private static bool NeedsCast(MethodTable* type)
-        {
-            if (type->IsValueType || type->IsNullable)
-                return true;
-            return !InterfaceDispatch.VariantDispatch && HasVariantInterface(type);
-        }
-
-        // IShow<string>, an array of them, or a Func<IShow<string>>. A delegate
-        // of a plain interface can be converted: calls of that match exactly.
-        private static bool HasVariantInterface(MethodTable* type)
-        {
-            while (type->IsParameterized)
-                type = type->ElementType;
-            if (type->IsInterface)
-                return type->HasGenericVariance;
-            if (!type->HasGenericVariance)
-                return false;
-            uint arity = type->GenericDefinition->BaseSize;
-            for (int i = 0; i < arity; i++)
-                if (HasVariantInterface(type->GenericArgument(arity, i)))
-                    return true;
-            return false;
-        }
+            => type->IsValueType || type->IsNullable || !InterfaceDispatch.VariantDispatch;
 
         // Runtime casts still stop where variance could change the answer.
         // Implicit interface calls take the separate dispatch path above.
