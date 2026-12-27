@@ -292,21 +292,22 @@ namespace System.Runtime
         {
             if (type->IsValueType || type->IsNullable)
                 return true;
-            return !InterfaceDispatch.VariantDispatch && HasInterface(type);
+            return !InterfaceDispatch.VariantDispatch && HasVariantInterface(type);
         }
 
-        // IShow<string>, an array of them, or a Func<IShow<string>>.
-        private static bool HasInterface(MethodTable* type)
+        // IShow<string>, an array of them, or a Func<IShow<string>>. A delegate
+        // of a plain interface can be converted: calls of that match exactly.
+        private static bool HasVariantInterface(MethodTable* type)
         {
             while (type->IsParameterized)
                 type = type->ElementType;
             if (type->IsInterface)
-                return true;
+                return type->HasGenericVariance;
             if (!type->HasGenericVariance)
                 return false;
             uint arity = type->GenericDefinition->BaseSize;
             for (int i = 0; i < arity; i++)
-                if (HasInterface(type->GenericArgument(arity, i)))
+                if (HasVariantInterface(type->GenericArgument(arity, i)))
                     return true;
             return false;
         }

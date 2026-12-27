@@ -21,24 +21,25 @@ sealed partial class Reflection
 
     sealed class ServiceSearch
     {
-        // IStore<List<List<...>>>: deeper ones are asked for by code that never ends, or by a
-        // class that needs itself with a longer type until an exact registration ends that. If
-        // the program needs one after all, the container says that it isn't registered.
-        const int Deepest = 12;
-        // One that is in the source, or a long part of it, is followed too, and what is made
-        // of it if that is only a little longer: more would let long types multiply.
-        const int DeeperThanWritten = 4;
+        // How much longer than the types in the source one may be: IStore<List<List<...>>>
+        // comes from code that never ends, or from a class that needs itself with a longer type
+        // until an exact registration ends that. If the program needs one after all, the
+        // container says that it isn't registered.
+        const int Longest = 12;
+        // The source may have a longer open type of a service. That, and a little more for what it needs.
+        const int LongerThanOpen = 4;
+        int longest;
+        // Virtual methods that each return a longer type multiply. So what has grown least is
+        // read first, and after this many methods only what has hardly grown.
+        const int Most = 100_000, LongestOfMany = 4;
+        // The closed types in the source, and all they are made of.
         readonly HashSet<string> written = new();
-        int deepest;
-        // Virtual methods that each return a longer type multiply. After this many, only
-        // short types are followed further.
-        const int Most = 100_000, DeepestOfMany = 4;
 
         // By name: two references with different versions are resolved to two of it.
         readonly HashSet<string> modules;
         readonly HashSet<string> reaching;
         readonly Dictionary<MethodDefinition, (bool Registers, bool Defines)> kinds = new();
-        readonly Queue<(MethodDefinition Method, TypeReference[] Types, TypeReference[] Methods)> code = new();
+        readonly PriorityQueue<(MethodDefinition Method, TypeReference[] Types, TypeReference[] Methods), (int Growth, int Order)> code = new();
         readonly HashSet<string> queued = new();
         readonly HashSet<string> seen = new();
 
@@ -64,21 +65,19 @@ sealed partial class Reflection
             foreach (var method in methods) FindOpen(method, [], []);
             // Also what only a constructor takes or a class derives from.
             var types = from.SelectMany(m => m.GetTypes()).ToArray();
-            var longOpen = new List<TypeReference>();
+            var open = new List<TypeReference>();
             foreach (var type in methods.SelectMany(m => m.Body.Instructions).Select(i => i.Operand).OfType<MemberReference>().SelectMany(Mentioned)
                 .Concat(types.SelectMany(t => t.Methods).Where(m => m.IsConstructor).SelectMany(m => m.Parameters).Select(p => p.ParameterType))
                 .Concat(types.SelectMany(t => t.Interfaces.Select(i => i.InterfaceType).Append(t.BaseType)).Where(t => t != null)))
             {
-                if (type is not (GenericInstanceType or ArrayType) || !IsLong(type)) continue;
-                if (type.ContainsGenericParameter) longOpen.Add(type);
-                else AddWritten(type);
+                if (!type.ContainsGenericParameter) AddWritten(type);
+                else if (Depth(type) > Longest - LongerThanOpen) open.Add(type);
             }
             // Again if generic code named more open types: what was read may ask for those.
             for (int known = -1; known != Open.Count;)
             {
                 known = Open.Count;
-                // Generic code may close a long one with an argument that is a little longer still.
-                deepest = longOpen.Where(t => Generics(t).Any(IsOpenService)).Select(t => Depth(t) + DeeperThanWritten).Append(Deepest).Max();
+                longest = open.Where(t => Generics(t).Any(IsOpenService)).Select(t => Depth(t) + LongerThanOpen).Append(Longest).Max();
                 queued.Clear();
                 seen.Clear();
                 Closed.Clear();
@@ -87,7 +86,7 @@ sealed partial class Reflection
                 foreach (var method in methods) Read(method, [], []);
                 foreach (var type in types.Where(t => !t.HasGenericParameters))
                     IfFound(() => SeeBases(type));
-                while (code.TryDequeue(out var next)) Read(next.Method, next.Types, next.Methods);
+                while (code.TryDequeue(out var next, out _)) Read(next.Method, next.Types, next.Methods);
             }
         }
 
@@ -259,9 +258,10 @@ sealed partial class Reflection
 
         void Queue(MethodDefinition method, TypeReference[] types, TypeReference[] methods)
         {
-            if (queued.Count >= Most) deepest = DeepestOfMany;
-            if (method.HasBody && types.Concat(methods).All(IsShort) && queued.Add(Id(method.DeclaringType) + " " + method.FullName + List(types) + List(methods)))
-                code.Enqueue((method, types, methods));
+            if (!method.HasBody) return;
+            int growth = types.Concat(methods).Select(Growth).DefaultIfEmpty().Max();
+            if (IsShort(growth) && queued.Add(Id(method.DeclaringType) + " " + method.FullName + List(types) + List(methods)))
+                code.Enqueue((method, types, methods), (growth, queued.Count));
         }
 
         static string List(TypeReference[] types) => "<" + string.Join(",", types.Select(Id)) + ">";
@@ -272,7 +272,7 @@ sealed partial class Reflection
         {
             foreach (var one in ClosedIn(type))
             {
-                if (!IsShort(one) || !seen.Add(Id(one))) continue;
+                if (!IsShort(Growth(one)) || !seen.Add(Id(one))) continue;
                 IfFound(() => Ask(one));
                 if (one.Resolve() is not { } definition || !modules.Contains(Name(definition.Module))) continue;
                 var types = one.GenericArguments.ToArray();
@@ -331,28 +331,29 @@ sealed partial class Reflection
             _ => 0
         };
 
-        static bool IsLong(TypeReference type) => Depth(type) > Deepest - DeeperThanWritten;
-
         void AddWritten(TypeReference type)
         {
-            if (!IsLong(type) || !written.Add(Id(type))) return;
+            if (type is not (GenericInstanceType or ArrayType) || !written.Add(Id(type))) return;
             if (type is ArrayType array) AddWritten(array.ElementType);
             else foreach (var argument in ((GenericInstanceType)type).GenericArguments) AddWritten(argument);
         }
 
-        // Neither deep nor wide: (T, T, T) of (T, T, T) of... has ever more parts.
-        bool IsShort(TypeReference type)
+        // How deep the source's types are in this one: 0 for one of those, however long it is.
+        // A wide one counts as too long: (T, T, T) of (T, T, T) of... has ever more parts.
+        int Growth(TypeReference type)
         {
             int parts = 0;
-            bool Look(TypeReference part, int depth) => ++parts <= 1000 && depth <= deepest && part switch
+            int Of(TypeReference part)
             {
-                GenericInstanceType or ArrayType when written.Count > 0 && depth <= DeeperThanWritten && written.Contains(Id(part)) => true,
-                GenericInstanceType generic => generic.GenericArguments.All(a => Look(a, depth + 1)),
-                ArrayType array => Look(array.ElementType, depth + 1),
-                _ => true
-            };
-            return Look(type, 0);
+                if (parts > 1000) return int.MaxValue / 2;
+                if (part is not (GenericInstanceType or ArrayType) || written.Contains(Id(part))) return 0;
+                parts++;
+                return 1 + (part is ArrayType array ? Of(array.ElementType) : ((GenericInstanceType)part).GenericArguments.Max(Of));
+            }
+            return Of(type);
         }
+
+        bool IsShort(int growth) => growth <= (queued.Count >= Most ? LongestOfMany : longest);
 
         static IEnumerable<TypeReference> Mentioned(MemberReference member)
         {

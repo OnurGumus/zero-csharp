@@ -245,7 +245,7 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
         if (type is ByReferenceType or PointerType or FunctionPointerType or IModifierType ||
             type.MetadataType == MetadataType.TypedByReference) return false;
         if (!type.IsValueType || type.IsPrimitive) return true;
-        return !type.Resolve().CustomAttributes.Any(a =>
+        return !Definition(type).CustomAttributes.Any(a =>
             a.AttributeType.FullName == "System.Runtime.CompilerServices.IsByRefLikeAttribute");
     }
 
