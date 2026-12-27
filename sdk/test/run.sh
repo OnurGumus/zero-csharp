@@ -1161,6 +1161,10 @@ test_log_extensions() {
     name="Microsoft.Extensions.Logging in a temporary scope"
     dir=$(fixture logscope)
     if ! run_in "$dir" logscope-build build; then fail "$name" "logscope failed to build"; return; fi
+    # Only the logger that may keep its messages is warned about.
+    if ! grep -q "Program.cs([0-9]*,.*warning ZERO042: Kept gets a copy" "$LOG" || grep 'warning ZERO042' "$LOG" | grep -vq 'ZERO042: Kept '; then
+        fail "$name" "the warning ZERO042"; return
+    fi
     LOG=$WORK/logscope-run.log
     if ! run_limited 60 "$LOG" "$(exe "$dir/bin/Debug/$TFM/logscope")"; then fail "$name" "logscope failed to run"; return; fi
     grep -v '^         at ' "$LOG" > "$WORK/logscope.txt" # code addresses
@@ -1169,7 +1173,7 @@ test_log_extensions() {
     fi
     local refused what
     for refused in 'VALUE:value of type Line' 'MANY:array of values' 'DIRECT:ILogger.Log' 'BEGIN:LoggerExtensions.BeginScope' \
-        'ENABLED:may call Kept.IsEnabled' 'GENERIC:value of type T'; do
+        'ENABLED:may call Kept.IsEnabled' 'INHERITED:may call Curious.IsEnabled' 'GENERIC:value of type T'; do
         what=${refused#*:}
         refused=${refused%%:*}
         if run_in "$dir" "logscope-$refused" build -p:DefineConstants="$refused" ||

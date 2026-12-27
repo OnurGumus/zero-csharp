@@ -143,7 +143,7 @@ namespace Microsoft.Extensions.Logging.Console
                 if (error && System.Console.HasOwnError)
                 {
                     // The program's writer may keep the text, or grow to hold it.
-                    using var own = caller.EnterLogger();
+                    using var own = Caller.EnterHeap();
                     System.Console.Error.Write(new string(text.AsSpan()));
                 }
                 else if (error) System.Console.Error.Write(text);

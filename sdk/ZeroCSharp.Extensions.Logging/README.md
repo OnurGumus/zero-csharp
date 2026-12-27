@@ -21,7 +21,7 @@ class Orders(ILogger<Orders> log)
 up to six values leaves nothing in memory, and may be made in a `Temporary`
 scope. A class that implements `ILogger` writes `Log` and `BeginScope` without
 .NET's `<TState>`. Add `IKeepsNothing` to one that is done with a message when
-`Log` returns.
+`Log` returns: any other gets copies that nothing frees (warning ZERO042).
 
 For small targets and logs of a fixed size, see ZeroCSharp.Logging.
 

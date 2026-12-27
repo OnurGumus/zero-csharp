@@ -36,7 +36,8 @@
 //   zero-bitcode thread-capture PROGRAM.dll DLL...  ZERO028: arenas and collections
 //                                               shared between threads (ThreadCapture.cs)
 //   zero-bitcode boxed-scopes ASSEMBLY.dll      ZERO040: dependency injection scopes
-//                                               copied to the heap (DependencyInjection.cs)
+//                                               copied to the heap (DependencyInjection.cs).
+//                                               ZERO042: loggers that get copies (TemporaryLogging.cs)
 //   zero-bitcode wasm-bitcode, wasm-link, wasm-run  a WebAssembly module, and
 //                                               running one with wasmtime (WasmBuild.cs)
 //
@@ -298,6 +299,7 @@ static class Program
                     return Qemu.Run(args[1..]);
                 case "boxed-scopes" when args.Length == 2:
                     Reflection.WarnOfBoxes(args[1]);
+                    TemporaryCheck.WarnOfKeptMessages(args[1]);
                     return 0;
                 case "thread-capture" when args.Length >= 2:
                     return global::ThreadCaptureCommand.Run(args[1], args[2..]);

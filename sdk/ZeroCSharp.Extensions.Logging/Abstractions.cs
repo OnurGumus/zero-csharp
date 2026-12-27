@@ -42,9 +42,11 @@ namespace Microsoft.Extensions.Logging
     public interface ILogger<out TCategoryName> : ILogger { }
 
     /// <summary>
-    /// For the ILogger of a provider that is done with a message when Log returns, such as one that writes to a file.
-    /// The memory of a call is then used again after it. So Log must not keep what it is given, nor an object it makes:
-    /// not the message, not a new string. .NET has no such interface, as its garbage collector finds out.
+    /// For a logger that is done with a message when Log returns, such as one that writes to a file. The memory of a
+    /// call is then used again after it. So Log must not keep what it is given, nor an object made while it runs: not the
+    /// message, not a new string. That goes for the program's other objects, too. Get the text from the formatter, which
+    /// takes care of a ToString() that keeps its text. One that Log calls itself runs in the call's memory.
+    /// .NET has no such interface, as its garbage collector finds out.
     /// </summary>
     public interface IKeepsNothing { }
 
@@ -74,9 +76,11 @@ namespace Microsoft.Extensions.Logging
         internal LogValues(Caller caller, string? message, params object?[]? values) : this(message, values) => _caller = caller;
 
         /// <summary>Whose code the values are. If no round is open, whoever asks.</summary>
-        internal Caller Caller => _caller.Sinks != null ? _caller : Caller.Here();
-        /// <summary>The sinks to write to, if a round is open.</summary>
-        internal Sink[]? Sinks => _caller.Sinks;
+        internal Caller Caller => _caller.KeepsNothing ? _caller : Caller.Here();
+
+        /// <summary>For a logger that may keep it, although the first one said it doesn't.</summary>
+        internal void LogCopy(ILogger logger, LogLevel level, EventId id, Exception? error, Func<LogValues, Exception?, string> formatter) =>
+            Caller.Here().LogCopy(logger, level, id, error, _message, _values, formatter);
 
         public LogValues(string? message, params object?[]? values)
         {
@@ -190,7 +194,7 @@ namespace Microsoft.Extensions.Logging
 namespace Microsoft.Extensions.Logging.Abstractions
 {
     /// <summary>Writes nothing: for a class that needs a logger, in a test.</summary>
-    public class NullLogger : ILogger
+    public class NullLogger : ILogger, IKeepsNothing
     {
         public static NullLogger Instance { get; } = new();
         private protected NullLogger() { }

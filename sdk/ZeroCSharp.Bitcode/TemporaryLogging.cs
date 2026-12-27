@@ -65,9 +65,9 @@ static partial class TemporaryCheck
     // must then only compare and return.
     static string? OwnLogger(ModuleDefinition module, HashSet<string> seen)
     {
-        foreach (var type in module.GetTypes().Where(t => t.Interfaces.Any(i =>
-            i.InterfaceType.Scope.Name == LoggingPackage && i.InterfaceType.Name is "ILogger" or "ILogger`1")))
-        foreach (var asked in type.Methods.Where(m => m.Name.EndsWith("IsEnabled")))
+        // By what it takes: a class may inherit it from one that isn't an ILogger itself.
+        foreach (var asked in module.GetTypes().SelectMany(t => t.Methods).Where(m => m.Name.EndsWith("IsEnabled") &&
+            !m.DeclaringType.IsInterface && Takes(m, Logging + "LogLevel")))
             if (!asked.HasBody || asked.Body.Instructions.Any(i => i.OpCode.Code is Code.Newobj or Code.Newarr or Code.Box or
                 Code.Call or Code.Callvirt or Code.Calli or Code.Stsfld or Code.Stfld or Code.Stobj or Code.Stind_Ref or Code.Stelem_Ref))
                 return asked.DeclaringType.Name + ".IsEnabled";
@@ -82,6 +82,34 @@ static partial class TemporaryCheck
             if (OwnLogger(library.MainModule, seen) is { } own) return own;
         }
         return null;
+    }
+
+    // zero-bitcode boxed-scopes, too: a logger that writes to a file, as in any
+    // .NET program, would leave a copy of each message on the heap.
+    internal static void WarnOfKeptMessages(string file)
+    {
+        using var program = ModuleDefinition.ReadModule(file);
+        if (!program.AssemblyReferences.Any(r => r.Name == LoggingPackage)) return;
+        try { program.ReadSymbols(); }
+        catch (SymbolsNotMatchingException) { }
+        catch (SymbolsNotFoundException) { }
+        foreach (var type in program.GetTypes().Where(t => !t.IsInterface && !t.IsAbstract))
+        {
+            var interfaces = new HashSet<string>();
+            MethodDefinition? log = null;
+            // A base from another library is that library's to say.
+            for (TypeReference? t = type; t?.GetElementType() is TypeDefinition own; t = own.BaseType)
+            {
+                interfaces.UnionWith(own.Interfaces.Where(i => i.InterfaceType.Scope.Name == LoggingPackage).Select(i => i.InterfaceType.Name));
+                log ??= own.Methods.FirstOrDefault(m => m.HasBody && m.Parameters.Count == 5 &&
+                    m.Parameters[2].ParameterType.FullName == Logging + "LogValues");
+            }
+            if (log == null || !interfaces.Overlaps(["ILogger", "ILogger`1"]) || interfaces.Contains("IKeepsNothing")) continue;
+            string where = log.DebugInformation.SequencePoints.FirstOrDefault(p => !p.IsHidden) is { } point
+                ? $"{point.Document.Url}({point.StartLine},{point.StartColumn})" : file;
+            Console.WriteLine($"{where}: warning ZERO042: {type.Name} gets a copy of each message, because it may keep it, " +
+                "and nothing frees the copies. If it is done with a message when Log returns, add IKeepsNothing to the class.");
+        }
     }
 
     // The package itself is compiled with the SDK. Check that every way to log
@@ -100,7 +128,8 @@ static partial class TemporaryCheck
         {
             string caller = Logging + "Caller";
             if (!Calls(method, Logging + "Round").Contains("IsNeeded") ||
-                Calls(method, caller) is not ["Of", "get_MustCopy", "LogCopy"]) throw Bad(method.FullName);
+                Calls(method, caller) is not ["Of", "LogCopy"] || !method.Body.Instructions.Any(i =>
+                    i.Operand is FieldReference { Name: "KeepsNothing" })) throw Bad(method.FullName);
         }
         signatures.Add(LoggingPackage + " " + Fingerprint(file));
     }

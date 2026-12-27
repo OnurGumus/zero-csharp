@@ -118,6 +118,32 @@ Information 0/ order 0 1 2.5 3 Sent 1970 order 0!
   F=1970
   G=order 0!
   {OriginalFormat}={A} {B} {C} {D} {E} {F} {G}
+info: both[0]
+      In an arena: order 8 8
+Information 0/ In an arena: order 8 8 
+  Name=order 8
+  Id=8
+  {OriginalFormat}=In an arena: {Name} {Id}
+Information 0/ From a service: name 1 
+  Name=name 1
+  {OriginalFormat}=From a service: {Name}
+Information 0/ Sent order 9 
+  Name=order 9
+  {OriginalFormat}=Sent {Name}
+Information 0/ 9 Sent 1.50 01/01/1970 00:00:00 
+  Id=9
+  State=Sent
+  Price=1.50
+  At=01/01/1970 00:00:00
+  {OriginalFormat}={Id} {State} {Price} {At}
+Warning 0/ Failed order 9 from before the scope
+  Name=order 9
+  {OriginalFormat}=Failed {Name}
+Error 7/Paid Paid order 9 
+  {OriginalFormat}=Paid order 9
+Information 9/Event order 9 With id 
+  {OriginalFormat}=With id
+3150 messages alone
 1050 messages, 25910 characters
 info: console[0]
       round 0 0

@@ -7,15 +7,17 @@
 // and a text from the round would be gone after the call. So it runs with
 // the memory that was in use when the program called the logger.
 //
-// That memory may be a Temporary scope's, or a service scope's, and go soon.
-// An object from before it may keep a text for longer, so then:
+// That memory may be an arena: of a Temporary scope, a web request or the
+// program. An object from before it may keep a text for longer, so then:
 //
-//   the code of an object made in the scope    runs with the scope's memory
+//   the code of an object made in the arena    runs with the arena's memory
 //   a filter, and the code of older objects    runs with the heap
-//   a provider of the program's own            gets copies on the heap
 //
-// The console is done with everything when the call returns. What the build
-// lets into a Temporary scope is in sdk/ZeroCSharp.Bitcode/TemporaryLogging.cs.
+// The console is done with everything when the call returns, and so is a
+// logger that says it IKeepsNothing. Any other may keep what it gets, for
+// longer than whoever made it: a text can be a scoped service's, wherever new
+// objects go now. So it always gets copies on the heap. What the build lets
+// into a Temporary scope is in sdk/ZeroCSharp.Bitcode/TemporaryLogging.cs.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -25,58 +27,61 @@ namespace Microsoft.Extensions.Logging
     readonly struct Caller
     {
         readonly CollectionHome _home;
+        // The arena, if objects go to one.
+        readonly Arena _arena;
+
+        /// <summary>Whether the call's memory is used again after it, because nothing listens that may keep it.</summary>
+        internal readonly bool KeepsNothing;
         /// <summary>
-        /// The sinks, if a round is open because none of them keeps anything. They are
-        /// those Log writes to: a provider added meanwhile may keep what it gets.
+        /// Then, those its category writes to: a provider added meanwhile may
+        /// keep what it gets. Another logger that gets the message has its own.
         /// </summary>
+        internal readonly CategoryLogger? Category;
         internal readonly Sink[]? Sinks;
 
-        // The scope's memory, if the program called the logger in a scope.
-        readonly Arena _scope;
-        readonly bool _inScope;
-
-        Caller(CollectionHome home, Sink[]? sinks, Arena memory)
+        Caller(bool keepsNothing, CategoryLogger? category, Sink[]? sinks)
         {
-            _home = home;
+            _home = CollectionHome.Here();
+            _arena = Arena.Of(Arena.CurrentAllocator());
+            KeepsNothing = keepsNothing;
+            Category = category;
             Sinks = sinks;
-            _inScope = Arena.TemporaryPool.Owns(memory);
-            _scope = memory;
         }
 
-        internal static Caller Here(Sink[]? sinks = null) =>
-            new(CollectionHome.Here(), sinks, Arena.Of(Arena.CurrentAllocator()));
-        internal static Caller Of(ILogger logger) => Here((logger as IFilteredLogger)?.NothingKept);
+        internal static Caller Here() => new(false, null, null);
+        internal static Caller Of(CategoryLogger category, Sink[]? sinks) => new(sinks != null, category, sinks);
+        internal static Caller Of(ILogger logger) =>
+            logger is IFilteredLogger filtered ? filtered.Caller : new(logger is IKeepsNothing, null, null);
 
-        /// <summary>For what is older than any scope: a filter, a provider. default is the heap.</summary>
-        internal CollectionHome.Scope EnterLogger() => _inScope ? default(CollectionHome).Enter() : _home.Enter();
+        /// <summary>The heap, for what is older than any arena: a filter, a provider.</summary>
+        internal static CollectionHome.Scope EnterHeap() => default(CollectionHome).Enter();
 
         /// <summary>For the formatter of a direct call to Log, whose text nobody keeps.</summary>
         internal CollectionHome.Scope EnterCaller() => _home.Enter();
 
         /// <summary>For the code of an object the program gave the logger.</summary>
-        CollectionHome.Scope Enter(object owner) => !_inScope || IsInScope(owner) ? _home.Enter() : EnterLogger();
+        CollectionHome.Scope Enter(object owner) => IsInArena(owner) ? _home.Enter() : EnterHeap();
 
-        bool IsInScope(object value)
+        bool IsInArena(object value)
         {
+            if (_home.IsHeap) return false;
             // SAFETY: only the address is used.
-            unsafe { return _scope.IsLive((void*)System.Runtime.CompilerServices.Unsafe.As<object, nint>(ref value)); }
+            unsafe { return _arena.IsLive((void*)System.Runtime.CompilerServices.Unsafe.As<object, nint>(ref value)); }
         }
-
-        /// <summary>Whether a provider that may keep what it gets is called in a scope.</summary>
-        internal bool MustCopy => _inScope && Sinks == null;
 
         static string? Copy(string? text) => text == null ? null : new string(text.AsSpan());
 
-        /// <summary>Log, with text and plain values that outlive the scope. An object of a class stays as it is.</summary>
-        internal void LogCopy(ILogger logger, LogLevel level, EventId id, Exception? error, string? message, object?[]? values)
+        /// <summary>Log, with text and plain values that outlive the caller's. An object of a class stays as it is.</summary>
+        internal void LogCopy(ILogger logger, LogLevel level, EventId id, Exception? error, string? message, object?[]? values,
+            Func<LogValues, Exception?, string> formatter)
         {
-            using var own = EnterLogger();
+            using var own = EnterHeap();
             object?[]? copies = values == null ? null : new object?[values.Length];
             for (int i = 0; i < values?.Length; i++)
                 copies![i] = values[i] is string text ? Copy(text)
-                    : values[i] is { } value && IsPlain(value) ? _scope.CopyOut(value) : values[i];
+                    : values[i] is { } value && IsPlain(value) && IsInArena(value) ? _arena.CopyOut(value) : values[i];
             logger.Log(level, id.Name == null ? id : new EventId(id.Id, Copy(id.Name)),
-                new LogValues(Copy(message), copies), error, LoggerExtensions.Text);
+                new LogValues(Copy(message), copies), error, formatter);
         }
 
         /// <summary>Values that only zerocore formats, which keeps nothing.</summary>

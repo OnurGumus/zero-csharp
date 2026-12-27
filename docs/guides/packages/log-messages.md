@@ -263,10 +263,11 @@ the line is freed before it returns.
 | More than six values, or `null` written as a value | an array and the numbers in it, about 250 bytes for seven |
 | `BeginScope`, if scopes are shown | the scope, a few hundred bytes |
 
-Your own `ToString()` may keep its text in a field, as `_text ??= "order " + Id` does. That is safe: your code never runs
-in the memory that the logger frees.
+Your own `ToString()` may keep its text in a field, as `_text ??= "order " + Id` does. That is safe: the console never
+runs your code in the memory that the logger frees.
 
-What stays is an ordinary object of your code, so an [arena](../../memory/index.html) around the work frees it.
+If you log in an [arena](../../memory/index.html), what stays goes to that arena when the object was made there. The
+text of an older object stays on the heap.
 
 ### Log inside a temporary scope
 
@@ -323,13 +324,13 @@ member _.Log(logLevel, eventId, state, error, formatter) =
     lines.Add(formatter.Invoke(state, error))
 ```
 
-Your class may keep what it is given. That is why the first table above holds for the console only: with a provider of
-your own, the message and its values stay until you free them. If the call comes from a temporary scope, or from a
-service scope such as a web request, the provider gets copies of the text and the plain values. The copies stay, too. An
-object of a class is not copied, and is gone when its scope ends.
+Your class may keep what it is given, for longer than the web request or the
+[temporary scope](../../memory/temporary/temporary-scopes.html) that logged it. So it gets copies of the text and the
+plain values, and nothing frees those: the program grows with each message. An object of a class is not copied, and is
+gone when the memory it was made in is freed.
 
-A provider that writes to a file or a socket doesn't keep anything. Say so with `IKeepsNothing`, and a call leaves
-nothing behind, as with the console:
+A logger that writes to a file or a socket doesn't keep anything. Say so with `IKeepsNothing`, and a call leaves nothing
+behind, as with the console. The build reminds you with the warning ZERO042 if the class doesn't have it:
 
 ```csharp no-sample
 sealed class FileLogger(StreamWriter file) : ILogger, IKeepsNothing
@@ -343,8 +344,11 @@ type FileLogger(file: StreamWriter) =
     interface ILogger with
 ```
 
-It is a promise. `Log` must then not store the message, a value, or an object it creates, because their memory is used
-again after the call. .NET has no `IKeepsNothing`: put it in `#if !ZERO_DOTNET` in code that is also built for .NET.
+It is a promise. While `Log` runs, everything it creates goes to memory that is used again after the call. So it must
+not store the message, a value or a new string, and must not hand them to something that does. Get the text by calling
+the formatter, as above. Don't call `ToString()` on a value of a class yourself: that class may keep its text.
+
+.NET has no `IKeepsNothing`: put it in `#if !ZERO_DOTNET` in code that is also built for .NET.
 
 ## What differs from .NET
 

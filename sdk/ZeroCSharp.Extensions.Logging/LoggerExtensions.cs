@@ -21,12 +21,12 @@ namespace Microsoft.Extensions.Logging
         {
             if (!Round.IsNeeded(logger, level)) return;
             Caller caller = Caller.Of(logger);
-            if (caller.MustCopy)
+            if (!caller.KeepsNothing)
             {
-                caller.LogCopy(logger, level, id, error, message, null);
+                caller.LogCopy(logger, level, id, error, message, null, Text);
                 return;
             }
-            Temporary.Scope round = Round.For(caller);
+            Temporary.Scope round = Round.Open();
             logger.Log(level, id, new LogValues(caller, message), error, Text);
             round.Dispose();
         }
@@ -35,12 +35,12 @@ namespace Microsoft.Extensions.Logging
         {
             if (!Round.IsNeeded(logger, level)) return;
             Caller caller = Caller.Of(logger);
-            if (caller.MustCopy)
+            if (!caller.KeepsNothing)
             {
-                caller.LogCopy(logger, level, id, error, message, Spread(arg0));
+                caller.LogCopy(logger, level, id, error, message, Spread(arg0), Text);
                 return;
             }
-            Temporary.Scope round = Round.For(caller);
+            Temporary.Scope round = Round.Open();
             logger.Log(level, id, new LogValues(caller, message, Spread(arg0)), error, Text);
             round.Dispose();
         }
@@ -49,12 +49,12 @@ namespace Microsoft.Extensions.Logging
         {
             if (!Round.IsNeeded(logger, level)) return;
             Caller caller = Caller.Of(logger);
-            if (caller.MustCopy)
+            if (!caller.KeepsNothing)
             {
-                caller.LogCopy(logger, level, id, error, message, [arg0, arg1]);
+                caller.LogCopy(logger, level, id, error, message, [arg0, arg1], Text);
                 return;
             }
-            Temporary.Scope round = Round.For(caller);
+            Temporary.Scope round = Round.Open();
             logger.Log(level, id, new LogValues(caller, message, [arg0, arg1]), error, Text);
             round.Dispose();
         }
@@ -63,12 +63,12 @@ namespace Microsoft.Extensions.Logging
         {
             if (!Round.IsNeeded(logger, level)) return;
             Caller caller = Caller.Of(logger);
-            if (caller.MustCopy)
+            if (!caller.KeepsNothing)
             {
-                caller.LogCopy(logger, level, id, error, message, [arg0, arg1, arg2]);
+                caller.LogCopy(logger, level, id, error, message, [arg0, arg1, arg2], Text);
                 return;
             }
-            Temporary.Scope round = Round.For(caller);
+            Temporary.Scope round = Round.Open();
             logger.Log(level, id, new LogValues(caller, message, [arg0, arg1, arg2]), error, Text);
             round.Dispose();
         }
@@ -77,12 +77,12 @@ namespace Microsoft.Extensions.Logging
         {
             if (!Round.IsNeeded(logger, level)) return;
             Caller caller = Caller.Of(logger);
-            if (caller.MustCopy)
+            if (!caller.KeepsNothing)
             {
-                caller.LogCopy(logger, level, id, error, message, [arg0, arg1, arg2, arg3]);
+                caller.LogCopy(logger, level, id, error, message, [arg0, arg1, arg2, arg3], Text);
                 return;
             }
-            Temporary.Scope round = Round.For(caller);
+            Temporary.Scope round = Round.Open();
             logger.Log(level, id, new LogValues(caller, message, [arg0, arg1, arg2, arg3]), error, Text);
             round.Dispose();
         }
@@ -91,12 +91,12 @@ namespace Microsoft.Extensions.Logging
         {
             if (!Round.IsNeeded(logger, level)) return;
             Caller caller = Caller.Of(logger);
-            if (caller.MustCopy)
+            if (!caller.KeepsNothing)
             {
-                caller.LogCopy(logger, level, id, error, message, [arg0, arg1, arg2, arg3, arg4]);
+                caller.LogCopy(logger, level, id, error, message, [arg0, arg1, arg2, arg3, arg4], Text);
                 return;
             }
-            Temporary.Scope round = Round.For(caller);
+            Temporary.Scope round = Round.Open();
             logger.Log(level, id, new LogValues(caller, message, [arg0, arg1, arg2, arg3, arg4]), error, Text);
             round.Dispose();
         }
@@ -105,12 +105,12 @@ namespace Microsoft.Extensions.Logging
         {
             if (!Round.IsNeeded(logger, level)) return;
             Caller caller = Caller.Of(logger);
-            if (caller.MustCopy)
+            if (!caller.KeepsNothing)
             {
-                caller.LogCopy(logger, level, id, error, message, [arg0, arg1, arg2, arg3, arg4, arg5]);
+                caller.LogCopy(logger, level, id, error, message, [arg0, arg1, arg2, arg3, arg4, arg5], Text);
                 return;
             }
-            Temporary.Scope round = Round.For(caller);
+            Temporary.Scope round = Round.Open();
             logger.Log(level, id, new LogValues(caller, message, [arg0, arg1, arg2, arg3, arg4, arg5]), error, Text);
             round.Dispose();
         }
@@ -119,12 +119,12 @@ namespace Microsoft.Extensions.Logging
         {
             if (!Round.IsNeeded(logger, level)) return;
             Caller caller = Caller.Of(logger);
-            if (caller.MustCopy)
+            if (!caller.KeepsNothing)
             {
-                caller.LogCopy(logger, level, id, error, message, args);
+                caller.LogCopy(logger, level, id, error, message, args, Text);
                 return;
             }
-            Temporary.Scope round = Round.For(caller);
+            Temporary.Scope round = Round.Open();
             logger.Log(level, id, new LogValues(caller, message, args), error, Text);
             round.Dispose();
         }

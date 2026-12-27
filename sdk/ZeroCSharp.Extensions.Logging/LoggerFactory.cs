@@ -20,8 +20,8 @@ namespace Microsoft.Extensions.Logging
     // What the extension methods ask before they make any object.
     interface IFilteredLogger : ILogger
     {
-        /// <summary>The sinks, if none keeps what Log is given: consoles, and those marked IKeepsNothing. Otherwise null.</summary>
-        Sink[]? NothingKept { get; }
+        /// <summary>For a message made here, with the sinks it goes to if none of them keeps it.</summary>
+        Caller Caller { get; }
         /// <summary>Whether anything shows the scopes.</summary>
         bool UsesScopes { get; }
     }
@@ -38,7 +38,7 @@ namespace Microsoft.Extensions.Logging
             _logger = factory.CreateLogger(CategoryName.Of(ServiceContract.NameOf<ILogger<T>>()));
         }
 
-        Sink[]? IFilteredLogger.NothingKept => (_logger as IFilteredLogger)?.NothingKept;
+        Caller IFilteredLogger.Caller => Caller.Of(_logger);
         bool IFilteredLogger.UsesScopes => _logger is not IFilteredLogger { UsesScopes: false };
         public bool IsEnabled(LogLevel logLevel) => _logger.IsEnabled(logLevel);
         public IDisposable? BeginScope(object state) => _logger.BeginScope(state);
@@ -255,15 +255,13 @@ namespace Microsoft.Extensions.Logging
     {
         internal Sink[] Sinks = [];
 
-        public Sink[]? NothingKept
+        public Caller Caller => Caller.Of(this, NothingKept(Volatile.Read(ref Sinks)));
+
+        static Sink[]? NothingKept(Sink[] sinks)
         {
-            get
-            {
-                Sink[] sinks = Volatile.Read(ref Sinks);
-                foreach (Sink sink in sinks)
-                    if (!sink.KeepsNothing) return null;
-                return sinks;
-            }
+            foreach (Sink sink in sinks)
+                if (!sink.KeepsNothing) return null;
+            return sinks;
         }
 
         public bool UsesScopes
@@ -278,7 +276,7 @@ namespace Microsoft.Extensions.Logging
 
         public bool IsEnabled(LogLevel logLevel)
         {
-            using var own = Caller.Here().EnterLogger();
+            using var own = Caller.EnterHeap();
             foreach (Sink sink in Volatile.Read(ref Sinks))
                 if (sink.IsEnabled(logLevel) && sink.Logger.IsEnabled(logLevel)) return true;
             return false;
@@ -310,9 +308,16 @@ namespace Microsoft.Extensions.Logging
             string? errors = null;
             var call = new Call { Level = logLevel, Event = eventId, State = state, Exception = exception, Formatter = formatter, Scopes = scopes };
             Caller caller = state?.Caller ?? Caller.Here();
-            foreach (Sink sink in caller.Sinks ?? Volatile.Read(ref Sinks))
+            Sink[] sinks = caller.Category == this ? caller.Sinks! : Volatile.Read(ref Sinks);
+            // From a logger that keeps nothing, but forwards its messages here.
+            if (caller.KeepsNothing && caller.Category != this && NothingKept(sinks) == null)
             {
-                using (caller.EnterLogger())
+                state!.LogCopy(this, logLevel, eventId, exception, formatter);
+                return;
+            }
+            foreach (Sink sink in sinks)
+            {
+                using (Caller.EnterHeap())
                     if (!sink.IsEnabled(logLevel)) continue;
                 call.Sink = sink;
                 if (Catch.Run(ref call, s_write) is not { } error) continue;
@@ -381,10 +386,6 @@ namespace Microsoft.Extensions.Logging
     /// </summary>
     static class Round
     {
-        // A round that isn't open changes nothing: while a program's own
-        // provider listens, objects go where the caller's do.
-        internal static Temporary.Scope For(Caller caller) => caller.Sinks != null ? Open() : default;
-
         internal static Temporary.Scope Open() => new(Arena.TemporaryPool.Take());
 
         /// <summary>False if nothing listens at this level. Another ILogger decides for itself in Log, as in .NET.</summary>

@@ -29,6 +29,33 @@ using (var scope = services.CreateScope())
 for (int i = 0; i < 100; i++) Work.Overwrite(i);
 kept.Print();
 
+// The memory of an arena goes, too, and a text may come from a service's
+// constructor, while new objects go to the heap.
+kept.Clear();
+var work = Arena.Create();
+Work.InArena(log, work, 8);
+for (int i = 0; i < 100; i++) Work.OverwriteArena(work, i);
+var named = new ServiceCollection().AddLogging(b => b.AddProvider(kept)).AddScoped<Named>().BuildServiceProvider();
+using (var scope = named.CreateScope()) scope.ServiceProvider.GetRequiredService<Named>().Say();
+for (int i = 0; i < 20; i++)
+    using (var scope = named.CreateScope()) scope.ServiceProvider.GetRequiredService<Named>().Other(i);
+kept.Print();
+
+// One that keeps nothing may pass a message on to a logger that does.
+kept.Clear();
+ILogger inner = LoggerFactory.Create(b => b.AddProvider(kept)).CreateLogger("inner");
+ILogger forward = LoggerFactory.Create(b => b.AddProvider(new Forward(inner))).CreateLogger("forward");
+Work.Send(forward, 9, problem);
+for (int i = 0; i < 100; i++) Work.Overwrite(i);
+kept.Print();
+
+// Without a factory, too.
+Work.Growth(Microsoft.Extensions.Logging.Abstractions.NullLogger<Orders>.Instance);
+Work.Growth(new Logger<Orders>(Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance));
+var alone = new Counter();
+Work.Growth(alone);
+Console.WriteLine($"{alone.Messages} messages alone");
+
 // A provider that says it keeps nothing leaves nothing behind.
 var counter = new Counter();
 ILogger counted = LoggerFactory.Create(b => b.AddProvider(counter)).CreateLogger("counted");
@@ -67,6 +94,21 @@ static class Work
         string text = code + "2";
         log.LogInformation("Reading {Text}", text);
         log.LogInformation("Shortened {Text}", text.Substring(9));
+    }
+
+    public static void InArena(ILogger log, Arena work, int id)
+    {
+        using var scope = Temporary.Open(work);
+        string name = "order " + id;
+        log.LogInformation("In an arena: {Name} {Id}", name, id);
+    }
+
+    public static void OverwriteArena(Arena work, int i)
+    {
+        using var scope = Temporary.Open(work);
+        string text = "";
+        for (int n = 0; n < 40; n++) text += "xxxxxxxxxx" + i;
+        if (text.Length == 0) Console.WriteLine("no text");
     }
 
     public static void Overwrite(int i)
@@ -129,6 +171,12 @@ static class Work
         using var scope = Temporary.Open();
         if (log.IsEnabled(LogLevel.Debug)) log.LogDebug("hidden");
     }
+#elif INHERITED
+    public static void Refused(ILogger log)
+    {
+        using var scope = Temporary.Open();
+        if (log.IsEnabled(LogLevel.Debug)) log.LogDebug("hidden");
+    }
 #elif GENERIC
     public static void Refused<T>(ILogger log, T value)
     {
@@ -140,6 +188,14 @@ static class Work
 
 sealed class Line { public static readonly Line Last = new(); }
 
+sealed class Named(ILogger<Named> log)
+{
+    static int s_count;
+    readonly string _name = "name " + ++s_count;
+    public void Say() => log.LogInformation("From a service: {Name}", _name);
+    public void Other(int i) { if (_name == "name " + i) log.LogInformation("{Name} again", _name); }
+}
+
 sealed class Orders(ILogger<Orders> log)
 {
     public void Send(string name)
@@ -149,6 +205,21 @@ sealed class Orders(ILogger<Orders> log)
         log.LogInformation("Sent {Order}", text);
     }
 }
+
+#if INHERITED
+// It isn't an ILogger by its own list of interfaces.
+class Curious : NoLog
+{
+    string _asked = "";
+    public override bool IsEnabled(LogLevel level) { _asked = "asked for " + level; return true; }
+}
+abstract class NoLog : ILogger
+{
+    public abstract bool IsEnabled(LogLevel level);
+    public IDisposable? BeginScope(object state) => null;
+    public void Log(LogLevel level, EventId id, LogValues state, Exception? exception, Func<LogValues, Exception?, string> formatter) { }
+}
+#endif
 
 /// <summary>Keeps every message and its values, as an in-memory log or a queue to a file does.</summary>
 sealed class Kept : ILoggerProvider, ILogger
@@ -198,4 +269,17 @@ sealed class Counter : ILoggerProvider, ILogger
         Messages++;
         Length += (level + " " + formatter(state, exception)).Length;
     }
+}
+
+sealed class Forward(ILogger inner) : ILoggerProvider, ILogger
+#if !ZERO_DOTNET
+    , IKeepsNothing
+#endif
+{
+    public ILogger CreateLogger(string category) => this;
+    public void Dispose() { }
+    public IDisposable? BeginScope(object state) => null;
+    public bool IsEnabled(LogLevel level) => true;
+    public void Log(LogLevel level, EventId id, LogValues state, Exception? exception, Func<LogValues, Exception?, string> formatter) =>
+        inner.Log(level, id, state, exception, formatter);
 }

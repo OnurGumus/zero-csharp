@@ -2514,6 +2514,9 @@
     the struct to an object nothing frees (DependencyInjection.cs in
     zero-bitcode). Not on .NET, which has a garbage collector.
     <NoWarn>ZERO040</NoWarn> turns it off.
+    And ZERO042 for a logger of the program's own that gets a copy of each
+    message (TemporaryLogging.cs). ZeroCSharp.Extensions.Logging comes with
+    the container.
   -->
   <Target Name="ZeroScopeCheck" AfterTargets="CoreCompile"
           Condition="'$(ZeroDependencyInjection)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroDotnet)' != 'true' and '$(ZeroTarget)' != 'dotnet'"
@@ -2529,7 +2532,7 @@
       <Output TaskParameter="ConsoleOutput" ItemName="_ZeroScopeLines" />
       <Output TaskParameter="ExitCode" PropertyName="_ZeroScopeExit" />
     </Exec>
-    <Message Importance="low" Condition="'$(_ZeroScopeExit)' != '0'" Text="ZeroCSharp.Sdk: the check for dependency injection scopes copied to the heap (ZERO040) was skipped: zero-bitcode boxed-scopes exited with $(_ZeroScopeExit)." />
+    <Message Importance="low" Condition="'$(_ZeroScopeExit)' != '0'" Text="ZeroCSharp.Sdk: the check for dependency injection scopes copied to the heap (ZERO040) and for loggers that keep messages (ZERO042) was skipped: zero-bitcode boxed-scopes exited with $(_ZeroScopeExit)." />
     <!-- Noted as checked only if nothing was reported: the next build warns again. -->
     <Touch Files="$(IntermediateOutputPath)zero-scope-check.stamp" AlwaysCreate="true" Condition="'$(_ZeroScopeExit)' == '0' and '@(_ZeroScopeLines)' == ''" />
     <Delete Files="$(IntermediateOutputPath)zero-scope-check.stamp" Condition="'$(_ZeroScopeExit)' != '0' or '@(_ZeroScopeLines)' != ''" />
