@@ -302,6 +302,11 @@ handle to allocate after disposal throws `ObjectDisposedException` on .NET, even
 scope has already reused the same memory. Allocating with it on another thread or fiber than
 the one that opened the scope throws `InvalidOperationException`.
 
+**A build for .NET doesn't check what you keep from the arena.** A span, a pointer, or a builder or
+collection made with `scope.Arena` compiles there even if you use it after the scope closes. It can
+then read or overwrite memory that something else uses now, without an error. Build shared code for a
+native target too: the SDK's check runs there and refuses such code.
+
 <a id="reuse-an-arena-you-own"></a>
 
 ## Use the memory of an arena that you have
