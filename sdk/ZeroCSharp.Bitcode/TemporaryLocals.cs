@@ -19,9 +19,9 @@ static partial class TemporaryCheck
             !region.Contains(i) && !IsOuterListStep(method, i, region)) is { } address)
             return address;
 
-        // Follow the method from every way out of the scope, up to a store. A
-        // finally block is followed once for each leave that runs it, so what
-        // it stores counts at the place where that leave goes.
+        // Follow the method from every way out of the scope, up to a store
+        // outside it. A finally block is followed once for each leave that
+        // runs it, so what it stores counts at the place where that leave goes.
         var handlers = method.Body.ExceptionHandlers;
         var finals = handlers.Where(h => h.HandlerType == ExceptionHandlerType.Finally).ToList();
         var seen = new HashSet<(Op, Exit?)>();
@@ -67,7 +67,9 @@ static partial class TemporaryCheck
             Throws(op, exit);
             if (Local(op) == slot)
             {
-                if (op.OpCode.Name.StartsWith("stloc")) continue;
+                // A store in the scope, as in a finally on the way out, can
+                // put another temporary value there.
+                if (op.OpCode.Name.StartsWith("stloc") && !region.Contains(op)) continue;
                 if (op.OpCode.Name.StartsWith("ldloc") && !region.Contains(op)) reads.Add(op);
             }
             if (op.OpCode.Code is Code.Leave or Code.Leave_S)
