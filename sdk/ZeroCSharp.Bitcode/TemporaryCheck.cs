@@ -248,6 +248,7 @@ static partial class TemporaryCheck
         h.HandlerType == ExceptionHandlerType.Filter && h.FilterStart != null &&
         Range(h.FilterStart, h.HandlerStart).All(i => i.OpCode.Code is
             Code.Nop or Code.Castclass or Code.Isinst or Code.Endfilter or
+            Code.Dup or Code.Pop or Code.Ldnull or Code.Ceq or Code.Cgt_Un or Code.Brtrue or Code.Brtrue_S or
             Code.Ldloc or Code.Ldloc_S or Code.Stloc or Code.Stloc_S or
             >= Code.Ldloc_0 and <= Code.Ldloc_3 or >= Code.Stloc_0 and <= Code.Stloc_3 or
             Code.Ldc_I4_0 or Code.Ldc_I4_1 or Code.Br or Code.Br_S or Code.Brfalse or Code.Brfalse_S);
@@ -484,12 +485,17 @@ static partial class TemporaryCheck
             // A typed catch may miss. A finally must run before any outer
             // handler sees the locals. Resume at its endfinally, which lies
             // outside its own try but inside the enclosing protected regions.
-            void Unwind()
+            void Unwind(ExceptionHandler? rejected = null)
             {
                 if (scope < 0 || handlers == null) return;
-                foreach (var h in handlers)
+                // A failed filter keeps its local writes. Continue with the
+                // next clause of the original try, then its enclosing tries.
+                var source = rejected?.TryStart ?? op;
+                int first = rejected == null ? 0 : Array.IndexOf(handlers, rejected) + 1;
+                for (int i = first; i < handlers.Length; i++)
                 {
-                    if (!Within(op, h.TryStart, h.TryEnd)) continue;
+                    var h = handlers[i];
+                    if (!Within(source, h.TryStart, h.TryEnd)) continue;
                     var unwind = new Frame([.. frame.Locals], []);
                     if (mayBorrow) unwind.EndDictionaryLoans();
                     if (h.HandlerType == ExceptionHandlerType.Finally)
@@ -658,6 +664,7 @@ static partial class TemporaryCheck
                     nested.FirstOrDefault(h => h.FilterStart != null &&
                         Within(op, h.FilterStart, h.HandlerStart)) is { } filter:
                     Pop();
+                    Unwind(filter);
                     stack.Add(new Value(TemporaryOrigin.Alias, "caught exception"));
                     Follow(filter.HandlerStart, frame);
                     continue;

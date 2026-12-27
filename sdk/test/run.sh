@@ -757,9 +757,14 @@ test_exception_state() {
             fail "$name" "$cfg accepted a temporary escape through a handler"; return
         fi
         local method
-        for method in ReadAfterDisposal SaveError SaveBeforeClear SaveFromFinally FillBorrowed ClearSometimes; do
+        for method in ReadAfterDisposal SaveError SaveBeforeClear SaveFromFinally FillBorrowed ClearSometimes RejectedFilter; do
             if ! grep -q "ZERO035: .*Program.$method " "$LOG"; then
                 fail "$name" "$cfg missing ZERO035 for $method"; return
+            fi
+        done
+        for method in ReadInCatch WriteInFinally; do
+            if ! grep -q "ZERO036: .*Program.$method .*stale value reference" "$LOG"; then
+                fail "$name" "$cfg missed stale dictionary reference in $method"; return
             fi
         done
     done

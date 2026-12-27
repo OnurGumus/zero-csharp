@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -161,6 +162,42 @@ static class Program
         using var scope = Temporary.Open();
         try { _ = new int[] { 42 }[i]; }
         catch (Exception error) { saved = error; }
+    }
+
+    static void RejectedFilter(int i)
+    {
+        // Check the IL before native lowering (which rejects C# filters).
+        // Only the filter writes seen, and only the outer catch reads it.
+        using var scope = Temporary.Open();
+        Exception seen = null;
+        try
+        {
+            try { _ = new int[] { 42 }[i]; }
+            catch (Exception error) when ((seen = error) == null) { }
+        }
+        catch { saved = seen; }
+    }
+
+    static int ReadInCatch(int[] cells, int i)
+    {
+        using var scope = Temporary.Open();
+        var counts = new Dictionary<string, int>();
+        var keys = counts.GetAlternateLookup<ReadOnlySpan<char>>();
+        ref int slot = ref CollectionsMarshal.GetValueRefOrAddDefault(
+            keys, "a".AsSpan(), out _);
+        try { return cells[i]; }
+        catch (IndexOutOfRangeException) { return slot; }
+    }
+
+    static void WriteInFinally(int[] cells, int i)
+    {
+        using var scope = Temporary.Open();
+        var counts = new Dictionary<string, int>();
+        var keys = counts.GetAlternateLookup<ReadOnlySpan<char>>();
+        ref int slot = ref CollectionsMarshal.GetValueRefOrAddDefault(
+            keys, "a".AsSpan(), out _);
+        try { _ = cells[i]; }
+        finally { slot = 42; }
     }
 
     static void SaveBeforeClear(int i)
