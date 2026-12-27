@@ -292,11 +292,23 @@ namespace System.Runtime
         {
             if (type->IsValueType || type->IsNullable)
                 return true;
-            if (InterfaceDispatch.VariantDispatch)
-                return false;
+            return !InterfaceDispatch.VariantDispatch && HasInterface(type);
+        }
+
+        // IShow<string>, an array of them, or a Func<IShow<string>>.
+        private static bool HasInterface(MethodTable* type)
+        {
             while (type->IsParameterized)
                 type = type->ElementType;
-            return type->IsInterface;
+            if (type->IsInterface)
+                return true;
+            if (!type->HasGenericVariance)
+                return false;
+            uint arity = type->GenericDefinition->BaseSize;
+            for (int i = 0; i < arity; i++)
+                if (HasInterface(type->GenericArgument(arity, i)))
+                    return true;
+            return false;
         }
 
         // Runtime casts still stop where variance could change the answer.

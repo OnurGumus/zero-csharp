@@ -25,14 +25,14 @@ sealed partial class Reflection
         // class that needs itself with a longer type until an exact registration ends that. If
         // the program needs one after all, the container says that it isn't registered.
         const int Deepest = 12;
-        // One that is in the source, with its parts, counts as if it had none: the program
-        // can be that long, and only what is made of it has to end.
+        // One that is in the source, or a long part of it, is followed too, and what is made
+        // of it if that is only a little longer: more would let long types multiply.
+        const int DeeperThanWritten = 4;
         readonly HashSet<string> written = new();
         int deepest;
         // Virtual methods that each return a longer type multiply. After this many, only
         // short types are followed further.
         const int Most = 100_000, DeepestOfMany = 4;
-        const int DeeperThanWritten = 4;
 
         // By name: two references with different versions are resolved to two of it.
         readonly HashSet<string> modules;
@@ -69,9 +69,9 @@ sealed partial class Reflection
                 .Concat(types.SelectMany(t => t.Methods).Where(m => m.IsConstructor).SelectMany(m => m.Parameters).Select(p => p.ParameterType))
                 .Concat(types.SelectMany(t => t.Interfaces.Select(i => i.InterfaceType).Append(t.BaseType)).Where(t => t != null)))
             {
-                if (type is not (GenericInstanceType or ArrayType) || Depth(type) <= DeepestOfMany) continue;
-                if (!type.ContainsGenericParameter) AddWritten(type);
-                else if (Depth(type) > Deepest - DeeperThanWritten) longOpen.Add(type);
+                if (type is not (GenericInstanceType or ArrayType) || !IsLong(type)) continue;
+                if (type.ContainsGenericParameter) longOpen.Add(type);
+                else AddWritten(type);
             }
             // Again if generic code named more open types: what was read may ask for those.
             for (int known = -1; known != Open.Count;)
@@ -331,9 +331,11 @@ sealed partial class Reflection
             _ => 0
         };
 
+        static bool IsLong(TypeReference type) => Depth(type) > Deepest - DeeperThanWritten;
+
         void AddWritten(TypeReference type)
         {
-            if (type is not (GenericInstanceType or ArrayType) || !written.Add(Id(type))) return;
+            if (!IsLong(type) || !written.Add(Id(type))) return;
             if (type is ArrayType array) AddWritten(array.ElementType);
             else foreach (var argument in ((GenericInstanceType)type).GenericArguments) AddWritten(argument);
         }
@@ -344,7 +346,7 @@ sealed partial class Reflection
             int parts = 0;
             bool Look(TypeReference part, int depth) => ++parts <= 1000 && depth <= deepest && part switch
             {
-                GenericInstanceType or ArrayType when written.Count > 0 && written.Contains(Id(part)) => true,
+                GenericInstanceType or ArrayType when written.Count > 0 && depth <= DeeperThanWritten && written.Contains(Id(part)) => true,
                 GenericInstanceType generic => generic.GenericArguments.All(a => Look(a, depth + 1)),
                 ArrayType array => Look(array.ElementType, depth + 1),
                 _ => true
