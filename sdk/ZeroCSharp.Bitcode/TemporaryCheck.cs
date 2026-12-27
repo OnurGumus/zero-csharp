@@ -264,6 +264,8 @@ static partial class TemporaryCheck
         >= Code.Ldc_I4_M1 and <= Code.Ldc_R8 or
         >= Code.Ldarg_0 and <= Code.Stloc_3 or
         Code.Ldarg or Code.Ldarg_S or Code.Ldloc or Code.Ldloc_S or Code.Stloc or Code.Stloc_S or
+        Code.Conv_I or Code.Conv_I4 or Code.Conv_I8 or Code.Conv_R4 or
+        Code.Conv_U or Code.Conv_U1 or Code.Conv_U4 or Code.Conv_U8 or
         Code.Add or Code.Sub or Code.Mul or Code.And or Code.Or or Code.Xor or
         Code.Shl or Code.Shr or Code.Shr_Un or Code.Ceq or Code.Clt or Code.Clt_Un or Code.Cgt or Code.Cgt_Un or
         Code.Endfinally or Code.Endfilter => false,

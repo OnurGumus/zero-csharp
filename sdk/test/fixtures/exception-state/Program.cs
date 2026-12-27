@@ -79,14 +79,21 @@ static class Program
         catch (InvalidOperationException) { return false; }
     }
 
-    static void ClearBeforeFinally(object[] output)
+    static int ClearBeforeFinally(object[] output, long n)
     {
         using var scope = Temporary.Open();
         int[] cells = null;
-        // Allocation can fail before assignment. Neither the assignment
-        // nor clearing the local can transfer control to the finally.
-        try { cells = new int[1]; cells = null; }
+        int result;
+        // Allocation can fail before assignment. The local moves and
+        // unchecked conversion cannot transfer control to the finally.
+        try
+        {
+            cells = new int[1];
+            result = unchecked((int)n);
+            cells = null;
+        }
         finally { output[0] = cells; }
+        return result;
     }
 
     static void ClearDuringUnwind(object[] output, int i)
@@ -498,8 +505,8 @@ static class Program
             Promoted("") != "empty") return 23;
         if (!Fill(false) || Fill(true)) return 24;
         object[] output = new object[] { "unchanged" };
-        ClearBeforeFinally(output);
-        if (output[0] != null) return 25;
+        if (ClearBeforeFinally(output, 0x10000002aL) != 42 ||
+            output[0] != null) return 25;
         output[0] = "unchanged";
         ClearDuringUnwind(output, 1);
         if (output[0] != null) return 26;
