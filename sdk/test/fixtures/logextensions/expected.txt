@@ -196,6 +196,12 @@ S Information sampled 0
 S Information sampled 2
   I=2
   {OriginalFormat}=sampled {I}
+== a message logged again later
+first 2
+L Information kept 1
+  I=1
+  {OriginalFormat}=kept {I}
+disposed
 == a provider that is switched off
 == a factory without options
 N Trace shown
@@ -207,7 +213,7 @@ fail: N[3]
 == no state, JSON
 {"EventId":3,"LogLevel":"Error","Category":"N","Message":"failed"}
 == a provider that is added later
-loggers made: 6
+loggers made: 7
 disposed
 == no logger
 False

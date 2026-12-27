@@ -67,6 +67,12 @@ Measure.Growth("array", text, 0, static (log, i) => log.LogInformation("{A}", Fi
 Measure.Growth("disabled provider", LoggerFactory.Create(b => b.AddConsole().AddProvider(new Asked())
     .AddFilter<Asked>(null, LogLevel.None)).CreateLogger("one"), 0, static (log, i) => log.LogInformation("{I} {S}", i, "text"));
 
+// Nor does one whose filter says no, for a message that is passed on.
+var twice = new Twice();
+twice.Next = LoggerFactory.Create(b => b.AddProvider(twice).AddProvider(new Asked()).AddFilter<Asked>(null, static level => false)).CreateLogger("one");
+Measure.Growth("passed on", twice.Next, 0, static (log, i) => log.LogInformation("{I} {S}", i, "text"));
+screen.WriteLine($"passed on {twice.Count > 0 && twice.Count % 2 == 0}");
+
 // Objects older than a scope outlive what is made in it, also in one arena.
 var work = Arena.Create();
 Order early;
@@ -107,6 +113,27 @@ for (int t = 0; t < tasks.Length; t++)
 }
 Task.WaitAll(tasks);
 Console.Error.WriteLine("logging leaves nothing behind");
+
+/// <summary>Logs each message once more.</summary>
+sealed class Twice : ILoggerProvider, ILogger, IKeepsNothing
+{
+    public ILogger? Next;
+    public int Count;
+    bool _inside;
+    public ILogger CreateLogger(string categoryName) => this;
+    public void Dispose() { }
+    public bool IsEnabled(LogLevel logLevel) => true;
+    public IDisposable? BeginScope(object state) => null;
+    public void Log(LogLevel logLevel, EventId eventId, LogValues state, Exception? exception,
+        Func<LogValues, Exception?, string> formatter)
+    {
+        Count++;
+        if (_inside) return;
+        _inside = true;
+        Next!.Log(logLevel, eventId, state, exception, formatter);
+        _inside = false;
+    }
+}
 
 sealed class Fixed
 {

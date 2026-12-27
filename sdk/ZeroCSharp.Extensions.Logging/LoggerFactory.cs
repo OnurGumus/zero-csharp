@@ -269,13 +269,6 @@ namespace Microsoft.Extensions.Logging
 
         public Caller CallerAt(LogLevel level) => Caller.Of(this, Volatile.Read(ref Sinks), level);
 
-        static bool MayKeep(Sink[] sinks, LogLevel level)
-        {
-            foreach (Sink sink in sinks)
-                if (!sink.KeepsNothing && sink.MayWrite(level)) return true;
-            return false;
-        }
-
         public bool UsesScopes
         {
             get
@@ -342,21 +335,21 @@ namespace Microsoft.Extensions.Logging
             string? errors = null;
             var call = new Call { Level = logLevel, Event = eventId, State = state, Exception = exception, Formatter = formatter, Scopes = scopes };
             Caller caller = state?.Caller ?? Caller.Here();
-            Caller asked = state?.Asked ?? default;
-            bool own = asked.Category == this && asked.Level == logLevel;
-            Sink[] sinks = own ? asked.Sinks! : Volatile.Read(ref Sinks);
-            // From a logger that keeps nothing, but forwards its messages here.
-            if (caller.KeepsNothing && !own && MayKeep(sinks, logLevel))
+            if (state == null || !state.TakeAnswer(this, logLevel, out Caller asked))
             {
-                state!.LogCopy(this, logLevel, eventId, exception, formatter);
-                return;
+                asked = Caller.Of(this, Volatile.Read(ref Sinks), logLevel);
+                if (!asked.Needed) return;
+                // From a logger that keeps nothing, but passes its messages on to one that may.
+                if (caller.KeepsNothing && !asked.KeepsNothing)
+                {
+                    state!.LogCopy(asked, this, logLevel, eventId, exception, formatter);
+                    return;
+                }
             }
+            Sink[] sinks = asked.Sinks!;
             for (int i = 0; i < sinks.Length; i++)
             {
-                if (own) { if (!asked.Writes(i)) continue; }
-                else
-                    using (Caller.EnterHeap())
-                        if (!sinks[i].IsEnabled(logLevel)) continue;
+                if (!asked.Writes(i)) continue;
                 call.Sink = sinks[i];
                 if (Catch.Run(ref call, s_write) is not { } error) continue;
                 failed ??= error;

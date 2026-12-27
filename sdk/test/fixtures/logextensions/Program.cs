@@ -121,6 +121,25 @@ using (var factory = LoggerFactory.Create(b => b.AddFilter(level => ++asked % 2 
 }
 foreach (string line in own.Lines) Console.WriteLine(line);
 
+// The providers and filters of now, not of when it was first logged.
+Console.WriteLine("== a message logged again later");
+own.Lines.Clear();
+var first = new AgainProvider();
+bool open = true;
+using (var factory = LoggerFactory.Create(b => b.AddProvider(first).AddFilter(level => open)))
+{
+    ILogger log = factory.CreateLogger("L");
+    log.LogInformation("kept {I}", 1);
+    Action again = first.Again!;
+    factory.AddProvider(own);
+    first.To = log;
+    again();
+    open = false;
+    again();
+    Console.WriteLine($"first {first.Count}");
+}
+foreach (string line in own.Lines) Console.WriteLine(line);
+
 Console.WriteLine("== a provider that is switched off");
 own.Lines.Clear();
 using (var factory = LoggerFactory.Create(b => b.AddProvider(own).AddFilter<KeepProvider>(null, LogLevel.None)))
@@ -255,6 +274,31 @@ class FailProvider(string? closing = null, string? asked = null) : ILoggerProvid
 {
     public ILogger CreateLogger(string categoryName) => new Keep(categoryName, null, true, asked);
     public void Dispose() { if (closing != null) throw new InvalidOperationException(closing); }
+}
+
+/// <summary>Keeps its last message, to log it again.</summary>
+class AgainProvider : ILoggerProvider, ILogger
+{
+    public Action? Again;
+    public ILogger? To;
+    public int Count;
+    public ILogger CreateLogger(string categoryName) => this;
+    public void Dispose() { }
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+#if ZERO && !ZERO_DOTNET
+    public IDisposable? BeginScope(object state) => null;
+    public void Log(LogLevel logLevel, EventId eventId, LogValues state, Exception? exception,
+        Func<LogValues, Exception?, string> formatter)
+#else
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+        Func<TState, Exception?, string> formatter)
+#endif
+    {
+        Count++;
+        Again = () => To!.Log(logLevel, eventId, state, exception, formatter);
+    }
 }
 
 class KeepProvider(List<string>? lines = null, bool enabled = true) : ILoggerProvider

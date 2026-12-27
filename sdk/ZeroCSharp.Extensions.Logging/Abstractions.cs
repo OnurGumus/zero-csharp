@@ -72,21 +72,30 @@ namespace Microsoft.Extensions.Logging
         readonly List<string>? _names;
         readonly string? _format; // "Order {0}"
         readonly Caller _caller;
+        bool _answered;
 
         internal LogValues(Caller caller, string? message, params object?[]? values) : this(message, values) => _caller = caller;
 
         /// <summary>Whose code the values are. If no round is open, whoever asks.</summary>
         internal Caller Caller => _caller.KeepsNothing ? _caller : Caller.Here();
 
-        /// <summary>Who was asked about this message, whether or not it may be kept.</summary>
-        internal Caller Asked => _caller;
+        /// <summary>
+        /// Who was asked about this message, whether or not it may be kept. For one call: a provider may
+        /// keep the message and log it again later, when there are other providers and the filters answer differently.
+        /// </summary>
+        internal bool TakeAnswer(CategoryLogger logger, LogLevel level, out Caller asked)
+        {
+            asked = _caller;
+            if (_answered || asked.Category != logger || asked.Level != level) return false;
+            return _answered = true;
+        }
 
         /// <summary>For a provider that may keep it.</summary>
         internal LogValues Copy(Caller caller) => new(Caller.Copy(_message), caller.Copy(_values));
 
         /// <summary>For a logger that may keep it, although the first one said it doesn't.</summary>
-        internal void LogCopy(ILogger logger, LogLevel level, EventId id, Exception? error, Func<LogValues, Exception?, string> formatter) =>
-            Caller.Here().LogCopy(logger, level, id, error, _message, _values, formatter);
+        internal void LogCopy(Caller caller, ILogger logger, LogLevel level, EventId id, Exception? error, Func<LogValues, Exception?, string> formatter) =>
+            caller.LogCopy(logger, level, id, error, _message, _values, formatter);
 
         public LogValues(string? message, params object?[]? values)
         {
