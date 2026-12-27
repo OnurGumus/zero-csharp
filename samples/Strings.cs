@@ -180,6 +180,9 @@ public static class Program
         Span<int> numbers = new int[] { 5, 3, 8, 3 };
         Check("int span IndexOfAny", numbers.IndexOfAny(8, 3) == 1 && numbers.IndexOfAnyInRange(6, 10) == 2);
         Check("int span Count", numbers.Count(3) == 2 && numbers.LastIndexOfAnyExcept(3) == 2);
+        Check("CountAny repeated values", "banana".AsSpan().CountAny("aab") == 4
+            && numbers.CountAny(new int[] { 3, 8, 3 }) == 3);
+        Check("CountAny empty", "banana".AsSpan().CountAny("") == 0 && "".AsSpan().CountAny("a") == 0);
         Check("Count char", "banana".AsSpan().Count('a') == 3);
         Check("Count span", "banana".AsSpan().Count("an") == 2 && "aaaa".AsSpan().Count("aa") == 2 && "abc".AsSpan().Count("") == 0);
         Check("CommonPrefixLength", hello.CommonPrefixLength("help") == 3 && "".AsSpan().CommonPrefixLength("x") == 0
