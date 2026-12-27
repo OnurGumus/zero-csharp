@@ -6890,6 +6890,29 @@ test_temporary_printf() {
             fi
         done
     done
+    cp "$fixtures/Handlers.fs" "$dir/Program.fs"
+    echo "  Ada " > "$dir/input"
+    printf '%s\n' 'cell 5' 'done 0' 2 'no cell 7' 'done 7' -1 '<6>' nothing caught 'read Ada' 6 'a 5' 'b 7' > "$dir/expected"
+    for opt in true false; do
+        if ! run_in "$dir" "printf-$opt-handlers" build --no-incremental -p:Optimize="$opt" \
+            -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+            fail "$name" "handlers build with Optimize=$opt"; return
+        fi
+        LOG=$dir/result
+        if ! (cd "$dir" && run_limited 30 "$LOG" bash -c 'exec "$0" < input' "$(exe "bin/Debug/$TFM/fstemporary")") ||
+           ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+            fail "$name" "handlers execution with Optimize=$opt"; return
+        fi
+        if run_in "$dir" "printf-$opt-handlers-reject" build -p:ZeroBuildsNative=false \
+            -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+            fail "$name" "accepted unsafe handlers with Optimize=$opt"; return
+        fi
+        for guard in Text Catch Finally Box Round Line; do
+            if ! grep -q "ZERO035: .*bad$guard " "$LOG"; then
+                fail "$name" "expected ZERO035 for bad$guard with Optimize=$opt"; return
+            fi
+        done
+    done
     cp "$fixtures/Target.fs" "$dir/Program.fs"
     for opt in true false; do
         if run_in "$dir" "printf-$opt-target" build -p:ZeroBuildsNative=false -p:Optimize="$opt" ||
