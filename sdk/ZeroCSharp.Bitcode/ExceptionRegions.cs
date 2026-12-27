@@ -632,8 +632,14 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         // when the handler never needs that field after the block.
         bool HoistedScopeLocal(Op store, FieldReference target)
         {
-            if (store.OpCode != Stfld || !ServiceScope(target.FieldType)) return false;
+            if (store.OpCode != Stfld) return false;
             var type = target.DeclaringType.Resolve();
+            // An IDisposable field may hold a boxed scope: `using (log.BeginScope(id))`
+            // around an await. Only this method uses an async step's fields, so
+            // where it does says enough. A closure's may be read by the method
+            // around it, after the block.
+            if (!ServiceScope(target.FieldType) &&
+                !(MayHoldService(target.FieldType) && type != null && IsAsyncMachine(type))) return false;
             if (type == null || !type.CustomAttributes.Any(a =>
                     a.AttributeType.FullName == "System.Runtime.CompilerServices.CompilerGeneratedAttribute"))
                 return false;
