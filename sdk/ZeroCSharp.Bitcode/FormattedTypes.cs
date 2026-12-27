@@ -12,7 +12,11 @@ static class FormattedTypes
     // A box, or a direct call of ToString.
     internal static TypeReference? Of(Op op) => op.Operand is TypeReference t &&
         (op.OpCode.Code == Code.Box || (op.OpCode.Code == Code.Constrained &&
-            op.Next?.Operand is MethodReference { Name: "ToString" })) ? t : null;
+            op.Next?.Operand is MethodReference { Name: "ToString" })) ? Boxed(t) : null;
+
+    // A nullable value is boxed, and shown, as the value in it.
+    internal static TypeReference Boxed(TypeReference type) =>
+        type is GenericInstanceType { ElementType.FullName: "System.Nullable`1" } nullable ? nullable.GenericArguments[0] : type;
 
     internal static IEnumerable<TypeReference> InGenericCode(ModuleDefinition module)
     {
@@ -62,7 +66,7 @@ static class FormattedTypes
         var next = new Queue<GenericParameter>(formatted);
         while (next.TryDequeue(out var parameter))
             foreach (var type in given.GetValueOrDefault(parameter) ?? [])
-                if (type is not GenericParameter outer) yield return type;
+                if (Boxed(type) is not GenericParameter outer) yield return type;
                 else if (formatted.Add(outer)) next.Enqueue(outer);
     }
 }
