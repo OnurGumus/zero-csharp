@@ -95,18 +95,6 @@ namespace LeetCode75Sample.ReverseList
 // 2130. Maximum twin sum of a linked list
 namespace LeetCode75Sample.PairSum
 {
-    public class ListNode
-    {
-        public int val;
-        public ListNode? next;
-
-        public ListNode(int val = 0, ListNode? next = null)
-        {
-            this.val = val;
-            this.next = next;
-        }
-    }
-
     /// <summary>Read opposite positions from a snapshot of the values.</summary>
     public class Solution
     {
