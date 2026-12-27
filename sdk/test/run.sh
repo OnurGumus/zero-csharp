@@ -1184,6 +1184,13 @@ test_log_extensions() {
             fail "$name" "$refused wasn't refused"; return
         fi
     done
+    # A library's scope is checked again with the program's loggers.
+    dir=$(fixture loglibrary)
+    if ! run_in "$dir/App" loglibrary run || ! grep -q "order 7, asked in the library" "$LOG"; then fail "$name" "loglibrary failed"; return; fi
+    if run_in "$dir/App" loglibrary-refused build -p:DefineConstants=KEEPS ||
+        ! grep -q 'ZERO036: Work.Send .*may call Mine.IsEnabled' "$LOG"; then
+        fail "$name" "a library asked a logger that keeps what it makes"; return
+    fi
     pass "$name"
 
     name="Microsoft.Extensions.Logging on WebAssembly"

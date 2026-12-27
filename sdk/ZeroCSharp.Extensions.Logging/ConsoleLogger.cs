@@ -119,7 +119,10 @@ namespace Microsoft.Extensions.Logging.Console
         public bool IsEnabled(LogLevel logLevel) => logLevel != LogLevel.None;
         public IDisposable? BeginScope(object state) => Abstractions.NullScope.Instance;
         public void Log(LogLevel logLevel, EventId eventId, LogValues state, Exception? exception,
-            Func<LogValues, Exception?, string> formatter) => Write(logLevel, eventId, state, exception, formatter, null);
+            Func<LogValues, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel)) Write(logLevel, eventId, state, exception, formatter, null);
+        }
 
         internal void Write(LogLevel level, EventId id, LogValues state, Exception? exception,
             Func<LogValues, Exception?, string> formatter, LogScopes? scopes)

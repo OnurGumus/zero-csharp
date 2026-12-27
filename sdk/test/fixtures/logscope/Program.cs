@@ -304,6 +304,15 @@ sealed class Screen
     public bool IsEnabled(LogLevel level) { _asked = "asked for " + level; return _asked.Length > 0; }
 }
 
+// Only what overrides the method can run.
+abstract class Leveled : ILogger
+{
+    public abstract bool IsEnabled(LogLevel level);
+    public IDisposable? BeginScope(object state) => null;
+    public void Log(LogLevel level, EventId id, LogValues state, Exception? exception, Func<LogValues, Exception?, string> formatter) { }
+}
+sealed class Always : Leveled, IKeepsNothing { public override bool IsEnabled(LogLevel level) => true; }
+
 #if BASE
 // The method is from a class that isn't a logger.
 class Asks

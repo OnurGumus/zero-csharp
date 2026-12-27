@@ -251,7 +251,8 @@ static class Program
                     int split = Array.IndexOf(args, "--references");
                     if (split == 1 || split == args.Length - 1) throw new ToolFailure("check-temporary", Usage);
                     string[] references = split < 0 ? [] : args[(split + 1)..];
-                    return args[1..(split < 0 ? args.Length : split)].Distinct()
+                    TemporaryCheck.s_together = [.. args[1..(split < 0 ? args.Length : split)].Distinct()];
+                    return TemporaryCheck.s_together
                         .Any(file => TemporaryCheck.Run(file, references: references) != 0) ? 1 : 0;
                 case "compiler-caches":
                     CompilerCaches.Command(args[1..]);

@@ -47,6 +47,13 @@ Part("filters", b => b.AddConsole().AddFilter<ConsoleLoggerProvider>("X", LogLev
     f.CreateLogger("Y").LogTrace("shown");
     f.CreateLogger("Z").LogError("hidden");
 });
+Console.WriteLine("== a provider's own logger");
+using (var provider = new ServiceCollection().AddLogging(b => b.AddConsole()).BuildServiceProvider())
+{
+    ILogger log = provider.GetRequiredService<ILoggerProvider>().CreateLogger("Own");
+    log.Log(LogLevel.None, "hidden");
+    log.LogTrace("shown");
+}
 Part("text from outside", b => b.AddSimpleConsole(o => o.IncludeScopes = true), f =>
 {
     ILogger log = f.CreateLogger("cat\u001Begory");

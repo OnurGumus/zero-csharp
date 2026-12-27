@@ -16,6 +16,9 @@ static partial class TemporaryCheck
     const string LogMethods = Logging + "LoggerExtensions";
     const string EventId = Logging + "EventId";
 
+    // What one check-temporary was given: a program and its libraries.
+    internal static string[] s_together = [];
+
     static bool FromLogging(MethodReference call, string type) =>
         call.DeclaringType.Scope is AssemblyNameReference { Name: LoggingPackage } && call.DeclaringType.FullName == type;
 
@@ -41,7 +44,7 @@ static partial class TemporaryCheck
         if (FromLogging(call, EventId) && call is { HasThis: false, Name: "op_Implicit" } && Takes(call, "System.Int32"))
             return default(Value);
         if (FromLogging(call, Logging + "ILogger") && call.Name == "IsEnabled")
-            return OwnLogger(method.Module, []) is { } own
+            return OwnLogger(method.Module) is { } own
                 ? throw Unknown(method, op, $"ILogger.IsEnabled, which may call {own}")
                 : default(Value);
         if (!FromLogging(call, LogMethods) || call.HasThis || !call.Name.StartsWith("Log")) return null;
@@ -63,13 +66,27 @@ static partial class TemporaryCheck
     // The factory's loggers ask filters and providers with the heap in use. An
     // ILogger written by the program can be called directly, in the scope. It
     // must then only compare and return.
+    static string? OwnLogger(ModuleDefinition module)
+    {
+        var seen = new HashSet<string>();
+        if (OwnLogger(module, seen) is { } own) return own;
+        // A library can't see the loggers that a program passes to it. The
+        // program's build checks the library again, with the program.
+        foreach (string file in s_together)
+        {
+            using var other = ModuleDefinition.ReadModule(file, new ReaderParameters { AssemblyResolver = module.AssemblyResolver });
+            if (OwnLogger(other, seen) is { } passed) return passed;
+        }
+        return null;
+    }
+
     static string? OwnLogger(ModuleDefinition module, HashSet<string> seen)
     {
         IEnumerable<TypeDefinition> loggers;
         try { loggers = module.GetTypes().SelectMany(LoggerParts).ToHashSet(); }
         catch (AssemblyResolutionException e) { return "a logger in " + e.AssemblyReference.Name; }
         foreach (var asked in loggers.SelectMany(t => t.Methods).Where(m => m.Name.EndsWith("IsEnabled") &&
-            !(m.IsAbstract && m.DeclaringType.IsInterface) && Takes(m, Logging + "LogLevel")))
+            !m.IsAbstract && Takes(m, Logging + "LogLevel"))) // what overrides an abstract one is a logger's, too
             if (!asked.HasBody || asked.Body.Instructions.Any(i => i.OpCode.Code is Code.Newobj or Code.Newarr or Code.Box or
                 Code.Call or Code.Callvirt or Code.Calli or Code.Stsfld or Code.Stfld or Code.Stobj or Code.Stind_Ref or Code.Stelem_Ref))
                 return asked.DeclaringType.Name + ".IsEnabled";
