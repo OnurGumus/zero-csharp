@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics.Contracts;
 using System.Linq;
 
 // 1137. N th tribonacci number
@@ -9,22 +8,12 @@ namespace LeetCode75Sample.Tribonacci
     public class Solution
     {
         /// <summary>Start with T0, T1 and T2. Each update discards the oldest term after using it.</summary>
-#if PROOF
-        // The reference table is read only by the invariant.
-        public int Tribonacci(int n, int[] terms)
-#else
         public int Tribonacci(int n)
-#endif
         {
             if (n < 2) return n;
             int a = 0, b = 1, c = 1;
             for (int i = 3; i <= n; i++)
             {
-#if PROOF
-                Prove.Invariant(3 <= i && i <= n + 1);
-                Prove.Invariant(a == terms[i - 3] && b == terms[i - 2] && c == terms[i - 1]);
-                Prove.Decreases(n + 1 - i);
-#endif
                 int next = a + b + c;
                 a = b;
                 b = c;
@@ -42,21 +31,11 @@ namespace LeetCode75Sample.ClimbingCost
     public class Solution
     {
         /// <summary>Positions zero and one are free starting points. Reach i from i-1 or i-2.</summary>
-#if PROOF
-        // The proof observes a complete table, while the implementation stores just two costs.
-        public int MinCostClimbingStairs(int[] cost, int[] best)
-#else
         public int MinCostClimbingStairs(int[] cost)
-#endif
         {
             int a = 0, b = 0;
             for (int i = 2; i <= cost.Length; i++)
             {
-#if PROOF
-                Prove.Invariant(2 <= i && i <= cost.Length + 1);
-                Prove.Invariant(a == best[i - 2] && b == best[i - 1]);
-                Prove.Decreases(cost.Length + 1 - i);
-#endif
                 int next = Math.Min(a + cost[i - 2], b + cost[i - 1]);
                 a = b;
                 b = next;
@@ -101,22 +80,12 @@ namespace LeetCode75Sample.Tilings
     public class Solution
     {
         /// <summary>A complete board has twice the previous count plus the count three columns back.</summary>
-#if PROOF
-        // The proof reads the reference recurrence without changing the computation.
-        public int NumTilings(int n, int[] ways)
-#else
         public int NumTilings(int n)
-#endif
         {
             if (n < 3) return n;
             int a = 1, b = 1, c = 2;
             for (int i = 3; i <= n; i++)
             {
-#if PROOF
-                Prove.Invariant(3 <= i && i <= n + 1);
-                Prove.Invariant(a == ways[i - 3] && b == ways[i - 2] && c == ways[i - 1]);
-                Prove.Decreases(n + 1 - i);
-#endif
                 int next = (int)((2L * c + a) % 1000000007L);
                 a = b;
                 b = c;
@@ -135,41 +104,20 @@ namespace LeetCode75Sample.UniquePaths
     {
         /// <summary>At j the old entry is the number arriving from above.
         /// Its left neighbor already belongs to this row. The first column stays one.</summary>
-#if PROOF
-        internal static void Advance(int[] row, int[] expected)
-#else
         internal static void Advance(int[] row)
-#endif
         {
             for (int j = 1; j < row.Length; j++)
             {
-#if PROOF
-                Prove.Invariant(1 <= j && j <= row.Length);
-                Prove.Invariant(Contract.ForAll(0, j, k => row[k] == expected[k]));
-                Prove.Invariant(Contract.ForAll(j, row.Length, k =>
-                    expected[k] == (long)expected[k - 1] + row[k]));
-                Prove.Modifies(row, 1, row.Length);
-                Prove.Decreases(row.Length - j);
-#endif
                 row[j] += row[j - 1];
             }
         }
 
         /// <summary>Only right moves reach the first row. Each sweep adds one down move.</summary>
-#if PROOF
-        // Each sweep can be checked against its own reference row.
-        public int UniquePaths(int m, int n, int[][] rows)
-#else
         public int UniquePaths(int m, int n)
-#endif
         {
             int[] paths = Enumerable.Repeat(1, n).ToArray();
             for (int i = 1; i < m; i++)
-#if PROOF
-                Advance(paths, rows[i]);
-#else
                 Advance(paths);
-#endif
             return paths[n - 1];
         }
     }
@@ -215,21 +163,11 @@ namespace LeetCode75Sample.StockFee
         internal static int Sell(int cash, int held, int price, int fee) => Math.Max(cash, held + price - fee);
 
         /// <summary>Use yesterday's cash to buy, so one transaction cannot fund itself.</summary>
-#if PROOF
-        // The proof follows two complete histories. Only the invariant reads them.
-        public int MaxProfit(int[] prices, int fee, int[] flat, int[] owned)
-#else
         public int MaxProfit(int[] prices, int fee)
-#endif
         {
             int cash = 0, held = -prices[0];
             for (int i = 1; i < prices.Length; i++)
             {
-#if PROOF
-                Prove.Invariant(1 <= i && i <= prices.Length);
-                Prove.Invariant(cash == flat[i - 1] && held == owned[i - 1]);
-                Prove.Decreases(prices.Length - i);
-#endif
                 int next = Sell(cash, held, prices[i], fee);
                 held = Math.Max(held, cash - prices[i]);
                 cash = next;

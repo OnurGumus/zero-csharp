@@ -8,8 +8,7 @@ namespace LeetCode75Sample.MergeAlternately
     public class Solution
     {
         /// <summary>Alternates letters starting with word1, then appends the longer word's suffix.</summary>
-        /// <remarks>Both inputs contain 1 to 100 lowercase English letters.
-        /// The proof checks the buffer and the string conversion separately.</remarks>
+        /// <remarks>Both inputs contain 1 to 100 lowercase English letters.</remarks>
         public string MergeAlternately(string word1, string word2) =>
             new string(Interleave(word1, word2));
 

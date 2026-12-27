@@ -7,6 +7,8 @@ import re
 import subprocess
 import tempfile
 
+from instrument import prepare
+
 
 here = Path(__file__).resolve().parent
 tool = [os.environ.get("DOTNET_PROVE", str(Path.home() / ".dotnet/tools/dotnet-prove"))]
@@ -29,9 +31,11 @@ expected = Counter((method, width) for method in claims for width in (32, 64))
 
 with tempfile.TemporaryDirectory() as folder:
     out = Path(folder) / "out"
+    solutions = Path(folder) / "solutions"
+    prepare(here.parents[2] / "samples/LeetCode75", solutions)
     subprocess.run([*tool, "annotations", "csharp"], cwd=folder, check=True)
     subprocess.run(["dotnet", "build", here / "LeetCode75.csproj", "-c", "Release",
-                    "-p:Annotations=" + str(Path(folder) / "Prove.cs"), "-o", out,
+                    f"-p:Annotations={folder}/Prove.cs", f"-p:Solutions={solutions}", "-o", out,
                     "--disable-build-servers", "-m:1"], check=True)
     run = subprocess.run([*tool, out / "LeetCode75.dll", "--no-neighbours",
                           "--corelib", out / "System.Private.CoreLib.dll",

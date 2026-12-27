@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics.Contracts;
 using System.Linq;
 
 // 215. Kth largest element in an array
@@ -26,12 +25,6 @@ namespace LeetCode75Sample.KthLargest
                 int low = -10000, high = 10001;
                 while (high - low > 1)
                 {
-#if PROOF
-                    Prove.Invariant(-10000 <= low && low < high && high <= 10001);
-                    Prove.Invariant(Above(nums, low - 1) >= k);
-                    Prove.Invariant(Above(nums, high - 1) < k);
-                    Prove.Decreases(high - low);
-#endif
                     int mid = low + (high - low) / 2;
                     if (Above(nums, mid - 1) >= k) low = mid;
                     else high = mid;
@@ -50,18 +43,12 @@ namespace LeetCode75Sample.SmallestInfiniteSet
     {
         // Only 1,000 operations are allowed. At least one of the first 1,001 numbers remains.
         private readonly bool[] missing = new bool[1001];
-#if PROOF
-        internal bool[] Missing => missing;
-#endif
 
         /// <summary>Slot zero represents one. False is the default state of every positive number.</summary>
         internal static int First(bool[] removed)
         {
             for (int i = 0; i < removed.Length; i++)
             {
-#if PROOF
-                Prove.Invariant(System.Diagnostics.Contracts.Contract.ForAll(0, i, j => removed[j]));
-#endif
                 if (!removed[i]) return i;
             }
             return removed.Length;

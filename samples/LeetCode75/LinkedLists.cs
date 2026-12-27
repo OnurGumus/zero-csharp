@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics.Contracts;
 using System.Linq;
 
 namespace LeetCode75Sample
@@ -125,9 +124,6 @@ namespace LeetCode75Sample.PairSum
             var sums = new int[values.Length / 2];
             for (int i = 0; i < sums.Length; i++)
             {
-#if PROOF
-                Prove.Invariant(Contract.ForAll(0, i, j => sums[j] == (long)values[j] + values[values.Length - 1 - j]));
-#endif
                 sums[i] = values[i] + values[values.Length - 1 - i];
             }
             return sums.Max();

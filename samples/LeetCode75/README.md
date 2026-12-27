@@ -59,8 +59,12 @@ from the objects allocated by each case.
 ## Proofs
 
 The [proof sources](../../scripts/prove/leetcode/) follow the same file layout.
-The proof build defines `PROOF` and `CONTRACTS_FULL` to include invariants and
-observer arguments. The sample build omits that instrumentation.
+The checker copies the current solutions to a temporary directory.
+[Proof annotations](../../scripts/prove/leetcode/instrument.py) add loop
+invariants and observer arguments to those copies. Each insertion must match
+exactly once in its problem. A renamed method or changed loop header may
+require updating its matching annotation. The sample builds directly from
+the plain C# files in this directory.
 
 Run `python3 scripts/prove/leetcode/check.py` with the .NET 11 SDK and DotNetProve.
 For a source build, set `DOTNET_PROVE_DLL` to the built `DotNetProve.dll` and
