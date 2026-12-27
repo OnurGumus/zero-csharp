@@ -134,6 +134,9 @@ Information 0/ From a service: name 1 1.5 1
   Number=1.5
   Native=1
   {OriginalFormat}=From a service: {Name} {Number} {Native}
+Information 0/ Paid 1 pound 1 
+  Sum=1 pound 1
+  {OriginalFormat}=Paid {Sum}
 Information 0/ In a category of a service 
   {OriginalFormat}=In a category of a service
 Information 0/ In the same category 

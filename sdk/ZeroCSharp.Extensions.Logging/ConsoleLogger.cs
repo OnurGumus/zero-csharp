@@ -101,8 +101,10 @@ namespace Microsoft.Extensions.Logging.Console
         {
             _settings = settings;
             LoggerColorBehavior colors = settings.Simple.ColorBehavior;
-            _colors = colors == LoggerColorBehavior.Enabled || colors == LoggerColorBehavior.Default && In.ShowsColors(1);
-            _errorColors = colors == LoggerColorBehavior.Enabled || colors == LoggerColorBehavior.Default && In.ShowsColors(2);
+            if (colors == LoggerColorBehavior.Disabled) return;
+            // Asked in any case: a console window on Windows shows them only from then on.
+            _colors = In.ShowsColors(1) || colors == LoggerColorBehavior.Enabled;
+            _errorColors = In.ShowsColors(2) || colors == LoggerColorBehavior.Enabled;
         }
 
         public ILogger CreateLogger(string categoryName) => new ConsoleLogger(categoryName, _settings, _colors, _errorColors);
@@ -223,7 +225,7 @@ namespace Microsoft.Extensions.Logging.Console
             return exception.StackTrace is { } trace ? text + line + "   " + trace : text;
         }
 
-        string Json(LogLevel level, EventId id, LogValues state, string? message, Exception? exception, List<object>? scopes, Caller caller)
+        string Json(LogLevel level, EventId id, LogValues? state, string? message, Exception? exception, List<object>? scopes, Caller caller)
         {
             JsonConsoleFormatterOptions options = settings.Json;
             using var bytes = new MemoryStream();
@@ -240,9 +242,12 @@ namespace Microsoft.Extensions.Logging.Console
                 json.WriteString("Category", category);
                 json.WriteString("Message", message!);
                 if (exception != null) json.WriteString("Exception", Describe(exception, caller));
-                json.WriteStartObject("State");
-                for (int i = 0; i < state.Count; i++) WriteItem(json, state[i], caller);
-                json.WriteEndObject();
+                if (state != null)
+                {
+                    json.WriteStartObject("State");
+                    for (int i = 0; i < state.Count; i++) WriteItem(json, state[i], caller);
+                    json.WriteEndObject();
+                }
                 if (options.IncludeScopes)
                 {
                     json.WriteStartArray("Scopes");

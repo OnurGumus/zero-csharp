@@ -111,7 +111,7 @@ namespace Microsoft.Extensions.Logging
 
     public class LoggerFilterOptions
     {
-        public LogLevel MinLevel { get; set; } = LogLevel.Information;
+        public LogLevel MinLevel { get; set; }
         public IList<LoggerFilterRule> Rules { get; } = new List<LoggerFilterRule>();
 
         /// <summary>The rule for a category: one for this provider first, then the longest name, then the last.</summary>

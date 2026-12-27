@@ -196,6 +196,15 @@ S Information sampled 2
   I=2
   {OriginalFormat}=sampled {I}
 == a provider that is switched off
+== a factory without options
+N Trace shown
+  {OriginalFormat}=shown
+disposed
+== no state
+fail: N[3]
+      failed
+== no state, JSON
+{"EventId":3,"LogLevel":"Error","Category":"N","Message":"failed"}
 == a provider that is added later
 loggers made: 6
 disposed

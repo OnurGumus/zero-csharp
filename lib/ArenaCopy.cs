@@ -116,17 +116,37 @@ public partial struct Arena
     }
 
     /// <summary>
-    /// A new box, wherever the old one is. If it is in this arena, so are new
-    /// copies of the arena's objects that the struct refers to.
+    /// A new box, wherever the old one is, with new copies of the texts in the
+    /// struct, whatever memory those are in, and of this arena's objects.
     /// </summary>
     internal object CopyBox(object box)
     {
-        // SAFETY: only addresses are compared, or the struct's bytes copied, and box keeps them in use.
         unsafe
         {
-            if (box.m_pEEType->HasPointers && IsLive((void*)Unsafe.As<object, nint>(ref box)))
-                return CopyOut(box)!;
-            return RuntimeExports.RhBox(box.m_pEEType, ref Unsafe.As<RawData>(box).Data);
+            // SAFETY: a live object's type, address and bytes. Then only the
+            // reference fields of the copy are written, which nobody else has:
+            // the map is the compiler's, and a box is no array.
+            MethodTable* type = box.m_pEEType;
+            object copy = type->HasPointers && IsLive((void*)Unsafe.As<object, nint>(ref box)) ? CopyOut(box)!
+                : RuntimeExports.RhBox(type, ref Unsafe.As<RawData>(box).Data);
+            if (!type->HasPointers)
+                return copy;
+            nint address = Unsafe.As<object, nint>(ref copy);
+            nint size = (nint)GraphCopy.SizeOf(address, type);
+            for (int series = 0; series < (int)type->GCSeriesCount; series++)
+            {
+                nint* field = (nint*)(address + type->GCSeriesOffset(series));
+                nint* end = (nint*)((byte*)field + type->GCSeriesSize(series) + size);
+                for (; field < end; field++)
+                {
+                    ref object? value = ref Unsafe.AsRef<object?>(field);
+                    if (value is string text)
+                        value = new string(text.AsSpan());
+                    else if (value != null && IsLive((void*)*field))
+                        value = CopyOut(value);
+                }
+            }
+            return copy;
         }
     }
 
@@ -691,7 +711,7 @@ public partial struct Arena
         // The object's size as the allocator counted it: BaseSize, which
         // includes a header slot zero mode puts at the end, plus the elements
         // of an array or a string.
-        static unsafe nuint SizeOf(nint address, MethodTable* type)
+        internal static unsafe nuint SizeOf(nint address, MethodTable* type)
         {
             unsafe
             {

@@ -18,7 +18,7 @@ namespace Microsoft.Extensions.Logging
 
     sealed class LoggingSettings
     {
-        internal readonly LoggerFilterOptions Filters = new();
+        internal readonly LoggerFilterOptions Filters = new() { MinLevel = LogLevel.Information };
         internal readonly List<IConfiguration> Configurations = new();
         internal readonly List<Action<ConsoleSettings>> Console = new();
 

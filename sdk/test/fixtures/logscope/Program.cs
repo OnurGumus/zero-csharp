@@ -199,9 +199,11 @@ sealed class Named(ILogger<Named> log, ILoggerFactory factory)
     // Made in the scope's memory, and used when objects go to the heap again.
     readonly object _number = s_count * 1.5, _native = (nint)s_count;
     readonly string _category = "category " + s_count;
+    readonly Money _sum = new(s_count, "pound " + s_count);
     public void Say()
     {
         log.LogInformation("From a service: {Name} {Number} {Native}", _name, _number, _native);
+        log.LogInformation("Paid {Sum}", _sum);
         factory.CreateLogger(_category).LogInformation("In a category of a service");
     }
     public void Other(int i) { if (i == 19) factory.CreateLogger("category 1").LogInformation("In the same category"); if (_name == "name " + i) log.LogInformation("{Name} again", _name); }

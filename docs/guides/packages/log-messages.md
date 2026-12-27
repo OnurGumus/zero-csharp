@@ -258,7 +258,7 @@ the line is freed before it returns.
 | Call | What stays |
 |---|---|
 | A message with up to six values, as text or JSON, with or without an exception | nothing |
-| A message below the level | nothing |
+| A message below the level of the settings or filters | nothing |
 | A value of a class of your own, or a list | what its `ToString()` or the list creates to be read |
 | More than six values, or `null` written as a value | an array and the numbers in it, about 250 bytes for seven |
 | `BeginScope`, if scopes are shown | the scope, a few hundred bytes |
@@ -328,6 +328,9 @@ Your class may keep what it is given, for longer than the web request or the
 [temporary scope](../../memory/temporary/temporary-scopes.html) that logged it. So it gets copies of the text,
 the numbers and other structs, and nothing frees those: the program grows with each message. An object of a class is not
 copied, and is gone when the memory it was made in is freed.
+
+It gets every message that the levels and filters let through, as in .NET, also when its own `IsEnabled` says no. So
+without `IKeepsNothing`, a message that it ignores leaves copies as well. Hide those with `AddFilter`.
 
 A logger that writes to a file or a socket doesn't keep anything. Say so with `IKeepsNothing`, and a call leaves nothing
 behind, as with the console. The build reminds you with the warning ZERO042 if the class doesn't have it:

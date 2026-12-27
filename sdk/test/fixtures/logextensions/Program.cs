@@ -123,6 +123,18 @@ using (var factory = LoggerFactory.Create(b => b.AddProvider(own).AddFilter<Keep
 using (factory.CreateLogger("O").BeginScope("off")) factory.CreateLogger("O").LogCritical("off");
 foreach (string line in own.Lines) Console.WriteLine(line);
 
+Console.WriteLine("== a factory without options");
+own.Lines.Clear();
+using (var factory = new LoggerFactory())
+{
+    factory.AddProvider(new KeepProvider(own.Lines));
+    factory.CreateLogger("N").LogTrace("shown");
+}
+foreach (string line in own.Lines) Console.WriteLine(line);
+
+Part("no state", b => b.AddConsole(), f => NoState(f.CreateLogger("N")));
+Part("no state, JSON", b => b.AddJsonConsole(), f => NoState(f.CreateLogger("N")));
+
 Console.WriteLine("== a provider that is added later");
 own.Lines.Clear();
 using (var factory = LoggerFactory.Create(b => b.AddProvider(own)))
@@ -161,6 +173,13 @@ static void Try(Action action)
     try { action(); }
     catch (Exception e) { Console.WriteLine(e.Message); }
 }
+
+static void NoState(ILogger log) =>
+#if ZERO && !ZERO_DOTNET
+    log.Log(LogLevel.Error, 3, null!, null, (_, _) => "failed");
+#else
+    log.Log<object?>(LogLevel.Error, 3, null, null, (_, _) => "failed");
+#endif
 
 static void Part(string title, Action<ILoggingBuilder> configure, Action<ILoggerFactory> run)
 {
