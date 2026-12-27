@@ -52,7 +52,7 @@ static partial class TemporaryCheck
             throw Unknown(method, op, $"a log message with a value of type {type.Name}. Pass text, numbers, dates or enums");
         for (int i = 0; i < inputs.Length; i++)
             if (call.Parameters[i].ParameterType.FullName == "System.Exception" && inputs[i].Origin != TemporaryOrigin.Outside)
-                throw Unknown(method, op, "a logged exception from the scope. Log its Message");
+                throw Unknown(method, op, "a logged exception from the scope. Catch it around the scope and log it there");
         return default(Value);
     }
 

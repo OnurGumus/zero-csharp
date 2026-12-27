@@ -302,8 +302,8 @@ The build refuses these calls there with error ZERO036, because something from t
 | `log.Log(...)` with a formatter, as `ILogger` declares it | `LogInformation`, or `Log` with a message |
 | `IsEnabled`, if a logger class of your own does more there than compare | the call without it: a message below the level costs little |
 
-A method with a temporary scope can't have a `try` as well. Put the scope in a method of its own, and log the exception
-where you catch it.
+Log an exception after the scope has ended, because it may be one of the scope's objects. Put the scope in a method of
+its own, and call that method inside the `try`. The exception is copied out of the scope on its way to your `catch`.
 
 ## Send messages somewhere else
 
