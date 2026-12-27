@@ -96,4 +96,9 @@ an object for a type from a field: ArgumentException: Constant value of type 'Un
 swapped, with a constraint: 0
 swapped, with a constraint, alone: ArgumentException: GenericArguments[0], 'System.String', on 'SwappedStruct`2[A,B]' violates the constraint of type 'A'.
 a list of the program's own: 1
+another class, with a constraint: 1
+long type: True
+an overload that isn't called: holds a struct
+variance, an object: shown: text
+variance, a class: shown: textshown:  in a list
 open generics passed

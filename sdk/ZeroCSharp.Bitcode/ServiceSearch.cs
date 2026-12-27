@@ -25,6 +25,8 @@ sealed partial class Reflection
         // class that needs itself with a longer type until an exact registration ends that. If
         // the program needs one after all, the container says that it isn't registered.
         const int Deepest = 12;
+        // A longer one may be in the source: then what it needs may be a little longer still.
+        const int DeeperThanWritten = 4;
         int deepest;
         // Virtual methods that each return a longer type multiply. After this many, only
         // short types are followed further.
@@ -58,11 +60,14 @@ sealed partial class Reflection
             Any = methods.Any(m => KindOf(m).Registers);
             if (!Any) return; // typeof(List<>) for something else
             foreach (var method in methods) FindOpen(method, [], []);
+            int allowed = Deepest;
+            foreach (var type in methods.SelectMany(m => m.Body.Instructions).Select(i => i.Operand).OfType<MemberReference>().SelectMany(Mentioned))
+                if (type is TypeSpecification && !type.ContainsGenericParameter) allowed = Math.Max(allowed, Depth(type) + DeeperThanWritten);
             // Again if generic code named more open types: what was read may ask for those.
             for (int known = -1; known != Open.Count;)
             {
                 known = Open.Count;
-                deepest = Deepest;
+                deepest = allowed;
                 queued.Clear();
                 seen.Clear();
                 Closed.Clear();
@@ -184,8 +189,12 @@ sealed partial class Reflection
             if (type.ContainsGenericParameter || !CanBeArgument(type) ||
                 type is not (GenericInstanceType or ArrayType) && type.Resolve() is not { HasGenericParameters: false }) return null;
             MustBeFound(type);
-            return type;
+            return IsAllowed(type) ? type : null;
         }
+
+        // An overload that nothing calls may be read too (FollowImplementation), with types that
+        // its constraints don't allow. The compiler can't load a Box<int> where T : class.
+        static bool IsAllowed(TypeReference type) => Generics(type).All(g => Violation(Definition(g), g) == null);
 
         // Not each typeof: most are compared with another at once.
         static bool IsKept(Mono.Cecil.Cil.Instruction token) => token is { OpCode.Code: Mono.Cecil.Cil.Code.Ldtoken, Operand: TypeReference,
@@ -230,7 +239,7 @@ sealed partial class Reflection
                 if (!modules.Contains(Name(definition.Module))) continue;
                 var like = definition.Methods.Where(m => m.GenericParameters.Count == arguments.Length && m.Parameters.Count == call.Parameters.Count).ToArray();
                 var found = like.Where(m => m.Overrides.Any(o => o.Name == call.Name && Id(o.DeclaringType.GetElementType()) == contract)).ToArray();
-                // One too many of an overloaded name does no harm.
+                // One too many of an overloaded name does no harm: see IsAllowed.
                 if (found.Length == 0) found = like.Where(m => m.IsPublic && m.Name == call.Name).ToArray();
                 foreach (var method in found) Queue(method, (owner as GenericInstanceType)?.GenericArguments.ToArray() ?? [], arguments);
                 if (found.Length > 0) return;
@@ -274,7 +283,7 @@ sealed partial class Reflection
 
         void Ask(GenericInstanceType service)
         {
-            if (!IsOpenService(service) || !CanBeArgument(service) || Violation(service.Resolve(), service) != null) return;
+            if (!IsOpenService(service) || !CanBeArgument(service) || !IsAllowed(service)) return;
             MustBeFound(service);
             var classes = new List<MadeClass>();
             Asked.Add(Id(service), (service, classes));
@@ -283,25 +292,15 @@ sealed partial class Reflection
                 if (open.IsInterface || open.IsAbstract || IsDelegate(open) || open.GenericParameters.Count != service.GenericArguments.Count) return;
                 var made = new GenericInstanceType(open);
                 foreach (var argument in service.GenericArguments) made.GenericArguments.Add(argument);
-                // As .NET, which closes the class before it looks at what the class is. A class
-                // that could never be the service isn't written down for each.
+                // As .NET, which closes the class before it looks at what the class is.
                 string? violation = Violation(open, made);
-                if (violation == null ? !Fits(made, service) : !IsKindOf(made, service)) return;
+                if (violation == null && !Fits(made, service)) return;
                 if (violation == null) MustBeFound(made);
                 classes.Add(new MadeClass(open, made, violation));
                 if (violation != null) return; // its type can't be loaded
                 See(made);
                 SeeConstructors(made);
             });
-        }
-
-        // Whether some Swapped<,> is some IPair<,>.
-        static bool IsKindOf(GenericInstanceType type, GenericInstanceType service)
-        {
-            string wanted = Id(service.ElementType);
-            for (TypeReference? t = type; t != null; t = Definition(t).BaseType is { } parent ? Close(parent, t) : null)
-                if (Id(t.GetElementType()) == wanted) return true;
-            return Interfaces(type).Any(i => Id(i.GetElementType()) == wanted);
         }
 
         void SeeConstructors(TypeReference type)
@@ -313,6 +312,13 @@ sealed partial class Reflection
         // T of ServiceContract<T>. (Supported goes by the reference, which doesn't always say it is a value type.)
         static bool CanBeArgument(TypeReference type) => type.FullName != "System.Void" && Supported(type) &&
             (type is ArrayType || !IsSpan(type));
+
+        static int Depth(TypeReference type) => type switch
+        {
+            GenericInstanceType generic => 1 + generic.GenericArguments.Max(Depth),
+            ArrayType array => 1 + Depth(array.ElementType),
+            _ => 0
+        };
 
         // Neither deep nor wide: (T, T, T) of (T, T, T) of... has ever more parts.
         bool IsShort(TypeReference type)

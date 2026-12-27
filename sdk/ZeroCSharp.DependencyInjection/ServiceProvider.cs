@@ -1027,13 +1027,13 @@ namespace Microsoft.Extensions.DependencyInjection
         public static T? GetService<T>(this IServiceProvider provider)
         {
             object? service = Ask<T>(provider);
-            return service == null ? default : (T)service;
+            return service == null ? default : System.Runtime.TypeCast.To<T>(service);
         }
 
         public static T GetRequiredService<T>(this IServiceProvider provider) where T : notnull
         {
             object? service = Ask<T>(provider);
-            return service == null ? throw Missing(ServiceContract.Of<T>().Name) : (T)service;
+            return service == null ? throw Missing(ServiceContract.Of<T>().Name) : System.Runtime.TypeCast.To<T>(service);
         }
 
         public static object GetRequiredService(this IServiceProvider provider, Type serviceType)

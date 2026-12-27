@@ -112,9 +112,8 @@ namespace Microsoft.Extensions.DependencyInjection
             ServiceContract contract = ServiceContract.Of<T>();
             contract.Name = name;
             Types.Contracts[typeof(T)] = contract;
-            Types.Tests[typeof(T)] = new Func<object, bool>(Is<T>);
+            Types.Tests[typeof(T)] = new Func<object, bool>(System.Runtime.TypeCast.Is<T>);
         }
-        static bool Is<T>(object instance) => instance is T;
 
         /// <summary>typeof(Store) is in a method that registers services.</summary>
         public static void AddImplementation(Type type, string name, bool disposes, ServiceConstructor[]? constructors) =>

@@ -449,11 +449,53 @@ static class Program
             using var p = Build(s => s.AddSingleton(typeof(IEnumerable<>), typeof(Many<>)));
             return "" + p.GetServices<AskedInList>().Count();
         });
+        // A class that has nothing to do with the service: its constraint comes first.
+        Case("another class, with a constraint", () =>
+        {
+            using var p = Build(s => s.AddSingleton(typeof(IRepo<>), typeof(Repo<>)).AddSingleton(typeof(IRepo<>), typeof(NoRepo<>)));
+            return "" + p.GetServices<IRepo<string>>().Count();
+        });
+        Case("long type", () =>
+        {
+            using var p = Build(s => s.AddSingleton(typeof(IRepo<>), typeof(Repo<>)));
+            return "" + (p.GetRequiredService<IRepo<int[][][][][][][][][][][][][][]>>() != null);
+        });
+        Case("an overload that isn't called", () =>
+        {
+            using var p = Build(s => GenericJobs.Register(s, new Registers()));
+            return p.GetRequiredService<Holder<int>>().Name;
+        });
+        // An IShow<object> is an IShow<string>.
+        Case("variance, an object", () =>
+        {
+            using var p = Build(s => s.AddSingleton(typeof(IShow<string>), new ShowAny()));
+            return p.GetRequiredService<IShow<string>>().Show("text");
+        });
+        Case("variance, a class", () =>
+        {
+            using var p = Build(s => s.AddSingleton(typeof(IShow<string>), typeof(ShowAny)));
+            return p.GetRequiredService<IShow<string>>().Show("text") + p.GetServices<IShow<string>>().Single().Show(" in a list");
+        });
         Console.WriteLine(Rounds() ? "open generics passed" : "scopes failed");
         return 0;
     }
 }
 
+class NoRepo<T> where T : struct { }
+interface IShow<in T> { string Show(T value); }
+class ShowAny : IShow<object> { public string Show(object value) => "shown: " + value; }
+class Holder<T> where T : struct { public string Name => "holds a struct"; }
+class ClassHolder<T> where T : class { }
+interface IRegisters
+{
+    void Add<T>(IServiceCollection s, T value) where T : struct;
+    void Add<T>(IServiceCollection s, T[] value) where T : class;
+}
+struct Registers : IRegisters
+{
+    public void Add<T>(IServiceCollection s, T value) where T : struct => s.AddSingleton(typeof(Holder<T>), typeof(Holder<T>));
+    public void Add<T>(IServiceCollection s, T[] value) where T : class => s.AddSingleton(typeof(ClassHolder<T>), typeof(ClassHolder<T>));
+}
 interface IKeyed { }
 interface IOtherKeyed { }
 static class Keys
@@ -479,5 +521,6 @@ struct Visitor : IVisitor
 static class GenericJobs
 {
     public static string Static<J>(IServiceProvider p) where J : IGenericJob => J.Run<AskedByStatic>(p);
+    public static void Register<R>(IServiceCollection s, R registers) where R : struct, IRegisters => registers.Add(s, 1);
     public static string Visit<V>(IServiceProvider p, V visitor) where V : struct, IVisitor => visitor.Visit<AskedByVisitor>(p);
 }

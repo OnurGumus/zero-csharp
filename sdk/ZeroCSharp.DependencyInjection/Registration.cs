@@ -359,8 +359,10 @@ namespace Microsoft.Extensions.DependencyInjection
         internal override object Collect(ServiceScopeState scope, Service[] items)
         {
             var result = new T[items.Length];
+            // Not into the array itself, which refuses an IShow<object> as an IShow<string>.
+            Span<T> places = result;
             for (int i = 0; i < items.Length; i++)
-                result[i] = (T)scope.Resolve(items[i])!;
+                places[i] = System.Runtime.TypeCast.To<T>(scope.Resolve(items[i])!);
             return result;
         }
     }
@@ -396,7 +398,7 @@ namespace Microsoft.Extensions.DependencyInjection
         public T Get<T>(int index)
         {
             object? value = _scope.Resolve(_services[index]!);
-            return value == null ? default! : (T)value;
+            return value == null ? default! : System.Runtime.TypeCast.To<T>(value);
         }
 
         public T GetOr<T>(int index, T fallback) => _services[index] == null ? fallback : Get<T>(index);
