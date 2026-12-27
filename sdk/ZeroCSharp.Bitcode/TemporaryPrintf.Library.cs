@@ -61,11 +61,17 @@ static partial class TemporaryCheck
                     Code.Calli => m.FullName != "System.Void* Arena::AllocateFormatObject(System.Void*,System.UIntPtr)",
                     Code.Ldvirtftn or Code.Stind_Ref or Code.Cpobj => true,
                     Code.Ldftn => own,
-                    Code.Stelem_Ref or Code.Newarr or Code.Box => !own,
-                    Code.Stsfld => own || !NativeStatic((FieldReference)op.Operand),
-                    Code.Ldsflda or Code.Stobj => own,
+                    Code.Newarr or Code.Box => !own,
+                    Code.Stelem_Ref or Code.Stelem_Any when own => !FillsNewArray(op),
+                    Code.Stelem_Ref => true,
                     Code.Ldsfld when own => FunctionConstructor(op) == null,
                     Code.Stfld when own => !Initializes(m, (FieldReference)op.Operand),
+                    Code.Stsfld or Code.Ldsflda or Code.Stobj when own => true,
+                    // The library works on numbers and native memory: no
+                    // object that was there before, and none to keep.
+                    Code.Ldsfld or Code.Ldsflda or Code.Stsfld or Code.Ldflda or Code.Stfld when !own =>
+                        !NativeType(((FieldReference)op.Operand).FieldType),
+                    Code.Stobj or Code.Stelem_Any when !own => !NativeType((TypeReference)op.Operand),
                     _ => false
                 };
                 if (refused) throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {m.FullName} at {op}");
@@ -103,9 +109,25 @@ static partial class TemporaryCheck
         field.DeclaringType.GetElementType().FullName == m.DeclaringType.FullName &&
         (m.IsConstructor || m.DeclaringType.FullName == FSharpNamespace + "FSharpRef`1");
 
-    // Numbers and native memory.
-    static bool NativeStatic(FieldReference field) => field.FieldType is PointerType or FunctionPointerType ||
-        CollectionScalar(field.FieldType) || field.FieldType.MetadataType is MetadataType.IntPtr or MetadataType.UIntPtr;
+    // [| box a; box b |]: the array is made here, and each store is on its copy.
+    static bool FillsNewArray(Op store)
+    {
+        for (; store.Previous is { OpCode.Code: Code.Box, Previous: { Previous: { Previous: { OpCode.Code: Code.Dup } copy } index } value };
+            store = copy.Previous)
+        {
+            if (value.OpCode.Code is not (>= Code.Ldarg_0 and <= Code.Ldloc_3 or Code.Ldarg or Code.Ldarg_S or Code.Ldloc or Code.Ldloc_S) ||
+                index.OpCode.Code is not (>= Code.Ldc_I4_0 and <= Code.Ldc_I4)) return false;
+            if (copy.Previous.OpCode.Code == Code.Newarr) return true;
+        }
+        return false;
+    }
+
+    // Numbers, native memory and structs of these: no object anywhere in it.
+    static bool NativeType(TypeReference type) => type is PointerType or FunctionPointerType ||
+        CollectionScalar(type) || type.MetadataType is MetadataType.IntPtr or MetadataType.UIntPtr ||
+        type is not (TypeSpecification or GenericParameter) && !FromCore(type) &&
+        type.Resolve() is { IsValueType: true } value &&
+        value.Fields.All(f => f.IsStatic || NativeType(f.FieldType));
 
     static bool PrintfOutput(MethodDefinition m) => m.FullName is
         "Arena/FormatScope Arena::OpenFormatScope()" or "System.String Arena/FormatScope::CopyOut(System.String)" or

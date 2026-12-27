@@ -8,11 +8,13 @@ static partial class TemporaryCheck
 {
     // The delegate and its receiver need not have the same lifetime. A
     // delegate made inside the scope can point at an older capture object.
-    sealed record Callback(MethodDefinition Target, TemporaryOrigin Bound)
+    // Printers: the fields of the function that hold a checked printf
+    // function, one bit for each.
+    sealed record Callback(MethodDefinition Target, TemporaryOrigin Bound, ulong Printers = 0)
     {
         public static Callback? Join(Callback? a, Callback? b) =>
             a != null && a.Target == b?.Target
-                ? new Callback(a.Target, TemporaryFlow.Join(a.Bound, b.Bound))
+                ? new Callback(a.Target, TemporaryFlow.Join(a.Bound, b.Bound), a.Printers & b.Printers)
                 : null;
     }
 
@@ -121,7 +123,7 @@ static partial class TemporaryCheck
             nested = [.. target.Body.ExceptionHandlers];
         }
         var receiver = callback.Bound == TemporaryOrigin.Outside
-            ? default : new Value(callback.Bound, function.Source);
+            ? default : new Value(callback.Bound, function.Source, Function: callback.Printers != 0 ? callback : null);
         Value[] inputs = target.HasThis ? [receiver, .. arguments] : arguments;
         return Analyze(target, target.Body.Instructions.ToArray(), inputs, depth + 1, -1, contracts, nested,
             catchAction: catchAction);

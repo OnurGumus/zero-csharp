@@ -44,12 +44,15 @@ static partial class TemporaryCheck
 
     static bool IsPrintfArena(TypeReference? type) => type is { FullName: "Arena", Scope.Name: "BflatLib" };
 
+    // Zerocore's own numbers, char and bool.
+    static bool PlainNumber(TypeReference type) => FromCore(type) &&
+        (CollectionScalar(type) || type.FullName is "System.Decimal" or "System.IntPtr" or "System.UIntPtr");
+
     // Formatting these runs only the library's code. Any other value is
     // formatted by a ToString of the program's, or is a function to call.
     static void CheckPrintfValue(MethodDefinition method, Op op, TypeReference type)
     {
-        if (FromCore(type) && (CollectionScalar(type) || type.FullName is
-            "System.String" or "System.Decimal" or "System.IntPtr" or "System.UIntPtr")) return;
+        if (PlainNumber(type) || FromCore(type) && type.MetadataType == MetadataType.String) return;
         throw Unknown(method, op, IsFSharpFunction(type) ? "a function given to printf (%a or %t)"
             : $"printf of a value of type {type.Name}, whose ToString can run the program's code");
     }
@@ -61,6 +64,11 @@ static partial class TemporaryCheck
 
     static Refusal PrintfCallback(MethodDefinition method, Op op) =>
         Unknown(method, op, "a printf that calls the program with its text (ksprintf or failwithf)");
+
+    // The console and the text of sprintf. A program can declare an output of
+    // its own, also under one of these names.
+    static bool IsPrintfTarget(TypeReference type) => type.Scope.Name == PrintfAssembly && type.FullName is
+        FSharpNamespace + "PrintfToOut" or FSharpNamespace + "PrintfToOutLine" or FSharpNamespace + "PrintfToString";
 
     static Value NewPrintfSink(MethodDefinition method, Op op, MethodReference ctor, Value[] init)
     {
@@ -110,7 +118,9 @@ static partial class TemporaryCheck
     static Value NewPrinter(MethodDefinition method, Op op, MethodDefinition ctor, MethodDefinition invoke,
         Value[] init, int depth, Lazy<HashSet<string>> contracts)
     {
-        if (!ctor.HasBody || ctor.Body.HasExceptionHandlers || depth >= 12)
+        // From five values on, each value has a function that makes the next:
+        // up to 12 of them, on top of the calls around the printf.
+        if (!ctor.HasBody || ctor.Body.HasExceptionHandlers || depth >= 24)
             throw Unknown(method, op, "a printf with too many values");
         Analyze(ctor, ctor.Body.Instructions.ToArray(), init, depth + 1, -1, contracts);
         Value[] args = [init[0], .. invoke.Parameters.Select(p => CollectionScalar(p.ParameterType)
@@ -120,6 +130,38 @@ static partial class TemporaryCheck
             throw Unknown(method, op, "a printf function that returns another");
         return init[0] with { Receiver = R.Printer };
     }
+
+    // The fields in which the compiler's constructor of a function puts a
+    // checked printf function, if nothing else writes them.
+    static ulong CapturedPrinters(MethodDefinition ctor, Value[] init)
+    {
+        var type = ctor.DeclaringType;
+        if (!init.Any(v => v.Receiver == R.Printer) || type.Fields.Count > 64) return 0;
+        var il = ctor.Body.Instructions.Where(i => i.OpCode.Code != Code.Nop).ToArray();
+        ulong printers = 0;
+        if (il.Length % 3 != 0 || il[0].OpCode.Code != Code.Ldarg_0 || il[1].OpCode.Code != Code.Call ||
+            il[^1].OpCode.Code != Code.Ret) return 0;
+        for (int i = 2; i < il.Length - 1; i += 3)
+        {
+            if (il[i].OpCode.Code != Code.Ldarg_0 || LoadedParameter(ctor, il[i + 1]) is not { } captured ||
+                il[i + 2] is not { OpCode.Code: Code.Stfld, Operand: FieldDefinition field } ||
+                field.DeclaringType != type) return 0;
+            if (init[captured.Index + 1].Receiver == R.Printer) printers |= 1ul << type.Fields.IndexOf(field);
+        }
+        foreach (var other in type.Module.GetTypes().SelectMany(t => t.Methods))
+            if (other != ctor && other.HasBody)
+                foreach (var op in other.Body.Instructions)
+                    if (op.OpCode.Code is Code.Stfld or Code.Ldflda && op.Operand is FieldReference written &&
+                        written.DeclaringType.GetElementType() == type &&
+                        type.Fields.FirstOrDefault(f => f.Name == written.Name) is { } changed)
+                        printers &= ~(1ul << type.Fields.IndexOf(changed));
+        return printers;
+    }
+
+    static bool HoldsPrinter(Value owner, FieldReference field) =>
+        owner.Function is { Printers: not 0 } function && function.Target.DeclaringType == field.DeclaringType &&
+        function.Target.DeclaringType.Fields.IndexOf((FieldDefinition)field) is >= 0 and < 64 and var index &&
+        (function.Printers >> index & 1) != 0;
 
     // The array a format reads is public. Only the compiler's own use of it
     // is safe: straight into the sink, after loading the other two arguments.
@@ -174,16 +216,19 @@ static partial class TemporaryCheck
                     DeclaringType.FullName: FSharpNamespace + "ExtraTopLevelOperators" } text &&
                 text.GenericArguments[0].MetadataType == MetadataType.String ? PrintfResult(text.GenericArguments[0], fresh) : null;
         }
-        if (scope != PrintfAssembly || call.HasThis || call is not GenericInstanceMethod { GenericArguments: var types }) return null;
+        if (scope != PrintfAssembly || call.HasThis || call is not GenericInstanceMethod { GenericArguments: var types } ||
+            !contracts.Value.Contains(PrintfAssembly)) return null;
         if (call.DeclaringType.FullName == FSharpNamespace + "PrintfRun")
         {
             if (call.Name == "Keep") return inputs[0];
             if (!call.Name.StartsWith("Run", StringComparison.Ordinal) || inputs[0].Receiver != R.PrintfSink) return null;
+            if (!IsPrintfTarget(types[1])) throw Unknown(method, op, "a printf to " + types[1].Name);
             foreach (var type in types.Skip(2)) CheckPrintfValue(method, op, type);
             return PrintfResult(types[0], fresh);
         }
         if (call.DeclaringType.FullName != FSharpNamespace + "PrintfBuilder" || call.Name != "Make" ||
             inputs[^1].Receiver != R.PrintfSink) return null;
+        if (!IsPrintfTarget(types[^1])) throw Unknown(method, op, "a printf to " + types[^1].Name);
         foreach (var type in types.SkipLast(2)) CheckPrintfValue(method, op, type);
         return types.Count == 2 ? PrintfResult(types[0], fresh) : fresh with { Receiver = R.Printer };
     }

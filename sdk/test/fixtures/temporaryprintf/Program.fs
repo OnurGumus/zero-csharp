@@ -32,6 +32,14 @@ let values (n: int) (dish: string) (price: decimal) =
         printfn $"{i} is {(if i % 2 = 0 then dish.Trim() else dish)}, {(if i > 1 then n else i)}"
     let text = $"{n} of {dish}"
     printfn "%s" text
+    printfn $"{nativeint n} {unativeint n:D2}"
+    Console.WriteLine("{0}: {1}", dish, price)
+
+// Only the verified library may be handed text of the scope. The test also
+// checks this one against a library that keeps things.
+let handed (dish: string) =
+    use scope = Temporary.Open()
+    (PrintfRun.Keep(dish.Trim())).Length
 
 let steps (n: int) (dish: string) =
     use scope = Temporary.Open()
@@ -60,6 +68,24 @@ let logged (n: int) =
     use scope = Temporary.Open()
     log "logged %d" n
     if n > 100 then printfn "big %d" n else printfn "small"
+
+// All the values printf takes, also from a function that the scope calls.
+let twelve (n: int) = printfn "%d %d %d %d %d %d %d %d %d %d %d %d" 1 2 3 4 5 6 7 8 9 10 11 n
+
+let most (n: int) =
+    use scope = Temporary.Open()
+    printfn "%d%d%d%d%d%d%d%d%d%d%d%s" 1 2 3 4 5 6 7 8 9 0 n "!"
+    twelve n
+
+// Printf's functions, held by other functions.
+let captured (names: string[]) (n: int) =
+    use scope = Temporary.Open()
+    let show = printf "%s %d;"
+    let dish = printf "<%s>"
+    names |> Array.iter (fun name -> show name n)
+    names |> Array.iter (fun name -> if name.Length > 3 then dish name)
+    [| 1; 2 |] |> Array.iter (fun i -> names |> Array.iter (fun name -> show name i))
+    printfn ""
 
 #if INLINED
 let built (n: int) = temporary {
@@ -144,6 +170,19 @@ let badCaptures (other: obj) =
     format.Captures[0] <- other
     printfn format
 
+// Next to a checked printf function, or in place of one.
+let badBeside (write: string -> unit) (names: string[]) =
+    use scope = Temporary.Open()
+    let show = printf "%s"
+    names |> Array.iter (fun name ->
+        show name
+        write (name.Trim()))
+
+let badEither (write: string -> unit) (names: string[]) (own: bool) =
+    use scope = Temporary.Open()
+    let show = if own then printf "%s" else write
+    names |> Array.iter (fun name -> if name.Length > 3 then show (name.Trim()))
+
 // The same array, through the sink that a function holds.
 let badSink (counts: int[]) =
     use scope = Temporary.Open()
@@ -159,16 +198,20 @@ let badSink (counts: int[]) =
 [<EntryPoint>]
 let main _ =
     let counts = [| 4; 5 |]
+    let names = [| "Tea"; "Soup" |]
     let mutable before = 0L
     for i in 0 .. 100 do
         order "Soup" 2 4.50m
         if receipt "Tea" 3 <> 11 then exit 1
         if shapes 26 2.345 <> 4 then exit 2
         values 7 " Bread " 1.25m
+        if handed " Tea " <> 3 then exit 7
         steps 3 "eggs"
         each counts
         if long () <> 12000 then exit 3
         logged 5
+        most 12
+        captured names 7
         if built 9 <> 3 then exit 4
         if i = 0 then before <- GC.GetTotalAllocatedBytes()
         if GC.GetTotalAllocatedBytes() <> before then exit 5

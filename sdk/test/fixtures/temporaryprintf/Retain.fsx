@@ -29,3 +29,35 @@ change "Values" "FSharp.Printf.dll" "PrintfRun" "Run1" (fun lib -> ArrayType(lib
 change "Builder" "fsharp/FSharp.Core.dll" "PrintfImpl" "render"
     (fun lib -> lib.GetTypeReferences() |> Seq.find (fun r -> r.FullName = "System.Text.StringBuilder"))
     (after (fun op -> op.OpCode = OpCodes.Newobj && op.Operand.ToString().Contains "StringBuilder"))
+
+// And one that puts its text in the format's own array of values.
+let share () =
+    use lib = ModuleDefinition.ReadModule(Path.Combine(args.[1], "FSharp.Printf.dll"))
+    let m = lib.GetType("Microsoft.FSharp.Core.PrintfRun").Methods |> Seq.find (fun m -> m.Name = "Deliver")
+    let il = m.Body.GetILProcessor()
+    let start = m.Body.Instructions.[0]
+    for op in [ il.Create(OpCodes.Ldarg_2); il.Create(OpCodes.Ldc_I4_0); il.Create(OpCodes.Ldarg_1); il.Create(OpCodes.Stelem_Ref) ] do
+        il.InsertBefore(start, op)
+    lib.Write(Path.Combine(args.[2] + "-Captures", "FSharp.Printf.dll"))
+
+share ()
+
+// The console's side: put the text in an object that a static holds, and in
+// one that comes from anywhere else.
+let hold label (load: FieldDefinition -> Instruction) =
+    use lib = ModuleDefinition.ReadModule(Path.Combine(args.[1], "BflatLib.dll"))
+    let holder = TypeDefinition("", "Holder", TypeAttributes.Class, lib.TypeSystem.Object)
+    let instance = FieldDefinition("Instance", FieldAttributes.Static ||| FieldAttributes.Public, holder)
+    let held = FieldDefinition("Held", FieldAttributes.Public, lib.TypeSystem.String)
+    holder.Fields.Add instance
+    holder.Fields.Add held
+    lib.Types.Add holder
+    let write = lib.GetType("Out").Methods |> Seq.find (fun m -> m.FullName = "System.Void Out::Write(System.String)")
+    let il = write.Body.GetILProcessor()
+    let start = write.Body.Instructions.[0]
+    for op in [ load instance; il.Create(OpCodes.Ldarg_0); il.Create(OpCodes.Stfld, held) ] do
+        il.InsertBefore(start, op)
+    lib.Write(Path.Combine(args.[2] + "-" + label, "BflatLib.dll"))
+
+hold "Instance" (fun instance -> Instruction.Create(OpCodes.Ldsfld, instance))
+hold "Held" (fun _ -> Instruction.Create(OpCodes.Ldnull))

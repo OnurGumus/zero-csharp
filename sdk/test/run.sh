@@ -6827,6 +6827,7 @@ test_temporary_printf() {
            ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
             fail "$name" "execution with Optimize=$opt"; return
         fi
+        cp "$dir/bin/Debug/$TFM/fstemporary.dll" "$dir/good-$opt.dll"
         if run_in "$dir" "printf-$opt-reject" build -p:ZeroBuildsNative=false \
             -p:Optimize="$opt" -p:DefineConstants=REJECT; then
             fail "$name" "accepted unsafe printf calls with Optimize=$opt"; return
@@ -6836,7 +6837,8 @@ test_temporary_printf() {
             '36: .*badFive .*type Dish' '36: .*badHole .*box' '36: .*badFunction .*%a or %t' \
             '36: .*badThen .*ksprintf' '36: .*badFormat .*PrintfFormat' '36: .*badArray .*format values' \
             '36: .*badBranch .*ToString' \
-            '36: .*badCaptures .*get_Captures' '36: .*badSink'; do
+            '36: .*badCaptures .*get_Captures' '36: .*badSink' \
+            '36: .*badBeside.* an unresolved callback' '36: .*badEither.* an unresolved callback'; do
             if ! grep -q "ZERO0$guard" "$LOG"; then
                 fail "$name" "expected ZERO0$guard with Optimize=$opt"; return
             fi
@@ -6845,15 +6847,17 @@ test_temporary_printf() {
     cp "$fixtures/Target.fs" "$dir/Program.fs"
     for opt in true false; do
         if run_in "$dir" "printf-$opt-target" build -p:ZeroBuildsNative=false -p:Optimize="$opt" ||
-           ! grep -q 'ZERO036: .*badTarget .*a printf to PrintfToOut' "$LOG"; then
+           ! grep -q 'ZERO036: .*badTarget .*a printf to PrintfToOut' "$LOG" ||
+           ! grep -q 'ZERO036: .*badUnset .*a printf to PrintfToOut' "$LOG"; then
             fail "$name" "accepted an output of the program's own with Optimize=$opt"; return
         fi
     done
     # The packaging pass reads the library's side of printf. It must refuse
-    # one that keeps the text, the values or the text's builder.
+    # one that keeps the text, the values or the text's builder, there or on
+    # the way to the console.
     local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
     local tools=$payload/tools/zero-bitcode
-    for method in Text Values Builder; do
+    for method in Text Values Builder Captures Instance Held; do
         rm -rf "$WORK/printf-$method"
         cp -R "$payload/ref" "$WORK/printf-$method"
     done
@@ -6862,10 +6866,25 @@ test_temporary_printf() {
         "$payload/ref" "$WORK/printf" > "$LOG" 2>&1; then
         fail "$name" "could not build a retaining printf"; return
     fi
-    for method in Text Values Builder; do
+    for method in Text Values Builder Captures Instance Held; do
         if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$WORK/printf-$method/BflatLib.dll" \
-            "$WORK/printf-$method/new.txt" > "$LOG" 2>&1 || ! grep -q 'ZERO035: .*saved' "$LOG"; then
+            "$WORK/printf-$method/new.txt" > "$LOG" 2>&1 || ! grep -qE 'ZERO035: .*(saved|Holder::|stelem.ref)' "$LOG"; then
             fail "$name" "generated a contract for retaining $method"; return
+        fi
+    done
+    # A program that brings such a library gets no printf in a scope at all.
+    for opt in true false; do
+        LOG=$dir/other-$opt.log
+        if ! dotnet "$tools/zero-bitcode.dll" check-temporary "$dir/good-$opt.dll" --references \
+            "$payload/ref/BflatLib.dll" "$payload/ref/System.Private.CoreLib.dll" \
+            "$payload/ref/fsharp/FSharp.Core.dll" "$payload/ref/FSharp.Printf.dll" > "$LOG" 2>&1; then
+            fail "$name" "refused the SDK's own printf with Optimize=$opt"; return
+        fi
+        if dotnet "$tools/zero-bitcode.dll" check-temporary "$dir/good-$opt.dll" --references \
+            "$payload/ref/BflatLib.dll" "$payload/ref/System.Private.CoreLib.dll" \
+            "$payload/ref/fsharp/FSharp.Core.dll" "$WORK/printf-Text/FSharp.Printf.dll" > "$LOG" 2>&1 ||
+           ! grep -q 'ZERO036: .*handed ' "$LOG" || ! grep -q 'ZERO036: .*order ' "$LOG"; then
+            fail "$name" "accepted a printf that keeps its text with Optimize=$opt"; return
         fi
     done
     pass "$name"

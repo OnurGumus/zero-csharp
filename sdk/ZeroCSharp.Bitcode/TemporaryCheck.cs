@@ -985,6 +985,8 @@ static partial class TemporaryCheck
                     else if (!library && op.OpCode.Code == Code.Ldfld && owner.IsAllocation &&
                         IsPrintfSink(((FieldReference)op.Operand).FieldType))
                         stack.Add(owner.Read() with { Receiver = TemporaryReceiver.PrintfSink });
+                    else if (!library && op.OpCode.Code == Code.Ldfld && HoldsPrinter(owner, (FieldReference)op.Operand))
+                        stack.Add(owner.Read() with { Receiver = TemporaryReceiver.Printer });
                     else
                         stack.Add(owner.Read(scalar));
                     break;
@@ -1219,7 +1221,7 @@ static partial class TemporaryCheck
                             throw Unknown(method, op, ctor.DeclaringType.Name + ".ctor");
                         Analyze(localCtor, localCtor.Body.Instructions.ToArray(), init, depth + 1, -1, contracts);
                         if (FSharpInvoke(localCtor) is { } function)
-                            init[0] = init[0] with { Function = new Callback(function, TemporaryOrigin.Allocation) };
+                            init[0] = init[0] with { Function = new Callback(function, TemporaryOrigin.Allocation, CapturedPrinters(localCtor, init)) };
                     }
                     stack.Add(init[0]);
                     break;
@@ -1245,7 +1247,7 @@ static partial class TemporaryCheck
                     break;
                 case Code.Newarr: Pop(); stack.Add(Fresh()); break;
                 case Code.Box when !library && op.Operand is TypeReference boxed &&
-                    FromCore(boxed) && (CollectionScalar(boxed) || boxed.FullName == "System.Decimal"):
+                    PlainNumber(boxed):
                     Pop();
                     stack.Add(Fresh() with { Receiver = TemporaryReceiver.BoxedScalar });
                     break;

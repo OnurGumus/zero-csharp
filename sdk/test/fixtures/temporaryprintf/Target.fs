@@ -27,6 +27,16 @@ module Program =
         let sink = PrintfSink<unit, PrintfToOut>(format.Value, format.Captures, next, arena)
         PrintfRun.Run1(sink, n)
 
+    // An output that no check has seen, because the field was never set.
+    type Holder() =
+        [<DefaultValue>]
+        val mutable Sink: PrintfSink<unit, PrintfToOut>
+
+    let badUnset () =
+        use scope = Temporary.Open()
+        let holder = Holder()
+        PrintfRun.Run0 holder.Sink
+
     [<EntryPoint>]
     let main _ =
         badTarget 1
