@@ -81,44 +81,38 @@ sealed partial class Reflection
         }
 
         // What is written down has to be there, and all the compiler needs to lay it out
-        // and make it: its bases, its fields and what its constructors take.
+        // and make it: its bases, its fields and what its constructors take. The same goes
+        // for the types it is made of: Local of IStore<Local> may have a missing base.
+        static readonly HashSet<TypeDefinition> s_complete = [];
+
         static void MustBeFound(TypeReference type)
         {
-            var structs = new HashSet<string>();
-            void Find(TypeReference part)
+            var complete = new HashSet<TypeDefinition>();
+            void Find(TypeReference? part, bool made = true)
             {
-                if (part is ArrayType or PointerType or ByReferenceType or IModifierType) Find(part.GetElementType());
-                else if (part is GenericInstanceType generic)
+                if (part is null or GenericParameter) return;
+                if (part is GenericInstanceType generic)
+                    foreach (var argument in generic.GenericArguments) Find(argument, made);
+                if (part is TypeSpecification outer)
                 {
-                    Find(generic.ElementType);
-                    foreach (var argument in generic.GenericArguments) Find(argument);
+                    Find(outer.ElementType, made);
+                    return;
                 }
-                else if (part is not (GenericParameter or TypeSpecification) &&
-                    Definition(part).Module.Assembly.Name is { } name &&
-                    !s_given.Contains(name.Name)) throw new AssemblyResolutionException(name);
-            }
-            void FindFields(TypeReference owner)
-            {
-                var types = (owner as GenericInstanceType)?.GenericArguments.ToArray() ?? [];
-                foreach (var field in Definition(owner).Fields.Where(f => !f.IsStatic))
-                {
-                    var held = Fill(field.FieldType, types, []);
-                    Find(held);
-                    if (held is not (TypeSpecification and not GenericInstanceType or GenericParameter) &&
-                        IsValue(held) && structs.Add(Id(held))) FindFields(held);
-                }
+                var definition = Definition(part);
+                if (definition.Module.Assembly.Name is { } name && !s_given.Contains(name.Name)) throw new AssemblyResolutionException(name);
+                if (!made || s_complete.Contains(definition) || !complete.Add(definition)) return;
+                Find(definition.BaseType);
+                foreach (var contract in definition.Interfaces) Find(contract.InterfaceType);
+                // Of a class in a field, nothing is needed but that it is there.
+                foreach (var field in definition.Fields.Where(f => !f.IsStatic)) Find(field.FieldType, IsHeldInPlace(field.FieldType));
             }
             Find(type);
-            if (type is ArrayType) return;
-            for (var t = type; t != null; t = Definition(t).BaseType is { } parent ? Close(parent, t) : null)
-            {
-                Find(t);
-                FindFields(t);
-            }
-            foreach (var contract in Interfaces(type)) Find(contract);
-            if (!IsClass(type)) return;
-            foreach (var parameter in Constructors(type, false).SelectMany(m => m.Parameters)) Find(Close(parameter.ParameterType, type));
+            if (IsClass(type))
+                foreach (var parameter in Constructors(type, false).SelectMany(m => m.Parameters)) Find(Close(parameter.ParameterType, type));
+            s_complete.UnionWith(complete);
         }
+
+        static bool IsHeldInPlace(TypeReference type) => type is not (GenericParameter or TypeSpecification and not GenericInstanceType) && IsValue(type);
 
         static string Name(ModuleDefinition library) => library.Assembly.Name.Name;
 
@@ -158,7 +152,12 @@ sealed partial class Reflection
         void Read(MethodDefinition method, TypeReference[] types, TypeReference[] methods)
         {
             foreach (var instruction in method.Body.Instructions)
-                if (instruction.Operand is MemberReference mentioned) IfFound(() => Follow(mentioned, types, methods));
+                if (instruction.Operand is MemberReference mentioned) IfFound(() =>
+                {
+                    Follow(mentioned, types, methods);
+                    if (mentioned is GenericInstanceMethod call && Constraint(instruction) is { } type)
+                        FollowImplementation(call, Fill(type, types, methods), types, methods);
+                });
             if (KindOf(method).Defines) FindOpen(method, types, methods);
             if (!KindOf(method).Registers) return;
             foreach (var token in Tokens(method)) IfFound(() =>
@@ -174,7 +173,8 @@ sealed partial class Reflection
         }
 
         // Its lambdas and async methods are those of generic classes, which it mentions.
-        // (A generic method called through an interface can't be compiled anyway.)
+        // (A generic method called through an interface can't be compiled, unless the type is
+        // known: see FollowImplementation.)
         void Follow(MemberReference mentioned, TypeReference[] types, TypeReference[] methods)
         {
             foreach (var type in Mentioned(mentioned)) See(Fill(type, types, methods));
@@ -185,6 +185,33 @@ sealed partial class Reflection
             var arguments = (call as GenericInstanceMethod)?.GenericArguments.Select(a => Fill(a, types, methods)).ToArray() ?? [];
             if (!owner.ContainsGenericParameter && !arguments.Any(a => a.ContainsGenericParameter))
                 Queue(called, (owner as GenericInstanceType)?.GenericArguments.ToArray() ?? [], arguments);
+        }
+
+        // J.Run<int>(p) or visitor.Visit<int>(p), where J and the visitor's type are type
+        // parameters: the call names the interface's method, and the type before it whose runs.
+        static TypeReference? Constraint(Mono.Cecil.Cil.Instruction call)
+        {
+            for (var before = call.Previous; before?.OpCode.OpCodeType == OpCodeType.Prefix; before = before.Previous)
+                if (before.OpCode == OpCodes.Constrained) return (TypeReference)before.Operand;
+            return null;
+        }
+
+        void FollowImplementation(GenericInstanceMethod call, TypeReference type, TypeReference[] types, TypeReference[] methods)
+        {
+            var arguments = call.GenericArguments.Select(a => Fill(a, types, methods)).ToArray();
+            if (type is GenericParameter or ArrayType || type.ContainsGenericParameter || arguments.Any(a => a.ContainsGenericParameter)) return;
+            string contract = Id(call.DeclaringType.GetElementType());
+            for (var owner = type; owner != null; owner = Definition(owner).BaseType is { } parent ? Close(parent, owner) : null)
+            {
+                var definition = Definition(owner);
+                if (!modules.Contains(Name(definition.Module))) continue;
+                var like = definition.Methods.Where(m => m.GenericParameters.Count == arguments.Length && m.Parameters.Count == call.Parameters.Count).ToArray();
+                var found = like.Where(m => m.Overrides.Any(o => o.Name == call.Name && Id(o.DeclaringType.GetElementType()) == contract)).ToArray();
+                // One too many of an overloaded name does no harm.
+                if (found.Length == 0) found = like.Where(m => m.IsPublic && m.Name == call.Name).ToArray();
+                foreach (var method in found) Queue(method, (owner as GenericInstanceType)?.GenericArguments.ToArray() ?? [], arguments);
+                if (found.Length > 0) return;
+            }
         }
 
         void Queue(MethodDefinition method, TypeReference[] types, TypeReference[] methods)

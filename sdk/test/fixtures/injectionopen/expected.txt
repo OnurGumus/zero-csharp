@@ -89,4 +89,6 @@ True True True False False False
 True True True True True
 not generic: This operation is only valid on generic types.
 library: store at 9 with journal
+static interface method: True
+struct visitor: True
 open generics passed

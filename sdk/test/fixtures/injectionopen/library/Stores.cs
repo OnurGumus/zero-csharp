@@ -25,12 +25,26 @@ public class WithOptional : Optional.Base<int>, Optional.IPart<string>
     public void Add(IServiceCollection services) => services.AddSingleton(typeof(Optional.IPart<int>), typeof(WithOptional));
     public void AddOpen(IServiceCollection services) => services.AddSingleton(typeof(Optional.IPart<>), typeof(OptionalPart<>));
     public void AddField(IServiceCollection services) => services.AddSingleton(typeof(IClock), typeof(OptionalField));
+    public void AddFields(IServiceCollection services) => services.AddSingleton(typeof(IClock), typeof(OptionalFields));
+    public void AddLocal(IServiceCollection services) => services.AddSingleton(typeof(IStore<Local>), typeof(LocalStore));
+    public void AddUser(IServiceCollection services) => services.AddSingleton(typeof(LocalUser));
+    public void AddJournal(IServiceCollection services) => services.AddSingleton(typeof(IJournal<Local>), typeof(Journal<Local>));
 }
+// It is here itself, but what it is made of isn't.
+class Local : Optional.Base<int> { }
+class LocalStore : IStore<Local> { public string Name => "local"; }
+class LocalUser(Local local) { public object Used => local; }
 class OptionalPart<T> : Optional.IPart<T> { }
 class OptionalField : IClock
 {
     Optional.Base<int>? _value;
     public int Hour => (_value ??= new Optional.Base<int>()).Value;
+}
+
+class OptionalFields : IClock
+{
+    System.Collections.Generic.List<Optional.Base<int>>[]? _values;
+    public int Hour => (_values ??= []).Length;
 }
 
 public static class LibraryDefaults

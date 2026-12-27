@@ -411,7 +411,36 @@ static class Program
             using var scope = p.CreateScope();
             return scope.ServiceProvider.GetRequiredService<IStore<Dog>>().Name;
         });
+        // Only the types say which code runs.
+        Case("static interface method", () =>
+        {
+            using var p = Build(s => s.AddSingleton(typeof(IRepo<>), typeof(Repo<>)));
+            return GenericJobs.Static<StaticJob>(p);
+        });
+        Case("struct visitor", () =>
+        {
+            using var p = Build(s => s.AddSingleton(typeof(IRepo<>), typeof(Repo<>)));
+            return GenericJobs.Visit(p, new Visitor());
+        });
         Console.WriteLine(Rounds() ? "open generics passed" : "scopes failed");
         return 0;
     }
+}
+
+struct AskedByStatic { }
+struct AskedByVisitor { }
+interface IGenericJob { static abstract string Run<T>(IServiceProvider p); }
+interface IVisitor { string Visit<T>(IServiceProvider p); }
+class StaticJob : IGenericJob
+{
+    public static string Run<T>(IServiceProvider p) => "" + (p.GetRequiredService<IRepo<T>>() is Repo<T>);
+}
+struct Visitor : IVisitor
+{
+    string IVisitor.Visit<T>(IServiceProvider p) => "" + (p.GetRequiredService<IRepo<T>>() is Repo<T>);
+}
+static class GenericJobs
+{
+    public static string Static<J>(IServiceProvider p) where J : IGenericJob => J.Run<AskedByStatic>(p);
+    public static string Visit<V>(IServiceProvider p, V visitor) where V : struct, IVisitor => visitor.Visit<AskedByVisitor>(p);
 }
