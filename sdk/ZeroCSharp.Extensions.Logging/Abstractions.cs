@@ -194,7 +194,7 @@ namespace Microsoft.Extensions.Logging
 namespace Microsoft.Extensions.Logging.Abstractions
 {
     /// <summary>Writes nothing: for a class that needs a logger, in a test.</summary>
-    public class NullLogger : ILogger, IKeepsNothing
+    public class NullLogger : IFilteredLogger, IKeepsNothing
     {
         public static NullLogger Instance { get; } = new();
         private protected NullLogger() { }
@@ -203,6 +203,8 @@ namespace Microsoft.Extensions.Logging.Abstractions
             Func<LogValues, Exception?, string> formatter) { }
         public bool IsEnabled(LogLevel logLevel) => false;
         public IDisposable? BeginScope(object state) => NullScope.Instance;
+        Caller IFilteredLogger.Caller => Caller.Of(null, null);
+        bool IFilteredLogger.UsesScopes => false;
     }
 
     public sealed class NullLogger<T> : NullLogger, ILogger<T>

@@ -49,7 +49,7 @@ namespace Microsoft.Extensions.Logging
         }
 
         internal static Caller Here() => new(false, null, null);
-        internal static Caller Of(CategoryLogger category, Sink[]? sinks) => new(sinks != null, category, sinks);
+        internal static Caller Of(CategoryLogger? category, Sink[]? sinks) => new(sinks != null, category, sinks);
         internal static Caller Of(ILogger logger) =>
             logger is IFilteredLogger filtered ? filtered.Caller : new(logger is IKeepsNothing, null, null);
 
@@ -86,7 +86,7 @@ namespace Microsoft.Extensions.Logging
 
         /// <summary>Values that only zerocore formats, which keeps nothing.</summary>
         static bool IsPlain(object value) => value is string or int or long or bool or double or float or decimal
-            or char or byte or sbyte or short or ushort or uint or ulong or Enum
+            or char or byte or sbyte or short or ushort or uint or ulong or nint or nuint or Half or Enum
             or DateTime or DateTimeOffset or TimeSpan or DateOnly or TimeOnly or Guid;
 
         /// <summary>value as text, in the invariant culture if it has one.</summary>

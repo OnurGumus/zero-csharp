@@ -140,13 +140,13 @@ namespace Microsoft.Extensions.Logging.Console
                 : Simple(level, id, message, exception, open, error ? errorColors : colors, caller);
             lock (s_console)
             {
-                if (error && System.Console.HasOwnError)
+                if (error && System.Console.OwnError is { } writer)
                 {
                     // The program's writer may keep the text, or grow to hold it.
                     using var own = Caller.EnterHeap();
-                    System.Console.Error.Write(new string(text.AsSpan()));
+                    writer.Write(new string(text.AsSpan()));
                 }
-                else if (error) System.Console.Error.Write(text);
+                else if (error) System.Console.StandardError.Write(text);
                 else System.Console.Write(text);
             }
         }
@@ -243,7 +243,11 @@ namespace Microsoft.Extensions.Logging.Console
             {
                 json.WriteStartObject();
                 json.WriteString("Message", caller.Text(scope));
-                foreach (KeyValuePair<string, object?> item in caller.Items(items)) WriteItem(json, item, caller);
+                // Those of a message without its enumerator, which would stay in memory.
+                if (scope is LogValues values)
+                    for (int i = 0; i < values.Count; i++) WriteItem(json, values[i], caller);
+                else
+                    foreach (KeyValuePair<string, object?> item in caller.Items(items)) WriteItem(json, item, caller);
                 json.WriteEndObject();
             }
             else json.WriteStringValue(caller.Text(scope, null, CultureInfo.InvariantCulture));

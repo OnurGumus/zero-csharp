@@ -55,6 +55,12 @@ Part("calls", b => b.AddConsole(), f =>
     log.LogInformation(5, "id {A}", "x");
     log.LogInformation("array {A} {B}", new[] { "p", "q" });
     log.LogInformation("numbers {A}", new[] { 1, 2 });
+    // One value, unless it is declared as an array.
+    object[] pair = [5, "r"];
+    log.LogInformation("array {A} {B}", pair);
+    log.LogInformation("one {A}", (object)pair);
+    log.LogInformation("one {A}", (IEnumerable<object>)pair);
+    using (log.BeginScope("one {A}", (object)pair)) log.LogInformation("one {A} {B}", (object)new[] { "p", "q" }, pair);
     log.LogInformation("seven {A}{B}{C}{D}{E}{F}{G}", 1, 2, 3, 4, 5, 6, 7);
     log.Log(LogLevel.Warning, "log {A}", 1.5);
     log.LogInformation("{{x}} {A,-4}|{B:X4}|{{{A}}}", 1, 255, 3);

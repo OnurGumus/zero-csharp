@@ -143,6 +143,14 @@ info: Calls[0]
 info: Calls[0]
       numbers 1, 2
 info: Calls[0]
+      array 5 r
+info: Calls[0]
+      one 5, r
+info: Calls[0]
+      one 5, r
+info: Calls[0]
+      one p, q 5, r
+info: Calls[0]
       seven 1234567
 warn: Calls[0]
       log 1.5

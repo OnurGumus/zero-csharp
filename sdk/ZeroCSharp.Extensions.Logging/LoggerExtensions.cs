@@ -129,8 +129,10 @@ namespace Microsoft.Extensions.Logging
             round.Dispose();
         }
 
-        // An array of objects or strings is the values themselves, as for params.
-        static object?[] Spread(object? value) => value as object?[] ?? [value];
+        // An argument declared as an array of objects or strings is the values
+        // themselves, as for params. One declared as an object is one value.
+        static object?[] Spread<T>(T value) =>
+            Array.Empty<T>() is object?[][] ? value as object?[] ?? [value] : [value];
 
         [OverloadResolutionPriority(3)] public static void LogTrace(this ILogger logger, EventId eventId, Exception? exception, string? message) => Write(logger, LogLevel.Trace, eventId, exception, message);
         [OverloadResolutionPriority(3)] public static void LogTrace<T0>(this ILogger logger, EventId eventId, Exception? exception, string? message, T0 arg0) => Write(logger, LogLevel.Trace, eventId, exception, message, arg0);

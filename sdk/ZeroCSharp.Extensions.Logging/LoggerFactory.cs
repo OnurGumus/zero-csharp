@@ -229,8 +229,11 @@ namespace Microsoft.Extensions.Logging
 
         public void Dispose()
         {
-            if (_disposed) return;
-            _disposed = true;
+            lock (_gate)
+            {
+                if (_disposed) return;
+                _disposed = true; // nobody adds to _owned from here on
+            }
             foreach (ILoggerProvider provider in _owned)
             {
                 // One that fails doesn't keep the others open. As in .NET, nobody hears of it.

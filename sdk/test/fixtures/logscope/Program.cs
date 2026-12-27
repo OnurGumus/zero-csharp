@@ -171,7 +171,7 @@ static class Work
         using var scope = Temporary.Open();
         if (log.IsEnabled(LogLevel.Debug)) log.LogDebug("hidden");
     }
-#elif INHERITED
+#elif INHERITED || DEFAULT
     public static void Refused(ILogger log)
     {
         using var scope = Temporary.Open();
@@ -218,6 +218,14 @@ abstract class NoLog : ILogger
     public abstract bool IsEnabled(LogLevel level);
     public IDisposable? BeginScope(object state) => null;
     public void Log(LogLevel level, EventId id, LogValues state, Exception? exception, Func<LogValues, Exception?, string> formatter) { }
+}
+#endif
+
+#if DEFAULT
+interface ICurious : ILogger
+{
+    static string s_asked = "";
+    bool ILogger.IsEnabled(LogLevel level) { s_asked = "asked for " + level; return true; }
 }
 #endif
 

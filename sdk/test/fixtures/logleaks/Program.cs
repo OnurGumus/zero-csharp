@@ -14,6 +14,15 @@ Measure.Growth("date", json, 0, static (log, i) => log.LogInformation("{T:yyyy-M
 Measure.Growth("exception", json, 0, static (log, i) => log.LogError(Measure.Error, "failed {I}", i));
 Measure.Growth("hidden", text, 0, static (log, i) => log.LogDebug("hidden {I}", i));
 Measure.Growth("unused scope", text, 0, static (log, i) => { using (log.BeginScope("request {I}", i)) { } });
+Measure.Growth("native numbers", json, 0, static (log, i) => log.LogInformation("{I} {U} {H}", (nint)i, (nuint)7, (Half)1.5));
+Measure.Growth("nobody", Microsoft.Extensions.Logging.Abstractions.NullLogger<Measure>.Instance, 0, static (log, i) =>
+{
+    using (log.BeginScope("request {I}", i)) log.LogInformation("{I} {S}", i, "text");
+});
+// The scope is made once, and written with each message.
+ILogger inside = LoggerFactory.Create(b => b.AddJsonConsole(o => o.IncludeScopes = true)).CreateLogger("inside");
+using (inside.BeginScope("request {Id} {Name}", 7, "seven"))
+    Measure.Growth("json scope", inside, 0, static (log, i) => log.LogInformation("{I}", i));
 // The exception itself is the caller's.
 Measure.Growth("too few values", text, 1500, static (log, i) =>
 {

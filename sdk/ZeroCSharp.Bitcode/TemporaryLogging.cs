@@ -67,7 +67,7 @@ static partial class TemporaryCheck
     {
         // By what it takes: a class may inherit it from one that isn't an ILogger itself.
         foreach (var asked in module.GetTypes().SelectMany(t => t.Methods).Where(m => m.Name.EndsWith("IsEnabled") &&
-            !m.DeclaringType.IsInterface && Takes(m, Logging + "LogLevel")))
+            !(m.IsAbstract && m.DeclaringType.IsInterface) && Takes(m, Logging + "LogLevel")))
             if (!asked.HasBody || asked.Body.Instructions.Any(i => i.OpCode.Code is Code.Newobj or Code.Newarr or Code.Box or
                 Code.Call or Code.Callvirt or Code.Calli or Code.Stsfld or Code.Stfld or Code.Stobj or Code.Stind_Ref or Code.Stelem_Ref))
                 return asked.DeclaringType.Name + ".IsEnabled";
