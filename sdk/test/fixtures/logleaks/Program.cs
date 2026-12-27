@@ -81,6 +81,19 @@ var consoles = new ServiceCollection().AddLogging(b => b.AddConsole()).BuildServ
 Measure.Growth("console provider", consoles.GetRequiredService<ILoggerProvider>().CreateLogger("direct"), 0,
     static (log, i) => log.LogInformation("{I} {S}", i, "text"));
 
+// A factory made in a scope goes with it, and so does its provider. An older one may keep its logger and the name.
+var requests = new ServiceCollection().AddSingleton<Quiet>().AddScoped<Request>().AddScoped<OlderProvider>().BuildServiceProvider();
+Measure.Growth("factory in a scope", text, 0, (log, i) =>
+{
+    using var scope = requests.CreateScope();
+    scope.ServiceProvider.GetRequiredService<Request>();
+});
+Measure.Growth("factory with an older provider", text, 150, (log, i) =>
+{
+    using var scope = requests.CreateScope();
+    scope.ServiceProvider.GetRequiredService<OlderProvider>();
+});
+
 // Objects older than a scope outlive what is made in it, also in one arena.
 var work = Arena.Create();
 Order early;
@@ -121,6 +134,29 @@ for (int t = 0; t < tasks.Length; t++)
 }
 Task.WaitAll(tasks);
 Console.Error.WriteLine("logging leaves nothing behind");
+
+sealed class Request
+{
+    public Request() => new LoggerFactory([new Quiet()]).CreateLogger("a category of this request").LogInformation("{A}", 1);
+}
+
+sealed class OlderProvider
+{
+    public OlderProvider(Quiet provider) => new LoggerFactory([provider]).CreateLogger("a category of this request").LogInformation("{A}", 1);
+}
+
+sealed class Quiet : ILoggerProvider
+{
+    public ILogger CreateLogger(string category) => new Named(category);
+    public void Dispose() { }
+
+    sealed class Named(string category) : ILogger, IKeepsNothing
+    {
+        public bool IsEnabled(LogLevel level) => category.Length > 0;
+        public IDisposable? BeginScope(object state) => null;
+        public void Log(LogLevel level, EventId id, LogValues state, Exception? exception, Func<LogValues, Exception?, string> formatter) { }
+    }
+}
 
 /// <summary>Logs each message once more.</summary>
 sealed class Twice : ILoggerProvider, ILogger, IKeepsNothing

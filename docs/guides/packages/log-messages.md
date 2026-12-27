@@ -262,6 +262,7 @@ the line is freed before it returns.
 | A value of a class of your own, or a list | what its `ToString()` or the list creates to be read |
 | More than six values, or `null` written as a value | an array and the numbers in it, about 250 bytes for seven |
 | `BeginScope`, if scopes are shown | the scope, a few hundred bytes |
+| A `LoggerFactory` that each request makes, with one provider of your own for all of them | the logger that the provider makes for each category. Make the factory once |
 
 Your own `ToString()` may keep its text in a field, as `_text ??= "order " + Id` does. That is safe: the console never
 runs your code in the memory that the logger frees.

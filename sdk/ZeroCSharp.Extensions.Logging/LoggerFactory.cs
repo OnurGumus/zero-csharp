@@ -211,8 +211,19 @@ namespace Microsoft.Extensions.Logging
         Sink NewSink(ILoggerProvider provider, string category)
         {
             LoggerFilterRule? rule = _filters.Select(provider, category);
-            return new Sink(provider.CreateLogger(category), category,
+            return new Sink(LoggerOf(provider, category), category,
                 rule == null ? _filters.MinLevel : rule.LogLevel ?? LogLevel.Trace, rule?.Filter);
+        }
+
+        // A scoped service may make a factory. A provider from before the scope
+        // lives longer, and may keep the logger, the name or what it makes now,
+        // such as a file. So those stay.
+        ILogger LoggerOf(ILoggerProvider provider, string category)
+        {
+            if (_home.IsHeap || provider is Console.ConsoleLoggerProvider || Caller.Here().Owns(provider))
+                return provider.CreateLogger(category);
+            using var own = Caller.EnterHeap();
+            return provider.CreateLogger(new string(category.AsSpan()));
         }
 
         public void AddProvider(ILoggerProvider provider)

@@ -48,6 +48,11 @@ for (int i = 0; i < 20; i++)
     using (var scope = named.CreateScope()) scope.ServiceProvider.GetRequiredService<Named>().Other(i);
 kept.Print();
 
+// A provider may live longer than a factory that a scoped service makes.
+var makers = new ServiceCollection().AddSingleton<Remembers>().AddScoped<Maker>().BuildServiceProvider();
+for (int i = 0; i < 20; i++)
+    using (var scope = makers.CreateScope()) scope.ServiceProvider.GetRequiredService<Maker>();
+
 // With an allocator of the program's own there is no arena to look in.
 OwnAllocator.Log(LoggerFactory.Create(b => b.AddConsole()).CreateLogger("own"), problem);
 
@@ -201,6 +206,34 @@ static class Work
 }
 
 sealed class Line { public static readonly Line Last = new(); }
+
+/// <summary>Keeps its first logger for good, although each message is done with when Log returns.</summary>
+sealed class Remembers : ILoggerProvider
+{
+    ILogger? _first;
+    public ILogger CreateLogger(string category) => _first ??= new Titled(category);
+    public void Dispose() { }
+
+    sealed class Titled(string category) : ILogger, IKeepsNothing
+    {
+        public bool IsEnabled(LogLevel level) => true;
+        public IDisposable? BeginScope(object state) => null;
+        public void Log(LogLevel level, EventId id, LogValues state, Exception? exception, Func<LogValues, Exception?, string> formatter) =>
+            Console.WriteLine(category + ": " + formatter(state, exception));
+    }
+}
+
+sealed class Maker
+{
+    static int s_count;
+    public Maker(Remembers provider)
+    {
+        int number = ++s_count;
+        var factory = new LoggerFactory([provider]);
+        ILogger log = factory.CreateLogger("category made in scope " + number);
+        if (number is 1 or 20) log.LogInformation("Logged in scope {Number}", number);
+    }
+}
 
 static class OwnAllocator
 {
