@@ -1333,6 +1333,45 @@ EOF
     if run_in "$dir" injection-gpu build -p:ZeroGpu=Metal || ! grep -q "error ZERO034: ZeroCSharp.DependencyInjection can't be used" "$LOG"; then
         fail "$name" "a project with GPU kernels wasn't refused"; return
     fi
+    # Without variance in interface calls, as on the Uno R4, delegates are still converted.
+    dir=$(fixture injectionguide injection-novariance)
+    cat > "$dir/Program.cs" <<'EOF'
+using System;
+using System.Collections.Generic;
+using Microsoft.Extensions.DependencyInjection;
+
+Func<string> text = () => "a text";
+Action<IComparable> print = value => Console.WriteLine(value);
+using (var provider = new ServiceCollection().AddSingleton<Func<object>>(text).AddSingleton(typeof(Func<IComparable>), text)
+    .AddSingleton(typeof(Func<object>[]), new Func<string>[] { text }).AddSingleton(typeof(Action<string>), print)
+    .AddSingleton(typeof(IEnumerable<string>[]), new List<string>[] { ["in a list"] }).BuildServiceProvider())
+{
+    Console.WriteLine(provider.GetRequiredService<Func<object>>()());
+    Console.WriteLine(provider.GetRequiredService<Func<IComparable>>()());
+    Console.WriteLine(provider.GetRequiredService<Func<object>[]>()[0]());
+    provider.GetRequiredService<Action<string>>()("printed");
+    foreach (string line in provider.GetRequiredService<IEnumerable<string>[]>()[0]) Console.WriteLine(line);
+}
+try
+{
+    using var provider = new ServiceCollection().AddSingleton(typeof(Func<string>), new object()).BuildServiceProvider();
+    provider.GetRequiredService<Func<string>>();
+}
+catch (ArgumentException) { Console.WriteLine("an unrelated object"); }
+if (args.Length == 0) return;
+Func<List<string>> lists = () => ["a"];
+new ServiceCollection().AddSingleton(typeof(Func<IEnumerable<object>>), lists);
+Console.WriteLine("accepted");
+EOF
+    if ! run_in "$dir" injection-novariance build -p:ZeroVariantDispatch=false; then fail "$name" "ZeroVariantDispatch=false failed to build"; return; fi
+    program=$(exe "$dir/bin/Debug/$TFM/injectionguide")
+    LOG=$WORK/injection-novariance-run.log
+    if ! run_limited 60 "$LOG" "$program" || [ "$(tr -d '\r' < "$LOG")" != "$(printf '%s\n' 'a text' 'a text' 'a text' printed 'in a list' 'an unrelated object')" ]; then
+        fail "$name" "wrong answers with ZeroVariantDispatch=false"; return
+    fi
+    if run_limited 60 "$LOG" "$program" more || ! grep -q "need generic variance" "$LOG"; then
+        fail "$name" "a conversion that needs variance was accepted"; return
+    fi
     pass "$name"
 
     # Registrations are rewritten wherever native code is built.
