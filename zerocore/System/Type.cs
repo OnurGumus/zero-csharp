@@ -60,6 +60,20 @@ namespace System
             return result;
         }
 
+        /// <summary>typeof(List&lt;int&gt;) and typeof(List&lt;&gt;), but not an array of either.</summary>
+        public bool IsGenericType => _type->IsGeneric || _type->IsGenericDefinition;
+
+        /// <summary>typeof(List&lt;&gt;).</summary>
+        public bool IsGenericTypeDefinition => _type->IsGenericDefinition;
+
+        /// <summary>typeof(List&lt;&gt;) for typeof(List&lt;int&gt;) and for itself.</summary>
+        public Type GetGenericTypeDefinition()
+        {
+            if (_type->IsGenericDefinition) return this;
+            if (!_type->IsGeneric) throw new InvalidOperationException("This operation is only valid on generic types.");
+            return Of(_type->GenericDefinition);
+        }
+
         public static bool operator ==(Type? a, Type? b)
             => (object?)a == (object?)b || ((object?)a != null && (object?)b != null && a._type == b._type);
 
