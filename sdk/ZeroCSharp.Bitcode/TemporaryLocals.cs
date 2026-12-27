@@ -59,12 +59,18 @@ static partial class TemporaryCheck
                 Go(h.FilterStart, way);
             }
         }
-        foreach (var op in body)
-        {
-            Throws(op, null);
-            if (op.OpCode.Code is Code.Leave or Code.Leave_S && !region.Contains((Op)op.Operand))
-                Leave(new Exit(op, 0, null));
-        }
+        // From where the scope puts a value there. A finally in the scope can
+        // have been reached in several ways: start at every way out instead.
+        var puts = body.Where(i => Local(i) == slot && !IsLoad(i) && !StoresNull(method, i)).ToList();
+        if (!puts.Any(i => handlers.Any(h => InHandler(i, h))))
+            foreach (var op in puts) Go(op.Next, null);
+        else
+            foreach (var op in body)
+            {
+                Throws(op, null);
+                if (op.OpCode.Code is Code.Leave or Code.Leave_S && !region.Contains((Op)op.Operand))
+                    Leave(new Exit(op, 0, null));
+            }
         foreach (var op in stores ?? []) Go(op.Next, null);
         while (work.TryPop(out var next))
         {
@@ -73,8 +79,8 @@ static partial class TemporaryCheck
             if (Local(op) == slot)
             {
                 // A store in the scope, as in a finally on the way out, can
-                // put another temporary value there.
-                if (op.OpCode.Name.StartsWith("stloc") && !region.Contains(op)) continue;
+                // put another temporary value there, but null holds nothing.
+                if (op.OpCode.Name.StartsWith("stloc") && (!region.Contains(op) || StoresNull(method, op))) continue;
                 if (op.OpCode.Name.StartsWith("ldloc") && !region.Contains(op)) reads.Add(op);
             }
             if (op.OpCode.Code is Code.Leave or Code.Leave_S)
@@ -107,17 +113,22 @@ static partial class TemporaryCheck
             return false;
         var code = method.Body.Instructions;
         var stores = code.Where(i => Local(i) == slot && i.OpCode.Name.StartsWith("stloc")).ToList();
-        var others = stores.Where(i => !region.Contains(i) && (i.Previous?.OpCode.Code != Code.Ldnull ||
-            code.Any(j => j.Operand == i || j.Operand is Op[] arms && arms.Contains(i)))).ToList();
-        // Where a finally or catch goes on depends on what ran it.
-        if (others.Any(i => method.Body.ExceptionHandlers.Any(h => InHandler(i, h)))) return false;
+        var others = stores.Where(i => !region.Contains(i) && !StoresNull(method, i)).ToList();
+        // Where a finally, a catch or its filter goes on depends on what ran it.
+        if (others.Any(i => method.Body.ExceptionHandlers.Any(h => InHandler(i, h) ||
+            h.FilterStart != null && Within(i, h.FilterStart, h.HandlerStart)))) return false;
         // An out argument in the scope is a store as well.
-        bool comesBack = canReopen && body.Any(i => Local(i) == slot && !i.OpCode.Name.StartsWith("ldloc.") &&
-            i.OpCode.Code is not (Code.Ldloc or Code.Ldloc_S));
+        bool comesBack = canReopen && body.Any(i => Local(i) == slot && !IsLoad(i));
         if (others.Count == 0 && !comesBack) return true;
         ReadAfterScope(method, comesBack ? body : [], region, slot, opening, out bool reopens, others);
         return !reopens;
     }
+
+    static bool IsLoad(Op op) => op.OpCode.Name == "ldloc" || op.OpCode.Name.StartsWith("ldloc.");
+
+    static bool StoresNull(MethodDefinition method, Op store) =>
+        store.Previous?.OpCode.Code == Code.Ldnull &&
+        !method.Body.Instructions.Any(i => i.Operand == store || i.Operand is Op[] arms && arms.Contains(store));
 
     static bool InHandler(Op op, ExceptionHandler h) =>
         op.Offset >= h.HandlerStart.Offset && (h.HandlerEnd == null || op.Offset < h.HandlerEnd.Offset);

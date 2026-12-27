@@ -142,6 +142,42 @@ static class Program
         return error == null ? "no error" : "an error";
     }
 
+    static void Close(Stream? stream) => stream?.Dispose();
+
+    static void Label(Box? box, string text)
+    {
+        if (box != null) box.Text = text.Trim();
+    }
+
+    // A helper gets the null, and a variable is cleared for the next round.
+    static int Cleared(string name, string text, int[] numbers)
+    {
+        int total = 0;
+        Stream? stream = null;
+        string? line = null;
+        foreach (int number in numbers)
+        {
+            using var scope = Temporary.Open();
+            Box? box = null;
+            try
+            {
+                stream = File.OpenRead(name);
+                line = text.Trim();
+                box = new Box();
+                total += stream.ReadByte() / number;
+            }
+            finally
+            {
+                Close(stream);
+                Label(box, text);
+                total += line == null ? 0 : line.Length;
+                stream = null;
+                line = null;
+            }
+        }
+        return total;
+    }
+
     static int Nulls(string text, int[] numbers, int at)
     {
         using var scope = Temporary.Open();
@@ -395,6 +431,52 @@ static class Program
         }
     }
 
+    static void Replace(Box? box, string text, Box outer)
+    {
+        box = box == null ? outer : box;
+        if (box != null) box.Text = text.Trim();
+    }
+
+    static void BadHelper(string text, Box outer)
+    {
+        using var scope = Temporary.Open();
+        Replace(null, text, outer);
+    }
+
+    // Cleared on one path only.
+    static void BadClear(string text, int[] numbers)
+    {
+        string? line = null;
+        foreach (int number in numbers)
+        {
+            using var scope = Temporary.Open();
+            try
+            {
+                Console.WriteLine(100 / number);
+                line = text.Trim();
+            }
+            finally
+            {
+                Console.WriteLine(line ?? "none");
+                if (number > 1) line = null;
+            }
+        }
+    }
+
+    static bool Seen(Box box) => box.Text == "";
+
+    // The filter runs, and stores, before the catch.
+    static void BadFilter(string text, int[] numbers, int at, Box outer)
+    {
+        Box? box = null;
+        try { Console.WriteLine(numbers[at]); }
+        catch (Exception) when (Seen(box = outer)) { }
+        using (Temporary.Open())
+        {
+            if (box != null) box.Text = text.Trim();
+        }
+    }
+
     static void BadLater(string text, int[] numbers, Box outer)
     {
         Box? box = null;
@@ -485,7 +567,8 @@ static class Program
             if (Work(" tea ", numbers, 0) != 10 || Work(" tea ", numbers, 1) != 6) return 1;
             if (Rounds(" tea ", numbers) != 21) return 2;
             if (FirstByte("byte.txt") != 65 || LastByte("byte.txt", 2) != 65 ||
-                TryFirst("byte.txt") != 65 || TryFirst("missing.txt") != 0 || Twice("byte.txt") != 130 || Nulls(" tea ", numbers, 0) != 10) return 8;
+                TryFirst("byte.txt") != 65 || TryFirst("missing.txt") != 0 || Twice("byte.txt") != 130 ||
+                Cleared("byte.txt", " tea ", numbers) != 15 || Nulls(" tea ", numbers, 0) != 10) return 8;
             if (Opened("byte.txt") != 65 || StaysNull(5) != 5) return 14;
             Unset(" tea ", numbers, 0);
             Inner(" tea ", numbers, 0, kept);
@@ -509,6 +592,7 @@ static class Program
             try { FirstByte("missing.txt"); return 12; } catch (FileNotFoundException) { }
             if (kept.Text != "") return 13;
             try { Twice("missing.txt"); return 17; } catch (FileNotFoundException) { }
+            try { Cleared("missing.txt", " tea ", numbers); return 19; } catch (FileNotFoundException) { }
             if (UsesNull(i) != "an error") return 18;
             try { Opened("missing.txt"); return 15; } catch (FileNotFoundException) { }
             try { Unset(" tea ", numbers, 2); return 16; } catch (NullReferenceException) { }

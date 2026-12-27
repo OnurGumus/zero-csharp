@@ -671,7 +671,11 @@ static partial class TemporaryCheck
                         loadedArg = loadedArg with { Receiver = TemporaryReceiver.StringArray };
                     if (!library && LoadedParameter(method, op)?.ParameterType.MetadataType == MetadataType.String)
                         loadedArg = loadedArg with { Receiver = TemporaryReceiver.StringKey };
-                    loadedArg = loadedArg with { Truth = Truth.Unknown };
+                    // A null argument is null in the helper too, unless that
+                    // stores something else in the parameter.
+                    if (loadedArg.Truth != Truth.Null || method.Body.Instructions.Any(i => i.Operand is ParameterDefinition set &&
+                        set == LoadedParameter(method, op) && i.OpCode.Code is Code.Starg or Code.Starg_S or Code.Ldarga or Code.Ldarga_S))
+                        loadedArg = loadedArg with { Truth = Truth.Unknown };
                     stack.Add(work != null && LoadedParameter(method, op) == work
                         ? new Value(TemporaryOrigin.Outside, null, TemporaryReceiver.WorkArena)
                         : loadedArg);
