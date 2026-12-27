@@ -468,6 +468,10 @@ public static class Program
             {
                 if (!map.TryGet(1, out int two) || two != 2 || !names.TryGet("Ada", out int three) || three != 3)
                     wrong++;
+                // Its arena is the opening thread's, and still open.
+                if (Catch.Run(() => { names.Set("Eve", 4); }) is not InvalidOperationException error ||
+                    error is ObjectDisposedException)
+                    wrong++;
             });
             worker.Start();
             worker.Join();

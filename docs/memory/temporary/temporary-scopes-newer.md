@@ -299,7 +299,8 @@ The helper may use the arena until the scope closes. Don't save the handle, retu
 or destroy it. The native SDK checks the helper too. On .NET the GC still owns managed objects,
 and closing the scope reclaims memory allocated explicitly in the arena. Using a saved
 handle to allocate after disposal throws `ObjectDisposedException` on .NET, even if a new
-scope has already reused the same memory.
+scope has already reused the same memory. Allocating with it on another thread or fiber than
+the one that opened the scope throws `InvalidOperationException`.
 
 <a id="reuse-an-arena-you-own"></a>
 

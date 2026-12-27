@@ -169,7 +169,12 @@ public static partial class Temporary
                 if (!Arena.ScopeRecords.IsOpen(_objects.Record, _objects.Generation))
                     return;
                 if (Arena.CurrentAllocator().Context != _objects.State)
+#if ZERO_DOTNET
+                    // No build check has made sure that a using closes them.
+                    Environment.FailFast("Temporary.Open: close the innermost scope first (open each with using: an exception skips a Dispose call of your own)");
+#else
                     Environment.FailFast("Temporary.Open: close the innermost scope first");
+#endif
 #if ZERO_DOTNET
                 Arena.CloseTemporary(_objects.Record);
 #endif
@@ -338,6 +343,8 @@ public partial struct Arena
             // SAFETY: only open scopes on this thread are linked here.
             for (var record = t_temporary; record != null; record = record->PreviousTemporary)
                 if (record->BorrowId == id) return (State*)record->BorrowState;
+            if (FindBorrow(id) != null)
+                throw new InvalidOperationException("Temporary.Open: only the thread or fiber that opened the scope can use its arena");
         }
         throw new ObjectDisposedException(nameof(Temporary.Scope));
     }
@@ -419,11 +426,22 @@ public partial struct Arena
             Arena self = this;
             nuint id = Unsafe.As<Arena, nuint>(ref self);
             if (!IsBorrowHandle(id)) return this;
-            for (var record = (ScopeRecord*)Volatile.Read(ref s_made); record != null; record = record->NextMade)
-                if (Volatile.Read(ref record->BorrowId) == id)
-                    return new Arena { _state = (State*)record->BorrowState };
+            var record = FindBorrow(id);
+            if (record != null) return new Arena { _state = (State*)record->BorrowState };
         }
         throw new ObjectDisposedException(nameof(Temporary.Scope));
+    }
+
+    // The open scope a borrowed handle names, whichever thread opened it.
+    static ScopeRecord* FindBorrow(nuint id)
+    {
+        unsafe
+        {
+            // SAFETY: records are never freed.
+            var record = (ScopeRecord*)Volatile.Read(ref s_made);
+            while (record != null && Volatile.Read(ref record->BorrowId) != id) record = record->NextMade;
+            return record;
+        }
     }
 #endif
 
