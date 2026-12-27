@@ -111,6 +111,9 @@ public partial struct Arena
     {
         if (!DebugChecks)
             return;
+#if ZERO_DOTNET
+        arena = arena.OnAnyThread();
+#endif
         if (arena._state != null && !arena.IsLive(item, size))
         {
             // SAFETY: the state is live; see the note above BlockCount.

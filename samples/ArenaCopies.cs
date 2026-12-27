@@ -422,6 +422,60 @@ public static class Program
         if (key != "Ada" || group != "Ada") Environment.FailFast("temporary key overwritten");
     }
 
+    // A throw can leave a scope open that no using closes. Catch.Run ends
+    // the round then, as natively, and the scopes around it still close.
+    static void CheckAbandoned(Arena owner)
+    {
+        nuint before = owner.Used;
+        Arena saved = default;
+        for (int i = 0; i < 2; i++)
+        {
+            using var outer = Temporary.Open();
+            var error = Catch.Run(() =>
+            {
+                // SAFETY: Catch.Run closes both rounds.
+                unsafe
+                {
+                    var first = Temporary.Open(owner);
+                    saved = first.Arena;
+                    _ = StrBuilder.Create(saved).Append(42);
+                    var second = Temporary.Open();
+                    throw new InvalidOperationException(Str.Format(second.Arena, $"left {42}"));
+                }
+            });
+            if (error?.Message != "left 42" || owner.Used != before || !StrBuilder.Create(outer.Arena).Append(42))
+                Environment.FailFast("a scope left open by a throw");
+            if (Catch.Run(() => { _ = saved.Used; }) is not ObjectDisposedException)
+                Environment.FailFast("a handle outlived the scope a throw left open");
+        }
+    }
+
+    // Debug builds check that a collection's memory is live on every read,
+    // also on threads other than the one that opened the round.
+    static void CheckWorkerReads()
+    {
+        bool checks = Arena.DebugChecks;
+        Arena.DebugChecks = true;
+        try
+        {
+            using var round = Temporary.Open();
+            var map = Dict<int, int>.Create(round.Arena);
+            var names = StrDict<int>.Create(round.Arena);
+            map.Set(1, 2);
+            names.Set("Ada", 3);
+            int wrong = 0;
+            var worker = new System.Threading.Thread(() =>
+            {
+                if (!map.TryGet(1, out int two) || two != 2 || !names.TryGet("Ada", out int three) || three != 3)
+                    wrong++;
+            });
+            worker.Start();
+            worker.Join();
+            if (wrong != 0) Environment.FailFast("a worker read the wrong value");
+        }
+        finally { Arena.DebugChecks = checks; }
+    }
+
     static int CheckWorkerKeys(Arena arena)
     {
         var map = StrDict<int>.Create(arena);
@@ -577,6 +631,8 @@ public static class Program
         CheckClosedHandle(scratch);
         if (scratch.Used != 0) Environment.FailFast("owner not restored");
         CheckArenaStrings(scratch);
+        CheckAbandoned(scratch);
+        CheckWorkerReads();
 #endif
         Func<int> count = () => In(scratch, new int[1]) ? 42 : -1;
         Func<int[]> input = static () => s_input;

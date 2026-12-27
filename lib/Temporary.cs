@@ -125,7 +125,7 @@ public static partial class Temporary
                 _objects.Mark = mark;
                 _objects.FreeOnDispose = mark.Owner != null;
 #if ZERO_DOTNET
-                Arena.OpenTemporary(_objects.Record, _objects.State);
+                Arena.OpenTemporary(_objects.Record, _objects.State, mark);
 #endif
             }
         }
@@ -288,14 +288,14 @@ public partial struct Arena
     [ThreadStatic] static ScopeRecord* t_temporary;
     static long s_lastBorrow;
 
-    internal static void OpenTemporary(ScopeRecord* record, void* state)
+    internal static void OpenTemporary(ScopeRecord* record, void* state, Mark mark)
     {
         unsafe
         {
             // SAFETY: the object scope keeps the record until CloseTemporary.
             record->PreviousTemporary = t_temporary;
             record->BorrowState = state;
-            record->BorrowId = 0;
+            record->BorrowMark = mark;
             t_temporary = record;
             ((State*)state)->OpenRounds++;
         }
@@ -308,9 +308,10 @@ public partial struct Arena
             // SAFETY: the getter checked this record's generation.
             if (record->BorrowId == 0)
             {
-                record->BorrowId = BorrowHandle((ulong)Interlocked.Increment(ref s_lastBorrow));
-                if (record->BorrowId == 0)
+                nuint id = BorrowHandle((ulong)Interlocked.Increment(ref s_lastBorrow));
+                if (id == 0)
                     Environment.FailFast("Temporary.Open: no more arena handles");
+                Volatile.Write(ref record->BorrowId, id); // OnAnyThread reads it
             }
             return new Arena { _state = (State*)record->BorrowId };
         }
@@ -349,8 +350,80 @@ public partial struct Arena
         {
             // SAFETY: unlink before the object scope returns its record.
             t_temporary = record->PreviousTemporary;
-            ((State*)record->BorrowState)->OpenRounds--;
+            Forget(record);
         }
+    }
+
+    static unsafe void Forget(ScopeRecord* record)
+    {
+        unsafe
+        {
+            // SAFETY: the caller's open record, whose arena is still live.
+            ((State*)record->BorrowState)->OpenRounds--;
+            Volatile.Write(ref record->BorrowId, 0);
+            record->BorrowState = null;
+        }
+    }
+
+    // A throw jumped out of a scope that no using closes, and Catch.Run gives
+    // its record back: end the round too, as the native cleanup ticket does.
+    // What the exception carries is the collector's (Str.HandOut).
+    static unsafe void AbandonTemporary(ScopeRecord* record)
+    {
+        unsafe
+        {
+            // SAFETY: the scope is open, so its record is on this thread's list.
+            var memory = new Arena { _state = (State*)record->BorrowState };
+            if (t_temporary == record)
+                t_temporary = record->PreviousTemporary;
+            else
+                for (var inner = t_temporary; inner != null; inner = inner->PreviousTemporary)
+                    if (inner->PreviousTemporary == record)
+                    {
+                        inner->PreviousTemporary = record->PreviousTemporary;
+                        break;
+                    }
+            Forget(record);
+            if (record->BorrowMark.Owner != null)
+                memory.Restore(record->BorrowMark);
+            else
+                TemporaryPool.Return(memory);
+        }
+    }
+
+    static nint s_made; // every ScopeRecord, which are never freed
+
+    static unsafe void ListMade(ScopeRecord* record)
+    {
+        unsafe
+        {
+            // SAFETY: a new record, which no one else has yet.
+            nint head;
+            do
+            {
+                head = Volatile.Read(ref s_made);
+                record->NextMade = (ScopeRecord*)head;
+            }
+            while (Interlocked.CompareExchange(ref s_made, (nint)record, head) != head);
+        }
+    }
+
+    // This arena for the debug checks of a collection in it. They also run on
+    // threads that read the collection but didn't open the round, where a
+    // borrowed handle isn't resolved for anything else.
+    internal readonly Arena OnAnyThread()
+    {
+        unsafe
+        {
+            // SAFETY: an Arena is one word, and records are never freed.
+            Arena self = this;
+            nuint id = Unsafe.As<Arena, nuint>(ref self);
+            if (!IsBorrowHandle(id)) return this;
+            for (var record = (ScopeRecord*)Volatile.Read(ref s_made); record != null; record = record->NextMade)
+                if (Volatile.Read(ref record->BorrowId) == id)
+                    return new Arena { _state = (State*)record->BorrowState };
+        }
+        throw new ObjectDisposedException(nameof(Temporary.Scope));
     }
 #endif
 
