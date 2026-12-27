@@ -111,7 +111,7 @@ namespace Microsoft.Extensions.Logging.Console
         public void Dispose() { }
     }
 
-    sealed class ConsoleLogger(string category, ConsoleSettings settings, bool colors, bool errorColors) : ILogger
+    sealed class ConsoleLogger(string category, ConsoleSettings settings, bool colors, bool errorColors) : ILogger, IKeepsNothing
     {
         static readonly Lock s_console = new(); // a message isn't cut in two by another thread's
 

@@ -51,7 +51,7 @@ Part("text from outside", b => b.AddSimpleConsole(o => o.IncludeScopes = true), 
 {
     ILogger log = f.CreateLogger("cat\u001Begory");
     using (log.BeginScope("scope\u001B[1m"))
-        log.LogError("a\u001B[2J {Name}\tb\nc\u007F d\u0085 e\u009F f\0 g\u00A0h", "Bob\u001B[1;1H");
+        log.LogError("a\u001B[2J {Name}\tb" + Environment.NewLine + "c\u007F d\u0085 e\u009F f\0 g\u00A0h", "Bob\u001B[1;1H");
 });
 Part("calls", b => b.AddConsole(), f =>
 {
@@ -224,7 +224,7 @@ void Messages(string title, Action<ILoggingBuilder> add)
         log.LogInformation("Order {Id} costs {Price:F2} at {When:yyyy-MM-dd} {{braces}} {Missing}", 7, 12.5, new DateTime(2026, 12, 27), null);
         log.LogInformation("list {Items} {Aligned,6}|{Left,-6}|", "1, 2", 5, "ab");
         log.LogWarning(new EventId(5, "Named"), "with id");
-        log.LogCritical("line one\nline two");
+        log.LogCritical("line one" + Environment.NewLine + "line two"); // .NET indents after the system's line end only
         log.LogInformation("no values {Really}");
         log.LogInformation(null);
         using (log.BeginScope("request {Id}", 42))

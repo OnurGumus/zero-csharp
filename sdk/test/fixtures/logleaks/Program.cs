@@ -76,6 +76,11 @@ twice.Next = LoggerFactory.Create(b => b.AddProvider(twice).AddProvider(new Aske
 Measure.Growth("passed on", twice.Next, 0, static (log, i) => log.LogInformation("{I} {S}", i, "text"));
 screen.WriteLine($"passed on {twice.Count > 0 && twice.Count % 2 == 0}");
 
+// The console keeps nothing either way: taken from its provider, or from a factory.
+var consoles = new ServiceCollection().AddLogging(b => b.AddConsole()).BuildServiceProvider();
+Measure.Growth("console provider", consoles.GetRequiredService<ILoggerProvider>().CreateLogger("direct"), 0,
+    static (log, i) => log.LogInformation("{I} {S}", i, "text"));
+
 // Objects older than a scope outlive what is made in it, also in one arena.
 var work = Arena.Create();
 Order early;

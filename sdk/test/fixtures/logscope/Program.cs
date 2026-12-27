@@ -234,8 +234,8 @@ sealed class Named(ILogger<Named> log, ILoggerFactory factory)
     {
         log.Log(LogLevel.Information, 7, new LogValues("Its own {Text} {Number}", "text " + s_count, s_count + 1.5), null,
             static (state, _) => state.ToString());
-        // Without a state, all there is to keep is the formatter's text.
-        log.Log(LogLevel.Information, 8, null!, null, static (_, _) => "made by the formatter " + s_count);
+        // Without a state, there are still the event's name and the formatter's text to keep.
+        log.Log(LogLevel.Information, new EventId(8, "event " + s_count), null!, null, static (_, _) => "made by the formatter " + s_count);
         return true;
     }
     public void Say()

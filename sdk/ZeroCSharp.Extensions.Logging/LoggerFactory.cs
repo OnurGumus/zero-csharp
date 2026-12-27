@@ -253,7 +253,7 @@ namespace Microsoft.Extensions.Logging
     {
         internal readonly ILogger Logger = logger;
         internal readonly Console.ConsoleLogger? Console = logger as Console.ConsoleLogger;
-        internal readonly bool KeepsNothing = logger as Console.ConsoleLogger != null || logger is IKeepsNothing;
+        internal readonly bool KeepsNothing = logger is IKeepsNothing;
 
         /// <summary>LogLevel.None: it doesn't get scopes either.</summary>
         internal bool IsOff => minimum >= LogLevel.None;
@@ -348,6 +348,8 @@ namespace Microsoft.Extensions.Logging
                     state.LogCopy(asked, this, logLevel, eventId, exception, formatter);
                     return;
                 }
+                if (!asked.KeepsNothing && eventId.Name is { } name)
+                    using (Caller.EnterHeap()) call.Event = new EventId(eventId.Id, Caller.Copy(name));
             }
             Sink[] sinks = asked.Sinks!;
             for (int i = 0; i < sinks.Length; i++)

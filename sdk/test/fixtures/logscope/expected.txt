@@ -154,7 +154,7 @@ Information 7/ Its own text 1 2.5
   Text=text 1
   Number=2.5
   {OriginalFormat}=Its own {Text} {Number}
-Information 8/ made by the formatter 1 
+Information 8/event 1 made by the formatter 1 
 Information 0/ From a service: name 1 1.5 1 
   Name=name 1
   Number=1.5

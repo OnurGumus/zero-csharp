@@ -1203,8 +1203,9 @@ test_log_extensions() {
         dir=$(fixture "$app" "$app-net")
         if ! run_in "$dir" "$app-net-build" build -p:ZeroTarget=dotnet; then fail "$name" "$app failed to build for .NET"; return; fi
         LOG=$WORK/$app-net-run.log
+        # On Windows .NET's line end is \r\n, also in a JSON text.
         if ! (cd "$dir" && run_limited 60 "$LOG" dotnet run --no-build -p:ZeroTarget=dotnet) ||
-            ! same_output "$LOG" "$dir/expected.txt" "$WORK/$app-net.diff"; then
+            ! sed 's/\\r\\n/\\n/g' "$LOG" > "$LOG.lf" || ! same_output "$LOG.lf" "$dir/expected.txt" "$WORK/$app-net.diff"; then
             fail "$name" "$app: expected.txt isn't what .NET prints"; return
         fi
     done
