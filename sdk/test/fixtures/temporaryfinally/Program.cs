@@ -700,6 +700,47 @@ static class Program
     }
 #endif
 
+    enum Size { Small, Large }
+
+    // What a finally reads through a null is no temporary value, also when a
+    // flag says that it isn't null.
+    static int Ready(int[] numbers, int at, Box outer)
+    {
+        int first = 0, second = 0;
+        var size = Size.Small;
+        string? kept = null;
+        using (Temporary.Open())
+        {
+            bool ready = false;
+            List<int>? sizes = null;
+            Dictionary<string, int>? counts = null;
+            Size[]? all = null;
+            Box? box = null;
+            try
+            {
+                sizes = new List<int>();
+                counts = new Dictionary<string, int>();
+                all = new Size[1];
+                sizes.Add(numbers[at]);
+                counts["a"] = 2;
+                all[0] = Size.Large;
+                box = outer;
+                ready = true;
+            }
+            finally
+            {
+                if (ready)
+                {
+                    first = sizes![0];
+                    second = counts!["a"];
+                    size = all![0];
+                    kept = box!.Text;
+                }
+            }
+        }
+        return first + second + (size == Size.Large ? 100 : 0) + kept.Length;
+    }
+
     // A catch finds the same nulls as a finally.
     static int CaughtByte(string name)
     {
@@ -755,6 +796,7 @@ static class Program
                 TryFirst("byte.txt") != 65 || TryFirst("missing.txt") != 0 || Twice("byte.txt") != 130 ||
                 Cleared("byte.txt", " tea ", numbers) != 15 || Nulls(" tea ", numbers, 0) != 10) return 8;
             if (CaughtByte("byte.txt") != 65 || CaughtLine(" tea ", numbers, 0) != 5) return 20;
+            if (Ready(numbers, 0, kept) != 112) return 22;
             if (Opened("byte.txt") != 65 || StaysNull(5) != 5) return 14;
             Inner(" tea ", numbers, 0, kept);
             Choice(" tea ", 1, kept);

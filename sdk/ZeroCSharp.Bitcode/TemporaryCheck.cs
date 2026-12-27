@@ -279,6 +279,14 @@ static partial class TemporaryCheck
     // can't change what is known about a local on the normal path.
     sealed record Exit(Op Leave, int Started, Exit? Outer);
 
+    // List<int>.Enumerator.get_Current is declared as !0: here it's int.
+    static TypeReference ResultType(MethodReference call) => call.ReturnType switch
+    {
+        GenericParameter { Type: GenericParameterType.Type } p when call.DeclaringType is GenericInstanceType type => type.GenericArguments[p.Position],
+        GenericParameter { Type: GenericParameterType.Method } p when call is GenericInstanceMethod method => method.GenericArguments[p.Position],
+        var type => type,
+    };
+
     // How far below the top of the stack the object that an instruction reads
     // or calls is, or -1. A store keeps its own rule, also through null.
     static int Object(Op op) => op.OpCode.Code switch
@@ -622,16 +630,12 @@ static partial class TemporaryCheck
                 // This throws, but the code after it still counts: on UEFI
                 // the program goes on.
                 for (int i = 0; i <= below; i++) Pop();
-                var gives = op.Operand switch
-                {
-                    MethodReference m => m.ReturnType,
-                    FieldReference f => f.FieldType,
-                    TypeReference t => t,
-                    _ => null,
-                };
-                if (gives?.MetadataType != MetadataType.Void)
-                    stack.Add(Fresh().Read(op.OpCode.Code is Code.Ldlen or >= Code.Ldelem_I1 and <= Code.Ldelem_R8 ||
-                        op.OpCode.Code is not (Code.Ldflda or Code.Ldelema) && gives != null && CollectionScalar(gives)));
+                // A field, an element or an item is as old as the null. What
+                // another method gives can be new, unless it's a number.
+                if (op.Operand is not MethodReference read || op.OpCode.Code != Code.Callvirt || read.Name == "get_Item")
+                    stack.Add(default);
+                else if (read.ReturnType.MetadataType != MetadataType.Void)
+                    stack.Add(Fresh().Read(CollectionScalar(ResultType(read))));
                 Follow(op.Next, frame);
                 continue;
             }
