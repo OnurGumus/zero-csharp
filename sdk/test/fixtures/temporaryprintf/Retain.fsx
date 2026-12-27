@@ -370,6 +370,47 @@ let hidden label =
 
 for label in [ "Copy"; "Struct"; "Generic"; "Around"; "Open"; "Twice"; "Lost"; "Clear"; "Grow" ] do hidden label
 
+// Text of the format scope that the program gets after it: returned without
+// a copy, by Deliver or an output, or carried out by the method that opens the
+// scope. The last one calls the program's function inside.
+let leave label =
+    use lib = ModuleDefinition.ReadModule(Path.Combine(args.[1], "FSharp.Printf.dll"))
+    let methods name = (lib.GetType("Microsoft.FSharp.Core." + name) : TypeDefinition).Methods
+    let text = lib.TypeSystem.String
+    let concat = MethodReference("Concat", text, text)
+    for _ in 1..2 do concat.Parameters.Add(ParameterDefinition text)
+    let run = methods "PrintfRun" |> Seq.find (fun m -> m.Name = "Run0")
+    let body = run.Body.Instructions
+    let il = run.Body.GetILProcessor()
+    let made () = [ il.Create(OpCodes.Ldstr, "a"); il.Create(OpCodes.Ldstr, "b"); il.Create(OpCodes.Call, concat) ]
+    let insert place ops = for op in ops do il.InsertBefore(place, op)
+    let deliver = body |> Seq.find (calls "Deliver")
+    let inside = (body |> Seq.find (calls "OpenFormatScope")).Next.Next.Next
+    match label with
+    | "Raw" ->
+        let m = methods "PrintfRun" |> Seq.find (fun m -> m.Name = "Deliver")
+        let copy = m.Body.Instructions |> Seq.find (calls "CopyOut")
+        let il = m.Body.GetILProcessor()
+        il.Remove copy.Previous.Previous
+        il.Remove copy
+    | "Echo" ->
+        let m = methods "PrintfToOut" |> Seq.find (fun m -> m.Name.EndsWith "Write")
+        let il = m.Body.GetILProcessor()
+        il.Replace(m.Body.Instructions |> Seq.find (fun op -> op.OpCode = OpCodes.Ldnull), il.Create OpCodes.Ldarg_1)
+    | "Skip" -> insert deliver.Next (il.Create OpCodes.Pop :: made ())
+    | "Local" ->
+        let other = VariableDefinition text
+        run.Body.Variables.Add other
+        insert inside (made () @ [ il.Create(OpCodes.Stloc, other) ])
+        let finish = body |> Seq.find (calls "Finish")
+        insert (if finish.Previous.OpCode = OpCodes.Tail then finish.Previous else finish) [ il.Create OpCodes.Pop; il.Create(OpCodes.Ldloc, other) ]
+    | _ ->
+        let finish = body |> Seq.find (calls "Finish")
+        insert inside [ il.Create OpCodes.Ldarg_0; il.Create OpCodes.Ldnull; il.Create(OpCodes.Call, finish.Operand :?> MethodReference); il.Create OpCodes.Pop ]
+    lib.Write(Path.Combine(args.[2] + "-" + label, "FSharp.Printf.dll"))
+
+for label in [ "Raw"; "Echo"; "Skip"; "Local"; "Inside" ] do leave label
+
 // The console's side: put the text in an object that a static holds, and in
 // one that comes from anywhere else.
 let hold label (load: FieldDefinition -> Instruction) =

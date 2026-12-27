@@ -54,6 +54,13 @@ static partial class TemporaryCheck
                 (name == "Keep" ? il.Length == 2 : il.Length == 3 && il[1].OpCode.Code == Code.Ldfld)))
                 throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {m.FullName}: it must only return what it was given");
         }
+        // And what an output returns outlives the format scope.
+        foreach (string name in new[] { "PrintfToOut", "PrintfToOutLine", "PrintfToString" })
+        {
+            var write = Type(module, name).Methods.Single(m => m.Name.EndsWith("Write", StringComparison.Ordinal));
+            if (!Returns(write, op => op.OpCode.Code == Code.Ldnull))
+                throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {write.FullName}: it must return null");
+        }
         signatures.Add(PrintfAssembly + " " + Fingerprint(printf));
         signatures.Add(PrintfCore + " " + Fingerprint(core));
 
@@ -68,8 +75,7 @@ static partial class TemporaryCheck
             var targets = JumpTargets(m);
             bool opens = m.Body.Instructions.Any(OpensFormatScope);
             // What opens a format scope also closes it, so no caller works in one unseen.
-            if (own && opens && !ClosesFormatScope(m))
-                throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {m.FullName}: it leaves a format scope open");
+            var (scope, inside) = own && opens ? InFormatScope(m) : default;
             foreach (var op in m.Body.Instructions)
             {
                 bool allowed = op.OpCode.Code switch
@@ -146,6 +152,8 @@ static partial class TemporaryCheck
                 if (target.IsConstructor) VisitType(target.DeclaringType);
                 Visit(target);
             }
+            if (inside != null && !LeavesFormatScope(m, scope, inside, targets))
+                throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {m.FullName}: it lets something out of its format scope");
         }
 
         // What is made here is called later, through a base type or an
@@ -167,25 +175,56 @@ static partial class TemporaryCheck
         Code.Ceq or Code.Cgt or Code.Cgt_Un or Code.Clt or Code.Clt_Un;
 
     // use scope = Arena.OpenFormatScope(): one in the method, in a local of its
-    // own, and a finally right after it that does nothing but close it.
-    static bool ClosesFormatScope(MethodDefinition m)
+    // own, and a finally right after it that does nothing but close it. Gives
+    // that local and the instructions inside, or fails.
+    static (VariableDefinition Scope, Op[] Inside) InFormatScope(MethodDefinition m)
     {
         var il = m.Body.Instructions.Where(op => op.OpCode.Code != Code.Nop).ToArray();
         int open = Array.FindIndex(il, OpensFormatScope);
         if (il.Count(OpensFormatScope) != 1 || open + 2 >= il.Length || Stored(m, il[open + 1]) is not { } scope ||
-            il.Count(op => Stored(m, op) == scope) != 1) return false;
+            il.Count(op => Stored(m, op) == scope) != 1) throw LeftOpen();
         foreach (var h in m.Body.ExceptionHandlers)
             if (h.HandlerType == ExceptionHandlerType.Finally && After(h.TryStart) == open + 2 && After(h.HandlerStart) is var f &&
                 After(h.HandlerEnd) == f + 4 && il[f] is { OpCode.Code: Code.Ldloca or Code.Ldloca_S } close && close.Operand == scope &&
                 il[f + 1] is { OpCode.Code: Code.Constrained, Operand: TypeReference { FullName: "Arena/FormatScope" } } &&
-                il[f + 2].Operand is MethodReference { Name: "Dispose" } && il[f + 3].OpCode.Code == Code.Endfinally) return true;
-        return false;
+                il[f + 2].Operand is MethodReference { Name: "Dispose" } && il[f + 3].OpCode.Code == Code.Endfinally) return (scope, il[(open + 2)..f]);
+        throw LeftOpen();
+
+        ToolFailure LeftOpen() => new("temporary-contracts", $"ZERO035: Cannot verify {m.FullName}: it leaves a format scope open");
 
         int After(Op? op)
         {
             while (op?.OpCode.Code == Code.Nop) op = op.Next;
             return op == null ? il.Length : Array.IndexOf(il, op);
         }
+    }
+
+    // What is made inside is gone after the scope. So one text comes out, in
+    // the only local stored there, from a method that copies it out. The rest
+    // is called with the format's parts and the values, never with the whole
+    // sink: the program's function in it runs after the scope. CopyOut itself
+    // is the library's, and believed.
+    static bool LeavesFormatScope(MethodDefinition m, VariableDefinition scope, Op[] inside, HashSet<Op> targets) =>
+        !m.HasThis && inside.Length > 2 && inside[^1].OpCode.Code is Code.Leave or Code.Leave_S &&
+        inside.Count(op => Stored(m, op) != null) == 1 && Stored(m, inside[^2]) != null && !targets.Contains(inside[^2]) &&
+        inside[^2].Previous is { OpCode.Code: Code.Call, Operand: MethodReference deliver } && deliver.Resolve() is { HasBody: true } made &&
+        Returns(made, op => op.Operand is MethodReference { FullName: "System.String Arena/FormatScope::CopyOut(System.String)" } or
+            MethodReference { Name: "Write", DeclaringType.FullName: FSharpNamespace + "IPrintfTarget" }) &&
+        inside.All(op => op.OpCode.Code switch
+        {
+            Code.Ldloca or Code.Ldloca_S => op.Operand == scope,
+            >= Code.Ldloc_0 and <= Code.Ldloc_3 or Code.Ldloc or Code.Ldloc_S => false,
+            >= Code.Ldarg_0 and <= Code.Ldarg_3 and var code => m.Parameters[code - Code.Ldarg_0].ParameterType is GenericParameter,
+            Code.Ldarg or Code.Ldarg_S => ((ParameterDefinition)op.Operand).ParameterType is GenericParameter,
+            Code.Ldarga or Code.Ldarga_S => op.Next is { OpCode.Code: Code.Ldfld, Operand: FieldReference part } && !IsFunctionType(part.FieldType),
+            _ => true
+        });
+
+    // Every return is right after an instruction like this, on every path.
+    static bool Returns(MethodDefinition m, Func<Op, bool> made)
+    {
+        var targets = JumpTargets(m);
+        return m.Body.Instructions.All(op => op.OpCode.Code != Code.Ret || !targets.Contains(op) && op.Previous is { } before && made(before));
     }
 
     static bool OpensFormatScope(Op op) => op.Operand is MethodReference { Name: "OpenFormatScope" };
