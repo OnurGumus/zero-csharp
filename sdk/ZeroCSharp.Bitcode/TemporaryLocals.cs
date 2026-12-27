@@ -1,0 +1,107 @@
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using Op = Mono.Cecil.Cil.Instruction;
+
+namespace ZeroBitcode;
+
+static partial class TemporaryCheck
+{
+    // A read outside the scope of a local that holds a temporary value: the
+    // first one that can still see the value. An optimized build gives two
+    // foreach loops one local, so a loop before or after the scope reads the
+    // same local, but only after storing its own value there.
+    static Op? ReadAfterScope(MethodDefinition method, Op[] body, HashSet<Op> region, int slot)
+    {
+        var code = method.Body.Instructions;
+        // An address can be kept and read later, wherever it was taken. Only
+        // a foreach over a list uses it at once.
+        if (code.FirstOrDefault(i => Local(i) == slot && i.OpCode.Code is Code.Ldloca or Code.Ldloca_S &&
+            !region.Contains(i) && !IsOuterListStep(method, i, region)) is { } address)
+            return address;
+
+        // Follow the method from every way out of the scope, up to a store. A
+        // finally block is followed once for each leave that runs it, so what
+        // it stores counts at the place where that leave goes.
+        var handlers = method.Body.ExceptionHandlers;
+        var finals = handlers.Where(h => h.HandlerType == ExceptionHandlerType.Finally).ToList();
+        var seen = new HashSet<(Op, Exit?)>();
+        var work = new Stack<(Op, Exit?)>();
+        var reads = new List<Op>();
+        void Go(Op? op, Exit? exit)
+        {
+            if (op != null && seen.Add((op, exit))) work.Push((op, exit));
+        }
+        void Leave(Exit way)
+        {
+            var run = Finals(finals, way.Leave);
+            if (way.Started < run.Length)
+                Go(run[way.Started].HandlerStart, way with { Started = way.Started + 1 });
+            else Go((Op)way.Leave.Operand, way.Outer);
+        }
+        // An exception can leave any instruction before it stores. A catch in
+        // a finally block goes on with that block's way out, one around it
+        // doesn't. A finally that an exception runs has no way out of its own:
+        // the handlers around it are followed from here as well.
+        void Throws(Op op, Exit? exit)
+        {
+            foreach (var h in handlers)
+            {
+                if (!Within(op, h.TryStart, h.TryEnd)) continue;
+                var way = exit;
+                while (way != null && !InHandler(h.HandlerStart, Finals(finals, way.Leave)[way.Started - 1]))
+                    way = way.Outer;
+                if (h.HandlerType is ExceptionHandlerType.Finally or ExceptionHandlerType.Fault) way = null;
+                Go(h.HandlerStart, way);
+                Go(h.FilterStart, way);
+            }
+        }
+        foreach (var op in body)
+        {
+            Throws(op, null);
+            if (op.OpCode.Code is Code.Leave or Code.Leave_S && !region.Contains((Op)op.Operand))
+                Leave(new Exit(op, 0, null));
+        }
+        while (work.TryPop(out var next))
+        {
+            var (op, exit) = next;
+            Throws(op, exit);
+            if (Local(op) == slot)
+            {
+                if (op.OpCode.Name.StartsWith("stloc")) continue;
+                if (op.OpCode.Name.StartsWith("ldloc") && !region.Contains(op)) reads.Add(op);
+            }
+            if (op.OpCode.Code is Code.Leave or Code.Leave_S)
+            {
+                Leave(new Exit(op, 0, exit));
+                continue;
+            }
+            if (op.OpCode.Code == Code.Endfinally)
+            {
+                if (exit != null) Leave(exit);
+                continue;
+            }
+            if (op.Operand is Op target) Go(target, exit);
+            if (op.Operand is Op[] cases)
+                foreach (var arm in cases) Go(arm, exit);
+            if (op.OpCode.FlowControl is not (FlowControl.Branch or FlowControl.Return or FlowControl.Throw))
+                Go(op.Next, exit);
+        }
+        return reads.MinBy(i => i.Offset);
+    }
+
+    static bool InHandler(Op op, ExceptionHandler h) =>
+        op.Offset >= h.HandlerStart.Offset && (h.HandlerEnd == null || op.Offset < h.HandlerEnd.Offset);
+
+    // A step of a foreach over a list that is outside the scope.
+    static bool IsOuterListStep(MethodDefinition method, Op address, HashSet<Op> region)
+    {
+        if (region.Contains(address) || address.Next == null) return false;
+        var targets = new HashSet<Op>();
+        foreach (var i in method.Body.Instructions)
+        {
+            if (i.Operand is Op target) targets.Add(target);
+            if (i.Operand is Op[] cases) targets.UnionWith(cases);
+        }
+        return ListStep(address, method.Body.Instructions.ToHashSet(), targets) != null;
+    }
+}

@@ -6444,30 +6444,53 @@ test_temporary_database() {
 }
 
 test_temporary_arrays() {
-    local name="temporary arrays and numeric spans" lang project dir opt guard
+    local name="temporary arrays, lists and numeric spans" lang project dir opt guard config how
     local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
     can_build "$name" || return
     for lang in cs fs; do
         project=${lang}temporary
         dir=$(fixture "$project" "arrays-$lang")
         cp "sdk/test/fixtures/temporaryarrays/Program.$lang" "$dir/Program.$lang"
-        for opt in true false; do
-            if ! run_in "$dir" "arrays-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+        # Release: only there do two loops share a local.
+        for opt in true false release; do
+            config=Debug how=-p:Optimize=$opt
+            [ "$opt" != release ] || config=Release how=-p:Configuration=Release
+            if ! run_in "$dir" "arrays-$lang-$opt" build --no-incremental "$how" \
                 -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
                 fail "$name" "$lang build with Optimize=$opt"; return
             fi
             LOG=$dir/result
-            if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+            if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/$config/$TFM/$project")") ||
                ! grep -q '^arrays passed' "$LOG"; then
                 fail "$name" "$lang execution with Optimize=$opt"; return
             fi
             if run_in "$dir" "arrays-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
-                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                "$how" -p:DefineConstants=REJECT; then
                 fail "$name" "$lang accepted an escaping array or span"; return
             fi
             for guard in Bits Copy Span; do
                 if ! grep -q "ZERO035: .*[Bb]ad$guard .*after disposal" "$LOG"; then
                     fail "$name" "$lang expected ZERO035 for $guard with Optimize=$opt"; return
+                fi
+            done
+            for guard in 'OuterList .*a list element' 'EitherList .*a list element' 'InnerList .*a list element' \
+                'ListItem .*after disposal' 'ListSave .*saved' \
+                'EachSave .*saved' 'EachAdd .*a list element' 'EachInner .*a list element' \
+                'EachItem .*after disposal'; do
+                if ! grep -q "ZERO035: .*[Bb]ad$guard" "$LOG"; then
+                    fail "$name" "$lang expected ZERO035 for bad$guard with Optimize=$opt"; return
+                fi
+            done
+            # The enumerator itself, and helpers with a finally: C# only.
+            [ "$lang" = fs ] || for guard in '035: .*BadEachHelper .*after disposal' '035: .*BadEachWalker .*walker' \
+                '035: .*BadEachRound .*after disposal' '035: .*BadEachLater .*after disposal' \
+                '035: .*BadSometimes .*after disposal' '035: .*BadNextRound .*after disposal' \
+                '035: .*BadFinallySometimes .*after disposal' '035: .*BadFinallyReads .*after disposal' \
+                '035: .*BadFinallyInner .*after disposal' '035: .*BadFinallyCatch .*after disposal' \
+                '035: .*BadCatchInFinally .*after disposal' \
+                '035: .*BadReference .*after disposal' '036: .*BadEachFinally .*CountAndSave'; do
+                if ! grep -q "ZERO$guard" "$LOG"; then
+                    fail "$name" "expected ZERO$guard with Optimize=$opt"; return
                 fi
             done
             if ! grep -q 'ZERO036: .*[Bb]adStrings .*RuntimeHelpers.GetSubArray' "$LOG"; then
