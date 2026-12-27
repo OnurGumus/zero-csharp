@@ -125,18 +125,17 @@ namespace System.Runtime
 
         // Boxing: a struct converted to object or to an interface becomes an
         // object holding a copy of it.
-        internal static object RhBox(MethodTable* type, ref byte data)
+        internal static object? RhBox(MethodTable* type, ref byte data)
         {
             // A nullable is null or a box of its value: never a boxed int?.
             if (type->IsNullable)
             {
                 if (data == 0) // HasValue
                     return null;
-                MethodTable* value = type->FirstGenericArgument;
-                data = ref Unsafe.Add(ref data, (nint)(type->ValueTypeSize - value->ValueTypeSize));
-                type = value;
+                data = ref Unsafe.Add(ref data, (nint)type->NullableValueOffset);
+                type = type->FirstGenericArgument;
             }
-            object box = RhpNewFast(type);
+            object box = sizeof(nint) == 4 && type->RequiresAlign8 ? RhpNewFastMisalign(type) : RhpNewFast(type);
             ref byte target = ref Unsafe.As<RawData>(box).Data;
             for (uint i = 0; i < type->ValueTypeSize; i++)
                 Unsafe.Add(ref target, (nint)i) = Unsafe.Add(ref data, (nint)i);
@@ -168,8 +167,8 @@ namespace System.Runtime
             TypeCast.ThrowInvalidCast();
         }
 
-        // `(int?)obj`: null, or the value of a boxed int. The value comes after
-        // HasValue, at the end: a struct's size is a multiple of its alignment.
+        // `(int?)obj`: null, or the value of a boxed int. Not of an enum, which
+        // `(int)obj` takes.
         internal static void RhUnboxNullable(ref byte data, MethodTable* type, object obj)
         {
             uint size = type->ValueTypeSize;
@@ -178,11 +177,12 @@ namespace System.Runtime
             if (obj == null)
                 return;
             MethodTable* value = type->FirstGenericArgument;
-            RhUnboxTypeTest(value, obj.m_pEEType);
+            if (value != obj.m_pEEType)
+                TypeCast.ThrowInvalidCast();
             data = 1;
-            uint offset = size - value->ValueTypeSize;
+            uint offset = type->NullableValueOffset;
             ref byte source = ref Unsafe.As<RawData>(obj).Data;
-            for (uint i = 0; offset + i < size; i++)
+            for (uint i = 0; i < value->ValueTypeSize; i++)
                 Unsafe.Add(ref data, (nint)(offset + i)) = Unsafe.Add(ref source, (nint)i);
         }
 

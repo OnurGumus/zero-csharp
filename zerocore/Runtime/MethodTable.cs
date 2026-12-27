@@ -29,6 +29,8 @@ namespace Internal.Runtime
         private const uint ElementTypeByRef = 0x19;
         private const uint ValueTypePaddingMask = 0x00E0; // in the low 16 bits, for types without a component size
         private const int ValueTypePaddingShift = 5;
+        private const uint NullableOffsetMask = 0x0700; // as a power of two, for a nullable
+        private const int NullableOffsetShift = 8;
         private const uint HasComponentSizeFlag = 0x80000000;
 
         private uint _flags; // the low 16 bits are the component size, for arrays and strings
@@ -66,6 +68,9 @@ namespace Internal.Runtime
         internal bool IsByRefOrPointer => ElementTypeKind >= ElementTypeByRef;
 
         internal bool IsNullable => !IsParameterized && ((_flags & ElementTypeMask) >> ElementTypeShift) == ElementTypeNullable;
+
+        // Of an int?: where the value is, after HasValue.
+        internal uint NullableValueOffset => 1u << (int)((_flags & NullableOffsetMask) >> NullableOffsetShift);
 
         // The size of a struct's fields: its boxed size without the object
         // header, the method table pointer and the padding added for boxing.

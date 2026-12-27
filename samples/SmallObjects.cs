@@ -254,11 +254,18 @@ public static class Program
         return s_failures;
     }
 
-    static object Box<T>(T value) => value;
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Size = 5)]
+    struct Odd : IEquatable<Odd>
+    {
+        public int Value;
+        public bool Equals(Odd other) => Value == other.Value;
+    }
+
+    static object? Box<T>(T value) => value;
 
     static bool RoundTrips<T>(T value, T other) where T : struct, IEquatable<T>
     {
-        object boxed = Opaque(Box<T?>(value));
+        object? boxed = Opaque(Box<T?>(value));
         return Box<T?>(null) == null && boxed is T && ((T)boxed).Equals(value)
             && ((T?)boxed).Value.Equals(value) && !((T?)boxed).Value.Equals(other)
             && !((T?)Opaque(null)).HasValue && boxed is T?;
@@ -267,6 +274,8 @@ public static class Program
     static void Nullables()
     {
         // The value starts 1 byte after HasValue, or 8 (on some targets 4 or 1).
-        Check("boxed nullables", RoundTrips<byte>(7, 8) && RoundTrips(1L << 40, 0));
+        // The last one ends before int? of its size does.
+        Check("boxed nullables", RoundTrips<byte>(7, 8) && RoundTrips(1L << 40, 0)
+            && RoundTrips(new Odd { Value = 70000 }, default));
     }
 }
