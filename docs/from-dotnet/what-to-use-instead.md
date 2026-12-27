@@ -119,7 +119,7 @@ runs for a long time, put the work in a [temporary scope](../memory/temporary/te
 | `System.IO.Compression` | The package `ZeroCSharp.Compression`. DEFLATE, gzip, zlib and classic ZIP | [Compress data](../guides/packages/compress-data.html) |
 | `Microsoft.Extensions.Configuration` | The package `ZeroCSharp.Configuration`. Startup settings from memory, JSON, the environment and arguments | [Configuration](../guides/packages/configuration.html) |
 | `Microsoft.Extensions.DependencyInjection` | The package `ZeroCSharp.DependencyInjection`. Singleton, scoped and transient services with the same names. Open generic types with an SDK newer than 0.28.0. No keyed services | [Dependency injection](../guides/packages/dependency-injection.html) |
-| `Microsoft.Extensions.Logging` | The package `ZeroCSharp.Logging`. Its own API: one line of JSON per message, with typed fields and log levels | [Structured logging](../guides/packages/structured-logging.html) |
+| `Microsoft.Extensions.Logging` | The package `ZeroCSharp.Extensions.Logging`, in SDKs newer than 0.28.0, with the same names: `ILogger<T>`, `AddLogging`, levels from the settings, text or JSON on the console. A provider of your own needs a small change | [Log messages](../guides/packages/log-messages.html) |
 | `Microsoft.Extensions.Caching.Memory` | The package `ZeroCSharp.MemoryCache`. Expiration, size limits and eviction | [Cache values](../guides/packages/cache-values.html) |
 | `SHA256.HashData`, `HMACSHA256.HashData`, `AesGcm`, `RandomNumberGenerator` | The same | [Use cryptography](../guides/network/use-cryptography.html) |
 | Blazor WebAssembly | A WebAssembly module that the page calls, some tens of kilobytes | [Make web components](../platforms/web/make-web-components.html) |
