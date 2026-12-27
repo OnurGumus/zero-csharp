@@ -1433,6 +1433,8 @@ public partial struct Arena
             // SAFETY: compares addresses only, along the arena's own blocks.
             byte* p = *(byte**)Unsafe.AsPointer(ref value);
             State* state = _state;
+            if (state == null)
+                return false; // no arena: the heap, or an allocator of the program's own
             bool begun = state->ScopeBlock == null;
             for (Block* block = state->First; block != null; block = block->Next)
             {

@@ -324,7 +324,10 @@ namespace Microsoft.Extensions.Logging
         {
             if (call.Sink.Console is { } console)
                 console.Write(call.Level, call.Event, call.State, call.Exception, call.Formatter, call.Scopes);
-            else call.Sink.Logger.Log(call.Level, call.Event, call.State, call.Exception, call.Formatter);
+            else if (call.Sink.KeepsNothing) call.Sink.Logger.Log(call.Level, call.Event, call.State, call.Exception, call.Formatter);
+            else
+                // It may also keep the formatter's text, and what it makes for itself.
+                using (Caller.EnterHeap()) call.Sink.Logger.Log(call.Level, call.Event, call.State, call.Exception, call.Formatter);
         };
 
         // Every provider gets the message, even after another one failed.

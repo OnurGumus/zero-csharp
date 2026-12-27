@@ -154,6 +154,7 @@ Information 7/ Its own text 1 2.5
   Text=text 1
   Number=2.5
   {OriginalFormat}=Its own {Text} {Number}
+Information 8/ made by the formatter 1 
 Information 0/ From a service: name 1 1.5 1 
   Name=name 1
   Number=1.5
@@ -162,10 +163,19 @@ Information 0/ From a service: name 1 1.5 1
 Information 0/ Paid 1 pound 1 
   Sum=1 pound 1
   {OriginalFormat}=Paid {Sum}
+Information 0/ A box in a struct: entry 2.5 
+  Entry=entry 2.5
+  {OriginalFormat}=A box in a struct: {Entry}
 Information 0/ In a category of a service 
   {OriginalFormat}=In a category of a service
+Information 0/ In two arenas: entry 1 name 1 
+  Entry=entry 1 name 1
+  {OriginalFormat}=In two arenas: {Entry}
 Information 0/ In the same category 
   {OriginalFormat}=In the same category
+fail: own[0]
+      With an allocator of its own
+      from before the scope
 Information 0/ Sent order 9 
   Name=order 9
   {OriginalFormat}=Sent {Name}

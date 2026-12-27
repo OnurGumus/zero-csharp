@@ -38,10 +38,18 @@ Work.InArena(log, work, 8);
 unsafe { using (work.OpenObjectScope()) Work.Struct(log, 8); }
 for (int i = 0; i < 100; i++) Work.OverwriteArena(work, i);
 var named = new ServiceCollection().AddLogging(b => b.AddProvider(kept)).AddScoped<Named>().BuildServiceProvider();
-using (var scope = named.CreateScope()) scope.ServiceProvider.GetRequiredService<Named>().Say();
+using (var scope = named.CreateScope())
+{
+    Named service = scope.ServiceProvider.GetRequiredService<Named>();
+    service.Say();
+    service.InArena(work);
+}
 for (int i = 0; i < 20; i++)
     using (var scope = named.CreateScope()) scope.ServiceProvider.GetRequiredService<Named>().Other(i);
 kept.Print();
+
+// With an allocator of the program's own there is no arena to look in.
+OwnAllocator.Log(LoggerFactory.Create(b => b.AddConsole()).CreateLogger("own"), problem);
 
 // One that keeps nothing may pass a message on to a logger that does.
 kept.Clear();
@@ -194,6 +202,23 @@ static class Work
 
 sealed class Line { public static readonly Line Last = new(); }
 
+static class OwnAllocator
+{
+    static unsafe void* Allocate(void* context, nuint size)
+    {
+        // SAFETY: new zeroed memory of the size asked for, which is never freed.
+        unsafe { return System.Runtime.InteropServices.NativeMemory.AllocZeroed(size); }
+    }
+
+    public static void Log(ILogger log, Exception problem)
+    {
+        // SAFETY: Allocate has no context, and the heap is back at the end.
+        unsafe { System.Runtime.ObjectAllocator.Set(&Allocate, null); }
+        log.LogError(problem, "With an allocator of its own");
+        unsafe { System.Runtime.ObjectAllocator.Set(null, null); }
+    }
+}
+
 sealed class Named(ILogger<Named> log, ILoggerFactory factory)
 {
     static int s_count;
@@ -202,19 +227,29 @@ sealed class Named(ILogger<Named> log, ILoggerFactory factory)
     readonly object _number = s_count * 1.5, _native = (nint)s_count;
     readonly string _category = "category " + s_count;
     readonly Money _sum = new(s_count, "pound " + s_count);
+    readonly Entry _entry = new(s_count * 2.5);
     readonly bool _logged = s_count == 1 && FromConstructor(log);
     // The message, its text and its box are all in the scope's memory.
     static bool FromConstructor(ILogger log)
     {
         log.Log(LogLevel.Information, 7, new LogValues("Its own {Text} {Number}", "text " + s_count, s_count + 1.5), null,
             static (state, _) => state.ToString());
+        // Without a state, all there is to keep is the formatter's text.
+        log.Log(LogLevel.Information, 8, null!, null, static (_, _) => "made by the formatter " + s_count);
         return true;
     }
     public void Say()
     {
         log.LogInformation("From a service: {Name} {Number} {Native}", _name, _number, _native);
         log.LogInformation("Paid {Sum}", _sum);
+        log.LogInformation("A box in a struct: {Entry}", _entry);
         factory.CreateLogger(_category).LogInformation("In a category of a service");
+    }
+    // Two structs in one arena, and the text in another.
+    public void InArena(Arena work)
+    {
+        // SAFETY: the arena is reused only after the block.
+        unsafe { using (work.OpenObjectScope()) log.LogInformation("In two arenas: {Entry}", new Entry(new Money(1, _name))); }
     }
     public void Other(int i) { if (i == 19) factory.CreateLogger("category 1").LogInformation("In the same category"); if (_name == "name " + i) log.LogInformation("{Name} again", _name); }
 }
@@ -253,6 +288,8 @@ interface ICurious : ILogger
 #endif
 
 /// <summary>Keeps every message and its values, as an in-memory log or a queue to a file does.</summary>
+/// <summary>A struct with a box.</summary>
+record struct Entry(object Number) { public override string ToString() => "entry " + Number; }
 record struct Money(decimal Amount, string Unit) { public override string ToString() => Amount + " " + Unit; }
 interface IAppLogger : ILogger { }
 sealed class Kept : ILoggerProvider, IAppLogger
@@ -279,7 +316,7 @@ sealed class Kept : ILoggerProvider, IAppLogger
         {
             var (level, id, state, text, exception) = _calls[i];
             Console.WriteLine($"{level} {id.Id}/{id.Name} {text} " + exception?.Message);
-            for (int n = 0; n < state.Count; n++) Console.WriteLine("  " + state[n].Key + "=" + state[n].Value);
+            for (int n = 0; n < state?.Count; n++) Console.WriteLine("  " + state[n].Key + "=" + state[n].Value);
         }
     }
 }
