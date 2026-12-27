@@ -110,6 +110,13 @@ public partial struct Arena
     }
 
 #if !ZERO_DOTNET
+    /// <summary>A new box of a number or another struct without references, wherever the old one is.</summary>
+    internal static object CopyBox(object box)
+    {
+        // SAFETY: only the struct's bytes are copied, and box keeps them in use.
+        unsafe { return RuntimeExports.RhBox(box.m_pEEType, ref Unsafe.As<RawData>(box).Data); }
+    }
+
     // CopyOut for an exception that leaves a dependency injection scope.
     // Nobody can be told to make it in the scope: one outside this arena
     // isn't refused, but gets the copies of the arena's objects it points at.

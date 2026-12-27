@@ -203,7 +203,7 @@ namespace Microsoft.Extensions.Logging.Abstractions
             Func<LogValues, Exception?, string> formatter) { }
         public bool IsEnabled(LogLevel logLevel) => false;
         public IDisposable? BeginScope(object state) => NullScope.Instance;
-        Caller IFilteredLogger.Caller => Caller.Of(null, null);
+        Caller IFilteredLogger.CallerAt(LogLevel level) => Caller.Of(null, null, level);
         bool IFilteredLogger.UsesScopes => false;
     }
 

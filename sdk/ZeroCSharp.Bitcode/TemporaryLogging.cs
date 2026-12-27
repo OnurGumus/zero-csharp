@@ -96,11 +96,17 @@ static partial class TemporaryCheck
         foreach (var type in program.GetTypes().Where(t => !t.IsInterface && !t.IsAbstract))
         {
             var interfaces = new HashSet<string>();
+            void Add(TypeDefinition own)
+            {
+                foreach (var one in own.Interfaces.Select(i => i.InterfaceType))
+                    if (one.Scope.Name == LoggingPackage) interfaces.Add(one.Name);
+                    else if (one.GetElementType() is TypeDefinition inner) Add(inner); // IAppLogger : ILogger
+            }
             MethodDefinition? log = null;
             // A base from another library is that library's to say.
             for (TypeReference? t = type; t?.GetElementType() is TypeDefinition own; t = own.BaseType)
             {
-                interfaces.UnionWith(own.Interfaces.Where(i => i.InterfaceType.Scope.Name == LoggingPackage).Select(i => i.InterfaceType.Name));
+                Add(own);
                 log ??= own.Methods.FirstOrDefault(m => m.HasBody && m.Parameters.Count == 5 &&
                     m.Parameters[2].ParameterType.FullName == Logging + "LogValues");
             }

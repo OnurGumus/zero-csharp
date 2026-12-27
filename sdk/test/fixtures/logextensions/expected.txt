@@ -145,6 +145,8 @@ info: Calls[0]
 info: Calls[0]
       array 5 r
 info: Calls[0]
+      none {A}
+info: Calls[0]
       one 5, r
 info: Calls[0]
       one 5, r
@@ -176,8 +178,10 @@ Shop.Sender Information both
   {OriginalFormat}=both
 == a provider that fails
 An error occurred while writing to logger(s). (the disk is full)
+An error occurred while writing to logger(s). (no scope here)
 F Information kept by the other
   {OriginalFormat}=kept by the other
+scope seen by the other
 == a provider that is added later
 loggers made: 5
 disposed

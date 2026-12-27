@@ -1151,6 +1151,7 @@ test_log_extensions() {
     if ! run_limited 60 "$LOG" "$(exe "$dir/bin/Debug/$TFM/logleaks")" || ! grep -q '^logging leaves nothing behind' "$LOG"; then
         fail "$name" "memory grew"; return
     fi
+    if ! grep -qE '^asked for Information\|order [0-9]+$' "$LOG"; then fail "$name" "an object lost what it made while it was logged in a scope"; return; fi
     if ! grep -q '^order 1|order 1 as x|line 2|own error 1.5|asked for own3' "$LOG" || ! grep -q '^20 errors in the writer' "$LOG"; then
         fail "$name" "the program's own code lost what it kept"; return
     fi

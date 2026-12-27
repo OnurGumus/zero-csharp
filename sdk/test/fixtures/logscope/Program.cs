@@ -188,12 +188,19 @@ static class Work
 
 sealed class Line { public static readonly Line Last = new(); }
 
-sealed class Named(ILogger<Named> log)
+sealed class Named(ILogger<Named> log, ILoggerFactory factory)
 {
     static int s_count;
     readonly string _name = "name " + ++s_count;
-    public void Say() => log.LogInformation("From a service: {Name}", _name);
-    public void Other(int i) { if (_name == "name " + i) log.LogInformation("{Name} again", _name); }
+    // Made in the scope's memory, and used when objects go to the heap again.
+    readonly object _number = s_count * 1.5, _native = (nint)s_count;
+    readonly string _category = "category " + s_count;
+    public void Say()
+    {
+        log.LogInformation("From a service: {Name} {Number} {Native}", _name, _number, _native);
+        factory.CreateLogger(_category).LogInformation("In a category of a service");
+    }
+    public void Other(int i) { if (i == 19) factory.CreateLogger("category 1").LogInformation("In the same category"); if (_name == "name " + i) log.LogInformation("{Name} again", _name); }
 }
 
 sealed class Orders(ILogger<Orders> log)
@@ -230,7 +237,8 @@ interface ICurious : ILogger
 #endif
 
 /// <summary>Keeps every message and its values, as an in-memory log or a queue to a file does.</summary>
-sealed class Kept : ILoggerProvider, ILogger
+interface IAppLogger : ILogger { }
+sealed class Kept : ILoggerProvider, IAppLogger
 {
     readonly List<(LogLevel, EventId, LogValues, string, Exception?)> _calls = new();
 

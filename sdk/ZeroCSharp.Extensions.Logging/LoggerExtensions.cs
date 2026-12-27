@@ -20,7 +20,7 @@ namespace Microsoft.Extensions.Logging
         static void Write(ILogger logger, LogLevel level, EventId id, Exception? error, string? message)
         {
             if (!Round.IsNeeded(logger, level)) return;
-            Caller caller = Caller.Of(logger);
+            Caller caller = Caller.Of(logger, level);
             if (!caller.KeepsNothing)
             {
                 caller.LogCopy(logger, level, id, error, message, null, Text);
@@ -34,7 +34,7 @@ namespace Microsoft.Extensions.Logging
         static void Write<T0>(ILogger logger, LogLevel level, EventId id, Exception? error, string? message, T0 arg0)
         {
             if (!Round.IsNeeded(logger, level)) return;
-            Caller caller = Caller.Of(logger);
+            Caller caller = Caller.Of(logger, level);
             if (!caller.KeepsNothing)
             {
                 caller.LogCopy(logger, level, id, error, message, Spread(arg0), Text);
@@ -48,7 +48,7 @@ namespace Microsoft.Extensions.Logging
         static void Write<T0, T1>(ILogger logger, LogLevel level, EventId id, Exception? error, string? message, T0 arg0, T1 arg1)
         {
             if (!Round.IsNeeded(logger, level)) return;
-            Caller caller = Caller.Of(logger);
+            Caller caller = Caller.Of(logger, level);
             if (!caller.KeepsNothing)
             {
                 caller.LogCopy(logger, level, id, error, message, [arg0, arg1], Text);
@@ -62,7 +62,7 @@ namespace Microsoft.Extensions.Logging
         static void Write<T0, T1, T2>(ILogger logger, LogLevel level, EventId id, Exception? error, string? message, T0 arg0, T1 arg1, T2 arg2)
         {
             if (!Round.IsNeeded(logger, level)) return;
-            Caller caller = Caller.Of(logger);
+            Caller caller = Caller.Of(logger, level);
             if (!caller.KeepsNothing)
             {
                 caller.LogCopy(logger, level, id, error, message, [arg0, arg1, arg2], Text);
@@ -76,7 +76,7 @@ namespace Microsoft.Extensions.Logging
         static void Write<T0, T1, T2, T3>(ILogger logger, LogLevel level, EventId id, Exception? error, string? message, T0 arg0, T1 arg1, T2 arg2, T3 arg3)
         {
             if (!Round.IsNeeded(logger, level)) return;
-            Caller caller = Caller.Of(logger);
+            Caller caller = Caller.Of(logger, level);
             if (!caller.KeepsNothing)
             {
                 caller.LogCopy(logger, level, id, error, message, [arg0, arg1, arg2, arg3], Text);
@@ -90,7 +90,7 @@ namespace Microsoft.Extensions.Logging
         static void Write<T0, T1, T2, T3, T4>(ILogger logger, LogLevel level, EventId id, Exception? error, string? message, T0 arg0, T1 arg1, T2 arg2, T3 arg3, T4 arg4)
         {
             if (!Round.IsNeeded(logger, level)) return;
-            Caller caller = Caller.Of(logger);
+            Caller caller = Caller.Of(logger, level);
             if (!caller.KeepsNothing)
             {
                 caller.LogCopy(logger, level, id, error, message, [arg0, arg1, arg2, arg3, arg4], Text);
@@ -104,7 +104,7 @@ namespace Microsoft.Extensions.Logging
         static void Write<T0, T1, T2, T3, T4, T5>(ILogger logger, LogLevel level, EventId id, Exception? error, string? message, T0 arg0, T1 arg1, T2 arg2, T3 arg3, T4 arg4, T5 arg5)
         {
             if (!Round.IsNeeded(logger, level)) return;
-            Caller caller = Caller.Of(logger);
+            Caller caller = Caller.Of(logger, level);
             if (!caller.KeepsNothing)
             {
                 caller.LogCopy(logger, level, id, error, message, [arg0, arg1, arg2, arg3, arg4, arg5], Text);
@@ -118,7 +118,7 @@ namespace Microsoft.Extensions.Logging
         static void WriteAll(ILogger logger, LogLevel level, EventId id, Exception? error, string? message, object?[]? args)
         {
             if (!Round.IsNeeded(logger, level)) return;
-            Caller caller = Caller.Of(logger);
+            Caller caller = Caller.Of(logger, level);
             if (!caller.KeepsNothing)
             {
                 caller.LogCopy(logger, level, id, error, message, args, Text);
@@ -131,8 +131,8 @@ namespace Microsoft.Extensions.Logging
 
         // An argument declared as an array of objects or strings is the values
         // themselves, as for params. One declared as an object is one value.
-        static object?[] Spread<T>(T value) =>
-            Array.Empty<T>() is object?[][] ? value as object?[] ?? [value] : [value];
+        static object?[]? Spread<T>(T value) =>
+            Array.Empty<T>() is object?[][] ? (object?[]?)(object?)value : [value];
 
         [OverloadResolutionPriority(3)] public static void LogTrace(this ILogger logger, EventId eventId, Exception? exception, string? message) => Write(logger, LogLevel.Trace, eventId, exception, message);
         [OverloadResolutionPriority(3)] public static void LogTrace<T0>(this ILogger logger, EventId eventId, Exception? exception, string? message, T0 arg0) => Write(logger, LogLevel.Trace, eventId, exception, message, arg0);

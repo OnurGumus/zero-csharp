@@ -108,6 +108,10 @@ public partial struct Arena
         public bool Underruns;     // guard before the data instead of after it
         public bool Watched;       // on the leak report's list: Restore and Reset tell its growth watch
         public bool Pooled;        // TemporaryPool's
+#if ZERO_SDK && !ZERO_DOTNET
+        public Block* ScopeBlock;  // where the innermost scope that frees what is
+        public byte* ScopePtr;     // made in it began, or null (BeginScopeAt)
+#endif
         public nuint Used;         // bytes handed out, padding excluded
         public nuint Capacity;     // sum of all block sizes
         public nuint PeakUsed;     // the highest Used and Capacity so far;
@@ -1261,6 +1265,9 @@ public partial struct Arena
         unsafe { scope = StartObjects(frames); }
         scope.Mark = mark;
         scope.FreeOnDispose = true;
+#if ZERO_SDK && !ZERO_DOTNET
+        BeginScopeAt(scope);
+#endif
         return scope;
     }
 
@@ -1390,8 +1397,54 @@ public partial struct Arena
         internal void* State;
         internal AllocatorSetting Parent;
         internal ulong Opened;
+        internal void* OuterBlock; // the arena's ScopeBlock and ScopePtr before
+        internal byte* OuterPtr;
 #endif
     }
+
+#if ZERO_SDK && !ZERO_DOTNET
+    // Notes where a scope that frees what is made in it begins. A throw can
+    // leave the note of a scope that is gone: it then says of too few objects
+    // that they are in the scope, never of too many.
+    internal static void BeginScopeAt(ObjectScope scope)
+    {
+        // SAFETY: a scope that was just opened: its arena and record are its own.
+        unsafe
+        {
+            State* state = (State*)scope.State;
+            scope.Record->OuterBlock = state->ScopeBlock;
+            scope.Record->OuterPtr = state->ScopePtr;
+            state->ScopeBlock = (Block*)scope.Mark.Block;
+            state->ScopePtr = scope.Mark.Ptr;
+        }
+    }
+
+    // Whether value is in this arena, and lives as long as what is made in it
+    // now: an object from before the innermost scope lives longer.
+    internal bool IsInInnermostScope(object value)
+    {
+        unsafe
+        {
+            // SAFETY: compares addresses only, along the arena's own blocks.
+            byte* p = *(byte**)Unsafe.AsPointer(ref value);
+            State* state = _state;
+            bool begun = state->ScopeBlock == null;
+            for (Block* block = state->First; block != null; block = block->Next)
+            {
+                byte* start = block->Start;
+                if (block == state->ScopeBlock)
+                {
+                    begun = true;
+                    start = state->ScopePtr;
+                }
+                byte* end = block == state->Current ? state->Ptr : block->End;
+                if (begun && p >= start && p < end)
+                    return true;
+            }
+        }
+        return false;
+    }
+#endif
 
     // In a class of its own, so programs without object scopes don't lay out
     // the list (on the C64 statics sit in front of the heap).
@@ -1700,6 +1753,17 @@ public partial struct Arena
             if (!Open)
                 return;
             Open = false;
+#if ZERO_SDK && !ZERO_DOTNET
+            // Before another thread can take the record.
+            void* outerBlock;
+            byte* outerPtr;
+            unsafe
+            {
+                // SAFETY: records are never freed.
+                outerBlock = Record->OuterBlock;
+                outerPtr = Record->OuterPtr;
+            }
+#endif
             if (!ScopeRecords.Close(Record, Generation))
                 return; // closed already, through another copy
             // SAFETY: puts back what AllocateObjectsHere found.
@@ -1708,7 +1772,14 @@ public partial struct Arena
             {
                 // SAFETY: OpenObjectScope's caller promised that nothing created
                 // inside the scope is used after it.
-                unsafe { new Arena { _state = (State*)State }.Restore(Mark); }
+                unsafe
+                {
+#if ZERO_SDK && !ZERO_DOTNET
+                    ((State*)State)->ScopeBlock = (Block*)outerBlock;
+                    ((State*)State)->ScopePtr = outerPtr;
+#endif
+                    new Arena { _state = (State*)State }.Restore(Mark);
+                }
             }
         }
     }

@@ -21,7 +21,7 @@ namespace Microsoft.Extensions.Logging
     interface IFilteredLogger : ILogger
     {
         /// <summary>For a message made here, with the sinks it goes to if none of them keeps it.</summary>
-        Caller Caller { get; }
+        Caller CallerAt(LogLevel level);
         /// <summary>Whether anything shows the scopes.</summary>
         bool UsesScopes { get; }
     }
@@ -38,9 +38,13 @@ namespace Microsoft.Extensions.Logging
             _logger = factory.CreateLogger(CategoryName.Of(ServiceContract.NameOf<ILogger<T>>()));
         }
 
-        Caller IFilteredLogger.Caller => Caller.Of(_logger);
+        Caller IFilteredLogger.CallerAt(LogLevel level) => Caller.Of(_logger, level);
         bool IFilteredLogger.UsesScopes => _logger is not IFilteredLogger { UsesScopes: false };
-        public bool IsEnabled(LogLevel logLevel) => _logger.IsEnabled(logLevel);
+        public bool IsEnabled(LogLevel logLevel)
+        {
+            // Another factory's logger may keep what it makes to answer.
+            using (Caller.EnterHeap()) return _logger.IsEnabled(logLevel);
+        }
         public IDisposable? BeginScope(object state) => _logger.BeginScope(state);
         public void Log(LogLevel logLevel, EventId eventId, LogValues state, Exception? exception,
             Func<LogValues, Exception?, string> formatter) => _logger.Log(logLevel, eventId, state, exception, formatter);
@@ -187,8 +191,9 @@ namespace Microsoft.Extensions.Logging
                 if (_disposed) throw new ObjectDisposedException(nameof(LoggerFactory));
                 if (_loggers.TryGetValue(categoryName, out CategoryLogger? known)) return known;
                 // It lives as long as the factory, whatever scope is open here.
+                // The name may be of a service whose scope ends before.
                 using var home = _home.Enter();
-                if (home.Changed) categoryName = new string(categoryName.AsSpan());
+                categoryName = new string(categoryName.AsSpan());
                 var logger = new CategoryLogger(Scopes);
                 logger.Sinks = Sinks(categoryName);
                 _loggers.Add(categoryName, logger);
@@ -250,7 +255,9 @@ namespace Microsoft.Extensions.Logging
         internal readonly Console.ConsoleLogger? Console = logger as Console.ConsoleLogger;
         internal readonly bool KeepsNothing = logger as Console.ConsoleLogger != null || logger is IKeepsNothing;
 
-        internal bool IsEnabled(LogLevel level) => level >= minimum && level < LogLevel.None &&
+        /// <summary>Never at levels below its minimum, whatever the filter says.</summary>
+        internal bool MayWrite(LogLevel level) => level >= minimum && level < LogLevel.None;
+        internal bool IsEnabled(LogLevel level) => MayWrite(level) &&
             (filter == null || filter(Console == null ? null : "Microsoft.Extensions.Logging.Console.ConsoleLoggerProvider", category, level));
     }
 
@@ -258,12 +265,12 @@ namespace Microsoft.Extensions.Logging
     {
         internal Sink[] Sinks = [];
 
-        public Caller Caller => Caller.Of(this, NothingKept(Volatile.Read(ref Sinks)));
+        public Caller CallerAt(LogLevel level) => Caller.Of(this, NothingKept(Volatile.Read(ref Sinks), level), level);
 
-        static Sink[]? NothingKept(Sink[] sinks)
+        static Sink[]? NothingKept(Sink[] sinks, LogLevel level)
         {
             foreach (Sink sink in sinks)
-                if (!sink.KeepsNothing) return null;
+                if (!sink.KeepsNothing && sink.MayWrite(level)) return null;
             return sinks;
         }
 
@@ -311,9 +318,10 @@ namespace Microsoft.Extensions.Logging
             string? errors = null;
             var call = new Call { Level = logLevel, Event = eventId, State = state, Exception = exception, Formatter = formatter, Scopes = scopes };
             Caller caller = state?.Caller ?? Caller.Here();
-            Sink[] sinks = caller.Category == this ? caller.Sinks! : Volatile.Read(ref Sinks);
+            bool own = caller.Category == this && caller.Level == logLevel;
+            Sink[] sinks = own ? caller.Sinks! : Volatile.Read(ref Sinks);
             // From a logger that keeps nothing, but forwards its messages here.
-            if (caller.KeepsNothing && caller.Category != this && NothingKept(sinks) == null)
+            if (caller.KeepsNothing && !own && NothingKept(sinks, logLevel) == null)
             {
                 state!.LogCopy(this, logLevel, eventId, exception, formatter);
                 return;
@@ -327,19 +335,48 @@ namespace Microsoft.Extensions.Logging
                 failed ??= error;
                 errors += " (" + caller.Message(error) + ")";
             }
-            // .NET throws an AggregateException, which there is none of here.
-            if (failed != null)
-                throw new InvalidOperationException("An error occurred while writing to logger(s)." + errors, failed);
+            if (failed != null) throw Failure(failed, errors);
         }
+
+        // .NET throws an AggregateException, which there is none of here.
+        static InvalidOperationException Failure(Exception failed, string? errors) =>
+            new("An error occurred while writing to logger(s)." + errors, failed);
+
+        struct Opening
+        {
+            internal ILogger Logger;
+            internal object State;
+            internal IDisposable? Scope;
+        }
+        static readonly CatchAction<Opening> s_open = static (ref Opening opening) => opening.Scope = opening.Logger.BeginScope(opening.State);
+        static readonly CatchAction<IDisposable> s_close = static (ref IDisposable scope) => scope.Dispose();
 
         public IDisposable? BeginScope(object state)
         {
             ArgumentNullException.ThrowIfNull(state);
             if (!UsesScopes) return NullScope.Instance;
             var others = new List<IDisposable>();
+            Exception? failed = null;
+            string? errors = null;
             foreach (Sink sink in Volatile.Read(ref Sinks))
-                if (sink.Console == null && sink.Logger.BeginScope(state) is { } other) others.Add(other);
-            return scopes.Push(state, others);
+            {
+                if (sink.Console != null) continue;
+                var opening = new Opening { Logger = sink.Logger, State = state };
+                if (Catch.Run(ref opening, s_open) is { } error)
+                {
+                    failed ??= error;
+                    errors += " (" + Caller.Here().Message(error) + ")";
+                }
+                else if (opening.Scope != null) others.Add(opening.Scope);
+            }
+            if (failed == null) return scopes.Push(state, others);
+            // The caller gets no scope to close.
+            for (int i = 0; i < others.Count; i++)
+            {
+                IDisposable other = others[i];
+                Catch.Run(ref other, s_close);
+            }
+            throw Failure(failed, errors);
         }
     }
 

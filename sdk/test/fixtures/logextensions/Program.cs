@@ -58,6 +58,7 @@ Part("calls", b => b.AddConsole(), f =>
     // One value, unless it is declared as an array.
     object[] pair = [5, "r"];
     log.LogInformation("array {A} {B}", pair);
+    log.LogInformation("none {A}", (object[]?)null);
     log.LogInformation("one {A}", (object)pair);
     log.LogInformation("one {A}", (IEnumerable<object>)pair);
     using (log.BeginScope("one {A}", (object)pair)) log.LogInformation("one {A} {B}", (object)new[] { "p", "q" }, pair);
@@ -92,7 +93,10 @@ foreach (string line in own.Lines) Console.WriteLine(line);
 Console.WriteLine("== a provider that fails");
 own.Lines.Clear();
 using (var factory = LoggerFactory.Create(b => b.AddProvider(new FailProvider()).AddProvider(own)))
+{
     Try(() => factory.CreateLogger("F").LogInformation("kept by the other"));
+    Try(() => factory.CreateLogger("F").BeginScope("seen by the other"));
+}
 foreach (string line in own.Lines) Console.WriteLine(line);
 
 Console.WriteLine("== a provider that is added later");
@@ -225,7 +229,8 @@ class Keep(string category, List<string>? lines) : ILogger
 
     IDisposable? Scope(object state)
     {
-        lines!.Add("scope " + state);
+        if (lines == null) throw new InvalidOperationException("no scope here");
+        lines.Add("scope " + state);
         return null;
     }
 

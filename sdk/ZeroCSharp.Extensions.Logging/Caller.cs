@@ -38,20 +38,22 @@ namespace Microsoft.Extensions.Logging
         /// </summary>
         internal readonly CategoryLogger? Category;
         internal readonly Sink[]? Sinks;
+        internal readonly LogLevel Level;
 
-        Caller(bool keepsNothing, CategoryLogger? category, Sink[]? sinks)
+        Caller(bool keepsNothing, CategoryLogger? category, Sink[]? sinks, LogLevel level)
         {
             _home = CollectionHome.Here();
             _arena = Arena.Of(Arena.CurrentAllocator());
             KeepsNothing = keepsNothing;
             Category = category;
             Sinks = sinks;
+            Level = level;
         }
 
-        internal static Caller Here() => new(false, null, null);
-        internal static Caller Of(CategoryLogger? category, Sink[]? sinks) => new(sinks != null, category, sinks);
-        internal static Caller Of(ILogger logger) =>
-            logger is IFilteredLogger filtered ? filtered.Caller : new(logger is IKeepsNothing, null, null);
+        internal static Caller Here() => new(false, null, null, default);
+        internal static Caller Of(CategoryLogger? category, Sink[]? sinks, LogLevel level) => new(sinks != null, category, sinks, level);
+        internal static Caller Of(ILogger logger, LogLevel level) =>
+            logger is IFilteredLogger filtered ? filtered.CallerAt(level) : new(logger is IKeepsNothing, null, null, level);
 
         /// <summary>The heap, for what is older than any arena: a filter, a provider.</summary>
         internal static CollectionHome.Scope EnterHeap() => default(CollectionHome).Enter();
@@ -59,15 +61,9 @@ namespace Microsoft.Extensions.Logging
         /// <summary>For the formatter of a direct call to Log, whose text nobody keeps.</summary>
         internal CollectionHome.Scope EnterCaller() => _home.Enter();
 
-        /// <summary>For the code of an object the program gave the logger.</summary>
-        CollectionHome.Scope Enter(object owner) => IsInArena(owner) ? _home.Enter() : EnterHeap();
-
-        bool IsInArena(object value)
-        {
-            if (_home.IsHeap) return false;
-            // SAFETY: only the address is used.
-            unsafe { return _arena.IsLive((void*)System.Runtime.CompilerServices.Unsafe.As<object, nint>(ref value)); }
-        }
+        /// <summary>For the code of an object the program gave the logger. Its arena's, unless it is older than the scope there.</summary>
+        CollectionHome.Scope Enter(object owner) =>
+            !_home.IsHeap && _arena.IsInInnermostScope(owner) ? _home.Enter() : EnterHeap();
 
         static string? Copy(string? text) => text == null ? null : new string(text.AsSpan());
 
@@ -79,7 +75,7 @@ namespace Microsoft.Extensions.Logging
             object?[]? copies = values == null ? null : new object?[values.Length];
             for (int i = 0; i < values?.Length; i++)
                 copies![i] = values[i] is string text ? Copy(text)
-                    : values[i] is { } value && IsPlain(value) && IsInArena(value) ? _arena.CopyOut(value) : values[i];
+                    : values[i] is { } value && IsPlain(value) ? Arena.CopyBox(value) : values[i];
             logger.Log(level, id.Name == null ? id : new EventId(id.Id, Copy(id.Name)),
                 new LogValues(Copy(message), copies), error, formatter);
         }

@@ -124,9 +124,15 @@ Information 0/ In an arena: order 8 8
   Name=order 8
   Id=8
   {OriginalFormat}=In an arena: {Name} {Id}
-Information 0/ From a service: name 1 
+Information 0/ From a service: name 1 1.5 1 
   Name=name 1
-  {OriginalFormat}=From a service: {Name}
+  Number=1.5
+  Native=1
+  {OriginalFormat}=From a service: {Name} {Number} {Native}
+Information 0/ In a category of a service 
+  {OriginalFormat}=In a category of a service
+Information 0/ In the same category 
+  {OriginalFormat}=In the same category
 Information 0/ Sent order 9 
   Name=order 9
   {OriginalFormat}=Sent {Name}
