@@ -388,7 +388,8 @@ measured on Linux.
   gone.
 - **Write `typeof(Store)` in the method that registers it.** The build looks there for the classes it has to prepare. If
   the type comes from somewhere else, such as a list, the call throws. For an open generic type any place in the program
-  or the library is fine.
+  or the library is fine. The service's own type may come from a field, as in `static readonly Type Key =
+  typeof(IStore);`. From a list or a dictionary it works too, but then nothing checks that the class is an `IStore`.
 - **A library can't register with `typeof` in a `[ModuleInitializer]`.** That runs before the program can say which
   types it has, and the call throws. Do it in a method that the program calls.
 - **The build must see each type that you ask for.** It finds `IStore<Order>` in the parameters of constructors and in

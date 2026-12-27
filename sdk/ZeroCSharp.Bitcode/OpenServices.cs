@@ -11,6 +11,7 @@
 //   - the closed types their code asks for: IStore<Order> above, as a
 //     constructor's parameter or in GetRequiredService<IStore<Order>>()
 //   - the classes named with typeof in a method that registers by Type
+//   - the services named there, or kept in a field: static readonly Type Key
 //
 // and writes a class whose static constructor tells KnownServices how each is
 // made. Every method that registers, builds a provider or asks starts with a
@@ -53,12 +54,12 @@ sealed partial class Reflection
             il.Emit(type.IsAbstract ? OpCodes.Ldc_I4_0 : OpCodes.Ldc_I4_1);
             il.Emit(OpCodes.Call, InjectionMethod("KnownServices", "AddOpen"));
         }
-        foreach (var type in search.Closed.Values)
+        foreach (var type in search.Closed.Values.Concat(search.Keys.Values).DistinctBy(Id))
         {
             il.Emit(OpCodes.Ldstr, DotnetName(type));
             il.Emit(OpCodes.Call, Generic(InjectionMethod("KnownServices", "AddService"), type));
         }
-        var services = search.Closed.Values.Concat(search.Asked.Values.Select(a => a.Service)).DistinctBy(Id).ToArray();
+        var services = search.Closed.Values.Concat(search.Keys.Values).Concat(search.Asked.Values.Select(a => a.Service)).DistinctBy(Id).ToArray();
         foreach (var type in search.Closed.Values.Where(IsClass))
         {
             EmitType(il, type);

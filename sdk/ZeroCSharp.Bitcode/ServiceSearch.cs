@@ -42,6 +42,8 @@ sealed partial class Reflection
         internal readonly Dictionary<string, TypeDefinition> Open = new();
         /// <summary>typeof(Store), in a method that registers by Type.</summary>
         internal readonly Dictionary<string, TypeReference> Closed = new();
+        /// <summary>typeof(IStore) in a field or as a result, which may be registered elsewhere: static readonly Type Key.</summary>
+        internal readonly Dictionary<string, TypeReference> Keys = new();
         /// <summary>IStore&lt;Order&gt;, and what can be made for it.</summary>
         internal readonly Dictionary<string, (GenericInstanceType Service, List<MadeClass> Classes)> Asked = new();
         /// <summary>Whether anything is registered by Type. If not, the rest is empty.</summary>
@@ -64,6 +66,7 @@ sealed partial class Reflection
                 queued.Clear();
                 seen.Clear();
                 Closed.Clear();
+                Keys.Clear();
                 Asked.Clear();
                 foreach (var method in methods) Read(method, [], []);
                 foreach (var type in from.SelectMany(m => m.GetTypes()).Where(t => !t.HasGenericParameters))
@@ -159,18 +162,35 @@ sealed partial class Reflection
                         FollowImplementation(call, Fill(type, types, methods), types, methods);
                 });
             if (KindOf(method).Defines) FindOpen(method, types, methods);
-            if (!KindOf(method).Registers) return;
+            if (!KindOf(method).Registers)
+            {
+                foreach (var key in method.Body.Instructions.Where(IsKept).Select(i => (TypeReference)i.Operand)) IfFound(() =>
+                {
+                    if (ClosedType(key, types, methods) is { } type) Keys.TryAdd(Id(type), type);
+                });
+                return;
+            }
             foreach (var token in Tokens(method)) IfFound(() =>
             {
-                var type = Fill(token, types, methods);
-                if (type.ContainsGenericParameter || !CanBeArgument(type) ||
-                    type is not (GenericInstanceType or ArrayType) && type.Resolve() is not { HasGenericParameters: false }) return;
-                MustBeFound(type);
-                if (!Closed.TryAdd(Id(type), type)) return;
+                if (ClosedType(token, types, methods) is not { } type || !Closed.TryAdd(Id(type), type)) return;
                 See(type);
                 if (IsClass(type)) SeeConstructors(type);
             });
         }
+
+        static TypeReference? ClosedType(TypeReference token, TypeReference[] types, TypeReference[] methods)
+        {
+            var type = Fill(token, types, methods);
+            if (type.ContainsGenericParameter || !CanBeArgument(type) ||
+                type is not (GenericInstanceType or ArrayType) && type.Resolve() is not { HasGenericParameters: false }) return null;
+            MustBeFound(type);
+            return type;
+        }
+
+        // Not each typeof: most are compared with another at once.
+        static bool IsKept(Mono.Cecil.Cil.Instruction token) => token is { OpCode.Code: Mono.Cecil.Cil.Code.Ldtoken, Operand: TypeReference,
+            Next: { Operand: MethodReference { Name: "GetTypeFromHandle" }, Next.OpCode.Code: Mono.Cecil.Cil.Code.Stsfld or
+                Mono.Cecil.Cil.Code.Stfld or Mono.Cecil.Cil.Code.Ret } };
 
         // Its lambdas and async methods are those of generic classes, which it mentions.
         // (A generic method called through an interface can't be compiled, unless the type is
@@ -178,6 +198,9 @@ sealed partial class Reflection
         void Follow(MemberReference mentioned, TypeReference[] types, TypeReference[] methods)
         {
             foreach (var type in Mentioned(mentioned)) See(Fill(type, types, methods));
+            // GetServices<Order>() asks for an IEnumerable<Order>, which only its result says.
+            if (mentioned is GenericInstanceMethod { DeclaringType.Scope.Name: InjectionAssembly, Name: "GetServices" } all)
+                See(Fill(Fill(all.ElementMethod.ReturnType, [], all.GenericArguments.ToArray()), types, methods));
             if (mentioned is not MethodReference { DeclaringType: not ArrayType } call ||
                 call is not GenericInstanceMethod && call.DeclaringType is not GenericInstanceType ||
                 call.Resolve() is not { } called || !modules.Contains(Name(called.Module))) return;
@@ -260,14 +283,25 @@ sealed partial class Reflection
                 if (open.IsInterface || open.IsAbstract || IsDelegate(open) || open.GenericParameters.Count != service.GenericArguments.Count) return;
                 var made = new GenericInstanceType(open);
                 foreach (var argument in service.GenericArguments) made.GenericArguments.Add(argument);
-                if (!Fits(made, service)) return;
+                // As .NET, which closes the class before it looks at what the class is. A class
+                // that could never be the service isn't written down for each.
                 string? violation = Violation(open, made);
+                if (violation == null ? !Fits(made, service) : !IsKindOf(made, service)) return;
                 if (violation == null) MustBeFound(made);
                 classes.Add(new MadeClass(open, made, violation));
                 if (violation != null) return; // its type can't be loaded
                 See(made);
                 SeeConstructors(made);
             });
+        }
+
+        // Whether some Swapped<,> is some IPair<,>.
+        static bool IsKindOf(GenericInstanceType type, GenericInstanceType service)
+        {
+            string wanted = Id(service.ElementType);
+            for (TypeReference? t = type; t != null; t = Definition(t).BaseType is { } parent ? Close(parent, t) : null)
+                if (Id(t.GetElementType()) == wanted) return true;
+            return Interfaces(type).Any(i => Id(i.GetElementType()) == wanted);
         }
 
         void SeeConstructors(TypeReference type)

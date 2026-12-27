@@ -91,4 +91,9 @@ not generic: This operation is only valid on generic types.
 library: store at 9 with journal
 static interface method: True
 struct visitor: True
+a type from a field: ArgumentException: Implementation type 'Unrelated' can't be converted to service type 'IKeyed'
+an object for a type from a field: ArgumentException: Constant value of type 'Unrelated' can't be converted to service type 'IOtherKeyed'
+swapped, with a constraint: 0
+swapped, with a constraint, alone: ArgumentException: GenericArguments[0], 'System.String', on 'SwappedStruct`2[A,B]' violates the constraint of type 'A'.
+a list of the program's own: 1
 open generics passed

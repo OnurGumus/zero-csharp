@@ -106,7 +106,7 @@ namespace Microsoft.Extensions.DependencyInjection
         public static void AddOpen(Type type, string name, int arity, bool canMake) =>
             Types.OpenTypes[type] = new OpenType(name, arity, canMake);
 
-        /// <summary>typeof(IStore) is in a method that registers services.</summary>
+        /// <summary>typeof(IStore) is in a method that registers services, or kept in a field.</summary>
         public static void AddService<T>(string name)
         {
             ServiceContract contract = ServiceContract.Of<T>();

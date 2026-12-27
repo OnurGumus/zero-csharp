@@ -2,6 +2,7 @@
 // against Microsoft's package on .NET, and the test compares the outputs.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -422,11 +423,47 @@ static class Program
             using var p = Build(s => s.AddSingleton(typeof(IRepo<>), typeof(Repo<>)));
             return GenericJobs.Visit(p, new Visitor());
         });
+        // The service's type is written down somewhere else.
+        Case("a type from a field", () =>
+        {
+            using var p = Build(s => s.AddSingleton(Keys.Service, typeof(Unrelated)));
+            return p.GetService(Keys.Service)!.GetType() == typeof(Unrelated) ? "an unrelated object" : "another";
+        });
+        Case("an object for a type from a field", () =>
+        {
+            using var p = Build(s => s.AddSingleton(Keys.Other, new Unrelated()));
+            return p.GetService(Keys.Other) == null ? "none" : "an unrelated object";
+        });
+        Case("swapped, with a constraint", () =>
+        {
+            using var p = Build(s => s.AddSingleton(typeof(IPair<,>), typeof(SwappedStruct<,>)));
+            return "" + p.GetServices<IPair<string, long>>().Count();
+        });
+        Case("swapped, with a constraint, alone", () =>
+        {
+            using var p = Build(s => s.AddSingleton(typeof(IPair<,>), typeof(SwappedStruct<,>)));
+            return p.GetRequiredService<IPair<string, long>>().Name;
+        });
+        Case("a list of the program's own", () =>
+        {
+            using var p = Build(s => s.AddSingleton(typeof(IEnumerable<>), typeof(Many<>)));
+            return "" + p.GetServices<AskedInList>().Count();
+        });
         Console.WriteLine(Rounds() ? "open generics passed" : "scopes failed");
         return 0;
     }
 }
 
+interface IKeyed { }
+interface IOtherKeyed { }
+static class Keys
+{
+    public static readonly Type Service = typeof(IKeyed);
+    public static Type Other => typeof(IOtherKeyed);
+}
+class SwappedStruct<A, B> : IPair<B, A> where A : struct where B : struct { public string Name => "swapped"; }
+struct AskedInList { }
+class Many<T> : List<T> { public Many() => Add(default!); }
 struct AskedByStatic { }
 struct AskedByVisitor { }
 interface IGenericJob { static abstract string Run<T>(IServiceProvider p); }

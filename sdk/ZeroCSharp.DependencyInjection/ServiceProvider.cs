@@ -696,8 +696,11 @@ namespace Microsoft.Extensions.DependencyInjection
                     Violation = made == null ? ServiceDescriptor.NotConvertible(madeName, name) : made.Violation,
                     Omitted = made?.Violation != null
                 };
-                if (service.Lifetime == ServiceLifetime.Scoped) service.Slot = slots++;
-                AddLock(service);
+                if (service.Violation == null) // it is never made
+                {
+                    if (service.Lifetime == ServiceLifetime.Scoped) service.Slot = slots++;
+                    AddLock(service);
+                }
                 if (exact == null) one = service;
                 // Into the chain by order: open ones come in theirs.
                 if (last == null || last.Order < service.Order)
