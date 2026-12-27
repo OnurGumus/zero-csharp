@@ -124,7 +124,7 @@ namespace LeetCode75Sample.MaxLevelSum
     {
         /// <summary>A replacement beats every earlier contender, and a tie preserves the first winner.</summary>
         [Prove, NoThrow, NoOverflow]
-        static bool EarliestPeak(int sum, int best, int earlier)
+        static bool EarliestPeak(long sum, long best, long earlier)
         {
             Prove.Assume(earlier <= best);
             return (Solution.Better(sum, best) == false || sum > earlier) &&

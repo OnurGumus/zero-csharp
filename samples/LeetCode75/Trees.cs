@@ -226,18 +226,19 @@ namespace LeetCode75Sample.MaxLevelSum
     public class Solution
     {
         /// <summary>Replace a winner only for a strict improvement.</summary>
-        internal static bool Better(int sum, int best) => sum > best;
+        internal static bool Better(long sum, long best) => sum > best;
 
         /// <summary>Do not let an imaginary empty level beat a negative root.</summary>
         public int MaxLevelSum(TreeNode root)
         {
             var queue = new Queue<TreeNode>();
             queue.Enqueue(root);
-            int best = int.MinValue, answer = 0, level = 0;
+            long best = long.MinValue;
+            int answer = 0, level = 0;
             while (queue.Count > 0)
             {
                 level++;
-                int sum = 0;
+                long sum = 0;
                 for (int remaining = queue.Count; remaining > 0; remaining--)
                 {
                     var node = queue.Dequeue();

@@ -217,7 +217,11 @@ public static class Program
             case 199:
                 return Same(new RightSideView.Solution().RightSideView(new(1, new(2, new(5)), new(3))), 1, 3, 5);
             case 1161:
-                return new MaxLevelSum.Solution().MaxLevelSum(new(-4, new(-1, new(-2)), new(-1))) == 2;
+                var levels = new MaxLevelSum.Solution();
+                return levels.MaxLevelSum(new(-4, new(-1, new(-2)), new(-1))) == 2
+                    && levels.MaxLevelSum(new(0, new(int.MaxValue), new(1))) == 2
+                    && levels.MaxLevelSum(new(0, new(int.MinValue), new(-1))) == 1
+                    && levels.MaxLevelSum(new(int.MinValue)) == 1;
             case 700:
                 var child = new TreeNode(2, new(1), new(3));
                 var bst = new TreeNode(4, child, new(7));
