@@ -6863,7 +6863,7 @@ test_temporary_printf() {
             '36: .*badThen .*ksprintf' '36: .*badFormat .*PrintfFormat' '36: .*badArray .*format values' \
             '36: .*badBranch .*ToString' \
             '36: .*badCaptures .*get_Captures' '36: .*badSink' \
-            '35: .*badLater .*after disposal' '35: .*badShow .*after disposal' \
+            '36: .*badExposed ' '35: .*badLater .*after disposal' '35: .*badShow .*after disposal' \
             '36: .*badBeside.* an unresolved callback' '36: .*badEither.* an unresolved callback'; do
             if ! grep -q "ZERO0$guard" "$LOG"; then
                 fail "$name" "expected ZERO0$guard with Optimize=$opt"; return
@@ -6883,7 +6883,7 @@ test_temporary_printf() {
     # the way to the console.
     local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
     local tools=$payload/tools/zero-bitcode
-    for method in Text Values Builder Captures Instance Held; do
+    for method in Text Values Builder Captures Jump Dispose ToString Instance Held; do
         rm -rf "$WORK/printf-$method"
         cp -R "$payload/ref" "$WORK/printf-$method"
     done
@@ -6892,9 +6892,9 @@ test_temporary_printf() {
         "$payload/ref" "$WORK/printf" > "$LOG" 2>&1; then
         fail "$name" "could not build a retaining printf"; return
     fi
-    for method in Text Values Builder Captures Instance Held; do
+    for method in Text Values Builder Captures Jump Dispose ToString Instance Held; do
         if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$WORK/printf-$method/BflatLib.dll" \
-            "$WORK/printf-$method/new.txt" > "$LOG" 2>&1 || ! grep -qE 'ZERO035: .*(saved|Holder::|stelem.ref)' "$LOG"; then
+            "$WORK/printf-$method/new.txt" > "$LOG" 2>&1 || ! grep -qE 'ZERO035: .*(saved|Holder::|stelem.ref|IDisposable)' "$LOG"; then
             fail "$name" "generated a contract for retaining $method"; return
         fi
     done

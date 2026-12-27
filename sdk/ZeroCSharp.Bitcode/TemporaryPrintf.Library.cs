@@ -53,6 +53,7 @@ static partial class TemporaryCheck
             if (!seen.Add(m)) return;
             if (!m.HasBody) throw new ToolFailure("temporary-contracts", $"Cannot inspect {m.FullName}");
             bool own = m.Module != lib;
+            var targets = JumpTargets(m);
             foreach (var op in m.Body.Instructions)
             {
                 bool refused = op.OpCode.Code switch
@@ -62,7 +63,7 @@ static partial class TemporaryCheck
                     Code.Ldvirtftn or Code.Stind_Ref or Code.Cpobj => true,
                     Code.Ldftn => own,
                     Code.Newarr or Code.Box => !own,
-                    Code.Stelem_Ref or Code.Stelem_Any when own => !FillsNewArray(op),
+                    Code.Stelem_Ref or Code.Stelem_Any when own => !FillsNewArray(op, targets),
                     Code.Stelem_Ref => true,
                     Code.Ldsfld when own => FunctionConstructor(op) == null,
                     Code.Stfld when own => !Initializes(m, (FieldReference)op.Operand),
@@ -76,6 +77,14 @@ static partial class TemporaryCheck
                 };
                 if (refused) throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {m.FullName} at {op}");
                 if (op.OpCode.Code == Code.Ldsfld && own) VisitType(FunctionConstructor(op)!.DeclaringType);
+                // A struct's own ToString or Dispose, called without a box.
+                if (op.OpCode.Code == Code.Constrained && own && op.Operand is TypeReference constrained &&
+                    !FromCore(constrained) && constrained.Resolve() is { } called && called.Module != lib)
+                    VisitType(called);
+                if (op.Operand is MethodReference { Name: "Dispose", DeclaringType.FullName: "System.IDisposable" } &&
+                    op.Previous is not { OpCode.Code: Code.Constrained, Operand: TypeReference
+                        { FullName: "Arena/FormatScope", Scope.Name: "BflatLib" } })
+                    throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {m.FullName} at {op}");
                 if (op.Operand is not MethodReference call || FromCore(call.DeclaringType) && PrintfLeaf(call, own)) continue;
                 // The program's own function and the kind of output: the
                 // check of the program follows the one, and allows only the
@@ -88,16 +97,19 @@ static partial class TemporaryCheck
                     target.Module == lib && !(own ? PrintfOutput(target) : target.IsPInvokeImpl || !target.IsVirtual))
                     throw new ToolFailure("temporary-contracts", $"Cannot verify {m.FullName} through {call.FullName}");
                 if (target.IsPInvokeImpl) continue;
-                if (op.OpCode.Code == Code.Newobj && !target.DeclaringType.IsValueType) VisitType(target.DeclaringType);
-                else Visit(target);
+                if (op.OpCode.Code == Code.Newobj) VisitType(target.DeclaringType);
+                Visit(target);
             }
         }
 
-        // A function made here is called later, through its base type.
-        void VisitType(TypeDefinition type)
+        // What is made here is called later, through a base type or an
+        // interface: Invoke and ToString are the calls let through for that.
+        void VisitType(TypeDefinition? type)
         {
-            foreach (var m in type.Methods)
-                if (!m.IsAbstract && !m.IsStatic && (m.IsConstructor || m.Name == "Invoke")) Visit(m);
+            for (; type != null; type = type.BaseType is { } b && !FromCore(b) ? b.Resolve() : null)
+                foreach (var m in type.Methods)
+                    if (!m.IsAbstract && !m.IsStatic && (m.IsConstructor ||
+                        m.IsVirtual && m.Overrides.Select(o => o.Name).Append(m.Name).Any(n => n is "Invoke" or "ToString"))) Visit(m);
         }
     }
 
@@ -109,9 +121,28 @@ static partial class TemporaryCheck
         field.DeclaringType.GetElementType().FullName == m.DeclaringType.FullName &&
         (m.IsConstructor || m.DeclaringType.FullName == FSharpNamespace + "FSharpRef`1");
 
-    // [| box a; box b |]: the array is made here, and each store is on its copy.
-    static bool FillsNewArray(Op store)
+    static HashSet<Op> JumpTargets(MethodDefinition m)
     {
+        var targets = new HashSet<Op>();
+        foreach (var op in m.Body.Instructions)
+        {
+            if (op.Operand is Op target) targets.Add(target);
+            if (op.Operand is Op[] cases) targets.UnionWith(cases);
+        }
+        foreach (var h in m.Body.ExceptionHandlers)
+        {
+            targets.Add(h.HandlerStart);
+            if (h.FilterStart != null) targets.Add(h.FilterStart);
+        }
+        return targets;
+    }
+
+    // [| box a; box b |]: the array is made here, and each store is on its
+    // copy. Nothing may jump in between with another array.
+    static bool FillsNewArray(Op store, HashSet<Op> targets)
+    {
+        for (var op = store; op.OpCode.Code != Code.Newarr; op = op.Previous)
+            if (targets.Contains(op) || op.Previous == null) return false;
         for (; store.Previous is { OpCode.Code: Code.Box, Previous: { Previous: { Previous: { OpCode.Code: Code.Dup } copy } index } value };
             store = copy.Previous)
         {

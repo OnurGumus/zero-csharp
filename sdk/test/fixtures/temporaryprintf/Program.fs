@@ -213,6 +213,21 @@ let badEither (write: string -> unit) (names: string[]) (own: bool) =
     let show = if own then printf "%s" else write
     names |> Array.iter (fun name -> if name.Length > 3 then show (name.Trim()))
 
+// The same array, through a sink in an object.
+type SinkBox() =
+    [<DefaultValue>]
+    val mutable Sink: PrintfSink<unit, PrintfToOut>
+
+let badExposed (other: obj) =
+    use scope = Temporary.Open()
+    let format = PrintfFormat<unit, unit, unit, unit, int>("%P()", [| box 1 |], null)
+    let next: string -> unit = Unchecked.defaultof<_>
+    let arena = Unchecked.defaultof<Arena>
+    let holder = SinkBox()
+    holder.Sink <- PrintfSink<unit, PrintfToOut>(format.Value, format.Captures, next, arena)
+    holder.Sink.Captures[0] <- other
+    PrintfRun.Run0 holder.Sink
+
 // The same array, through the sink that a function holds.
 let badSink (counts: int[]) =
     use scope = Temporary.Open()
