@@ -9,9 +9,12 @@ static partial class TemporaryCheck
     // A read outside the scope of a local that holds a temporary value: the
     // first one that can still see the value. An optimized build gives two
     // foreach loops one local, so a loop before or after the scope reads the
-    // same local, but only after storing its own value there.
-    static Op? ReadAfterScope(MethodDefinition method, Op[] body, HashSet<Op> region, int slot)
+    // same local, but only after storing its own value there. reopens: the
+    // value can still be there when the scope opens again.
+    static Op? ReadAfterScope(MethodDefinition method, Op[] body, HashSet<Op> region, int slot, Op? opening,
+        out bool reopens)
     {
+        reopens = true;
         var code = method.Body.Instructions;
         // An address can be kept and read later, wherever it was taken. Only
         // a foreach over a list uses it at once.
@@ -88,6 +91,7 @@ static partial class TemporaryCheck
             if (op.OpCode.FlowControl is not (FlowControl.Branch or FlowControl.Return or FlowControl.Throw))
                 Go(op.Next, exit);
         }
+        reopens = opening == null || seen.Any(s => s.Item1 == opening);
         return reads.MinBy(i => i.Offset);
     }
 

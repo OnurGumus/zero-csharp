@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.IO;
 
 // An exception runs a finally in a scope with the locals as they were where
 // it was thrown, not as they are at the end of the try.
@@ -58,6 +59,85 @@ static class Program
         return error == null ? "no error" : "an error";
     }
 
+    static int FirstByte(string name)
+    {
+        using var scope = Temporary.Open();
+        Stream? stream = null;
+        try
+        {
+            stream = File.OpenRead(name);
+            return stream.ReadByte();
+        }
+        finally { stream?.Dispose(); }
+    }
+
+    static int Nulls(string text, int[] numbers, int at)
+    {
+        using var scope = Temporary.Open();
+        Box? box = null;
+        string? line = null;
+        try
+        {
+            int number = numbers[at];
+            box = new Box();
+            line = text.Trim();
+            return number;
+        }
+        finally
+        {
+            if (box != null) box.Text = text.Trim();
+            if (!(line == null)) cleaned += line.Length;
+        }
+    }
+
+    // The inner finally always sets what the outer one uses.
+    static void Inner(string text, int[] numbers, int at, Box outer)
+    {
+        using var scope = Temporary.Open();
+        var mine = new Box();
+        Box box = outer;
+        try
+        {
+            try { cleaned += numbers[at]; }
+            finally { box = mine; }
+        }
+        finally { box.Text = text.Trim(); }
+    }
+
+    // Nothing can throw before the box is replaced.
+    static void Choice(string text, int count, Box outer)
+    {
+        using var scope = Temporary.Open();
+        var first = new Box();
+        var second = new Box();
+        Box box = outer;
+        try
+        {
+            if (count + 1 > 0) box = first;
+            else box = second;
+            cleaned += 100 / count;
+        }
+        finally { box.Text = text.Trim(); }
+    }
+
+    // Each round sets the line again before its scope opens.
+    static int Reset(string text, int[] numbers)
+    {
+        int total = 0;
+        foreach (int number in numbers)
+        {
+            string line = "none";
+            using var scope = Temporary.Open();
+            try
+            {
+                total += 100 / number;
+                line = text.Trim();
+            }
+            finally { total += line.Length; }
+        }
+        return total;
+    }
+
 #if REJECT
     static void BadStore(string text, int[] numbers, int at, Box outer)
     {
@@ -103,6 +183,58 @@ static class Program
         finally { box.Text = text.Trim(); }
     }
 
+    // The inner finally puts the older box back.
+    static void BadPutBack(string text, int[] numbers, int at, Box outer)
+    {
+        using var scope = Temporary.Open();
+        var mine = new Box();
+        Box box = mine;
+        try
+        {
+            try { Console.WriteLine(numbers[at]); }
+            finally { box = outer; }
+            box = mine;
+        }
+        finally { box.Text = text.Trim(); }
+    }
+
+    // One path through the loop doesn't set the line again.
+    static void BadReset(string text, int[] numbers)
+    {
+        string line = "none";
+        foreach (int number in numbers)
+        {
+            if (number != 0) line = "again";
+            using var scope = Temporary.Open();
+            try
+            {
+                Console.WriteLine(100 / number);
+                line = text.Trim();
+            }
+            finally { Console.WriteLine(line); }
+        }
+    }
+
+    static bool Find(out Box box, Box outer) { box = outer; return true; }
+
+    // Set through its address, so it isn't null any more.
+    static void BadNull(string text, Box outer)
+    {
+        Box? box = null;
+        Find(out box, outer);
+        using var scope = Temporary.Open();
+        if (box != null) box.Text = text.Trim();
+    }
+
+    static void BadMaybe(string text, bool mine, Box outer)
+    {
+        using var scope = Temporary.Open();
+        Box? box = null;
+        if (mine) box = new Box();
+        else if (text.Length > 3) box = outer;
+        if (box != null) box.Text = text.Trim();
+    }
+
     static void BadCaught(string text, int[] numbers, int at, Box outer)
     {
         using var scope = Temporary.Open();
@@ -123,10 +255,16 @@ static class Program
     {
         int[] numbers = { 10, 20 };
         long before = 0;
+        var kept = new Box();
+        File.WriteAllText("byte.txt", "A");
         for (int i = 0; i <= 100; i++)
         {
             if (Work(" tea ", numbers, 0) != 10 || Work(" tea ", numbers, 1) != 6) return 1;
             if (Rounds(" tea ", numbers) != 21) return 2;
+            if (FirstByte("byte.txt") != 65 || Nulls(" tea ", numbers, 0) != 10) return 8;
+            Inner(" tea ", numbers, 0, kept);
+            Choice(" tea ", 1, kept);
+            if (kept.Text != "" || Reset(" tea ", numbers) != 21) return 9;
             if (i == 0) before = GC.GetTotalAllocatedBytes();
             if (GC.GetTotalAllocatedBytes() != before) return 4;
         }
@@ -139,6 +277,10 @@ static class Program
             try { Work(" tea ", numbers, 2); return 5; }
             catch (IndexOutOfRangeException) { }
             if (cleaned != cleanedBefore + 3) return 6;
+            try { Nulls(" tea ", numbers, 2); return 10; } catch (IndexOutOfRangeException) { }
+            try { Inner(" tea ", numbers, 2, kept); return 11; } catch (IndexOutOfRangeException) { }
+            try { FirstByte("missing.txt"); return 12; } catch (FileNotFoundException) { }
+            if (kept.Text != "") return 13;
             if (Caught(" tea ", numbers, 2) != "an error") return 7;
         }
         Console.WriteLine("finally passed");
