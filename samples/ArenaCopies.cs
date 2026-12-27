@@ -376,6 +376,23 @@ public static class Program
     }
 
 #if ZERO_DOTNET
+    static void CheckArenaStrings(Arena arena)
+    {
+        // Explicit strings can live outside the GC heap, even on .NET.
+        string input = Str.ToArenaString(arena, "old".AsSpan())!;
+        nuint before = arena.Used;
+        string saved = Temporary.Run(arena, () => Str.ToArenaString(arena, "Ada".AsSpan())!);
+        if (arena.Used != before || !ReferenceEquals(input, Temporary.Run(arena, () => input)))
+            Environment.FailFast("arena string input changed");
+        string replacement = Str.ToArenaString(arena, "Eve".AsSpan())!;
+        if (ReferenceEquals(saved, replacement) || saved != "Ada" || replacement != "Eve")
+            Environment.FailFast("temporary arena string overwritten");
+        var pattern = Regex.Create(arena, "x");
+        string result = Temporary.Run(arena, () => pattern.Replace(arena, "x", "Ada")!);
+        _ = pattern.Replace(arena, "x", "Eve");
+        if (result != "Ada") Environment.FailFast("temporary regex result overwritten");
+    }
+
     // .NET doesn't run the SDK lifetime check. Even a handle obtained
     // before disposal must refuse access once its record is reused.
     static void CheckClosedHandle(Arena owner)
@@ -468,6 +485,7 @@ public static class Program
         CheckClosedHandle(default);
         CheckClosedHandle(scratch);
         if (scratch.Used != 0) Environment.FailFast("owner not restored");
+        CheckArenaStrings(scratch);
 #endif
         Func<int> count = () => In(scratch, new int[1]) ? 42 : -1;
         Func<int[]> input = static () => s_input;
