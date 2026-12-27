@@ -6481,10 +6481,13 @@ test_temporary_arrays() {
                 fi
             done
             # The enumerator itself, and helpers with a finally: C# only.
-            [ "$lang" = fs ] || for guard in '035: .*EachHelper .*after disposal' '035: .*EachWalker .*walker' \
-                '035: .*EachRound .*after disposal' '035: .*EachLater .*after disposal' \
-                '035: .*Sometimes .*after disposal' '035: .*NextRound .*after disposal' \
-                '035: .*Reference .*after disposal' '036: .*EachFinally .*CountAndSave'; do
+            [ "$lang" = fs ] || for guard in '035: .*BadEachHelper .*after disposal' '035: .*BadEachWalker .*walker' \
+                '035: .*BadEachRound .*after disposal' '035: .*BadEachLater .*after disposal' \
+                '035: .*BadSometimes .*after disposal' '035: .*BadNextRound .*after disposal' \
+                '035: .*BadFinallySometimes .*after disposal' '035: .*BadFinallyReads .*after disposal' \
+                '035: .*BadFinallyInner .*after disposal' '035: .*BadFinallyCatch .*after disposal' \
+                '035: .*BadCatchInFinally .*after disposal' \
+                '035: .*BadReference .*after disposal' '036: .*BadEachFinally .*CountAndSave'; do
                 if ! grep -q "ZERO$guard" "$LOG"; then
                     fail "$name" "expected ZERO$guard with Optimize=$opt"; return
                 fi

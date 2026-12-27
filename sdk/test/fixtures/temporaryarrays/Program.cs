@@ -153,6 +153,36 @@ static class Program
         return total;
     }
 
+    // What a finally block stores counts where the way out through it goes:
+    // after the block, at an early return's value and in the next round.
+    static int Cleared(string text, List<string> outer)
+    {
+        string? last = null;
+        int total = 0;
+        for (int round = 0; round < 3; round++)
+        {
+            if (last != null) return -1;
+            using (Temporary.Open())
+            {
+                last = text.Trim();
+                total += last.Length;
+            }
+            try
+            {
+                if (round == 1) continue;
+                try { total += outer.Count; }
+                finally { total += 10; }
+            }
+            finally
+            {
+                try { total += outer[0].Length; }
+                finally { last = null; }
+            }
+            if (last != null) return -2;
+        }
+        return total;
+    }
+
 #if REJECT
     static readonly List<string> kept = new();
     static string saved = "";
@@ -243,7 +273,7 @@ static class Program
 
     static int BadEachRound(string text)
     {
-        List<string>.Enumerator each = default;
+        List<string>.Enumerator each = kept.GetEnumerator();
         int steps = 0;
         for (int i = 0; i < 2; i++)
         {
@@ -288,6 +318,62 @@ static class Program
             Console.WriteLine(last);
             using (Temporary.Open()) last = text.Trim();
         }
+    }
+
+    // A finally that stores only sometimes, one that reads, one that another
+    // exit runs, and an exception that comes before the store.
+    static void BadFinallySometimes(string text, bool clear)
+    {
+        string? last;
+        using (Temporary.Open()) last = text.Trim();
+        try { Console.WriteLine("done"); }
+        finally { if (clear) last = null; }
+        saved = last!;
+    }
+
+    static void BadFinallyReads(string text)
+    {
+        string? last;
+        using (Temporary.Open()) last = text.Trim();
+        try { Console.WriteLine("done"); }
+        finally { saved = last!; last = null; }
+    }
+
+    static void BadFinallyInner(string text, bool skip)
+    {
+        string? last;
+        using (Temporary.Open()) last = text.Trim();
+        try
+        {
+            if (skip) goto end;
+            try { Console.WriteLine("done"); }
+            finally { last = null; }
+        }
+        finally { Console.WriteLine("end"); }
+    end:
+        saved = last!;
+    }
+
+    static void BadFinallyCatch(string text)
+    {
+        string? last;
+        using (Temporary.Open()) last = text.Trim();
+        try { Console.WriteLine("done"); last = null; }
+        catch (Exception) { Console.WriteLine("failed"); }
+        saved = last!;
+    }
+
+    static void BadCatchInFinally(string text)
+    {
+        string? last;
+        using (Temporary.Open()) last = text.Trim();
+        try { Console.WriteLine("done"); }
+        finally
+        {
+            try { Console.WriteLine("end"); last = null; }
+            catch (Exception) { Console.WriteLine("failed"); }
+        }
+        saved = last!;
     }
 
     static void BadReference(string text)
@@ -366,6 +452,7 @@ static class Program
             if (LongestWord(text) != 6 || CountMixed(" tea ") != 3) return 7;
             if (EachWord("tea, coffee ,milk,stop,cake", sweet) != 339) return 8;
             if (EachAround(" tea ", sweet, parts) != 109) return 9;
+            if (Cleared(" tea ", sweet) != 48) return 10;
             if (i == 0) before = GC.GetTotalAllocatedBytes();
             if (GC.GetTotalAllocatedBytes() != before) return 5;
         }
