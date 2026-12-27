@@ -332,6 +332,17 @@ In 0.28.0, put the scope in a helper and catch in the caller.
 
 In F#, use `use scope = Temporary.Open()` and `try ... with`. The same placement rules apply.
 
+A `catch` or `finally` runs with the variables as they were where the exception was thrown, so a
+variable the `try` sets may still hold its old value. The build checks that too. **SDK 0.28.0 doesn't:**
+it accepts a `finally` that stores temporary text in an older object this way. Start such a variable as
+`null` and test it, or use `using`:
+
+```text
+Stream? file = null;
+try { file = File.OpenRead(path); ... }     may throw before file is set
+finally { file?.Dispose(); }                file is null then: nothing to do
+```
+
 ## Use other objects
 
 A [buffered HTTP request](../../guides/network/use-httpclient.html#handle-a-server-that-cant-be-reached)
@@ -340,7 +351,7 @@ To [handle malformed JSON](../../guides/network/use-httpclient.html#read-json), 
 `Catch.Run` with a synchronous `Action` whose body the SDK can check. Keep the
 returned exception in the scope. The callback can now
 [open and copy files](../../errors/recover-from-errors.html#free-the-memory-of-each-try)
-with `using` or `use`. The checker follows `finally` blocks on normal exits.
+with `using` or `use`. The checker follows the `finally` blocks of the callback too.
 For native exceptions, see [cleanup after an error](../../errors/clean-up-after-an-error.html). An unknown callback or one with a
 `catch` or filter is still refused.
 
