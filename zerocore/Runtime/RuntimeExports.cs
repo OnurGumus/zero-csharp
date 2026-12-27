@@ -127,8 +127,15 @@ namespace System.Runtime
         // object holding a copy of it.
         internal static object RhBox(MethodTable* type, ref byte data)
         {
+            // A nullable is null or a box of its value: never a boxed int?.
             if (type->IsNullable)
-                Environment.FailFast("Boxing a nullable struct isn't supported");
+            {
+                if (data == 0) // HasValue
+                    return null;
+                MethodTable* value = type->FirstGenericArgument;
+                data = ref Unsafe.Add(ref data, (nint)(type->ValueTypeSize - value->ValueTypeSize));
+                type = value;
+            }
             object box = RhpNewFast(type);
             ref byte target = ref Unsafe.As<RawData>(box).Data;
             for (uint i = 0; i < type->ValueTypeSize; i++)
@@ -161,8 +168,23 @@ namespace System.Runtime
             TypeCast.ThrowInvalidCast();
         }
 
+        // `(int?)obj`: null, or the value of a boxed int. The value comes after
+        // HasValue, at the end: a struct's size is a multiple of its alignment.
         internal static void RhUnboxNullable(ref byte data, MethodTable* type, object obj)
-            => Environment.FailFast("Unboxing to a nullable struct isn't supported");
+        {
+            uint size = type->ValueTypeSize;
+            for (uint i = 0; i < size; i++)
+                Unsafe.Add(ref data, (nint)i) = 0;
+            if (obj == null)
+                return;
+            MethodTable* value = type->FirstGenericArgument;
+            RhUnboxTypeTest(value, obj.m_pEEType);
+            data = 1;
+            uint offset = size - value->ValueTypeSize;
+            ref byte source = ref Unsafe.As<RawData>(obj).Data;
+            for (uint i = 0; offset + i < size; i++)
+                Unsafe.Add(ref data, (nint)(offset + i)) = Unsafe.Add(ref source, (nint)i);
+        }
 
 #if !WASM
         // Calls into native code that aren't marked SuppressGCTransition are
