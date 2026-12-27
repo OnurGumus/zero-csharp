@@ -6835,7 +6835,8 @@ test_temporary_printf() {
     can_build "$name" || return
     dir=$(fixture fstemporary printf-fs)
     cp "$fixtures/Program.fs" "$dir/Program.fs"
-    awk '{print; line[NR]=$0} END {for(i=0;i<100;i++) for(j=1;j<=NR;j++) print line[j]; print "built 3"}' \
+    awk '{print; line[NR]=$0} END {for(i=0;i<100;i++) for(j=1;j<=NR;j++) print line[j]
+        print "before 5\nin 1\n1 1 b\nin 2\n2 2 b\nagain 5\nafter 5\n5 5 a5 c\nbuilt 3"}' \
         "$fixtures/expected.txt" > "$dir/expected"
     for opt in true false; do
         # A temporary { } is only allowed where the compiler inlines it.
@@ -6861,6 +6862,7 @@ test_temporary_printf() {
             '36: .*badThen .*ksprintf' '36: .*badFormat .*PrintfFormat' '36: .*badArray .*format values' \
             '36: .*badBranch .*ToString' \
             '36: .*badCaptures .*get_Captures' '36: .*badSink' \
+            '35: .*badLater .*after disposal' '35: .*badShow .*after disposal' \
             '36: .*badBeside.* an unresolved callback' '36: .*badEither.* an unresolved callback'; do
             if ! grep -q "ZERO0$guard" "$LOG"; then
                 fail "$name" "expected ZERO0$guard with Optimize=$opt"; return

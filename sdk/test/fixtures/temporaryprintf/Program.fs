@@ -87,6 +87,23 @@ let captured (names: string[]) (n: int) =
     [| 1; 2 |] |> Array.iter (fun i -> names |> Array.iter (fun name -> show name i))
     printfn ""
 
+// The compiler keeps the formats of all these calls in one local, and an
+// optimized build the functions as well.
+let around (n: int) =
+    printfn $"before {n}"
+    let show = printfn "%d %s"
+    let first = $"{n} a"
+    for i in 1 .. 2 do
+        use scope = Temporary.Open()
+        printfn $"in {i}"
+        let show = printfn "%d %s"
+        let inner = $"{i} b"
+        show i inner
+    (use scope = Temporary.Open()
+     printfn $"again {n}")
+    printfn $"after {n}"
+    show n (first + $"{n} c")
+
 #if INLINED
 let built (n: int) = temporary {
     printfn "built %d" n
@@ -170,6 +187,19 @@ let badCaptures (other: obj) =
     format.Captures[0] <- other
     printfn format
 
+// Read after the scope, with nothing stored in between.
+let badLater (n: int) =
+    let mutable last = ""
+    (use scope = Temporary.Open()
+     last <- sprintf "%d" n)
+    printfn "%s" last
+
+let badShow (n: int) =
+    let mutable show = ignore
+    (use scope = Temporary.Open()
+     show <- printfn "%d %d" n)
+    show n
+
 // Next to a checked printf function, or in place of one.
 let badBeside (write: string -> unit) (names: string[]) =
     use scope = Temporary.Open()
@@ -215,5 +245,6 @@ let main _ =
         if built 9 <> 3 then exit 4
         if i = 0 then before <- GC.GetTotalAllocatedBytes()
         if GC.GetTotalAllocatedBytes() <> before then exit 5
+    around 5
     let kept = label 12
     if built 3 <> 3 || kept <> "label 12" then 6 else 0
