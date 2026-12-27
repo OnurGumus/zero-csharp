@@ -1,6 +1,6 @@
 // Shapes (lib/Shapes.cs) in an SDK project: the SDK runs the [Shape]
 // generator (sdk/ZeroCSharp.Shapes) for C#. The docs: regions are quoted by
-// docs/how-to/walk-a-type-without-reflection.md.
+// docs/guides/generated-code/walk-a-type-without-reflection.md.
 using System.Collections.Generic;
 using TypeShapes;
 

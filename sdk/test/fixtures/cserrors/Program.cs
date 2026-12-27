@@ -1,4 +1,4 @@
-// The C# examples of docs/how-to/errors/ that use ordinary handlers.
+// The C# examples of docs/errors/ that use ordinary handlers.
 // samples/ is built by bflat itself, which doesn't run them: the SDK does.
 using System;
 using System.IO;

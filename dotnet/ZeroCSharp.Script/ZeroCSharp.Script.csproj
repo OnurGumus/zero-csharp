@@ -7,7 +7,7 @@
     <Authors>Zero C# contributors</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/OnurGumus/zero-csharp</RepositoryUrl>
-    <PackageProjectUrl>https://onurgumus.github.io/zero-csharp/how-to/libraries/run-zeroscript.html</PackageProjectUrl>
+    <PackageProjectUrl>https://onurgumus.github.io/zero-csharp/guides/zeroscript/run-zeroscript.html</PackageProjectUrl>
     <ZeroScriptSource Condition="'$(ZeroScriptSource)' == ''">../../libs/Script</ZeroScriptSource>
     <Description>A bounded scripting interpreter for Zero C# and .NET.</Description>
     <Nullable>enable</Nullable>

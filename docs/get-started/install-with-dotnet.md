@@ -187,7 +187,7 @@ This one file is the whole program. The folder also holds some other files that 
 
 You have now built a program that runs without .NET.
 
-**Next, [build the quiz](../tutorial/index.html).** It starts from a project like this one and explains, step by
+**Next, [build the quiz](tutorial/index.html).** It starts from a project like this one and explains, step by
 step, how a longer program uses its memory.
 
 ## Give the program to somebody else
@@ -208,11 +208,11 @@ A few things to know about the other computer:
   This command allows it: `xattr -d com.apple.quarantine Hello`.
 - **Linux.** A downloaded copy may need `chmod +x Hello` before it can start. The program uses glibc, the C
   library of most Linux systems. Alpine Linux has another one, so for Alpine
-  [build a static program](../how-to/platforms/build-a-static-linux-program.html).
+  [build a static program](../platforms/build-for-another-target.html#build-a-static-linux-program).
 - **Linux on arm64.** The system must use memory pages of 4 KB. `getconf PAGESIZE` prints `4096` if it does.
 
 To make a program for a different system, for example a Windows program on a Mac, see
-[Build for another target](../how-to/platforms/build-for-another-target.html).
+[Build for another target](../platforms/build-for-another-target.html).
 
 ## If something goes wrong
 
@@ -245,7 +245,7 @@ file, for example `~/.bashrc`.
 
 - **A Mac with an Intel processor** can't build zero programs.
 - **Windows on arm64** can't build them yet. It can run a program that was built on another computer for
-  [`win-arm64`](../how-to/platforms/build-for-another-target.html).
+  [`win-arm64`](../platforms/build-for-another-target.html).
 
 On both you can still [run the samples in your browser](browser.html).
 
@@ -253,7 +253,7 @@ On both you can still [run the samples in your browser](browser.html).
 
 Some arm64 Linux systems use memory pages of 16 KB or 64 KB, and the program doesn't start there. To check,
 run `getconf PAGESIZE`; it should print `4096`. For the other sizes the program has to be
-[built from the repository](../concepts/how-each-target-is-built.html#in-the-zero-csharp-repository).
+[built from the repository](../reference/how-a-project-builds.html#in-the-zero-csharp-repository).
 
 ## What is in the project file
 
@@ -269,36 +269,36 @@ project's file also lists `Program.fs`:
 ```
 
 The first line is what makes this a zero project. It names `ZeroCSharp.Sdk`, the NuGet package that changes what
-`dotnet build` does, and its version. [How a project builds](../concepts/how-a-project-builds.html) explains the
+`dotnet build` does, and its version. [How a project builds](../reference/how-a-project-builds.html) explains the
 build, its folders, and Debug and Release in detail.
 
 ## More pages for later
 
-- [SDK properties](../concepts/sdk-properties.html): every setting a project file can have.
-- [Debug a program](../how-to/errors/debug-a-program.html) in VS Code. The project already contains the settings
+- [SDK properties](../reference/sdk-properties.html): every setting a project file can have.
+- [Debug a program](../errors/debug-a-program.html) in VS Code. The project already contains the settings
   for it, in its `.vscode` folder.
-- [Write a program in F#](../how-to/fsharp/write-fsharp.html): what works in F# and what differs.
-- [Create a library](../how-to/libraries/create-a-library.html) that several programs can use.
-- [Build a todo list web application](../how-to/web/todomvc.html), or
-  [run a small language model](../how-to/speed/run-a-language-model.html).
-- [Write programs with Codex or Claude Code](../how-to/write-with-claude-code.html), with instructions for the
+- [Write a program in F#](../fsharp/write-fsharp.html): what works in F# and what differs.
+- [Create a library](../guides/libraries/create-a-library.html) that several programs can use.
+- [Build a todo list web application](../platforms/web/todomvc.html), or
+  [run a small language model](../guides/speed/run-a-language-model.html).
+- [Write programs with Codex or Claude Code](write-with-claude-code.html), with instructions for the
   AI tool that know about zero mode.
 
 <script>
 // Sections that moved off this page: an old link to one of them goes on to its new place.
 (function () {
   var moved = {
-    'what-you-got': '../concepts/how-a-project-builds.html#what-the-project-holds',
-    'build-for-another-target': '../how-to/platforms/build-for-another-target.html',
-    'targets-that-download-tools': '../how-to/platforms/build-for-another-target.html#targets-that-download-tools',
-    'debug-and-release': '../concepts/how-a-project-builds.html#debug-and-release',
-    'editors': '../concepts/how-a-project-builds.html#editors',
-    'details': '../concepts/how-a-project-builds.html',
-    'what-dotnet-build-does': '../concepts/how-a-project-builds.html#what-dotnet-build-does',
-    'editors-and-the-compiler-version': '../concepts/how-a-project-builds.html#editors',
-    'where-it-is-tested': '../concepts/how-a-project-builds.html#where-it-is-tested',
-    'changes-between-sdk-versions': '../concepts/how-a-project-builds.html#changes-between-sdk-versions',
-    'write-programs-with-claude-code': '../how-to/write-with-claude-code.html'
+    'what-you-got': '../reference/how-a-project-builds.html#what-the-project-holds',
+    'build-for-another-target': '../platforms/build-for-another-target.html',
+    'targets-that-download-tools': '../platforms/build-for-another-target.html#targets-that-download-tools',
+    'debug-and-release': '../reference/how-a-project-builds.html#debug-and-release',
+    'editors': '../reference/how-a-project-builds.html#editors',
+    'details': '../reference/how-a-project-builds.html',
+    'what-dotnet-build-does': '../reference/how-a-project-builds.html#what-dotnet-build-does',
+    'editors-and-the-compiler-version': '../reference/how-a-project-builds.html#editors',
+    'where-it-is-tested': '../reference/how-a-project-builds.html#where-it-is-tested',
+    'changes-between-sdk-versions': '../reference/how-a-project-builds.html#changes-between-sdk-versions',
+    'write-programs-with-claude-code': 'write-with-claude-code.html'
   };
   var target = moved[location.hash.slice(1)];
   if (target) location.replace(target);

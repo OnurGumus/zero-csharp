@@ -7,7 +7,7 @@
 //                            styles, writes OUT/index.html
 //
 // build.sh runs it after ./build.sh --wasm Kanban; a ZeroCSharp.Sdk project
-// runs it after its build (docs/how-to/web/prerender-a-page.md).
+// runs it after its build (docs/platforms/web/keep-page-state-in-csharp.md).
 
 using System;
 using System.IO;

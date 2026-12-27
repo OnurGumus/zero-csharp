@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runWasm } from '../output/content/run-wasm.js';
 
-const page = readFileSync('output/how-to/libraries/run-zeroscript.html', 'utf8');
+const page = readFileSync('output/guides/zeroscript/run-zeroscript.html', 'utf8');
 assert.match(page, /data-exercise="ZeroScriptRunner"/);
 const wasm = readFileSync('output/wasm/ZeroScriptRunner.wasm');
 for (const [stdin, output, exitCode] of [

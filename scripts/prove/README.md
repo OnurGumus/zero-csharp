@@ -50,7 +50,7 @@ domain. Prove accepted contracts again with discovery off.
 ## Ownership checks
 
 The C# and F# examples use the public attributes from [lib/Ownership.cs](../../lib/Ownership.cs).
-See [Check ownership and borrowing](../../docs/how-to/memory/check-ownership.md).
+See [Check ownership and borrowing](../../docs/errors/prove/check-ownership.md).
 The host CI job checks both native integer widths. Each positive case must prove
 and each deliberate mistake must produce its specific ownership diagnostic.
 These checks cover moves, borrows and scope disposal. Bounds, exceptions

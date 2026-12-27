@@ -1,5 +1,4 @@
-// Tutorial, step 4 in F#: keep the mistakes in an arena to list them at the
-// end. Quiz.cs is the same program in C#; it prints the same lines.
+// Keep one line per wrong answer for the final report, as in Quiz.cs.
 // Build and run: the SDK's tests (test fsharp_doc_samples) build it as an
 // F# zero project's Program.fs.
 
@@ -39,7 +38,7 @@ let rec ask i a b =
         if answer.Length = 0 then
             printfn "skipped"
             Skipped
-        elif not (Str.TryParse(answer, &value)) then
+        elif not (Int64.TryParse(answer, &value)) then
             printfn "\"%s\" isn't a number" (answer.ToString())
             ask i a b
         elif value = int64 (a + b) then
@@ -50,20 +49,13 @@ let rec ask i a b =
             Wrong value
 
 // docs:keep
-// Lives until the end: the mistakes are kept here, the list and its strings.
-let keep = Arena.Create(4096un)
-let mistakes = RefList<string>.Create(keep)
-if not mistakes.IsCreated then
-    printfn "Arena.Create failed"
-    exit 1
+// At most one mistake per question, kept for the final report.
+let mistakes = ResizeArray<string>(Questions)
 // docs:end
 
 // docs:record
-// Kept until the end, so the line is made in `keep`, not on the heap for
-// good (sprintf's) or in the buffer the next answer overwrites.
 let remember a b (answer: int64) =
-    let line = keep.Sprintf "  %d + %d = %d, not %d" a b (a + b) answer
-    mistakes.Add(line) |> ignore
+    mistakes.Add(sprintf "  %d + %d = %d, not %d" a b (a + b) answer)
 // docs:end
 
 let rec quiz i right asked =

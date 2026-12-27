@@ -7,7 +7,7 @@ What F# projects (`.fsproj` with `ZeroCSharp.Sdk`) compile against: a small FSha
 | `core/` | FSharp.Core: the prelude and attributes (from dotnet/fsharp, MIT); `LanguagePrimitives` with structural equality, comparison and hashing through interfaces instead of reflection; `FSharpFunc` and closures; `Option`, `ValueOption`, `Result`, `Choice`, `Ref`, `list`; `MatchFailureException`, which an incomplete match raises (with .NET's message); `Operators`, with ranges of any numeric type and `char`, the math functions (`sqrt`, `round`, `sin`, `pown`, ...) and `decimal`; `seq { }`, list and array comprehensions (`seqcore.fs`: what the compiler calls for them); the `Seq`, `List`, `Array` and `String` modules; `Map` and `Set`; `lazy` (`lazy.fs`, over zerocore's `System.Lazy<T>`); the span helpers in `span.fs` and the format types printf uses |
 | `core/map.fs`, `core/set.fs` | dotnet/fsharp's own, made by `core/adapt-mapset.py` (edit that, not them): the AVL trees and modules as they are, without serialization, debugger views and `IDictionary` |
 | `printf/` | `FSharp.Printf.dll`: `printf`, `printfn`, `eprintf`, `sprintf`, `Arena.Sprintf`, `failwithf`, `ksprintf` and the others |
-| `control/` | `FSharp.Control.dll` (in `ref/`, next to `BflatLib.dll`): `task`, `async`, `MailboxProcessor` (on lib's tasks and fibers), `lock` (on lib's `Monitor`), [`temporary { }`](../docs/how-to/memory/temporary-scopes.md) for synchronous SDK scopes, `arena frame { }` for an explicit arena |
+| `control/` | `FSharp.Control.dll` (in `ref/`, next to `BflatLib.dll`): `task`, `async`, `MailboxProcessor` (on lib's tasks and fibers), `lock` (on lib's `Monitor`), [`temporary { }`](../docs/memory/temporary/temporary-scopes.md) for synchronous SDK scopes, `arena frame { }` for an explicit arena |
 | `thoth/` | `Thoth.Json.dll` (in `ref/`): Thoth.Json.Core's decoders, encoders and codecs, made from its sources by `thoth/adapt-thoth.py` with the JSON type fixed (no generic virtual methods in zero mode), and `Thoth.Json.System.Text.Json`'s `Decode.fromString` and `Encode.toString` on lib's `JsonDocument` and `Utf8JsonWriter`. No `Uri`, `bigint` or enum decoders |
 | `shim/` | `System.Runtime.Extensions.dll`: `Tuple` (with .NET's `ToString`), `KeyValuePair`, `IStructuralEquatable`, `IList<T>`, `IAsyncResult` and `AsyncCallback` (which delegate types' `BeginInvoke` names) and attributes the F# compiler emits or looks up |
 
@@ -39,7 +39,7 @@ type on targets that require alignment.
 
 Not there yet: `%A` (the compiler refuses it without reflection), `asin`/`acos`/`atan`/`sinh`/`cosh`/`tanh` (`Math.Asin` and the rest are there), `dict` and `Map`'s `IDictionary` view.
 
-`try ... with` and `try ... finally` work, with typed cases, `when` and `Failure`, in executables built with the SDK and in the Zero libraries they use ([Recover from errors](../docs/how-to/errors/recover-from-errors.md)). A program built with bflat directly skips them on a throw, except inside `async` and `task`, whose builders use `Catch.Run`. `Catch.result` returns an error as a value everywhere.
+`try ... with` and `try ... finally` work, with typed cases, `when` and `Failure`, in executables built with the SDK and in the Zero libraries they use ([Recover from errors](../docs/errors/recover-from-errors.md)). A program built with bflat directly skips them on a throw, except inside `async` and `task`, whose builders use `Catch.Run`. `Catch.result` returns an error as a value everywhere.
 
 ## Arbitrary-precision integers
 
@@ -56,7 +56,7 @@ cannot be written unsigned. `TryWriteBytes` leaves a short destination
 unchanged and reports zero bytes written.
 
 Arithmetic allocates digit arrays. Use `use round = Temporary.Open()` or
-`use round = Temporary.Open(arena)` for [local calculations](../docs/how-to/memory/temporary-scopes-newer.md#count-the-digits-of-a-large-number).
+`use round = Temporary.Open(arena)` for [local calculations](../docs/memory/temporary/temporary-scopes-newer.md#count-the-digits-of-a-large-number).
 Keep the `bigint` results inside the round. A comparison or a digit count
 can leave it. Create long-lived integers before opening the scope.
 

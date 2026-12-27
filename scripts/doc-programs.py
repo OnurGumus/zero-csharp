@@ -31,17 +31,17 @@ SKIP = {
         'uses the library made earlier on the page',
     ('from-dotnet/port-in-parts.md', 'fsharp', 'open Shop'):
         'uses the library made earlier on the page',
-    ('how-to/libraries/build-a-native-library.md', 'csharp', 'MathLib.'):
+    ('guides/libraries/build-a-native-library.md', 'csharp', 'MathLib.'):
         "a .NET program that uses the library's generated bindings",
-    ('how-to/libraries/build-a-native-library.md', 'csharp', '[DllImport("MathLib")]'):
+    ('guides/libraries/build-a-native-library.md', 'csharp', '[DllImport("MathLib")]'):
         'a .NET program, where extern methods need no safe or unsafe',
-    ('how-to/libraries/create-a-library.md', 'csharp', 'using Geometry;'):
+    ('guides/libraries/create-a-library.md', 'csharp', 'using Geometry;'):
         'uses the library made earlier on the page',
-    ('how-to/libraries/create-a-library.md', 'fsharp', 'open Geometry'):
+    ('guides/libraries/create-a-library.md', 'fsharp', 'open Geometry'):
         'uses the library made earlier on the page',
-    ('how-to/libraries/generate-code-at-build-time.md', 'csharp', 'using Microsoft.CodeAnalysis.CSharp'):
+    ('guides/generated-code/generate-code-at-build-time.md', 'csharp', 'using Microsoft.CodeAnalysis.CSharp'):
         'a source generator, an ordinary .NET library that the compiler loads',
-    ('how-to/memory/work-with-an-arena.md', 'fsharp', 'arena.AllocArray<int>(10)'):
+    ('memory/arenas/work-with-an-arena.md', 'fsharp', 'arena.AllocArray<int>(10)'):
         'continues the program earlier on the page',
 }
 

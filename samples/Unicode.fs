@@ -1,5 +1,5 @@
 // Test: char's methods and System.Text.Encoding in F#, the parts
-// docs/concepts/strings.md shows next to Unicode.cs's. Unicode.cs checks far
+// docs/guides/text/strings.md shows next to Unicode.cs's. Unicode.cs checks far
 // more. Exit code = number of failed checks. The SDK's tests
 // (fsharp_doc_samples) build it as an F# zero project's Program.fs and compare
 // what it prints with tests/expected/Unicode.fs.txt.

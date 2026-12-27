@@ -1,5 +1,5 @@
 // Ownership contracts for DotNetProve. Run the prover on the compiled assembly.
-// These attributes add no run-time checks. See [Check ownership and borrowing](../how-to/memory/check-ownership.html).
+// These attributes add no run-time checks. See [Check ownership and borrowing](../../errors/prove/check-ownership.html).
 
 using System;
 

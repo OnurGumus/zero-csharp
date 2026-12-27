@@ -12,6 +12,7 @@
 // from there, keeping everything said so far as its context.
 
 using System;
+using System.Globalization;
 
 namespace LlamaSample;
 
@@ -55,12 +56,17 @@ public static class Program
                 return 1;
             }
             string value = args[++i];
+            const NumberStyles integer = NumberStyles.AllowLeadingSign;
+            const NumberStyles real = integer | NumberStyles.AllowDecimalPoint
+                | NumberStyles.AllowExponent;
+            var culture = CultureInfo.InvariantCulture;
             bool ok = flag switch
             {
-                "-n" => Str.TryParse(value, out steps),
-                "-t" => temperatureGiven = Str.TryParse(value, out temperature),
-                "-p" => Str.TryParse(value, out topP),
-                "-s" => Str.TryParse(value, out seed),
+                "-n" => int.TryParse(value, integer, culture, out steps),
+                "-t" => temperatureGiven =
+                    double.TryParse(value, real, culture, out temperature),
+                "-p" => double.TryParse(value, real, culture, out topP),
+                "-s" => long.TryParse(value, integer, culture, out seed),
                 "-i" => (prompt = value) != null,
                 _ => false,
             };

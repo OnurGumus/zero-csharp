@@ -1,4 +1,4 @@
-// Test: strings and spans in F#, the parts docs/concepts/strings.md shows
+// Test: strings and spans in F#, the parts docs/guides/text/strings.md shows
 // next to Strings.cs's. Strings.cs checks far more. Exit code = number of
 // failed checks. The SDK's tests (fsharp_doc_samples) build it as an F# zero
 // project's Program.fs and compare what it prints with tests/expected/Strings.fs.txt.

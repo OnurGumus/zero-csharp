@@ -5,7 +5,7 @@ index: 1
 
 # Your first port
 
-This page takes a small .NET program to [zero mode](../concepts/zero-mode.html), where it runs as one file
+This page takes a small .NET program to [zero mode](../get-started/zero-mode.html), where it runs as one file
 without .NET. The program reads a text file, counts the words, and prints the three most common ones:
 
 ```text
@@ -305,14 +305,14 @@ through field 's_last'. Keep it local or copy it to longer-lived storage.
 Keep the scope small. If you put the whole word counter inside, with its file reading and sorting, you get
 error `ZERO036`, because the build can't check all of those calls. In our program the file doesn't change, so we
 read it once, before the loop.
-[When the SDK refuses a scope](../how-to/memory/temporary-scopes.html#when-the-sdk-refuses-a-scope) lists what
+[When the SDK refuses a scope](../memory/temporary/temporary-scopes.html#when-the-sdk-refuses-a-scope) lists what
 works inside a scope and what to do with the rest.
 
 ### Free a whole report
 
 What if the file changes, and the program has to make a new report every minute? Then all of `Report` belongs in the
 scope, and a temporary scope can't do that. Use an **object scope**. It works in the same way, but the build doesn't check
-it, so it accepts any code. The objects go into an [arena](../concepts/glossary.html#arena), a block of memory that you
+it, so it accepts any code. The objects go into an [arena](../reference/glossary.html#arena), a block of memory that you
 make once:
 
 ```csharp no-sample
@@ -360,14 +360,14 @@ We measured 100 reports: the heap grew 0 bytes. Without the scope, each report l
 The first report is made without a scope for a reason. `Report` contains lambdas such as `p => p.Value`. The compiler
 makes each of these objects at its first use and keeps it for the whole program, so it must not be made inside a scope.
 If you forget this, a Release build crashes, and a Debug build stops with `a static field points at an object it is about to free`
-([why](../how-to/memory/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope)).
+([why](../memory/arenas/fix-objects-that-outlive-a-scope.html#a-lambda-that-captures-nothing-first-run-in-the-scope)).
 
 </div>
 
 - **You check it, not the build.** Nothing made in the scope may be used after it. To return a string,
-  [copy it out](../how-to/memory/run-dotnet-code-in-an-arena.html#free-the-objects-of-every-round).
+  [copy it out](../memory/arenas/run-dotnet-code-in-an-arena.html#free-the-objects-of-every-round).
 - **Calls that use the same arena must run one after another.** Give each thread, and each task that can wait in the
-  middle, [an arena of its own](../how-to/concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+  middle, [an arena of its own](../guides/concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 - **Catch exceptions inside the scope.** Then what the failed report made is freed with the scope, and nothing stays
   behind. [Step 3](#step-3-recover-from-an-error) shows the handler:
 
@@ -506,7 +506,7 @@ nothing itself, so an error that you don't look at is lost.
 ### Cleanup after an error
 
 `finally` blocks run and `using` closes its file, as on .NET, whether the work succeeds or throws. In a build [where
-handlers don't run](../how-to/errors/without-catch-blocks.html), put the cleanup after `Catch.Run`.
+handlers don't run](../errors/without-catch-blocks.html), put the cleanup after `Catch.Run`.
 
 <div class="lang-text" data-lang="fsharp">
 

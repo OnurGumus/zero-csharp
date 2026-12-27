@@ -254,3 +254,16 @@ main.prose details.lesson > summary {
   .navbar .menu-horizontal > li > a { padding-inline: .5rem; }
   .navbar .divider-horizontal { margin-inline: .25rem; }
 }
+
+/* Where the page is, above its title, and the previous and next page, below its text. */
+main .crumbs { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .75rem; font-size: .8125rem; opacity: .75; }
+main .crumbs a { text-decoration: underline; text-underline-offset: 3px; }
+main .neighbours { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem; margin-top: 3rem;
+  padding-top: 1.25rem; border-top: 1px solid rgb(127 127 127 / .3); font-size: .9375rem; }
+main .neighbours a { max-width: 47%; font-weight: 600; text-decoration: none; }
+main .neighbours a:hover { text-decoration: underline; text-underline-offset: 4px; }
+main .neighbours small { display: block; font-size: .75rem; font-weight: 400; opacity: .7; }
+main .neighbours .next { margin-left: auto; text-align: right; }
+
+/* The sidebar's filter covers the top of the list while it scrolls; the theme leaves a gap above it. */
+#sidebar-root > .sticky { top: -2.5rem; margin-top: -2.5rem; padding-top: 3rem; }

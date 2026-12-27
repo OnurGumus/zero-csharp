@@ -5,7 +5,7 @@ index: 0
 
 # From .NET
 
-You know C# or F# on .NET, and you want to run your code in [zero mode](../concepts/zero-mode.html): as one
+You know C# or F# on .NET, and you want to run your code in [zero mode](../get-started/zero-mode.html): as one
 small file that needs no .NET. Much of your code will compile without a change. The work is in a few places
 where zero mode behaves differently. This page shows what those places are, and then which page helps with
 each part of the job.
@@ -52,13 +52,13 @@ for i in 0 .. copies - 1 do
 ### Errors work, with a few exceptions
 
 `try`, `catch`, `finally` and `using` do what they do on .NET. The build refuses a few forms, such as a `when`
-condition on a C# `catch`, and [says what to change](../how-to/errors/recover-from-errors.html#what-the-build-refuses).
+condition on a C# `catch`, and [says what to change](../errors/recover-from-errors.html#what-the-build-refuses).
 
 **This needs an SDK newer than 0.27.0.** In 0.27.0 and earlier, `try` and `catch` compile, but a `throw` prints the
-message and ends the program. There, use [`Catch.Run`](../how-to/errors/without-catch-blocks.html).
+message and ends the program. There, use [`Catch.Run`](../errors/without-catch-blocks.html).
 
 The exception and what the failed work made stay in memory, like all objects. In a loop,
-[free them in a scope](../how-to/errors/recover-from-errors.html#free-the-memory-of-each-try).
+[free them in a scope](../errors/recover-from-errors.html#free-the-memory-of-each-try).
 
 #### Retry a file read without keeping each exception
 
@@ -112,14 +112,14 @@ the read succeeds, you see its contents and get `Shown`. For `Missing`, you can 
 Only the status leaves the scope. The scope reclaims the text, the callback and any exception.
 In C#, the helper takes the path as an argument so the compiler creates the callback after the
 scope opens. To report the error in detail,
-[print its message inside the scope](../how-to/errors/recover-from-errors.html#print-the-original-message).
+[print its message inside the scope](../errors/recover-from-errors.html#print-the-original-message).
 
 ### Most of reflection is missing
 
 Code that looks at types while the program runs, such as `GetProperties()` or `Activator.CreateInstance`,
 doesn't compile. This also affects libraries that work this way inside, such as many serializers. The usual replacement is code that is generated during the build.
 `JsonSerializer`, for example, works with a generated context, and
-[dependency injection](../how-to/libraries/dependency-injection.html) finds the constructors at build time.
+[dependency injection](../guides/packages/dependency-injection.html) finds the constructors at build time.
 
 ### Packages for .NET don't work
 
@@ -144,11 +144,13 @@ packages that were made for zero mode, C libraries, or source code that you add 
 
 **To look something up**
 
+- [What works as in .NET](what-works.html) goes through records, unions, casts and other parts that work as you
+  know them.
 - [What to use instead](what-to-use-instead.html) lists the .NET types you know, and says for each one whether it
   is the same here or what replaces it.
 - [What behaves differently](what-behaves-differently.html) lists code that compiles but gives a different result.
-- [Limits](../concepts/limits.html) has the complete list of what zero mode can't do.
+- [Limits](limits.html) has the complete list of what zero mode can't do.
 
 You don't have to choose between .NET and zero mode for ever. The same project can also be
-[built for .NET](../how-to/platforms/build-for-dotnet.html), where you have .NET's debugger and can compare the
+[built for .NET](../platforms/build-for-dotnet.html), where you have .NET's debugger and can compare the
 results of both builds.

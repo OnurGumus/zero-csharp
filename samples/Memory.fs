@@ -1,5 +1,5 @@
 // Test: arenas, scratch memory and object scopes from F#, the parts
-// docs/concepts/memory.md shows next to Arena.cs's, Scratch.cs's and the
+// docs/memory/index.md shows next to Arena.cs's, Scratch.cs's and the
 // others'. Exit code = number of failed checks. The SDK's tests
 // (fsharp_doc_samples) build it as an F# zero project's Program.fs and compare
 // what it prints with tests/expected/Memory.fs.txt.

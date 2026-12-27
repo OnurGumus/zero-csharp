@@ -4,7 +4,7 @@
     <Authors>Onur Gumus</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/OnurGumus/zero-csharp</RepositoryUrl>
-    <PackageProjectUrl>https://onurgumus.github.io/zero-csharp/zeroscript/index.html</PackageProjectUrl>
+    <PackageProjectUrl>https://onurgumus.github.io/zero-csharp/guides/zeroscript/command-line.html</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <Nullable>enable</Nullable>
   </PropertyGroup>

@@ -23,4 +23,4 @@ singleton should keep.
 Register classes in the program itself, not in a library. Open generics,
 keyed services and async scopes are not included.
 
-Guide: https://onurgumus.github.io/zero-csharp/how-to/libraries/dependency-injection.html
+Guide: https://onurgumus.github.io/zero-csharp/guides/packages/dependency-injection.html

@@ -1,0 +1,3 @@
+12 + 8 + 5 = 25
+Invalid number in 3,oops,4: 'oops'
+9 + 2 = 11

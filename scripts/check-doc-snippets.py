@@ -26,10 +26,10 @@ import sys
 from pathlib import Path
 
 from doc_samples import MARKER, regions
+from doc_sections import GENERATED, SECTIONS
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / 'docs'
-SECTIONS = ['get-started', 'from-dotnet', 'tutorial', 'concepts', 'how-to', 'zeroscript', 'reference']
 WIDTH = 80  # what a code frame shows at desktop width without scrolling
 CHECKED = {'csharp', 'cs', 'c#', 'fsharp', 'fs', 'f#'}
 OPEN = re.compile(r'^( *)(`{3,}|~{3,})([^`\s]*)(.*)$')
@@ -57,7 +57,7 @@ def fences(lines):
 
 
 def pages(only=()):
-    """Every page, or only the given ones (paths, as docs/how-to/x.md)."""
+    """Every page, or only the given ones (paths, as docs/memory/x.md)."""
     if only:
         yield from (Path(page).resolve() for page in only)
         return
@@ -80,7 +80,7 @@ def main():
 
             def check_width(code_text):
                 # Reference pages are generated from lib/'s comments: a wide line there scrolls.
-                if page.parent.name == 'reference':
+                if page.parent == DOCS / GENERATED:
                     return
                 for number, code in enumerate(code_text.splitlines(), line + 1):
                     if len(code) > WIDTH:

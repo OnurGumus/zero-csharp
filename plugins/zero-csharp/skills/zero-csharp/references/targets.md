@@ -3,7 +3,7 @@
 Use `dotnet build -p:ZeroTarget=NAME`. An explicit native target gets
 `bin/Debug/zero03/NAME/`. Omitting the target builds for the host in
 `bin/Debug/zero03/`. Build hosts are Linux x64 or arm64, Windows x64
-and Apple Silicon Macs. See `docs/how-to/platforms/build-for-another-target.md`.
+and Apple Silicon Macs. See `docs/platforms/build-for-another-target.md`.
 
 | ZeroTarget | What to run or inspect |
 | --- | --- |
@@ -33,7 +33,7 @@ such as `Mos6502.IsSupported`. Native targets share one IL compilation.
 `ZERO` identifies a Zero SDK project and `ZERO_DOTNET` its .NET build.
 Use `ZeroDotnetTypes=Net` when sharing .NET's Task, Stream or Socket with
 ordinary libraries. Check scheduling and GC behavior on both builds.
-See `docs/how-to/platforms/build-for-dotnet.md`.
+See `docs/platforms/build-for-dotnet.md`.
 
 ## Templates and special targets
 
@@ -44,11 +44,11 @@ See `docs/how-to/platforms/build-for-dotnet.md`.
   verify behavior on a GPU.
 - `dotnet new zerotodo -o Shopping` creates a WebAssembly client and native
   server sharing rules. Add `-lang 'F#'` for F#. Follow
-  `docs/how-to/web/todomvc.md` for the separate client and server builds.
+  `docs/platforms/web/todomvc.md` for the separate client and server builds.
 - SDK 0.22.0 and later can build `wasm`. Run a WASI app with
   `dotnet run -p:ZeroTarget=wasm`. For a page, serve the generated files
   over HTTP and exercise the browser callbacks. See
-  `docs/how-to/web/build-for-webassembly.md`. A WASI run cannot test the DOM.
+  `docs/platforms/web/build-for-webassembly.md`. A WASI run cannot test the DOM.
 - The first WebAssembly, 6502 or microcontroller build downloads extra tools.
   On macOS start Docker first. Linux arm64 lacks the llvm-mos builds for
   C64 and X16. DOS and RISC-V use the repository scripts, e.g.
@@ -56,7 +56,7 @@ See `docs/how-to/platforms/build-for-dotnet.md`.
 
 ## Fitting a program on the C64
 
-Read `docs/how-to/retro/fit-in-50-kb.md` before selecting data structures.
+Read `docs/platforms/c64/fit-in-50-kb.md` before selecting data structures.
 The program, heap and stack share about 50 KB. Measure a Release build.
 Inspect the `.prg.elf` with llvm-mos `llvm-nm` for `__heap_start` and
 the routines the test should exercise. For a link overflow inspect

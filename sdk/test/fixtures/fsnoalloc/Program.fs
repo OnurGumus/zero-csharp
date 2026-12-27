@@ -1,5 +1,5 @@
 // The F# examples of the docs page "Check that a method never allocates or
-// waits" (docs/how-to/memory/check-a-method-never-allocates.md): functions
+// waits" (docs/memory/checks/check-a-method-never-allocates.md): functions
 // marked [<NoAlloc>] or [<NoLock>] in a program for the host. Each line
 // with the warns comment gets warning ZERO027, and no other line does.
 module Program

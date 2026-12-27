@@ -104,7 +104,7 @@ public static class Program
     }
     // docs:end
 
-    // The examples of docs/how-to/text/read-and-write-json.md.
+    // The examples of docs/guides/formats/read-and-write-json.md.
     static void Examples()
     {
         // docs:write

@@ -5,7 +5,7 @@ index: 2
 
 # Check compatibility
 
-Before you move a project to [zero mode](../concepts/zero-mode.html), you want to know how much work it will be.
+Before you move a project to [zero mode](../get-started/zero-mode.html), you want to know how much work it will be.
 The command `dotnet zero check` reads your .NET project and prints a list: what won't compile, and what will compile
 but needs a closer look, with the file and line of each place. It doesn't change your project.
 
@@ -170,12 +170,12 @@ Then go through the other sections:
 | Other Zero compile errors | All other errors of the compiler and the Zero C# SDK. | Look the code up in [Build errors](port-a-dotnet-program.html#build-errors). |
 | Compiler warnings | The warnings of the same build. This section appears only if there are some. | Read them as in any build. |
 | Dependencies to verify separately | The projects, packages, assemblies and frameworks that your project refers to. | See above. |
-| Possible reflection | A call whose name belongs to reflection, such as `GetProperties` or `Activator.CreateInstance`. | Look at the line. The checker compares only names, so it can be a method of your own, or a call of [`Zero.Reflection`](../how-to/libraries/use-reflection.html), which is fine. Otherwise write the code out, or [generate it during the build](../how-to/libraries/generate-code-at-build-time.html). |
-| Exception handling differences | Code that the native build refuses with [ZERO039](../how-to/errors/recover-from-errors.html#what-the-build-refuses). In C#: a `when` condition, or a `try` or `using` in an iterator. In F#: `try ... with` inside `seq { }`, a list or an array. In both: `stackalloc` inside a `try` or after a `using` or `use`. | Test the condition inside the handler, build a list in place of the iterator, move the F# handler to a function, or allocate before the `try`. |
-| Possible allocations in loops | An object, array or collection (in F# also a list or record) that is created inside a loop. | Nothing yet. When the program runs in zero mode, [measure it](../how-to/memory/find-heap-allocations.html). If the memory grows, use a [temporary scope](port-a-dotnet-program.html#step-4-stop-the-leaks-where-they-matter) inside the loop. |
+| Possible reflection | A call whose name belongs to reflection, such as `GetProperties` or `Activator.CreateInstance`. | Look at the line. The checker compares only names, so it can be a method of your own, or a call of [`Zero.Reflection`](../guides/generated-code/use-reflection.html), which is fine. Otherwise write the code out, or [generate it during the build](../guides/generated-code/generate-code-at-build-time.html). |
+| Exception handling differences | Code that the native build refuses with [ZERO039](../errors/recover-from-errors.html#what-the-build-refuses). In C#: a `when` condition, or a `try` or `using` in an iterator. In F#: `try ... with` inside `seq { }`, a list or an array. In both: `stackalloc` inside a `try` or after a `using` or `use`. | Test the condition inside the handler, build a list in place of the iterator, move the F# handler to a function, or allocate before the `try`. |
+| Possible allocations in loops | An object, array or collection (in F# also a list or record) that is created inside a loop. | Nothing yet. When the program runs in zero mode, [measure it](../memory/checks/find-memory-leaks.html#find-what-fills-the-heap). If the memory grows, use a [temporary scope](port-a-dotnet-program.html#step-4-stop-the-leaks-where-they-matter) inside the loop. |
 
 All other handlers work in zero mode, in F# also with a `when`, so the checker doesn't report them. A native library and a
-program with GPU kernels are different: [handlers never run there](../how-to/errors/without-catch-blocks.html), so the checker
+program with GPU kernels are different: [handlers never run there](../errors/without-catch-blocks.html), so the checker
 reports every one.
 
 <details class="lesson">
@@ -216,7 +216,7 @@ The tool has the same version numbers as the Zero C# SDK, and each version check
 check against a newer SDK, update the tool.
 
 If you port with Codex or Claude Code, the tool also brings instructions for them.
-[Follow tool updates](../how-to/write-with-claude-code.html#follow-tool-updates) shows how to use them.
+[Follow tool updates](../get-started/write-with-claude-code.html#follow-tool-updates) shows how to use them.
 
 ## How it works
 

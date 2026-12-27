@@ -13,13 +13,25 @@ These pages take you from nothing to a program of your own:
 
 1. **[Your first program](install-with-dotnet.html).** Check the .NET SDK, make a project, run it, change it,
    and copy the finished program to another computer. Start here.
-2. **[The quiz tutorial](../tutorial/index.html).** Build a small game in five steps, and learn how a program
+2. **[The quiz tutorial](tutorial/index.html).** Build a small game in five steps, and learn how a program
    uses memory when there is no garbage collector.
 
 If you want to look before you install anything, [run the samples in your browser](browser.html).
 
-If you already have a .NET program that you want to move, read
-[Your first program](install-with-dotnet.html) and then [From .NET](../from-dotnet/index.html).
+After that, go where your work is:
+
+| You want to | Read |
+|---|---|
+| Move a .NET program that you already have | [From .NET](../from-dotnet/index.html) |
+| Write a program that runs for a long time, such as a server | [Memory](../memory/index.html). If you read only one more page, read this one |
+| Do one thing: read a file, answer a web request, use a database | [Guides](../guides/index.html) |
+| Go on after a failure, debug a program, or find mistakes while you build | [Errors and checks](../errors/index.html) |
+| Write F# | [F#](../fsharp/index.html) |
+| Build for the web, a microcontroller, a phone or a Commodore 64 | [Platforms](../platforms/index.html) |
+| Look up a message, a setting, a word or a class | [Reference](../reference/index.html) |
+
+Every section starts with a page that explains the topic and lists all of its guides. To read a section from start to
+end, use the **Next** link at the bottom of each page.
 
 ## What you need
 
@@ -70,17 +82,17 @@ for i in 0 .. 999 do
 There are two simple ways to avoid this, and the quiz tutorial teaches both:
 
 - Use the same piece of memory again, instead of making a new object each time.
-- Mark the work inside the loop as temporary, with a [temporary scope](../how-to/memory/temporary-scopes.html).
+- Mark the work inside the loop as temporary, with a [temporary scope](../memory/temporary/temporary-scopes.html).
   Its memory is then used again in the next pass.
 
 One other thing works differently from .NET: most of reflection is missing.
-[Zero mode](../concepts/zero-mode.html) explains both, with what to use instead.
+[Zero mode](zero-mode.html) explains both, with what to use instead.
 
 ## Where a program can run
 
 Without any extra setting, `dotnet build` makes a program for the computer you are on. The same project can
 also be built for other machines. You choose the machine, called the **target**, with one option, as
-[Build for another target](../how-to/platforms/build-for-another-target.html) shows.
+[Build for another target](../platforms/build-for-another-target.html) shows.
 
 | Target | What you can build |
 |---|---|
@@ -95,6 +107,6 @@ also be built for other machines. You choose the machine, called the **target**,
 | .NET itself | an ordinary .NET program, to use .NET's debugger and profilers |
 
 DOS and the Pico 2's RISC-V processor cores can only be built
-[from the repository](../how-to/platforms/build-from-the-repository.html), not with `dotnet build`. Some
-targets need more tools, such as Docker on a Mac. [Targets](../concepts/targets.html) compares them all and
+[from the repository](../platforms/build-from-the-repository.html), not with `dotnet build`. Some
+targets need more tools, such as Docker on a Mac. [Targets](../platforms/targets.html) compares them all and
 lists what each one needs.

@@ -37,7 +37,7 @@ All 30 position and velocity values matched bit for bit in every run.
 
 Use **.NET SDK 10.0.400 or newer** on Linux x64 or arm64, Windows x64 or an Apple Silicon Mac.
 
-For [F#](https://onurgumus.github.io/zero-csharp/how-to/fsharp/write-fsharp.html),
+For [F#](https://onurgumus.github.io/zero-csharp/fsharp/write-fsharp.html),
 replace the second line with `dotnet new zero -lang F# -o Hello`.
 
 ```sh
@@ -94,11 +94,11 @@ answer stays the same, but the lists accumulate on the heap.
 | With `Temporary.Open()` | **24** | **0** |
 
 Measured on macOS arm64 with a local Zero SDK 0.27.0 build. The 24 bytes
-in C# are startup arguments. [Run the experiment →](https://onurgumus.github.io/zero-csharp/how-to/memory/temporary-scopes.html#see-what-changed)
+in C# are startup arguments. [Run the experiment →](https://onurgumus.github.io/zero-csharp/memory/temporary/temporary-scopes.html#see-what-changed)
 
-[Keep a string](https://onurgumus.github.io/zero-csharp/how-to/memory/temporary-scopes.html#keep-a-receipt) ·
-[Keep data across an await](https://onurgumus.github.io/zero-csharp/how-to/memory/temporary-async.html) (experimental) ·
-[Choose an arena explicitly](https://onurgumus.github.io/zero-csharp/how-to/memory/run-dotnet-code-in-an-arena.html)
+[Keep a string](https://onurgumus.github.io/zero-csharp/memory/temporary/temporary-scopes.html#keep-a-receipt) ·
+[Keep data across an await](https://onurgumus.github.io/zero-csharp/memory/temporary/temporary-async.html) (experimental) ·
+[Choose an arena explicitly](https://onurgumus.github.io/zero-csharp/memory/arenas/run-dotnet-code-in-an-arena.html)
 
 ## Catch mistakes before you run
 
@@ -109,7 +109,7 @@ to return the list and read its count in the caller. Both builds reject it.
 ZERO035: 'order' may be used after disposal. Use it before closing the scope.
 ```
 
-**[`[NoEscape]`](https://onurgumus.github.io/zero-csharp/how-to/errors/prove-nothing-outlives-a-scope.html)**
+**[`[NoEscape]`](https://onurgumus.github.io/zero-csharp/errors/prove/prove-more.html#prove-that-nothing-outlives-its-scope)**
 lets you check an explicit object scope separately with DotNetProve. In the
 [database example](scripts/prove/rows/Rows.cs), a helper saves a row's string
 in a static field. The prover names the helper that kept it.
@@ -118,10 +118,10 @@ in a static field. The prover names the helper that kept it.
 [NoEscape] possible arena escape through a static field at Rows::Retain
 ```
 
-- [Check ownership](https://onurgumus.github.io/zero-csharp/how-to/memory/check-ownership.html)
+- [Check ownership](https://onurgumus.github.io/zero-csharp/errors/prove/check-ownership.html)
   with `[Owned]`, `[Borrowed]` and `[BorrowedMut]`. DotNetProve can catch the till
   clearing an order after handing it to the kitchen.
-- [Check a game loop](https://onurgumus.github.io/zero-csharp/how-to/memory/check-a-method-never-allocates.html)
+- [Check a game loop](https://onurgumus.github.io/zero-csharp/memory/checks/check-a-method-never-allocates.html)
   with `[NoAlloc]` and `[NoLock]`. The SDK warns if a helper might allocate or wait.
 
 ## Compare features
@@ -145,7 +145,7 @@ checks are experimental and require a separate DotNetProve run.
 
 [aot]: https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/
 [rust-targets]: https://doc.rust-lang.org/rustc/platform-support.html
-[zero-gpu]: https://onurgumus.github.io/zero-csharp/how-to/speed/run-code-on-the-gpu.html
+[zero-gpu]: https://onurgumus.github.io/zero-csharp/guides/speed/run-code-on-the-gpu.html
 [gpu-net]: https://github.com/Sergio0694/ComputeSharp
 [gpu-rust]: https://github.com/Rust-GPU/rust-gpu
 [simd]: https://learn.microsoft.com/en-us/dotnet/standard/numerics/
@@ -154,7 +154,7 @@ checks are experimental and require a separate DotNetProve run.
 [alloc-rust]: https://docs.rs/assert_no_alloc/latest/assert_no_alloc/
 [scoped]: https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/statements/declarations#scoped-ref
 [rust-borrow]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html
-[zero-proofs]: https://onurgumus.github.io/zero-csharp/how-to/errors/prove-with-contracts.html
+[zero-proofs]: https://onurgumus.github.io/zero-csharp/errors/prove/prove-with-contracts.html
 [prove]: https://github.com/OnurGumus/DotNetProve
 [verus]: https://verus-lang.github.io/verus/guide/
 
@@ -163,14 +163,14 @@ checks are experimental and require a separate DotNetProve run.
 You can use generics, records, spans, LINQ, F# unions and pattern matching.
 On targets with fibers, you also get `async` and `task`.
 
-`try`, `catch`, `finally` and `using` [work as on .NET](https://onurgumus.github.io/zero-csharp/how-to/errors/recover-from-errors.html)
+`try`, `catch`, `finally` and `using` [work as on .NET](https://onurgumus.github.io/zero-csharp/errors/recover-from-errors.html)
 in programs built with an SDK newer than 0.27.0. This is experimental, and the build refuses
-[a few forms](https://onurgumus.github.io/zero-csharp/how-to/errors/recover-from-errors.html#what-the-build-refuses).
-[Reflection](https://onurgumus.github.io/zero-csharp/how-to/libraries/use-reflection.html)
+[a few forms](https://onurgumus.github.io/zero-csharp/errors/recover-from-errors.html#what-the-build-refuses).
+[Reflection](https://onurgumus.github.io/zero-csharp/guides/generated-code/use-reflection.html)
 is experimental and limited to types you select at build time.
 
 [Check compatibility](https://onurgumus.github.io/zero-csharp/from-dotnet/check-compatibility.html) ·
-[See all limits](https://onurgumus.github.io/zero-csharp/concepts/limits.html)
+[See all limits](https://onurgumus.github.io/zero-csharp/from-dotnet/limits.html)
 
 ## Targets
 
@@ -180,8 +180,8 @@ Build the same project for another machine with `dotnet build -p:ZeroTarget=win-
 |---|---|
 | Linux | `linux-x64`, `linux-arm64`, `linux-musl-x64`, `linux-musl-arm64` |
 | Windows and macOS | `win-x64`, `win-arm64`, `osx-arm64` |
-| [Apple GPU (Metal)](https://onurgumus.github.io/zero-csharp/how-to/speed/run-code-on-the-gpu.html) | `osx-arm64` with `ZeroGpu=Metal` |
-| [NVIDIA GPU (experimental CUDA)](https://onurgumus.github.io/zero-csharp/how-to/speed/run-on-nvidia-gpus.html) | `linux-x64` or `linux-arm64` with `ZeroGpu=Cuda` |
+| [Apple GPU (Metal)](https://onurgumus.github.io/zero-csharp/guides/speed/run-code-on-the-gpu.html) | `osx-arm64` with `ZeroGpu=Metal` |
+| [NVIDIA GPU (experimental CUDA)](https://onurgumus.github.io/zero-csharp/guides/speed/run-code-on-the-gpu.html#run-on-nvidia-gpus) | `linux-x64` or `linux-arm64` with `ZeroGpu=Cuda` |
 | Android and iOS simulator (command line) | `android-arm64`, `iossimulator-arm64` |
 | WebAssembly (WASI or browser) | `wasm` |
 | UEFI firmware | `uefi-x64`, `uefi-arm64` |
@@ -189,20 +189,20 @@ Build the same project for another machine with `dotnet build -p:ZeroTarget=win-
 | Commodore 64 and Commander X16 | `c64`, `cx16` |
 | .NET 11 on Linux, macOS or Windows | `dotnet` |
 
-[Platform requirements and test coverage](https://onurgumus.github.io/zero-csharp/concepts/targets.html) ·
-[Build for several targets](https://onurgumus.github.io/zero-csharp/how-to/platforms/build-for-several-targets.html) ·
-[DOS and RISC-V builds](https://onurgumus.github.io/zero-csharp/how-to/platforms/build-from-the-repository.html)
+[Platform requirements and test coverage](https://onurgumus.github.io/zero-csharp/platforms/targets.html) ·
+[Build for several targets](https://onurgumus.github.io/zero-csharp/platforms/build-for-another-target.html#build-for-several-targets) ·
+[DOS and RISC-V builds](https://onurgumus.github.io/zero-csharp/platforms/build-from-the-repository.html)
 
 ## Samples
 
 - **[TodoMVC](web/TodoMvc/README.md)** pairs a WebAssembly page with a native HTTP server and SQLite in C# or F#.
 - **[C64Llm](samples/C64Llm/README.md)** tells stories in F# on a Commodore 64 with 512 KB of expansion RAM.
-- **[Quiz](https://onurgumus.github.io/zero-csharp/tutorial/index.html)** builds a command-line game one step at a time.
+- **[Quiz](https://onurgumus.github.io/zero-csharp/get-started/tutorial/index.html)** builds a command-line game one step at a time.
 - **[GPU kernels](samples/Gpu.cs)** run matrix multiplication on Metal. The experimental CUDA build still awaits a test on NVIDIA hardware.
 
 [Browse all samples](samples/) ·
-[Run a ZeroScript rule](https://onurgumus.github.io/zero-csharp/zeroscript/index.html) ·
-[API reference](https://onurgumus.github.io/zero-csharp/reference/index.html) ·
+[Run a ZeroScript rule](https://onurgumus.github.io/zero-csharp/guides/zeroscript/command-line.html) ·
+[API reference](https://onurgumus.github.io/zero-csharp/reference/library/index.html) ·
 [Build and contribute](CONTRIBUTING.md)
 
 ## License

@@ -6,6 +6,10 @@ replace `docs/` with `https://onurgumus.github.io/zero-csharp/` and
 marker to the full example and its imports. For a specific diagnostic,
 search its number in `docs/` and `sdk/ZeroCSharp.Sdk/Sdk/`.
 
+Older tags keep the guides in other folders of `docs/`. Find one by its file
+name, for example `git ls-files 'docs/**/query-data.md'`. If the name
+isn't there either, search `docs/` for the topic.
+
 ## Porting and libraries
 
 - Start with `docs/from-dotnet/check-compatibility.md` and
@@ -14,17 +18,17 @@ search its number in `docs/` and `sdk/ZeroCSharp.Sdk/Sdk/`.
   inputs to compare output, error handling and memory.
 - Ordinary `List<T>` and `Dictionary<TKey,TValue>` work. Implement
   `IEquatable<T>` for struct keys. Start Zero queries with `.AsQuery()`.
-  Check `docs/how-to/memory/query-data.md` and `docs/concepts/limits.md`
+  Check `docs/memory/collections/query-data.md` and `docs/from-dotnet/limits.md`
   before assuming .NET LINQ, variance or boxing behavior.
-- For optional packages see `docs/how-to/libraries/optional-libraries.md`.
+- For optional packages see `docs/guides/packages/optional-libraries.md`.
   Keep app and library SDK versions compatible. For C calls, check the
-  native ABI and pass blittable data. See `docs/how-to/platforms/call-c-libraries.md`.
+  native ABI and pass blittable data. See `docs/guides/libraries/call-c-libraries.md`.
   Explain each C# unsafe block with `// SAFETY:` and F# unsafe calls
   with `[<Safety>]`.
 - For embedded rules, use `ZeroCSharp.Script` and
-  `docs/how-to/libraries/run-zeroscript.md`. For standalone `.zs` files,
+  `docs/guides/zeroscript/run-zeroscript.md`. For standalone `.zs` files,
   `ZeroScript.Cli` supplies `zeroscript check` and `zeroscript run`.
-  See `docs/zeroscript/index.md`.
+  See `docs/guides/zeroscript/command-line.md`.
 
 ## Reflection and serialization
 
@@ -35,24 +39,24 @@ types directly, e.g. `Reflect.GetProperties<Order>()`. For dynamic queries
 register every exact runtime type via a direct query or `ReflectAttribute`.
 Missing candidates may cause ZERO034 at build time or
 `NotSupportedException` at runtime. Native reflection also disables loop
-specialization. See `docs/how-to/libraries/use-reflection.md`.
+specialization. See `docs/guides/generated-code/use-reflection.md`.
 
-For a known shape, consider `docs/how-to/libraries/walk-a-type-without-reflection.md`.
+For a known shape, consider `docs/guides/generated-code/walk-a-type-without-reflection.md`.
 For JSON and XML use the generators described in
-`docs/how-to/text/serialize-json.md` and `docs/how-to/text/serialize-xml.md`.
+`docs/guides/formats/serialize-json.md` and `docs/guides/formats/serialize-xml.md`.
 
 ## F# and concurrency
 
-Read `docs/how-to/fsharp/fsharp-features.md` for the supported FSharp.Core
+Read `docs/fsharp/fsharp-features.md` for the supported FSharp.Core
 subset. In repeated work, prefer `Console.Write` for direct output or
 `Arena.Sprintf` for arena text. Native `printf` calls can allocate every
 iteration. Bind a stack-allocated span separately, outside loops and
 exception handlers. Never return it from its allocating function.
 
-See `docs/how-to/fsharp/fsharp-async-and-agents.md`,
-`docs/how-to/concurrency/use-async-and-await.md`,
-`docs/how-to/concurrency/use-fibers.md` and
-`docs/how-to/concurrency/use-channels.md` for waits and channels. Check
-`docs/how-to/errors/clean-up-after-an-error.md` for cleanup across a throw.
-Use `docs/how-to/errors/check-at-build-time.md` for diagnostics and
-`docs/how-to/errors/prove-with-contracts.md` for verification.
+See `docs/fsharp/fsharp-async-and-agents.md`,
+`docs/guides/concurrency/use-async-and-await.md`,
+`docs/guides/concurrency/use-fibers.md` and
+`docs/guides/concurrency/use-channels.md` for waits and channels. Check
+`docs/errors/clean-up-after-an-error.md` for cleanup across a throw.
+Use `docs/errors/check-at-build-time.md` for diagnostics and
+`docs/errors/prove/prove-with-contracts.md` for verification.

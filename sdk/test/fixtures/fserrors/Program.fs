@@ -1,4 +1,4 @@
-// The F# examples of docs/how-to/errors/ that use ordinary handlers.
+// The F# examples of docs/errors/ that use ordinary handlers.
 // samples/ is built by bflat itself, which doesn't run them: the SDK does.
 open System
 open System.IO

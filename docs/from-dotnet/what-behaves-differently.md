@@ -1,11 +1,11 @@
 ---
 title: What behaves differently
-index: 6
+index: 7
 ---
 
 # What behaves differently
 
-Your code compiles in [zero mode](../concepts/zero-mode.html), but it doesn't do what it did on .NET. This page
+Your code compiles in [zero mode](../get-started/zero-mode.html), but it doesn't do what it did on .NET. This page
 lists the places where that can happen, with what you see and what to do. Code that doesn't compile at all is
 in [What to use instead](what-to-use-instead.html).
 
@@ -27,16 +27,16 @@ The first two sections affect almost every program. Read those, and use the rest
 
 ## Exceptions
 
-`try`, `catch`, `finally` and `using` [work as on .NET](../how-to/errors/recover-from-errors.html). These are the
+`try`, `catch`, `finally` and `using` [work as on .NET](../errors/recover-from-errors.html). These are the
 differences:
 
 - **A few forms are refused** with ZERO039, such as a `when` condition on a C# `catch`
-  ([the list](../how-to/errors/recover-from-errors.html#what-the-build-refuses)).
+  ([the list](../errors/recover-from-errors.html#what-the-build-refuses)).
 - **Some exceptions still end the program**, for example one that leaves a static constructor
-  ([What can't be caught](../how-to/errors/recover-from-errors.html#what-cant-be-caught)).
+  ([What can't be caught](../errors/recover-from-errors.html#what-cant-be-caught)).
 - **Many messages are shorter.** Test the type of an exception, not its text.
 - **In some builds, `catch` and `finally` don't run:** native libraries, and SDK 0.27.0 and earlier
-  ([When catch blocks don't run](../how-to/errors/without-catch-blocks.html)).
+  ([When catch blocks don't run](../errors/without-catch-blocks.html)).
 
 ## Memory
 
@@ -68,7 +68,7 @@ result may leave the function because it is a number. The build refuses code tha
 
 **A Debug build may print lines that start with `leak:` or `growth:`.** They go to standard error. They mean that the
 program made something again and again and never freed it.
-[Find memory leaks](../how-to/memory/find-memory-leaks.html#read-the-exit-report) shows how to read them.
+[Find memory leaks](../memory/checks/find-memory-leaks.html#read-the-exit-report) shows how to read them.
 
 **Comparing structs can use memory.** This happens when a struct overrides `Equals(object)` but doesn't implement
 `IEquatable<T>`. For each comparison, the struct is copied into a new object, and that object stays in memory.
@@ -122,7 +122,7 @@ culture there.
 
 </div>
 
-[Format numbers and dates for a culture](../how-to/text/use-cultures-and-sort-text.html) shows what a culture
+[Format numbers and dates for a culture](../guides/text/use-cultures-and-sort-text.html#format-numbers-and-dates-for-a-culture) shows what a culture
 changes and which ones there are.
 
 **`Environment.NewLine` is `"\n"` on every target,** also on Windows, where .NET gives `"\r\n"`. If a file needs
@@ -177,7 +177,7 @@ In F#, the same thing happens with `box names :?> seq<obj>`.
 
 Cast to the exact type, `IEnumerable<string>`, or make a new sequence with `names.Cast<object>()`. On the Commodore 64,
 the Commander X16 and the Arduino Uno R4, the form that works elsewhere is off by default too.
-[Casts and variance](../concepts/what-works.html#casts-and-variance) says how to turn it on.
+[Casts and variance](what-works.html#casts-and-variance) says how to turn it on.
 
 **A nullable value can't be stored in an `object`.** `object o = (int?)5` stops the program with
 `Boxing a nullable struct isn't supported`. Use the value itself: check `HasValue`, then store `Value`.
@@ -273,12 +273,12 @@ same instance.
 The workers share the array and the counter. Each worker reuses the same loop callback,
 and its temporary scope reclaims the callback passed to `Catch.Run` and any exception.
 
-[Run a loop on every processor](../how-to/concurrency/run-in-parallel.html) has more about parallel loops.
+[Run a loop on every processor](../guides/concurrency/use-threads.html#run-a-loop-on-every-processor) has more about parallel loops.
 
 ## Things decided during the build
 
 **`Avx2.IsSupported` and similar checks don't look at the computer.** Their value is fixed when you build. It is `true`
-only if the build was told to use these instructions. [Use SIMD](../how-to/speed/use-simd.html) shows the setting.
+only if the build was told to use these instructions. [Use SIMD](../guides/speed/use-simd.html#use-simd) shows the setting.
 
 **A method marked `[ModuleInitializer]` doesn't run everywhere.** On .NET it runs before `Main`. In zero mode it does too,
 except on the Commodore 64, the Commander X16 and the microcontrollers, and in a native library. Call the method
@@ -287,4 +287,4 @@ yourself there.
 ## Next
 
 - [What to use instead](what-to-use-instead.html) lists the .NET types and what replaces them.
-- [Limits](../concepts/limits.html) has the complete list, with the limits of each target.
+- [Limits](limits.html) has the complete list, with the limits of each target.

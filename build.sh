@@ -172,6 +172,10 @@ ALL_SAMPLES=(
     Simd
     Kernels
     Strings
+    LineSums
+    OrderQueue
+    WordGroups
+    CountPrimes
     StringFuzz
     WebEncode
     QuizStep1
@@ -299,6 +303,10 @@ DOS_SAMPLES=(
     Env
     GenericStatics
     Strings
+    LineSums
+    OrderQueue
+    WordGroups
+    CountPrimes
     StringFuzz
     QuizStep1
     QuizStep2
@@ -464,7 +472,7 @@ CX16_SAMPLES=(
 # buses, second core, PIO, DMA and USB, and Power for sleeping with the
 # clocks stopped: Pico 2 only, and run only on the chip: test.sh leaves
 # them out), and PicoHardware (the examples of
-# docs/how-to/platforms/use-pico2-hardware.md, also only on the chip), and Oled (an
+# docs/platforms/microcontrollers/use-pico2-hardware.md, also only on the chip), and Oled (an
 # SSD1306 screen on I2C, only on the chip). The Uno R4
 # has 32 KB of RAM, for the data, the stacks and the heap: these fit.
 ARM_SAMPLES=(
@@ -496,6 +504,10 @@ ARM_SAMPLES=(
     Env
     GenericStatics
     Strings
+    LineSums
+    OrderQueue
+    WordGroups
+    CountPrimes
     QuizStep1
     QuizStep2
     QuizStep3
@@ -914,7 +926,7 @@ sample_sources() {
 }
 
 # A sample's own C and assembly, as an SDK project's ZeroNativeSource items
-# (docs/how-to/libraries/write-c-and-assembly.md): samples/native/<Sample>/, a file for
+# (docs/guides/libraries/write-c-and-assembly.md): samples/native/<Sample>/, a file for
 # each processor, named *-6502.s (the C64 and the X16) or *-arm.S (the
 # Cortex-M boards), .c, .s or .S. The builds that compile one turn on the
 # sample's feature switch; the others run its C#.

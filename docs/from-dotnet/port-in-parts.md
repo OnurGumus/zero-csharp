@@ -6,7 +6,7 @@ index: 4
 # Move a large application in parts
 
 A large application can't stop working for weeks while you [port it](port-a-dotnet-program.html) to
-[zero mode](../concepts/zero-mode.html). So move one part at a time. The application keeps running on .NET, and uses the parts that you
+[zero mode](../get-started/zero-mode.html). So move one part at a time. The application keeps running on .NET, and uses the parts that you
 have already moved. Only at the end do you change the application itself.
 
 This works because one library project can be built twice: once for zero mode and once for .NET.
@@ -54,7 +54,7 @@ Look at the warnings of the build:
 - **IL2xxx** is about reflection on types or members that the build may have removed.
 - **IL3xxx** can mean code that is created at run time.
 
-Replace that code. For JSON, use a [generated context](../how-to/text/serialize-json.html). Then run your tests against the published
+Replace that code. For JSON, use a [generated context](../guides/formats/serialize-json.html). Then run your tests against the published
 program, not with `dotnet run`, which uses the ordinary .NET build.
 
 This doesn't find everything. NativeAOT still accepts simple reflection such as `typeof(Order).GetProperties()`, and zero mode
@@ -146,7 +146,7 @@ Next to it, create the project file, `Engine.csproj` or `Engine.fsproj`:
   is the version for .NET.
 - **`ZeroDotnetTypes`** with the value `Net` makes the .NET version use .NET's own `Task` and streams. Any .NET application can
   then call it. Use the same value in every project on this page. [Choose whose types you
-  use](../how-to/platforms/build-for-dotnet.html#two-modes-whose-task) explains the other value.
+  use](../platforms/build-for-dotnet.html#two-modes-whose-task) explains the other value.
 
 In F#, remove the files from the `Compile` list of the application too. With `Net`, `temporary { }` and `Catch.result` don't exist
 in the .NET version, so write `use scope = Temporary.Open()` and `Catch.Run`.
@@ -327,7 +327,7 @@ application to the zero SDK. Remove `PublishAot` and `TargetFramework`, and list
 ```
 
 Keep `dotnet` in the list, so that you can still use .NET's debugger and profilers. [Build for several
-targets](../how-to/platforms/build-for-several-targets.html) explains the list, and [Targets](../concepts/targets.html) has all the
+targets](../platforms/build-for-another-target.html#build-for-several-targets) explains the list, and [Targets](../platforms/targets.html) has all the
 other systems.
 
 <a id="what-nativeaot-doesnt-check"></a>
@@ -344,10 +344,10 @@ A program that works with NativeAOT can still fail in zero mode. Test these case
   `IEnumerable<object>`, or testing for that with `is`, stops the program. Use the exact type, `IEnumerable<string>`
   ([Casts](what-behaves-differently.html#casts)).
 - **Names of types.** A `Type` has no name that you can print. You can only compare it with another one.
-- **Fields with `[ThreadStatic]`.** In zero mode the [fibers](../concepts/glossary.html#fiber) of a thread share such a field. In the
+- **Fields with `[ThreadStatic]`.** In zero mode the [fibers](../reference/glossary.html#fiber) of a thread share such a field. In the
   .NET version, each fiber has its own.
 
 [What behaves differently](what-behaves-differently.html) has the whole list.
 
-See also: [Build for .NET](../how-to/platforms/build-for-dotnet.html) and [Create a
-library](../how-to/libraries/create-a-library.html).
+See also: [Build for .NET](../platforms/build-for-dotnet.html) and [Create a
+library](../guides/libraries/create-a-library.html).

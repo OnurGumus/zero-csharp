@@ -5,7 +5,7 @@ index: 3
 
 # Port a .NET program
 
-You have a C# or F# program that runs on .NET, and you want to run it in [zero mode](../concepts/zero-mode.html), as one native
+You have a C# or F# program that runs on .NET, and you want to run it in [zero mode](../get-started/zero-mode.html), as one native
 file without the .NET runtime. This page takes you through the work in five steps, in the order in which you meet the problems.
 At the end is a table of the usual build errors.
 
@@ -98,12 +98,12 @@ What to do depends on what is missing:
 | Missing | Do this |
 |---|---|
 | A type or method of .NET | Look it up in [What to use instead](what-to-use-instead.html). Most have a replacement with the same or a similar name. |
-| `Type.GetProperties`, `Activator.CreateInstance` | For types that you choose, use [`Reflect.GetProperties<T>()` or `Reflect.GetConstructors<T>()`](../how-to/libraries/use-reflection.html). |
-| `Emit`, `dynamic` | Write the calls yourself, or let a [source generator](../how-to/libraries/generate-code-at-build-time.html) write them during the build. |
-| JSON that finds the properties by itself | Use a [generated context](../how-to/text/serialize-json.html). In F# you can also write encoders and decoders. |
+| `Type.GetProperties`, `Activator.CreateInstance` | For types that you choose, use [`Reflect.GetProperties<T>()` or `Reflect.GetConstructors<T>()`](../guides/generated-code/use-reflection.html). |
+| `Emit`, `dynamic` | Write the calls yourself, or let a [source generator](../guides/generated-code/generate-code-at-build-time.html) write them during the build. |
+| JSON that finds the properties by itself | Use a [generated context](../guides/formats/serialize-json.html). In F# you can also write encoders and decoders. |
 | `%A` in F# | Print the fields one by one, with a format for each. |
-| A function or module of FSharp.Core | A zero program gets a smaller FSharp.Core. The [F# guide](../how-to/fsharp/write-fsharp.html) lists what it has. |
-| A type from a NuGet package or another project | It needs a version for zero mode ([`zero03`](../concepts/glossary.html#zero03)). If there is none, port that part too, or replace it. |
+| A function or module of FSharp.Core | A zero program gets a smaller FSharp.Core. The [F# guide](../fsharp/write-fsharp.html) lists what it has. |
+| A type from a NuGet package or another project | It needs a version for zero mode ([`zero03`](../reference/glossary.html#zero03)). If there is none, port that part too, or replace it. |
 
 Repeat this until the project builds. [Build errors](#build-errors) below explains the less obvious messages.
 
@@ -116,10 +116,10 @@ Repeat this until the project builds. [Build errors](#build-errors) below explai
 `try`, `catch`, `finally` and `using` work as on .NET, so most of your error handling stays as it is. Check these:
 
 - **The SDK must be newer than 0.27.0.** In 0.27.0 and earlier, `catch` blocks compile but never run
-  ([what to write there](../how-to/errors/without-catch-blocks.html#change-existing-try-catch-code)).
+  ([what to write there](../errors/without-catch-blocks.html#change-existing-try-catch-code)).
 - **ZERO039 in the build.** The build refuses a few forms: a C# `catch` with a `when` condition, a `try` or `using` in
   an iterator, and `stackalloc` inside a `try`. [What the build
-  refuses](../how-to/errors/recover-from-errors.html#what-the-build-refuses) says how to rewrite each.
+  refuses](../errors/recover-from-errors.html#what-the-build-refuses) says how to rewrite each.
 - **A `try` around `Parallel.For`.** A throw that leaves the loop's body ends the program. Put the `try` inside the body
   ([Threads](what-behaves-differently.html#threads)).
 - **Text of messages.** Some messages are shorter than on .NET. Test the type of an exception, not its text.
@@ -149,7 +149,7 @@ with :? FileNotFoundException ->
     printfn "no report: %s isn't there" missing
 ```
 
-[Recover from errors](../how-to/errors/recover-from-errors.html) has more examples.
+[Recover from errors](../errors/recover-from-errors.html) has more examples.
 
 <a id="step-4-stop-the-leaks-where-they-matter"></a>
 <a id="find-the-repeated-allocation"></a>
@@ -164,7 +164,7 @@ ends. How much work that means depends on the program:
 |---|---|
 | does one job and ends, such as a command-line tool | Usually nothing. All memory is freed at the end. |
 | repeats work in a loop | Put the work of one round in a temporary scope. |
-| is a web server | Each request gets its own memory, which is freed after the answer. Look only at what your code keeps from one request to the next ([Serve an HTTP API](../how-to/network/serve-http.html)). |
+| is a web server | Each request gets its own memory, which is freed after the answer. Look only at what your code keeps from one request to the next ([Serve an HTTP API](../guides/network/serve-http.html)). |
 
 A **temporary scope** marks what you create after it as temporary. At the end of the block, the memory can be used again:
 
@@ -190,7 +190,7 @@ for i in 0 .. copies - 1 do
 
 The build checks the scope. If something temporary could be used after the scope, for example because you store it in a static field,
 you get error ZERO035. If you call something that the build can't check, you get ZERO036. [Free memory with a temporary
-scope](../how-to/memory/temporary-scopes.html) explains both, and what else you can use.
+scope](../memory/temporary/temporary-scopes.html) explains both, and what else you can use.
 
 In the example, the file stays the same. Read it and count the words
 once, outside the loop. Only the personalized copy needs a temporary
@@ -268,24 +268,24 @@ Compare the two reports:
 - A place whose number **doubles** is inside a loop. Put a temporary scope there.
 
 In the word counter, the line that joins two strings goes from 1,000 to 2,000. [Find what fills the
-heap](../how-to/memory/find-heap-allocations.html) shows a whole report and how to read it.
+heap](../memory/checks/find-memory-leaks.html#find-what-fills-the-heap) shows a whole report and how to read it.
 
 **Test on every system that you build for.** Files, threads and console input aren't the same everywhere.
-[Targets](../concepts/targets.html#what-works-where) shows what each one has.
+[Targets](../platforms/targets.html#what-works-where) shows what each one has.
 
-If a method must never allocate, mark it with [`[NoAlloc]`](../how-to/memory/check-a-method-never-allocates.html). The build then warns
+If a method must never allocate, mark it with [`[NoAlloc]`](../memory/checks/check-a-method-never-allocates.html). The build then warns
 you, even about a path that your tests didn't reach.
 
 ## Build errors
 
 | You see this | It means | Do this |
 |---|---|---|
-| ZERO001 about `TargetFramework` | The SDK sets the framework (`zero03`) itself. | Remove `TargetFramework`. To build for .NET as well, see [Build for .NET](../how-to/platforms/build-for-dotnet.html). |
+| ZERO001 about `TargetFramework` | The SDK sets the framework (`zero03`) itself. | Remove `TargetFramework`. To build for .NET as well, see [Build for .NET](../platforms/build-for-dotnet.html). |
 | ZERO001 about `TargetFrameworks` | A zero project's frameworks are `zero03` and .NET 11 or newer. | Remove the older .NET frameworks from the list. |
 | ZERO014 | The .NET SDK is older than 10.0.400. | Install a newer .NET SDK; the message says how. |
 | CS0246 or CS0234: a type or namespace isn't found | A `using` line is missing (a zero project has no implicit usings), or the type isn't in the library. | Add the `using`. If the type doesn't exist, see [What to use instead](what-to-use-instead.html). |
 | CS0117 or CS1061: a member isn't found | The type exists, but not that member. Reflection (`GetProperties`) ends up here. | See [Step 2](#step-2-replace-what-doesnt-exist). |
-| F# FS0039 | A name isn't defined: often a module the smaller FSharp.Core doesn't have. | See the [F# guide](../how-to/fsharp/write-fsharp.html). |
+| F# FS0039 | A name isn't defined: often a module the smaller FSharp.Core doesn't have. | See the [F# guide](../fsharp/write-fsharp.html). |
 | CS9360, CS9362 | Classic `unsafe` code: a pointer operation or an `unsafe` member used outside an `unsafe { }` block. | Check the lifetime or pointer invariant. Put the line in an `unsafe` block with a `// SAFETY:` comment. |
 | CS9389 | An `extern` declaration doesn't say whether calling it is safe. | Mark it `safe extern` or `unsafe extern` according to its contract. |
 | CS9377 | `unsafe` on a type has no effect under these rules. | Remove it. Put `unsafe { }` around the lines that use pointers. |
@@ -295,8 +295,8 @@ you, even about a path that your tests didn't reach.
 | ZERO030 | `-r` or `RuntimeIdentifier` was given. | Pick the target with `-p:ZeroTarget=linux-x64` and so on. |
 
 The errors that start with CS93 come from C#'s new rules for `unsafe` code, which the SDK turns on. [The memory safety
-rules](../concepts/safety-rules.html#errors-from-classic-unsafe-code) explains each one. For any other number that starts with ZERO, see
-[ZERO messages](../how-to/errors/zero-messages.html).
+rules](../memory/safety-rules.html#errors-from-classic-unsafe-code) explains each one. For any other number that starts with ZERO, see
+[ZERO messages](../reference/zero-messages.html).
 
 <a id="the-program"></a>
 <a id="a-larger-application-one-component-at-a-time"></a>
@@ -311,7 +311,7 @@ rules](../concepts/safety-rules.html#errors-from-classic-unsafe-code) explains e
 - [Your first port](first-port.html): the same changes in a small word counter, with the reasons.
 - [Move a large application in parts](port-in-parts.html): keep the application on .NET while you port it.
 - [What to use instead](what-to-use-instead.html): the replacement for each .NET type.
-- [Build for .NET](../how-to/platforms/build-for-dotnet.html): build the ported program for .NET too, to debug it there.
+- [Build for .NET](../platforms/build-for-dotnet.html): build the ported program for .NET too, to debug it there.
 
 ## In the zero-csharp repository
 

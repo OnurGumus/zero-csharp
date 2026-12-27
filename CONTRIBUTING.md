@@ -7,7 +7,7 @@ packages instead, see the [README](README.md).
 
 You need the bflat fork, [OnurGumus/bflat](https://github.com/OnurGumus/bflat) (branch `master`),
 built next to this repository. It has no release to download; the
-[Build from the repository](https://onurgumus.github.io/zero-csharp/how-to/platforms/build-from-the-repository.html) page shows how to build it.
+[Build from the repository](https://onurgumus.github.io/zero-csharp/platforms/build-from-the-repository.html) page shows how to build it.
 `build.sh` looks for it in `../bflat/layouts/linux-glibc-<arch>`, or wherever `BFLAT_DIR` points.
 
 - **macOS:** Docker. bflat is a Linux program, so it runs in a Linux container of your Mac's own
@@ -161,7 +161,7 @@ Building the naming tool needs the .NET SDK; without it, these builds still work
 allocation report (`Zero.Diagnostics.AllocationReport`). Run with `./run.sh`
 to name its call sites from the same link map. It reports outstanding managed
 heap bytes and counts at normal exit, not arena or native allocations; see
-[`docs/concepts/memory.md`](docs/concepts/memory.md#find-where-scopes-belong).
+[`docs/memory/index.md`](docs/memory/index.md#find-where-scopes-belong).
 SDK projects use `-p:ZeroAllocationReport=true`, including Release builds.
 
 On the C64, DOS and the microcontrollers nothing stops a stack running into the memory below it.
@@ -224,7 +224,7 @@ A change here can turn that job red without breaking anything in zero mode:
   itself) can't be kept by mistake if it is a `ref struct` or a `Span`: C#'s escape rules refuse
   storing it in a static or a field, returning it past its scope, boxing it and capturing it in a
   lambda, at compile time, with no run-time check. `Arena.Scope`, `ObjectScope`, `ScratchScope`
-  and the scoped-callback pattern (`docs/concepts/memory.md`) work this way. The price is that a
+  and the scoped-callback pattern (`docs/memory/index.md`) work this way. The price is that a
   `ref struct` can't go into an ordinary collection, a class field, a lambda or an `async`
   method, so keep ordinary objects for things users store. F# keeps byref-like types in place
   too, but has no `scoped` (ZERO006), so check the F# form of a new API as well. Everything else

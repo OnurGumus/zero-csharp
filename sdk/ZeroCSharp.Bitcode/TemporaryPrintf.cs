@@ -126,7 +126,7 @@ static partial class TemporaryCheck
         Value[] args = [init[0], .. invoke.Parameters.Select(p => CollectionScalar(p.ParameterType)
             ? default : new Value(TemporaryOrigin.Alias, p.Name))];
         var result = Analyze(invoke, invoke.Body.Instructions.ToArray(), args, depth + 1, -1, contracts);
-        if (IsFSharpFunction(invoke.ReturnType) && result.Receiver != R.Printer)
+        if (IsFSharpFunction(invoke.ReturnType) && result?.Receiver != R.Printer)
             throw Unknown(method, op, "a printf function that returns another");
         return init[0] with { Receiver = R.Printer };
     }

@@ -128,7 +128,11 @@ The site is `docs/`, built by `scripts/build-docs.py` into `output/`, deployed f
 - C# lines at most 80 columns. F# twins go in the `fs-alt` tabs next to the C#.
 - Start with the problem the feature solves, then how it fixes it, then the API. Use ASCII
   diagrams (```` ```text ````, ≤ 80 columns) for memory layouts and before/after states.
-- `docs/reference/` is generated from `lib/` `///` comments and is not committed.
+- Pages are sorted by topic, never by type (no "concepts" or "how-to" sections). The sections and their
+  groups are in `scripts/doc_sections.py`. A section's `index.md` explains the topic and lists all of its
+  pages: a new page needs a row there and an `index: <n>` of its own. Extend a page before adding one; a
+  page that moves needs a line in `docs/redirects.txt`.
+- `docs/reference/library/` is generated from `lib/` `///` comments and is not committed.
 - `docs/llama-plan.md` and `docs/uefi-plan.md` are private notes: never commit or publish them.
 
 ## Git and pull requests

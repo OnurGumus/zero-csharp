@@ -30,7 +30,7 @@ with WebAssembly JSPI and exception handling, such as Chrome.
 - Set `ZeroLibraryPath` if SQLite is in another library directory.
 - The first build downloads the SDK and WebAssembly tools and bundles Lit locally.
   To use another port, append `-- 5081` to the run command.
-- [Create a standalone project](https://onurgumus.github.io/zero-csharp/how-to/web/todomvc.html#start-your-own-project)
+- [Create a standalone project](https://onurgumus.github.io/zero-csharp/platforms/web/todomvc.html#start-your-own-project)
   with `dotnet new zerotodo -o Shopping` or `dotnet new zerotodo -lang 'F#' -o Errands`.
 
 </details>
@@ -85,9 +85,9 @@ When you rename *Buy milk*, the task keeps its ID and completion status.
 | The server checks the edit and commits it to SQLite | [Apply](Server/Program.cs) | [handle](FSharp/Server/Program.fs) |
 | The client validates the JSON before replacing the list | [TryRead](Client/SnapshotReader.cs) | [tryRead](FSharp/Client/SnapshotReader.fs) |
 
-[Walk through the code](https://onurgumus.github.io/zero-csharp/how-to/web/todomvc.html#follow-one-edit) ·
-[Explore the HTTP API](https://onurgumus.github.io/zero-csharp/how-to/web/todomvc.html#save-the-change-in-sqlite) ·
-[See when memory is reclaimed](https://onurgumus.github.io/zero-csharp/how-to/web/todomvc.html#where-the-memory-lives)
+[Walk through the code](https://onurgumus.github.io/zero-csharp/platforms/web/todomvc.html#follow-one-edit) ·
+[Explore the HTTP API](https://onurgumus.github.io/zero-csharp/platforms/web/todomvc.html#save-the-change-in-sqlite) ·
+[See when memory is reclaimed](https://onurgumus.github.io/zero-csharp/platforms/web/todomvc.html#where-the-memory-lives)
 
 ## Debug in VS Code
 

@@ -17,12 +17,16 @@
       "href": "from-dotnet/index.html"
     },
     {
-      "label": "Tutorial",
-      "href": "tutorial/index.html"
+      "label": "Memory",
+      "href": "memory/index.html"
     },
     {
-      "label": "Task guides",
-      "href": "how-to/index.html"
+      "label": "Guides",
+      "href": "guides/index.html"
+    },
+    {
+      "label": "Platforms",
+      "href": "platforms/index.html"
     },
     {
       "label": "Reference",

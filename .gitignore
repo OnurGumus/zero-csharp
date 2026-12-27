@@ -35,7 +35,7 @@ output/
 .livedocs/cache/
 .livedocs/releases/
 .livedocs/history/
-docs/reference/
+docs/reference/library/
 
 # Browser automation screenshots
 .playwright-mcp/

@@ -30,7 +30,7 @@ formatting outside the scope because they can call user code.
   job. A worker can open a scope in a synchronous helper and close it
   before waiting. Disposal doesn't join workers.
 
-Read `docs/how-to/memory/temporary-scopes.md` and the C# and F# fixtures
+Read `docs/memory/temporary/temporary-scopes.md` and the C# and F# fixtures
 in `sdk/test/fixtures/cstemporary/` and `sdk/test/fixtures/fstemporary/`.
 Direct bflat builds and `ZeroTarget=dotnet` omit the native SDK lifetime check.
 
@@ -82,7 +82,7 @@ With SDK 0.27.0, `[Owned]` transfers access, `[Borrowed]` lends read access
 and `[BorrowedMut]` lends exclusive write access. A move leaves the object
 in its original storage. Use `[CheckOwnership]` on unmarked callers and
 `[NoEscape]` for lifetimes. Verify with a matching DotNetProve build.
-See `docs/how-to/memory/check-ownership.md` and
+See `docs/errors/prove/check-ownership.md` and
 `python3 scripts/prove/ownership/check.py`. Inspect individual verdicts
 for both widths and both F# optimization modes. Report skips as unresolved.
 
@@ -95,4 +95,4 @@ For async work, track `Temporary.AsyncHandler.ArenasCreated` and idle
 `RetainedCapacity`. Once drained, each handler should have zero
 `Outstanding` and `LiveCapacity`. Use debug checks and guard pages
 in a separate run because they disable reuse. See
-`docs/how-to/memory/test-memory-usage.md` and `docs/how-to/memory/catch-arena-mistakes.md`.
+`docs/memory/checks/test-memory-usage.md` and `docs/memory/checks/catch-arena-mistakes.md`.

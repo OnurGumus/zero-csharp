@@ -38,7 +38,7 @@ let rec ask i a b =
         if answer.Length = 0 then
             printfn "skipped"
             Skipped
-        elif not (Str.TryParse(answer, &value)) then
+        elif not (Int64.TryParse(answer, &value)) then
             printfn "\"%s\" isn't a number" (answer.ToString())
             ask i a b
         elif value = int64 (a + b) then

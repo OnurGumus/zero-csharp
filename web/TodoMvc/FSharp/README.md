@@ -3,7 +3,7 @@
 Rename a task in a WebAssembly page, then reopen the same SQLite list with
 a native F# server or ASP.NET Core. Both hosts compile [Program.fs](Server/Program.fs).
 
-[Prerequisites](../README.md#run-it) · [Follow an edit in F#](https://onurgumus.github.io/zero-csharp/how-to/web/todomvc.html?lang=fsharp#follow-one-edit) · [Debug in VS Code](../README.md#debug-in-vs-code)
+[Prerequisites](../README.md#run-it) · [Follow an edit in F#](https://onurgumus.github.io/zero-csharp/platforms/web/todomvc.html?lang=fsharp#follow-one-edit) · [Debug in VS Code](../README.md#debug-in-vs-code)
 
 ## Run it
 
@@ -32,5 +32,5 @@ The C# version has a separate database.
 3. [SnapshotReader.fs](Client/SnapshotReader.fs) uses `Catch.result` to handle
    malformed JSON. The page replaces its list only after validating every row.
 
-[Create a standalone F# project](https://onurgumus.github.io/zero-csharp/how-to/web/todomvc.html?lang=fsharp#start-your-own-project)
+[Create a standalone F# project](https://onurgumus.github.io/zero-csharp/platforms/web/todomvc.html?lang=fsharp#start-your-own-project)
 with `dotnet new zerotodo -lang 'F#' -o Errands`.

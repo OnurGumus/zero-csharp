@@ -238,8 +238,10 @@
       <a class="brand" href="index.html"><img src="img/mark.svg" alt="" />Zero C#</a>
       <div class="nav-links">
         <a href="get-started/index.html">Get started</a>
-        <a href="tutorial/index.html">Tutorial</a>
-        <a href="concepts/index.html">Concepts</a>
+        <a href="from-dotnet/index.html">From .NET</a>
+        <a href="memory/index.html">Memory</a>
+        <a href="guides/index.html">Guides</a>
+        <a href="platforms/index.html">Platforms</a>
         <a href="reference/index.html">Reference</a>
         <a href="https://github.com/OnurGumus/zero-csharp">GitHub</a>
       </div>
@@ -251,10 +253,10 @@
       <div>
         <h1>C# and F# with nothing underneath</h1>
         <p class="lede">A fork of bflat compiles C# and F# straight to a small native program: no .NET runtime, no garbage collector, nothing to install where it runs.</p>
-        <p>You keep the language's syntax, type checking and generics: C#'s records and pattern matching, or F#'s unions, active patterns and units of measure (<a href="how-to/fsharp/write-fsharp.html">write F#</a>). Ordinary code works as it is: <code>new</code>, lists, dictionaries and strings, with memory freed when the program ends. When memory matters, put the busy part in a scope, and everything it made is freed at once. The same source runs on Linux, macOS and Windows, on Android and iOS, on WebAssembly, on DOS on a 386, on a bare PC with no operating system, started by its UEFI firmware, on Pico 2 and Uno R4 microcontrollers, and on a Commodore 64. Kernels run on the GPU, and the same program also builds for .NET.</p>
+        <p>You keep the language's syntax, type checking and generics: C#'s records and pattern matching, or F#'s unions, active patterns and units of measure (<a href="fsharp/write-fsharp.html">write F#</a>). Ordinary code works as it is: <code>new</code>, lists, dictionaries and strings, with memory freed when the program ends. When memory matters, put the busy part in a scope, and everything it made is freed at once. The same source runs on Linux, macOS and Windows, on Android and iOS, on WebAssembly, on DOS on a 386, on a bare PC with no operating system, started by its UEFI firmware, on Pico 2 and Uno R4 microcontrollers, and on a Commodore 64. Kernels run on the GPU, and the same program also builds for .NET.</p>
         <div class="actions">
           <a class="button primary" href="get-started/index.html">Get started</a>
-          <a class="button" href="tutorial/index.html">Build the quiz tutorial</a>
+          <a class="button" href="get-started/tutorial/index.html">Build the quiz tutorial</a>
           <a class="button" href="get-started/browser.html">Try it in your browser</a>
         </div>
       </div>
@@ -283,7 +285,7 @@
 
 <span class="k">for</span> c <span class="k">in</span> counts <span class="k">do</span>
     printfn <span class="s">$"</span>{c.Word}<span class="s">: </span>{c.Times}<span class="s">"</span></code></pre>
-        <p class="code-caption">Built with <code>dotnet build</code> and run as it is. This program exits after one report. For repeated work, try a <a href="how-to/memory/temporary-scopes.html">temporary scope</a>.</p>
+        <p class="code-caption">Built with <code>dotnet build</code> and run as it is. This program exits after one report. For repeated work, try a <a href="memory/temporary/temporary-scopes.html">temporary scope</a>.</p>
       </div>
     </section>
 
@@ -310,7 +312,7 @@
               <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="none" stroke="#ff9e8a" stroke-width="2"/><path d="M12 12l10 10M22 12L12 22" fill="none" stroke="#ff9e8a" stroke-width="2.6" stroke-linecap="round"/></svg><b>Garbage collector</b><span>Memory is freed when the program ends, or all at once when a scope ends.</span></li>
               <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="none" stroke="#ff9e8a" stroke-width="2"/><path d="M12 12l10 10M22 12L12 22" fill="none" stroke="#ff9e8a" stroke-width="2.6" stroke-linecap="round"/></svg><b>.NET runtime</b><span>Hello world is 11 KB on Windows and 40 KB on Linux, with nothing to install.</span></li>
               <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="none" stroke="#ff9e8a" stroke-width="2"/><path d="M12 12l10 10M22 12L12 22" fill="none" stroke="#ff9e8a" stroke-width="2.6" stroke-linecap="round"/></svg><b>catch and finally blocks</b><span>A <code>throw</code> jumps back to <code>Catch.Run</code>, or ends the program. Return errors as unions.</span></li>
-              <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="none" stroke="#ff9e8a" stroke-width="2"/><path d="M12 12l10 10M22 12L12 22" fill="none" stroke="#ff9e8a" stroke-width="2.6" stroke-linecap="round"/></svg><b>General .NET reflection</b><span>For selected types, opt into <a href="how-to/libraries/use-reflection.html">Zero.Reflection</a>.</span></li>
+              <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="none" stroke="#ff9e8a" stroke-width="2"/><path d="M12 12l10 10M22 12L12 22" fill="none" stroke="#ff9e8a" stroke-width="2.6" stroke-linecap="round"/></svg><b>General .NET reflection</b><span>For selected types, opt into <a href="guides/generated-code/use-reflection.html">Zero.Reflection</a>.</span></li>
             </ul>
           </div>
         </div>
@@ -376,7 +378,7 @@ D:\&gt;<span class="cursor" aria-hidden="true"></span></pre>
           <h2 id="c64-title">And a Commodore 64</h2>
           <p>The repository also builds for the home computer from 1982: a 1 MHz 6502 with 64 KB of memory. The same bitcode as for WebAssembly is rewritten for 16-bit addresses and compiled by llvm-mos.</p>
           <p>Thirty-nine of the test programs run there, and so does this game: records, a union and pattern matching, sprites, the keyboard, and music on the SID chip, in 37 KB, with nothing allocated while it plays.</p>
-          <p><a href="how-to/retro/build-for-c64.html">Build for the Commodore 64</a></p>
+          <p><a href="platforms/c64/build-for-c64.html">Build for the Commodore 64</a></p>
           <p class="note">Recorded in the VICE emulator. A project builds for the C64 with <code>dotnet build -p:ZeroTarget=c64</code> (on a Mac, with Docker running).</p>
         </div>
         <video controls preload="none" poster="img/c64-llm.jpg" aria-label="An F# language model telling a story on a Commodore 64, in VICE, sped up, with its music">
@@ -386,7 +388,7 @@ D:\&gt;<span class="cursor" aria-hidden="true"></span></pre>
           <h3>A language model, in F#</h3>
           <p>Karpathy's stories260K, a Llama-style model of 260,000 parameters, tells a story on the same machine. Its weights wait in a 512 KB RAM Expansion Unit, and the C64 copies in a row at a time.</p>
           <p>All of the program is F#, in integers only: int8 weights, struct unions, active patterns, and units of measure that keep an REU address from passing for a C64 one. Its next token matches the floating-point model's 98% of the time, at about a minute a token.</p>
-          <p><a href="how-to/retro/use-more-c64-memory.html#a-language-model">The language model</a></p>
+          <p><a href="platforms/c64/use-more-c64-memory.html#a-language-model">The language model</a></p>
           <p class="note">Recorded in the VICE emulator: 28 minutes of C64 time, sped up.</p>
         </div>
       </div>
@@ -400,22 +402,22 @@ D:\&gt;<span class="cursor" aria-hidden="true"></span></pre>
           <li>
             <h3>One temporary scope per iteration</h3>
             <p>Call <code>Temporary.Open()</code> inside a loop. Make a list, keep its count and let Zero reclaim the list. The native SDK checks that the list stays inside the scope.</p>
-            <a href="how-to/memory/temporary-scopes.html">Count 1,000 orders in C# or F#</a>
+            <a href="memory/temporary/temporary-scopes.html">Count 1,000 orders in C# or F#</a>
           </li>
           <li>
             <h3>Text without throwaway strings</h3>
             <p><code>Out.Line($"...")</code> formats straight into the output buffer, and <code>In.ReadLine</code> reads into a span. Keep just the text you need after the next read.</p>
-            <a href="concepts/strings.html">Strings without a garbage collector</a>
+            <a href="guides/text/strings.html">Strings without a garbage collector</a>
           </li>
           <li>
             <h3>Familiar collections</h3>
             <p>Use <code>List&lt;T&gt;</code> for the dishes in an order, a queue for waiting tickets and a dictionary for the day’s sales totals.</p>
-            <a href="how-to/memory/choose-a-collection.html">Choose a collection</a>
+            <a href="memory/collections/choose-a-collection.html">Choose a collection</a>
           </li>
           <li>
             <h3>C# 15, with the safety rules on</h3>
             <p>Every program compiles under the updated memory safety rules: creating a pointer is safe, reading through one is marked and explained.</p>
-            <a href="concepts/safety-rules.html">The memory safety rules</a>
+            <a href="memory/safety-rules.html">The memory safety rules</a>
           </li>
         </ul>
       </div>
@@ -426,12 +428,12 @@ D:\&gt;<span class="cursor" aria-hidden="true"></span></pre>
         <h2>Where to start</h2>
         <p class="section-intro">If you're new to it, these four pages take you from nothing to an interactive program.</p>
         <ol class="path">
-          <li><a href="tutorial/print-questions.html">Try the quiz</a><p>Run the first step in your browser. No installation needed.</p></li>
+          <li><a href="get-started/tutorial/print-questions.html">Try the quiz</a><p>Run the first step in your browser. No installation needed.</p></li>
           <li><a href="get-started/install-with-dotnet.html">Your first program</a><p>Install the templates, change a greeting and run the native executable.</p></li>
-          <li><a href="tutorial/index.html">Build the quiz</a><p>Read answers, handle typos and keep a list of mistakes.</p></li>
-          <li><a href="tutorial/another-round.html">Play another round</a><p>Reuse memory and check that each round starts fresh.</p></li>
+          <li><a href="get-started/tutorial/index.html">Build the quiz</a><p>Read answers, handle typos and keep a list of mistakes.</p></li>
+          <li><a href="get-started/tutorial/another-round.html">Play another round</a><p>Reuse memory and check that each round starts fresh.</p></li>
         </ol>
-        <p class="also">Looking for something specific? The <a href="how-to/index.html">task guides</a> answer one question each, and the <a href="reference/index.html">reference</a> lists every type in the library.</p>
+        <p class="also">Looking for something specific? The <a href="guides/index.html">guides</a> show how to do one thing each, and the <a href="reference/index.html">reference</a> has every message, setting and type.</p>
       </div>
     </section>
   </main>

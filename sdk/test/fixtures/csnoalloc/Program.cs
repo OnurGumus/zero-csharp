@@ -1,5 +1,5 @@
 // The examples of the docs page "Check that a method never allocates or
-// waits" (docs/how-to/memory/check-a-method-never-allocates.md).
+// waits" (docs/memory/checks/check-a-method-never-allocates.md).
 // Only lines with a warns comment get ZERO027 in a host build.
 using System;
 using System.Collections.Generic;

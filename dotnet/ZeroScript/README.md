@@ -5,11 +5,11 @@ without rebuilding the application. The host selects the data and
 operations a rule can use. It can pause the rule, resume it later and
 stop it when its execution budget runs out.
 
-[Standalone guide](https://onurgumus.github.io/zero-csharp/zeroscript/index.html) ·
-[Language reference](https://onurgumus.github.io/zero-csharp/zeroscript/language.html) ·
-[VS Code](https://onurgumus.github.io/zero-csharp/zeroscript/vscode.html)
+[Standalone guide](https://onurgumus.github.io/zero-csharp/guides/zeroscript/command-line.html) ·
+[Language reference](https://onurgumus.github.io/zero-csharp/guides/zeroscript/language.html) ·
+[VS Code](https://onurgumus.github.io/zero-csharp/guides/zeroscript/vscode.html)
 
-[Try the browser playground](https://onurgumus.github.io/zero-csharp/how-to/libraries/run-zeroscript.html)
+[Try the browser playground](https://onurgumus.github.io/zero-csharp/guides/zeroscript/run-zeroscript.html)
 or add the library to a .NET 8, 10 or 11 project.
 
 ```sh

@@ -50,7 +50,10 @@ worker inside a temporary scope can leave it using freed data.
   in native executables and the Zero libraries they use. `ZERO039` marks a
   refused form: `catch ... when` in C#, a handler in a C# iterator, or
   `stackalloc` inside `try`. In a loop, catch inside an object scope, so
-  the exception is freed too. `Temporary` scopes refuse a catch.
+  the exception is freed too. With SDK 0.28.0, put `Temporary.Open()` in a
+  helper and catch in the caller. Newer builds also check a handler in
+  the same function. Catch inside to use temporary data, or outside
+  to keep the exception after disposal.
 - In SDK 0.27.0 and earlier, in native libraries (`NativeLib=Shared`) and
   with `ZeroExceptionHandling=false`, a throw skips `catch`, `finally` and
   `using`. Use `Catch.Run` or `Catch.RunAsync` around one operation and
@@ -66,7 +69,8 @@ worker inside a temporary scope can leave it using freed data.
 - Verify unfamiliar APIs against a matching checkout of
   [zero-csharp](https://github.com/OnurGumus/zero-csharp). Look in `samples/`,
   `sdk/test/fixtures/`, `lib/` and `zerocore/`. For a released version use
-  its `sdk-v<version>` tag. A newer branch or the
+  its `sdk-v<version>` tag; its guides may be in other folders of `docs/`, so
+  look for a guide by its file name. A newer branch or the
   [published docs](https://onurgumus.github.io/zero-csharp/) can describe
   features absent from the user's package.
 

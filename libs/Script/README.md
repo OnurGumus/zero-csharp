@@ -2,7 +2,7 @@
 
 Install `ZeroCSharp.Script` in a .NET 11 or zero03 project. In zero mode,
 match the package version to `ZeroCSharp.Sdk`. The
-[getting started guide](https://onurgumus.github.io/zero-csharp/how-to/libraries/run-zeroscript.html)
+[getting started guide](https://onurgumus.github.io/zero-csharp/guides/zeroscript/run-zeroscript.html)
 includes C# and F# examples.
 
 Compile a rule once and run it with different values of the read-only
@@ -29,7 +29,7 @@ a zero-based UTF-16 position for compile errors. `Start` starts over, while
 step does nothing. After `Completed`, read `TextValue` if `HasTextValue` is
 true and `Value` otherwise.
 
-For standalone .NET applications, see the [ZeroScript package and CLI](https://onurgumus.github.io/zero-csharp/zeroscript/index.html).
+For standalone .NET applications, see the [ZeroScript package and CLI](https://onurgumus.github.io/zero-csharp/guides/zeroscript/command-line.html).
 Use only one script package in a project.
 
 ## Language

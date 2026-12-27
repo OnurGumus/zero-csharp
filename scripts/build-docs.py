@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from doc_samples import MARKER, regions
+from doc_sections import GENERATED, GROUPS, SECTIONS
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / 'docs'
@@ -22,17 +23,6 @@ CONFIG = json.loads((ROOT / '.livedocs/config.json').read_text(encoding='utf-8')
 PROJECTS = [str(ROOT / project) for project in CONFIG['projects']]
 EXAMPLES_PROJECT = ROOT / '.livedocs/examples/Examples.fsproj'
 
-# The site's sections: their folders under docs/, in sidebar order, with their sidebar labels.
-# Everything else in docs/ (plans, specs, notes) stays out of the site.
-SECTIONS = {
-    'get-started': 'Get started',
-    'from-dotnet': 'From .NET',
-    'tutorial': 'Tutorial',
-    'concepts': 'Concepts',
-    'how-to': 'Task guides',
-    'zeroscript': 'ZeroScript',
-    'reference': 'Reference',
-}
 # Where the site is published, for the absolute links that link previews need.
 SITE_URL = 'https://onurgumus.github.io/zero-csharp/'
 # The link-preview image, drawn from docs/social/card.html.
@@ -104,35 +94,16 @@ def front_matter(source):
     return body, front, int(order[1])
 
 
-def groups():
-    """The sidebar's groups inside sections: each folder in a section, which needs an index.md
-    whose title labels the group and whose index orders it among the section's pages."""
-    found = {}
-    for section in SECTIONS:
-        for folder in sorted(p for p in (DOCS / section).iterdir() if p.is_dir()):
-            index = folder / 'index.md'
-            if not index.is_file():
-                raise SystemExit(f'{folder.relative_to(ROOT)}: a group needs an index.md')
-            body, front, order = front_matter(index)
-            title = re.search(r'^title: (.*)$', front[1], re.M)
-            found[f'{section}/{folder.name}'] = (order, title[1].strip() if title else folder.name)
-    return found
-
-
 def prepare():
-    """Copy the pages into .livedocs/content, named so FsLiveDocs orders them as the front matter says."""
+    """Copy the pages into .livedocs/content, named so FsLiveDocs orders them as the front matter says.
+    Returns (address, title) of every page, in reading order."""
     if CONTENT.exists():
         shutil.rmtree(CONTENT)
     CONTENT.mkdir(parents=True)
     pages = []
-    subgroups = groups()
     for number, section in enumerate(SECTIONS, 1):
+        places = {}  # (group's place, page's place) -> page: two pages in one place would be ordered by name
         for source in sorted((DOCS / section).rglob('*.md')):
-            # A page that moved can leave a pointer behind for readers of the repository
-            # (the Claude Code plugin reads docs/ by path); the site has a redirect instead.
-            stub = re.match(r'---\n(.*?)\n---\n', source.read_text(encoding='utf-8'), re.S)
-            if stub and re.search(r'^moved: ', stub[1], re.M):
-                continue
             body, front, order = front_matter(source)
             relative = source.relative_to(DOCS / section)
             if len(relative.parts) > 2:
@@ -140,9 +111,16 @@ def prepare():
             # FsLiveDocs orders folders and files by a numeric prefix and drops it from the address.
             name = 'index.md' if source.stem == 'index' else f'{order:03d}-{source.stem}.md'
             target = CONTENT / f'{number * 100 + 50:03d}-{section}'
+            place = (order,)
             if len(relative.parts) == 2:
-                group = relative.parts[0]
-                target /= f'{subgroups[f"{section}/{group}"][0]:03d}-{group}'
+                group = f'{section}/{relative.parts[0]}'
+                if group not in GROUPS:
+                    raise SystemExit(f'docs/{group}: no such group in scripts/doc_sections.py')
+                target /= f'{GROUPS[group][1]:03d}-{relative.parts[0]}'
+                place = (GROUPS[group][1], order)
+            if place in places:
+                raise SystemExit(f'{source.relative_to(ROOT)}: "index: {order}" is also that of {places[place]}')
+            places[place] = source.name
             target /= name
             target.parent.mkdir(parents=True, exist_ok=True)
             # Front matter keys FsLiveDocs doesn't know are removed from the front matter only.
@@ -151,8 +129,62 @@ def prepare():
             # doesn't know. (On a C# fence it ignores it.)
             text = re.sub(r'^( *```fsharp) no-sample\b', r'\1', body[front.end():], flags=re.M)
             target.write_text(matter + text, encoding='utf-8')
-            pages.append(f'{section}/{relative.with_suffix(".html").as_posix()}')
-    return pages
+            title = re.search(r'^title: (.*)$', front[1], re.M)
+            if not title:
+                raise SystemExit(f'{source.relative_to(ROOT)}: front matter has no title')
+            pages.append(((number, *place), f'{section}/{relative.with_suffix(".html").as_posix()}', title[1].strip()))
+        for group in GROUPS:
+            if group.startswith(f'{section}/') and (GROUPS[group][1],) in places:
+                raise SystemExit(f'scripts/doc_sections.py: {group} has the place of {places[(GROUPS[group][1],)]}')
+    return [(address, title) for _, address, title in sorted(pages)]
+
+
+def breadcrumb(address, up):
+    """Where a page is: its section, which links to the section's first page, and its group."""
+    section, *rest = address.split('/')
+    crumbs = [] if rest == ['index.html'] else [f'<a href="{up}{section}/index.html">{escape(SECTIONS[section])}</a>']
+    if len(rest) == 2:
+        label = escape(GROUPS[f'{section}/{rest[0]}'][0])
+        crumbs.append(label if address != f'{GENERATED}/index.html' else '')
+    crumbs = [crumb for crumb in crumbs if crumb]
+    if not crumbs:
+        return ''
+    return ('<nav class="crumbs not-prose" aria-label="Breadcrumb" data-pagefind-ignore>'
+            + '<span aria-hidden="true">/</span>'.join(crumbs) + '</nav>')
+
+
+def neighbours(before, after, up):
+    """Links to the previous and the next page in reading order."""
+    links = [f'<a class="{kind}" rel="{kind}" href="{up}{page[0]}"><small>{label}</small>{escape(page[1])}</a>'
+             for kind, label, page in (('prev', 'Previous', before), ('next', 'Next', after)) if page]
+    return f'<nav class="neighbours not-prose" aria-label="Previous and next page" data-pagefind-ignore>{"".join(links)}</nav>'
+
+
+def redirect(old, new, anchors):
+    """A page at an old address that sends the reader on. A link's #anchor and ?query go along:
+    anchors has the ones that got another name or page, and new's own #anchor is for links without one."""
+    page = OUTPUT / old
+    if page.exists():
+        raise SystemExit(f'docs/redirects.txt: {old} is a page again; drop its line')
+
+    def away(address):
+        return os.path.relpath(OUTPUT / address, page.parent).replace(os.sep, '/')
+    target = away(new)
+    moved = {anchor: away(address) for anchor, address in anchors.items()}
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Moved</title>'
+                    f'<link rel="canonical" href="{SITE_URL}{new}">'
+                    f'<script>(function () {{ var to = {json.dumps(target)}, moved = {json.dumps(moved)};'
+                    'var hash = location.hash.slice(1);'
+                    'if (hash && Object.hasOwn(moved, hash)) to = moved[hash];'
+                    'else if (hash && "*" in moved) to = moved["*"];'
+                    'else if (hash) to = to.split("#")[0] + "#" + hash;'
+                    'var parts = to.split("#");'
+                    'location.replace(parts[0] + location.search + (parts[1] ? "#" + parts[1] : "")); })();</script>'
+                    f'<noscript><meta http-equiv="refresh" content="0; url={target}"></noscript></head>'
+                    f'<body><a href="{target}">This page has moved.</a>'
+                    + ''.join(f'<a hidden href="{address}"></a>' for address in moved.values())
+                    + '</body></html>\n', encoding='utf-8')
 
 
 # An F# block FsLiveDocs couldn't type-check is coloured by spelling: every capitalised name is a
@@ -284,8 +316,10 @@ def finish(pages):
         '// Written by scripts/build-docs.py from its SYNONYMS table.\n'
         f'const zeroSpellings = {json.dumps(spellings, sort_keys=True)};\n' + SEARCH_REWRITE,
         encoding='utf-8')
-    # The sidebar's labels: each section's, and each group's from its index.md title.
-    labels = [*SECTIONS.items(), *((group, label) for group, (_, label) in groups().items())]
+    labels = [*SECTIONS.items(), *((group, label) for group, (label, _) in GROUPS.items())]
+    reading = [page for page in pages if not page[0].startswith(f'{GENERATED}/')]
+    places = {address: n for n, (address, _) in enumerate(reading)}
+    listed = {address for address, _ in pages}
     for page in OUTPUT.rglob('*.html'):
         text = page.read_text(encoding='utf-8')
         if 'id="sidebar-root"' not in text:
@@ -342,30 +376,39 @@ def finish(pages):
             text = text.replace("new PagefindUI({ element: '#search-ui', showSubResults: true })",
                                 "new PagefindUI({ element: '#search-ui', showSubResults: true, "
                                 "processTerm: window.zeroSearchTerm })", 1)
+        # Where the page is, above its title, and the pages before and after it, below its text.
+        address = page.relative_to(OUTPUT).as_posix()
+        if address in listed and 'class="crumbs' not in text:
+            text = re.sub(r'(<main\b[^>]*>.*?)(<h1\b)', lambda m: m[1] + breadcrumb(address, up) + m[2],
+                          text, count=1, flags=re.S)
+        if address in places:
+            n = places[address]
+            text = text.replace('</main>', neighbours(reading[n - 1] if n else None,
+                                reading[n + 1] if n + 1 < len(reading) else None, up) + '</main>', 1)
         # Search indexes page content only, not navigation.
         if 'data-pagefind-body' not in text:
             text, found = re.subn(r'<main(?=[\s>])', '<main data-pagefind-body', text, count=1)
             if not found:
                 raise SystemExit(f'{page.relative_to(OUTPUT)}: no <main> element to index for search')
         page.write_text(text, encoding='utf-8')
-    missing = [page for page in pages if not (OUTPUT / page).is_file()]
+    missing = [page for page, _ in pages if not (OUTPUT / page).is_file()]
     if missing:
         raise SystemExit('Pages missing from the site: ' + ', '.join(missing))
     # Pages that moved (docs/redirects.txt): a page at each old address sends the reader on.
+    moved = {}
     for line in (DOCS / 'redirects.txt').read_text(encoding='utf-8').splitlines():
-        if not line.strip() or line.startswith('#'):
-            continue
-        old, new = line.split()
-        page = OUTPUT / old
-        if page.exists():
-            raise SystemExit(f'docs/redirects.txt: {old} is a page again; drop its line')
-        target = os.path.relpath(OUTPUT / new, page.parent).replace(os.sep, '/')
-        page.parent.mkdir(parents=True, exist_ok=True)
-        page.write_text('<!doctype html><html lang="en"><head><meta charset="utf-8">'
-                        f'<meta http-equiv="refresh" content="0; url={target}">'
-                        f'<link rel="canonical" href="{SITE_URL}{new}"><title>Moved</title></head>'
-                        f'<body><a href="{target}">This page has moved.</a></body></html>\n',
-                        encoding='utf-8')
+        if line.strip() and not line.startswith('#'):
+            old, new = line.split()
+            old, _, anchor = old.partition('#')
+            moved.setdefault(old, {})[anchor] = new
+    # The library's pages were in reference/ itself.
+    for page in (OUTPUT / GENERATED).glob('*.html'):
+        if page.stem != 'index':
+            moved.setdefault(f'reference/{page.name}', {'': f'{GENERATED}/{page.name}'})
+    for old, targets in moved.items():
+        if '' not in targets:
+            raise SystemExit(f'docs/redirects.txt: {old} needs a line without an #anchor')
+        redirect(old, targets.pop(''), targets)
     print(f'Built {len(pages)} pages.', flush=True)
 
 

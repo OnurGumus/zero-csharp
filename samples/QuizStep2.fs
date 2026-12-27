@@ -39,7 +39,7 @@ let ask i a b =
 let check length a b =
     let answer = ReadOnlySpan<char>(buffer, 0, length)
     let mutable value = 0L
-    if Str.TryParse(answer.Trim(), &value) && value = int64 (a + b) then
+    if Int64.TryParse(answer.Trim(), &value) && value = int64 (a + b) then
         printfn "right"
         true
     else

@@ -67,7 +67,7 @@ public static class Program
                     Console.WriteLine("skipped");
                     break;
                 }
-                if (!Str.TryParse(answer, out long value))
+                if (!long.TryParse(answer, out long value))
                 {
                     Console.WriteLine($"\"{answer}\" isn't a number");
                     continue;

@@ -1,4 +1,4 @@
-// Use one [temporary scope](../how-to/memory/temporary-scopes.html) per
+// Use one [temporary scope](../../memory/temporary/temporary-scopes.html) per
 // synchronous round. Use AsyncHandler for a round that suspends.
 // The native Zero SDK checks these calls during the
 // build. The signatures below show that SDK surface. In direct native

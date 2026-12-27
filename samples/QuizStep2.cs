@@ -44,7 +44,7 @@ public static class Program
 
             // docs:check
             ReadOnlySpan<char> answer = buffer.Slice(0, Math.Min(length, buffer.Length));
-            if (Str.TryParse(answer.Trim(), out long value) && value == a + b)
+            if (long.TryParse(answer.Trim(), out long value) && value == a + b)
             {
                 right++;
                 Console.WriteLine("right");
