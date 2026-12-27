@@ -6486,6 +6486,7 @@ test_temporary_arrays() {
                 '035: .*BadSometimes .*after disposal' '035: .*BadNextRound .*after disposal' \
                 '035: .*BadFinallySometimes .*after disposal' '035: .*BadFinallyReads .*after disposal' \
                 '035: .*BadFinallyInner .*after disposal' '035: .*BadFinallyCatch .*after disposal' \
+                '035: .*BadFinallyWithin .*after disposal' '035: .*BadFinallyReturn .*after disposal' \
                 '035: .*BadCatchInFinally .*after disposal' \
                 '035: .*BadReference .*after disposal' '036: .*BadEachFinally .*CountAndSave'; do
                 if ! grep -q "ZERO$guard" "$LOG"; then

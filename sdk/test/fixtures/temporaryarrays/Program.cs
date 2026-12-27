@@ -354,6 +354,35 @@ static class Program
         saved = last!;
     }
 
+    // What a finally inside the scope stores is a temporary value as well.
+    static void BadFinallyWithin(string text)
+    {
+        string? last;
+        using (Temporary.Open())
+        {
+            last = text.Trim();
+            try { Console.WriteLine("done"); }
+            finally { last = text.Trim(); }
+        }
+        saved = last;
+    }
+
+    static string BadFinallyReturn(string text, int count)
+    {
+        string last = "";
+        for (int i = 0; i < 2; i++)
+        {
+            using (Temporary.Open())
+            {
+                last = text.Trim();
+                try { if (count == i) break; }
+                finally { last = text.Trim(); }
+            }
+            last = "";
+        }
+        return last;
+    }
+
     static void BadFinallyCatch(string text)
     {
         string? last;
