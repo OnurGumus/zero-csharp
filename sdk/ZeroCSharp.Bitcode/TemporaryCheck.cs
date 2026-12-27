@@ -194,23 +194,33 @@ static partial class TemporaryCheck
             throw Unknown(method, open, "an unpaired Open");
         if (!Disposes(block, slot))
             throw Unknown(method, open, "a nonstandard Dispose");
-        // A using inside the scope is a finally that lies within its try.
-        // Anything else can leave the scope in a way this check can't follow.
+        // An enclosing try unwinds the scope before entering its handler.
+        // Assign still checks every load outside the body, including there.
+        // Handlers inside the scope need their own incoming frames.
         List<ExceptionHandler> nested = [];
         foreach (var h in method.Body.ExceptionHandlers)
         {
             if (h == block || h.TryStart.Offset >= block.HandlerEnd.Offset ||
                 h.HandlerEnd != null && h.HandlerEnd.Offset <= block.TryStart.Offset) continue;
-            if (h.HandlerType != ExceptionHandlerType.Finally || h.HandlerEnd == null ||
+            if (h.TryStart.Offset <= open.Offset && h.TryEnd.Offset >= block.HandlerEnd.Offset)
+                continue;
+            if ((h.HandlerType is not (ExceptionHandlerType.Finally or ExceptionHandlerType.Catch) &&
+                !TypeFilter(h)) || h.HandlerEnd == null ||
                 h.TryStart.Offset < block.TryStart.Offset || h.HandlerEnd.Offset > block.TryEnd.Offset)
                 throw Unknown(method, open, "nested exception handlers");
             nested.Add(h);
         }
+        // A catch inside cleanup would have to resume the pending leave.
+        if (nested.Any(h => h.HandlerType != ExceptionHandlerType.Finally && nested.Any(f =>
+            f.HandlerType == ExceptionHandlerType.Finally && Within(h.TryStart, f.HandlerStart, f.HandlerEnd))))
+            throw Unknown(method, open, "a catch inside a finally");
         var body = Range(block.TryStart, block.TryEnd).ToArray();
         foreach (var op in body)
             if (op.OpCode.Code is Code.Leave or Code.Leave_S && op.Operand is Op target &&
                 Within(target, block.TryStart, block.HandlerEnd) &&
-                (Within(target, block.HandlerStart, block.HandlerEnd) || Finals(nested, op).Length == 0))
+                (Within(target, block.HandlerStart, block.HandlerEnd) ||
+                    !nested.Any(h => LeavesTry(op, h) || h.HandlerType != ExceptionHandlerType.Finally &&
+                        Within(op, h.HandlerStart, h.HandlerEnd) && !Within(target, h.HandlerStart, h.HandlerEnd))))
                 throw Unknown(method, op, "a leave inside the protected region");
         if (borrowed != null)
         {
@@ -231,10 +241,33 @@ static partial class TemporaryCheck
 
     static bool Within(Op op, Op start, Op end) => op.Offset >= start.Offset && op.Offset < end.Offset;
 
-    // The finally blocks a leave runs on its way, the innermost first.
-    static ExceptionHandler[] Finals(List<ExceptionHandler> nested, Op leave) =>
-        nested.Where(h => Within(leave, h.TryStart, h.TryEnd) && !Within((Op)leave.Operand, h.TryStart, h.TryEnd))
-            .OrderBy(h => h.TryEnd.Offset - h.TryStart.Offset).ToArray();
+    // fsc emits a filter even for "with :? FormatException -> ...".
+    // Only follow local type tests. The native exception pass checks
+    // whether the filter can be lowered on the selected target.
+    static bool TypeFilter(ExceptionHandler h) =>
+        h.HandlerType == ExceptionHandlerType.Filter && h.FilterStart != null &&
+        Range(h.FilterStart, h.HandlerStart).All(i => i.OpCode.Code is
+            Code.Nop or Code.Castclass or Code.Isinst or Code.Endfilter or
+            Code.Ldloc or Code.Ldloc_S or Code.Stloc or Code.Stloc_S or
+            >= Code.Ldloc_0 and <= Code.Ldloc_3 or >= Code.Stloc_0 and <= Code.Stloc_3 or
+            Code.Ldc_I4_0 or Code.Ldc_I4_1 or Code.Br or Code.Br_S or Code.Brfalse or Code.Brfalse_S);
+
+    static bool LeavesTry(Op leave, ExceptionHandler h) =>
+        Within(leave, h.TryStart, h.TryEnd) && !Within((Op)leave.Operand, h.TryStart, h.TryEnd);
+
+    // Never interrupt a sequence of plain local moves. Default to a
+    // possible fault: even ldloca can stand for a whole out call below.
+    static bool MayThrow(Op op) => op.OpCode.Code switch
+    {
+        Code.Nop or Code.Dup or Code.Pop or Code.Ldnull or Code.Ldstr or
+        >= Code.Ldc_I4_M1 and <= Code.Ldc_R8 or
+        >= Code.Ldarg_0 and <= Code.Stloc_3 or
+        Code.Ldarg or Code.Ldarg_S or Code.Ldloc or Code.Ldloc_S or Code.Stloc or Code.Stloc_S or
+        Code.Add or Code.Sub or Code.Mul or Code.And or Code.Or or Code.Xor or
+        Code.Shl or Code.Shr or Code.Shr_Un or Code.Ceq or Code.Clt or Code.Clt_Un or Code.Cgt or Code.Cgt_Un or
+        Code.Endfinally or Code.Endfilter => false,
+        _ => op.OpCode.FlowControl is not (FlowControl.Branch or FlowControl.Cond_Branch)
+    };
 
     // Which leave runs the finally block the check is in, and how many of its
     // finally blocks have started. Outer: the same for a finally around that.
@@ -386,11 +419,16 @@ static partial class TemporaryCheck
         return false;
     }
 
-    static Value Analyze(MethodDefinition method, Op[] body, Value[] args, int depth, int scope,
+    // Null means the only verified exits throw. It must never participate
+    // in a join of values returned to the caller.
+    static Value? Analyze(MethodDefinition method, Op[] body, Value[] args, int depth, int scope,
         Lazy<HashSet<string>>? contracts, List<ExceptionHandler>? nested = null, bool codec = false,
-        Op? opening = null, bool catchAction = false)
+        Op? opening = null, bool catchAction = false, bool scopedHelper = false)
     {
         bool library = contracts == null;
+        // Innermost first, preserving the order of catches of the same try.
+        var handlers = nested?.OrderBy(h => h.TryEnd.Offset - h.TryStart.Offset).ToArray();
+        var cleanups = handlers?.Where(h => h.HandlerType == ExceptionHandlerType.Finally).ToList();
         var work = WorkArena(method, opening);
         if (body.Length == 0) throw Unknown(method, method.Body.Instructions.First(), "an empty body");
         var region = body.ToHashSet();
@@ -400,6 +438,12 @@ static partial class TemporaryCheck
             if (i.Operand is Op target) targets.Add(target);
             if (i.Operand is Op[] cases) targets.UnionWith(cases);
         }
+        if (scope >= 0 && nested != null)
+            foreach (var h in nested)
+            {
+                targets.Add(h.HandlerStart);
+                if (h.FilterStart != null) targets.Add(h.FilterStart);
+            }
 
         // Only accept a direct out local. Consume both instructions as
         // one operation so the address cannot be copied or passed on.
@@ -421,6 +465,7 @@ static partial class TemporaryCheck
         HashSet<Op>? threadSteps = null;
         bool mayBorrow = body.Any(i => i.Operand is MethodReference { ReturnType.IsByReference: true });
         Value? returned = null;
+        bool threw = false;
         while (pending.TryDequeue(out var next))
         {
             var (op, exit, frame) = next;
@@ -436,6 +481,32 @@ static partial class TemporaryCheck
                 else entries.Add((op, exit), frame.Copy());
             }
             var stack = frame.Stack;
+            // A typed catch may miss. A finally must run before any outer
+            // handler sees the locals. Resume at its endfinally, which lies
+            // outside its own try but inside the enclosing protected regions.
+            void Unwind()
+            {
+                if (scope < 0 || handlers == null) return;
+                foreach (var h in handlers)
+                {
+                    if (!Within(op, h.TryStart, h.TryEnd)) continue;
+                    var unwind = new Frame([.. frame.Locals], []);
+                    if (mayBorrow) unwind.EndDictionaryLoans();
+                    if (h.HandlerType == ExceptionHandlerType.Finally)
+                    {
+                        pending.Enqueue((h.HandlerStart, null, unwind));
+                        return;
+                    }
+                    unwind.Stack.Add(new Value(TemporaryOrigin.Alias, "caught exception"));
+                    // A type filter can be replaced by a direct catch.
+                    if (h.FilterStart != null) pending.Enqueue((h.FilterStart, null, unwind.Copy()));
+                    pending.Enqueue((h.HandlerStart, null, unwind));
+                    if (h.HandlerType == ExceptionHandlerType.Catch &&
+                        h.CatchType.FullName is "System.Exception" or "System.Object" && FromCore(h.CatchType))
+                        return;
+                }
+            }
+            if (handlers is { Length: > 0 } && MayThrow(op)) Unwind();
             void Follow(Op? target, Frame state)
             {
                 if (target == null || !region.Contains(target))
@@ -446,7 +517,7 @@ static partial class TemporaryCheck
             void Leave(Exit way)
             {
                 if (stack.Count != 0) throw Unknown(method, op, "a nonempty exit stack");
-                var finals = Finals(nested ?? [], way.Leave);
+                var finals = cleanups?.Where(h => LeavesTry(way.Leave, h)).ToArray() ?? [];
                 if (way.Started < finals.Length)
                 {
                     pending.Enqueue((finals[way.Started].HandlerStart, way with { Started = way.Started + 1 }, frame));
@@ -515,6 +586,9 @@ static partial class TemporaryCheck
                     }
                 }
                 frame.Locals[local] = new Slot(source, true);
+                // A combined out call can also fail after updating its slot.
+                if (op.OpCode.Code is Code.Ldloca or Code.Ldloca_S or Code.Call or Code.Callvirt)
+                    Unwind();
             }
             switch (op.OpCode.Code)
             {
@@ -573,6 +647,19 @@ static partial class TemporaryCheck
                     continue;
                 case Code.Endfinally when exit != null:
                     Leave(exit);
+                    continue;
+                case Code.Endfinally when scope >= 0:
+                    Unwind();
+                    continue;
+                case Code.Rethrow when scope >= 0:
+                    threw = true;
+                    continue;
+                case Code.Endfilter when scope >= 0 && nested != null &&
+                    nested.FirstOrDefault(h => h.FilterStart != null &&
+                        Within(op, h.FilterStart, h.HandlerStart)) is { } filter:
+                    Pop();
+                    stack.Add(new Value(TemporaryOrigin.Alias, "caught exception"));
+                    Follow(filter.HandlerStart, frame);
                     continue;
                 case Code.Ldarg_0: case Code.Ldarg_1: case Code.Ldarg_2: case Code.Ldarg_3:
                 case Code.Ldarg_S: case Code.Ldarg:
@@ -988,14 +1075,15 @@ static partial class TemporaryCheck
                     Pop();
                     stack.Add(Fresh().Read());
                     break;
-                // Only the direct Catch.Run(Action) body has this recovery
-                // boundary. Its result already carries the scope's lifetime.
-                case Code.Newobj when catchAction && op.Operand is MethodReference
-                    { HasThis: true, FullName: "System.Void System.IO.IOException::.ctor(System.String)",
-                      DeclaringType.Scope: AssemblyNameReference { Name: "System.Private.CoreLib" } } &&
+                // On unwind, a scope's cleanup ticket copies the escaping
+                // error before disposal. Only accept a direct core throw.
+                case Code.Newobj when op.Operand is MethodReference exception &&
+                    (catchAction && exception.FullName == "System.Void System.IO.IOException::.ctor(System.String)" ||
+                     (scope >= 0 || scopedHelper) && SimpleException(exception)) &&
+                    exception.DeclaringType.Scope is AssemblyNameReference { Name: "System.Private.CoreLib" } &&
                     op.Next is { OpCode.Code: Code.Throw } raise && region.Contains(raise) && !targets.Contains(raise):
-                    Pop(); // message
-                    returned ??= default(Value); // a caught throw can be the only exit
+                    if (exception.HasParameters) Pop();
+                    threw = true;
                     continue;
                 case Code.Newobj when op.Operand is MethodReference span && ByteArraySpan(span):
                     stack.Add(Pop().Read());
@@ -1336,7 +1424,7 @@ static partial class TemporaryCheck
                     else if (contracts != null && BuilderCall(call, inputs, contracts, Fresh()) is { } built)
                         result = built;
                     else if (contracts != null &&
-                        DatabaseCall(method, op, call, inputs, contracts, Fresh(), nested, targets) is { } dbResult)
+                        DatabaseCall(method, op, call, inputs, contracts, Fresh(), cleanups, targets) is { } dbResult)
                         result = dbResult;
                     else if (contracts != null && ProcessCall(call, inputs, contracts, Fresh()) is { } processResult)
                         result = processResult;
@@ -1385,7 +1473,7 @@ static partial class TemporaryCheck
                     else if (contracts != null && NodeCall(call, inputs, contracts) is { } nodeResult)
                         result = nodeResult;
                     else if (contracts != null &&
-                        StreamingCall(method, op, call, inputs, nested, contracts, Fresh()) is { } streaming)
+                        StreamingCall(method, op, call, inputs, cleanups, contracts, Fresh()) is { } streaming)
                         result = streaming;
                     else if (contracts != null && CacheCall(call, inputs, contracts) is { } cached)
                         result = cached;
@@ -1493,8 +1581,15 @@ static partial class TemporaryCheck
                     {
                         try
                         {
-                            result = Analyze(helper, helper.Body.Instructions.ToArray(), inputs,
-                                depth + 1, -1, contracts);
+                            var normal = Analyze(helper, helper.Body.Instructions.ToArray(), inputs,
+                                depth + 1, -1, contracts, scopedHelper: scope >= 0 || scopedHelper);
+                            if (normal == null)
+                            {
+                                // The call's exceptional edge was already followed.
+                                threw = true;
+                                continue;
+                            }
+                            result = normal.Value;
                         }
                         catch (Refusal failure) when (helper.IsSetter)
                         {
@@ -1524,7 +1619,8 @@ static partial class TemporaryCheck
             if (temporaryWrites.TryGetValue(slot, out var name))
                 throw new Refusal(method, read, "ZERO035",
                     $"'{name}' may be used after disposal. Use it before closing the scope.");
-        return returned ?? throw Unknown(method, body[^1], "a body without a verified exit");
+        if (returned == null && !threw) throw Unknown(method, body[^1], "a body without a verified exit");
+        return returned;
     }
 
     // The stfld that CheckDelegates (DependencyInjection.cs) put a condition
@@ -1534,6 +1630,12 @@ static partial class TemporaryCheck
         first.Next is { OpCode.Code: Code.Dup, Next: { Operand: MethodReference
             { Name: "KeepsDelegate" or "KeepsFactoryDelegate", DeclaringType.FullName: "Microsoft.Extensions.DependencyInjection.ServiceContract" },
             Next.Operand: Op { Next: { OpCode.Code: Code.Stfld } store } } } ? store : null;
+
+    static bool SimpleException(MethodReference ctor) =>
+        ctor.HasThis && ctor.Name == ".ctor" && ctor.DeclaringType.FullName is
+            "System.Exception" or "System.InvalidOperationException" or "System.ArgumentException" or
+            "System.FormatException" or "System.IO.IOException" &&
+        (Takes(ctor) || Takes(ctor, "System.String"));
 
     static bool KnownConstructor(MethodReference ctor) =>
         IsList(ctor) && (ctor.Parameters.Count == 0 || (ctor.Parameters.Count == 1 &&

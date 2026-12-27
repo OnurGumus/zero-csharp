@@ -318,8 +318,19 @@ The arena still belongs to you, and you free it when you don't need it any more.
   can let other fibers run while the calling fiber keeps its own arena.
 - **Use one arena for each worker.** If several threads or fibers do such work, each needs its own.
 
-If the code throws and a `catch` outside the scope handles it, you can still use the exception. It is copied before the memory is
-freed.
+## Catch an error inside or outside the scope
+
+**Putting the handler and `Temporary.Open()` in the same function needs a build newer than SDK 0.28.0.**
+In 0.28.0, put the scope in a helper and catch in the caller.
+
+- **Catch outside** when you need the exception after the scope closes. Open the scope inside the
+  `try`. The runtime copies the exception out before freeing the memory. Other temporary objects
+  stay behind. The handler can't read a temporary array through a local you assigned in the `try`.
+- **Catch inside** when you need to read that array or just return a status. Open the scope before
+  the `try`. The handler still allocates in the scope, and the build checks it too. Saving the
+  exception in a field for later gives `ZERO035`. A `catch` inside a `finally` is still refused.
+
+In F#, use `use scope = Temporary.Open()` and `try ... with`. The same placement rules apply.
 
 ## Use other objects
 
@@ -441,7 +452,7 @@ refuses `Exception.Message` because a subclass can override it.
 | LINQ; F# lists and their functions; `list.Sort()`; `HashSet` | an [object scope](temporary-scopes.html#use-an-object-scope-instead). In C#, first read what that section says about lambdas |
 | `sprintf` and `arena.Sprintf` in F# | [`String.Format` with numbered holes](../../guides/text/format-text.html#get-the-text-as-a-string) |
 | `printfn` in F# | [`Console.Write`](temporary-scopes.html#process-text-inside-a-scope) with one value at a time |
-| `try` with `catch`, or `try ... with` in F#, inside the scope. A `try` with only `finally` is accepted | a handler around the call that opens the scope, or `Catch.Run` with a checked `Action` inside it |
+| A `catch` inside a `finally` in the scope | [Catch outside the scope](#catch-an-error-inside-or-outside-the-scope) or move the handler out of the cleanup |
 | `await` | a [temporary async handler](temporary-async.html) |
 | `Task.Run`, an unpaired `Fiber.Spawn` | pass the task a number after closing the scope, or [wait for the fibers](../../guides/concurrency/use-channels.html#free-the-pipeline) |
 

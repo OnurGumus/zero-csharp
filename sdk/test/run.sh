@@ -612,6 +612,10 @@ test_exception_handling() {
         fail "$name" "stackalloc in an outlined try needs a diagnostic"; return
     fi
     dir=$(fixture fsexceptions exceptions-sequence)
+    if run_in "$dir" exceptions-save-error build -p:ZeroBuildsNative=false -p:DefineConstants=REJECT ||
+        ! grep -q 'ZERO035: .*saveError .*array element' "$LOG"; then
+        fail "$name" "a caught temporary escaped through an F# array"; return
+    fi
     if run_in "$dir" exceptions-sequence build -p:DefineConstants=SEQUENCE ||
         ! grep -q 'ZERO039.*try/with in a sequence' "$LOG"; then
         fail "$name" "a handler that a sequence would ignore needs a diagnostic"; return
@@ -748,6 +752,16 @@ test_exception_state() {
         if ! out=$("$binary" 2>&1) || [ "$(echo "$out" | tr -d '\r')" != PASS ]; then
             fail "$name" "$cfg printed '$out'"; return
         fi
+        if run_in "$dir" "exception-state-$cfg-reject" build -c "$cfg" \
+            -p:ZeroBuildsNative=false -p:DefineConstants=REJECT; then
+            fail "$name" "$cfg accepted a temporary escape through a handler"; return
+        fi
+        local method
+        for method in ReadAfterDisposal SaveError SaveBeforeClear SaveFromFinally FillBorrowed ClearSometimes; do
+            if ! grep -q "ZERO035: .*Program.$method " "$LOG"; then
+                fail "$name" "$cfg missing ZERO035 for $method"; return
+            fi
+        done
     done
     dir=$(fixture exception-scopes)
     for cfg in Release Debug; do

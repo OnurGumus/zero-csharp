@@ -35,6 +35,160 @@ static class Program
     static int order;
     static int deferred;
 
+    static int CatchOutside(int i)
+    {
+        try
+        {
+            using var scope = Temporary.Open();
+            return new int[] { 42 }[i];
+        }
+        catch (IndexOutOfRangeException) { return -1; }
+    }
+
+    static int CatchInside(int i)
+    {
+        using var scope = Temporary.Open();
+        int[] cells = new int[] { 42 };
+        int result;
+        try { result = cells[i]; }
+        catch (FormatException) { throw; }
+        catch (IndexOutOfRangeException) { result = cells[0] + 1; }
+        finally { cells[0] = 43; }
+        return result + cells[0];
+    }
+
+    static int FailInHelper(string text) =>
+        throw new InvalidOperationException(text.Trim());
+
+    static object[] Allocate(bool fail)
+    {
+        if (fail) throw new InvalidOperationException();
+        return new object[1];
+    }
+
+    static bool Fill(bool fail)
+    {
+        try
+        {
+            using var scope = Temporary.Open();
+            var items = Allocate(fail);
+            items[0] = new int[1];
+            return items[0] != null;
+        }
+        catch (InvalidOperationException) { return false; }
+    }
+
+    static void ClearBeforeFinally(object[] output)
+    {
+        using var scope = Temporary.Open();
+        int[] cells = null;
+        // Allocation can fail before assignment. Neither the assignment
+        // nor clearing the local can transfer control to the finally.
+        try { cells = new int[1]; cells = null; }
+        finally { output[0] = cells; }
+    }
+
+    static void ClearDuringUnwind(object[] output, int i)
+    {
+        using var scope = Temporary.Open();
+        int[] cells = null;
+        try
+        {
+            try { cells = new int[1]; cells[i] = 42; }
+            finally { cells = null; }
+        }
+        catch (IndexOutOfRangeException) { output[0] = cells; }
+    }
+
+    static string Promoted(string text)
+    {
+        try
+        {
+            using var scope = Temporary.Open();
+            try
+            {
+                if (text.Length == 0) throw new InvalidOperationException("empty");
+                _ = FailInHelper(text);
+                return "missed";
+            }
+            catch (InvalidOperationException) { throw; }
+        }
+        catch (InvalidOperationException error) { return error.Message; }
+    }
+
+#if REJECT
+    static object saved;
+
+    static object[] Borrow(bool fail, object[] items)
+    {
+        if (fail) throw new InvalidOperationException();
+        return items;
+    }
+
+    static void FillBorrowed(bool fail, object[] items)
+    {
+        using var scope = Temporary.Open();
+        try { Borrow(fail, items)[0] = new int[1]; }
+        catch (InvalidOperationException) { }
+    }
+
+    static void ClearSometimes(int i, bool clear)
+    {
+        using var scope = Temporary.Open();
+        int[] cells = null;
+        try
+        {
+            try { cells = new int[1]; cells[i] = 42; }
+            finally { if (clear) cells = null; }
+        }
+        catch { saved = cells; }
+    }
+
+    static void ReadAfterDisposal(int i)
+    {
+        int[] cells = null;
+        try
+        {
+            using var scope = Temporary.Open();
+            cells = new int[1];
+            cells[i] = 1;
+        }
+        catch { saved = cells; }
+    }
+
+    static void SaveError(int i)
+    {
+        using var scope = Temporary.Open();
+        try { _ = new int[] { 42 }[i]; }
+        catch (Exception error) { saved = error; }
+    }
+
+    static void SaveBeforeClear(int i)
+    {
+        using var scope = Temporary.Open();
+        int[] cells = null;
+        try
+        {
+            cells = new int[1];
+            cells[i] = 1;
+            cells = null;
+        }
+        catch { saved = cells; }
+    }
+
+    static void SaveFromFinally(int i)
+    {
+        using var scope = Temporary.Open();
+        int[] cells = null;
+        try
+        {
+            try { _ = new int[] { 42 }[i]; }
+            finally { cells = new int[1]; }
+        }
+        catch { saved = cells; }
+    }
+#endif
+
     static int InScope(int index)
     {
         using var scope = Temporary.Open();
@@ -299,6 +453,19 @@ static class Program
         if (Temporary.AsyncHandler.RetainedCapacity != capacity) return 10;
         if (capacity == 0 && !Arena.DebugChecks && Arena.PageProtection == PageProtection.None)
             return 11;
+
+        if (CatchOutside(0) != 42 || CatchOutside(1) != -1 ||
+            CatchInside(0) != 85 || CatchInside(1) != 86) return 22;
+        string message = Promoted("  copied  ");
+        if (Promoted("  reused  ") != "reused" || message != "copied" ||
+            Promoted("") != "empty") return 23;
+        if (!Fill(false) || Fill(true)) return 24;
+        object[] output = new object[] { "unchanged" };
+        ClearBeforeFinally(output);
+        if (output[0] != null) return 25;
+        output[0] = "unchanged";
+        ClearDuringUnwind(output, 1);
+        if (output[0] != null) return 26;
 
         // The first scratch call can itself be the abandoned stack buffer.
         try { Arena.ScratchOnStack(1024, ScratchFailure); return 12; }
