@@ -362,7 +362,7 @@ namespace Microsoft.Extensions.DependencyInjection
             // Not into the array itself, which refuses an IShow<object> as an IShow<string>.
             Span<T> places = result;
             for (int i = 0; i < items.Length; i++)
-                places[i] = System.Runtime.TypeCast.To<T>(scope.Resolve(items[i])!);
+                places[i] = System.Runtime.TypeCast.To<T>(scope.Resolve(items[i]));
             return result;
         }
     }

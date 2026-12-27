@@ -60,14 +60,14 @@ sealed partial class Reflection
             Any = methods.Any(m => KindOf(m).Registers);
             if (!Any) return; // typeof(List<>) for something else
             foreach (var method in methods) FindOpen(method, [], []);
-            int allowed = Deepest;
-            foreach (var type in methods.SelectMany(m => m.Body.Instructions).Select(i => i.Operand).OfType<MemberReference>().SelectMany(Mentioned))
-                if (type is TypeSpecification && !type.ContainsGenericParameter) allowed = Math.Max(allowed, Depth(type) + DeeperThanWritten);
+            var written = methods.SelectMany(m => m.Body.Instructions).Select(i => i.Operand).OfType<MemberReference>().SelectMany(Mentioned)
+                .Where(t => t is GenericInstanceType && !t.ContainsGenericParameter && Depth(t) > Deepest - DeeperThanWritten).ToArray();
             // Again if generic code named more open types: what was read may ask for those.
             for (int known = -1; known != Open.Count;)
             {
                 known = Open.Count;
-                deepest = allowed;
+                // Only for a service: another long type would let classes multiply for nothing.
+                deepest = written.Where(t => Generics(t).Any(IsOpenService)).Select(t => Depth(t) + DeeperThanWritten).Append(Deepest).Max();
                 queued.Clear();
                 seen.Clear();
                 Closed.Clear();

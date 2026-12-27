@@ -278,15 +278,17 @@ namespace System.Runtime
         internal static T? AsInterface<T>(object value) where T : class =>
             Assignable(value.m_pEEType, MethodTable.Of<T>(), null) ? Unsafe.As<T>(value) : null;
 
-        // The same for a package that looks after objects by their Type.
+        // The same for a package that looks after objects by their Type. Not
+        // where calls don't know variance either: the cast says so at once.
         internal static bool Is<T>(object value)
         {
             MethodTable* type = MethodTable.Of<T>();
-            return type->IsValueType || type->IsNullable ? value is T : Assignable(value.m_pEEType, type, null);
+            return !InterfaceDispatch.VariantDispatch || type->IsValueType || type->IsNullable ? value is T : Assignable(value.m_pEEType, type, null);
         }
 
-        internal static T To<T>(object value) =>
-            MethodTable.Of<T>()->HasGenericVariance && Is<T>(value) ? Unsafe.As<object, T>(ref value) : (T)value;
+        internal static T To<T>(object? value) =>
+            InterfaceDispatch.VariantDispatch && value != null && MethodTable.Of<T>()->HasGenericVariance && Is<T>(value)
+                ? Unsafe.As<object, T>(ref value) : (T)value!;
 
         // Runtime casts still stop where variance could change the answer.
         // Implicit interface calls take the separate dispatch path above.

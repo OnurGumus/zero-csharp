@@ -471,6 +471,11 @@ static class Program
             using var p = Build(s => s.AddSingleton(typeof(IShow<string>), new ShowAny()));
             return p.GetRequiredService<IShow<string>>().Show("text");
         });
+        Case("variance, null in a list", () =>
+        {
+            using var p = Build(s => s.AddSingleton(typeof(IShow<string>), _ => null!).AddSingleton(typeof(IShow<string>), new ShowAny()));
+            return string.Join(",", p.GetServices<IShow<string>>().Select(s => s == null));
+        });
         Case("variance, a class", () =>
         {
             using var p = Build(s => s.AddSingleton(typeof(IShow<string>), typeof(ShowAny)));

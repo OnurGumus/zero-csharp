@@ -100,5 +100,6 @@ another class, with a constraint: 1
 long type: True
 an overload that isn't called: holds a struct
 variance, an object: shown: text
+variance, null in a list: True,False
 variance, a class: shown: textshown:  in a list
 open generics passed
