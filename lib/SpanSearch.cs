@@ -387,7 +387,7 @@ namespace System
         public static int Count<T>(this Span<T> span, ReadOnlySpan<T> value) where T : IEquatable<T>? => ((ReadOnlySpan<T>)span).Count(value);
 
         /// <summary>Count each position matching one or more of the supplied values once.</summary>
-        public static int CountAny<T>(this ReadOnlySpan<T> span, ReadOnlySpan<T> values) where T : IEquatable<T>?
+        public static int CountAny<T>(this ReadOnlySpan<T> span, params ReadOnlySpan<T> values) where T : IEquatable<T>?
         {
             int count = 0;
             for (int i = 0; i < span.Length; i++)
@@ -396,7 +396,7 @@ namespace System
             return count;
         }
 
-        public static int CountAny<T>(this Span<T> span, ReadOnlySpan<T> values) where T : IEquatable<T>?
+        public static int CountAny<T>(this Span<T> span, params ReadOnlySpan<T> values) where T : IEquatable<T>?
             => ((ReadOnlySpan<T>)span).CountAny(values);
 
         /// <summary>How many items the two spans share at their start.</summary>
