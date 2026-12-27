@@ -87,6 +87,16 @@ Measure.Growth("after a throw", text, 0, (log, i) =>
     }
 });
 
+// A provider that may keep a message gets one copy of a struct's text (4000 bytes), not two.
+Measure.Growth("struct", LoggerFactory.Create(b => b.AddProvider(new Asked())).CreateLogger("one"), 6000, (log, i) =>
+{
+    unsafe
+    {
+        work.Reset();
+        using (work.AllocateObjectsHere()) log.LogInformation("{Long}", new Long(new string('x', 2000)));
+    }
+});
+
 using var provider = new ServiceCollection().AddLogging(b => b.AddConsole()).BuildServiceProvider();
 ILogger shared = provider.GetRequiredService<ILogger<Measure>>();
 var tasks = new Task[4];
@@ -149,6 +159,8 @@ sealed class Rounds
 }
 
 sealed class Texts { public override string ToString() => "text " + 1.5; }
+
+readonly record struct Long(string Text);
 
 sealed class Asked : ILogger, ILoggerProvider
 {

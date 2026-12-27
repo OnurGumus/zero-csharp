@@ -131,7 +131,7 @@ public partial struct Arena
                 : RuntimeExports.RhBox(type, ref Unsafe.As<RawData>(box).Data);
             if (!type->HasPointers)
                 return copy;
-            nint address = Unsafe.As<object, nint>(ref copy);
+            nint address = Unsafe.As<object, nint>(ref copy), from = Unsafe.As<object, nint>(ref box);
             nint size = (nint)GraphCopy.SizeOf(address, type);
             for (int series = 0; series < (int)type->GCSeriesCount; series++)
             {
@@ -139,6 +139,9 @@ public partial struct Arena
                 nint* end = (nint*)((byte*)field + type->GCSeriesSize(series) + size);
                 for (; field < end; field++)
                 {
+                    // Another one than in the box: CopyOut has copied it.
+                    if (*field != *(nint*)(from + ((nint)field - address)))
+                        continue;
                     ref object? value = ref Unsafe.AsRef<object?>(field);
                     if (value is string text)
                         value = new string(text.AsSpan());
