@@ -75,6 +75,7 @@ static class Work
 {
     static readonly EventId s_paid = new(7, "Paid");
     static readonly decimal s_price = 1.50m;
+    static readonly Half s_half = (Half)1.5f;
 
     public static void Send(ILogger log, int id, Exception problem)
     {
@@ -82,6 +83,7 @@ static class Work
         string name = "order " + id;
         log.LogInformation("Sent {Name}", name);
         log.LogInformation("{Id} {State} {Price} {At}", id, State.Sent, s_price, DateTime.UnixEpoch);
+        log.LogInformation("{A} {B} {C}", (nint)id, (nuint)7, s_half);
         log.LogWarning(problem, "Failed {Name}", name);
         log.Log(LogLevel.Error, s_paid, "Paid " + name);
         log.LogInformation(new EventId(id, "Event " + name), "With id");

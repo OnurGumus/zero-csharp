@@ -286,12 +286,34 @@ namespace Microsoft.Extensions.Logging
             }
         }
 
+        struct Question
+        {
+            internal ILogger Logger;
+            internal LogLevel Level;
+            internal bool Yes;
+        }
+        static readonly CatchAction<Question> s_ask = static (ref Question question) => question.Yes = question.Logger.IsEnabled(question.Level);
+
+        // One yes is enough, but a provider that failed before it is reported.
         public bool IsEnabled(LogLevel logLevel)
         {
             using var own = Caller.EnterHeap();
+            Exception? failed = null;
+            string? errors = null;
+            var question = new Question { Level = logLevel };
             foreach (Sink sink in Volatile.Read(ref Sinks))
-                if (sink.IsEnabled(logLevel) && sink.Logger.IsEnabled(logLevel)) return true;
-            return false;
+            {
+                if (!sink.IsEnabled(logLevel)) continue;
+                question.Logger = sink.Logger;
+                if (sink.Console != null) question.Yes = sink.Logger.IsEnabled(logLevel);
+                else if (Catch.Run(ref question, s_ask) is { } error)
+                {
+                    failed ??= error;
+                    errors += " (" + error.Message + ")";
+                }
+                if (question.Yes) break;
+            }
+            return failed == null ? question.Yes : throw Failure(failed, errors);
         }
 
         struct Call

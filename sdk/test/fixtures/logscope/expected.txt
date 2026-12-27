@@ -2,6 +2,8 @@ info: both[0]
       Sent order 1
 info: both[0]
       1 Sent 1.50 01/01/1970 00:00:00
+info: both[0]
+      1 7 1.5
 warn: both[0]
       Failed order 1
       from before the scope
@@ -15,6 +17,8 @@ info: both[0]
       Sent order 2
 info: both[0]
       2 Sent 1.50 01/01/1970 00:00:00
+info: both[0]
+      2 7 1.5
 warn: both[0]
       Failed order 2
       from before the scope
@@ -28,6 +32,8 @@ info: both[0]
       Sent order 3
 info: both[0]
       3 Sent 1.50 01/01/1970 00:00:00
+info: both[0]
+      3 7 1.5
 warn: both[0]
       Failed order 3
       from before the scope
@@ -53,6 +59,11 @@ Information 0/ 1 Sent 1.50 01/01/1970 00:00:00
   Price=1.50
   At=01/01/1970 00:00:00
   {OriginalFormat}={Id} {State} {Price} {At}
+Information 0/ 1 7 1.5 
+  A=1
+  B=7
+  C=1.5
+  {OriginalFormat}={A} {B} {C}
 Warning 0/ Failed order 1 from before the scope
   Name=order 1
   {OriginalFormat}=Failed {Name}
@@ -72,6 +83,11 @@ Information 0/ 2 Sent 1.50 01/01/1970 00:00:00
   Price=1.50
   At=01/01/1970 00:00:00
   {OriginalFormat}={Id} {State} {Price} {At}
+Information 0/ 2 7 1.5 
+  A=2
+  B=7
+  C=1.5
+  {OriginalFormat}={A} {B} {C}
 Warning 0/ Failed order 2 from before the scope
   Name=order 2
   {OriginalFormat}=Failed {Name}
@@ -91,6 +107,11 @@ Information 0/ 3 Sent 1.50 01/01/1970 00:00:00
   Price=1.50
   At=01/01/1970 00:00:00
   {OriginalFormat}={Id} {State} {Price} {At}
+Information 0/ 3 7 1.5 
+  A=3
+  B=7
+  C=1.5
+  {OriginalFormat}={A} {B} {C}
 Warning 0/ Failed order 3 from before the scope
   Name=order 3
   {OriginalFormat}=Failed {Name}
@@ -150,6 +171,11 @@ Information 0/ 9 Sent 1.50 01/01/1970 00:00:00
   Price=1.50
   At=01/01/1970 00:00:00
   {OriginalFormat}={Id} {State} {Price} {At}
+Information 0/ 9 7 1.5 
+  A=9
+  B=7
+  C=1.5
+  {OriginalFormat}={A} {B} {C}
 Warning 0/ Failed order 9 from before the scope
   Name=order 9
   {OriginalFormat}=Failed {Name}

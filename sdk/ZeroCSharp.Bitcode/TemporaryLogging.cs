@@ -21,11 +21,11 @@ static partial class TemporaryCheck
 
     // What Caller.IsPlain formats without any code of the program.
     static bool LogScalar(TypeReference type) =>
-        type.MetadataType == MetadataType.String || CollectionScalar(type) ||
+        type.MetadataType is MetadataType.String or MetadataType.IntPtr or MetadataType.UIntPtr || CollectionScalar(type) ||
         FromCore(type) && (type is GenericInstanceType { ElementType.FullName: "System.Nullable`1" } maybe
             ? LogScalar(maybe.GenericArguments[0])
             : type.FullName is "System.Decimal" or "System.DateTime" or "System.DateTimeOffset" or "System.TimeSpan" or
-                "System.DateOnly" or "System.TimeOnly" or "System.Guid") ||
+                "System.DateOnly" or "System.TimeOnly" or "System.Guid" or "System.Half") ||
         type.IsValueType && type is not GenericInstanceType && IsEnum(type);
 
     static bool IsEnum(TypeReference type)

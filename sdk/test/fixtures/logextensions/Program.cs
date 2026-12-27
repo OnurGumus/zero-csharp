@@ -104,6 +104,10 @@ using (var factory = LoggerFactory.Create(b => b.AddProvider(new FailProvider())
     Try(() => factory.CreateLogger("F").BeginScope("seen by the other"));
 }
 foreach (string line in own.Lines) Console.WriteLine(line);
+// Each is asked until one says yes, also after one that failed.
+using (var factory = LoggerFactory.Create(b => b.AddProvider(new FailProvider(asked: "no answer")).AddProvider(new KeepProvider(enabled: false))
+    .AddProvider(new FailProvider(asked: "none here")).AddProvider(new KeepProvider()).AddProvider(new FailProvider(asked: "not asked"))))
+    Try(() => Console.WriteLine(factory.CreateLogger("F").IsEnabled(LogLevel.Information)));
 
 // The rules decide, each once: not what the provider's IsEnabled says.
 Console.WriteLine("== a filter that samples");
@@ -247,9 +251,9 @@ static async Task Inner(ILogger log)
     }
 }
 
-class FailProvider(string? closing = null) : ILoggerProvider
+class FailProvider(string? closing = null, string? asked = null) : ILoggerProvider
 {
-    public ILogger CreateLogger(string categoryName) => new Keep(categoryName, null);
+    public ILogger CreateLogger(string categoryName) => new Keep(categoryName, null, true, asked);
     public void Dispose() { if (closing != null) throw new InvalidOperationException(closing); }
 }
 
@@ -265,9 +269,9 @@ class KeepProvider(List<string>? lines = null, bool enabled = true) : ILoggerPro
     public void Dispose() => Lines.Add("disposed");
 }
 
-class Keep(string category, List<string>? lines, bool enabled = true) : ILogger
+class Keep(string category, List<string>? lines, bool enabled = true, string? asked = null) : ILogger
 {
-    public bool IsEnabled(LogLevel logLevel) => enabled;
+    public bool IsEnabled(LogLevel logLevel) => asked == null ? enabled : throw new InvalidOperationException(asked);
 
 #if ZERO && !ZERO_DOTNET
     public IDisposable? BeginScope(object state) => Scope(state);
