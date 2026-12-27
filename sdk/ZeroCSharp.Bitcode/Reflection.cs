@@ -13,6 +13,9 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
     internal static bool IsInjectionLibrary(string path) =>
         Path.GetFileName(path) == InjectionAssembly + ".dll";
 
+    // The assemblies the compiler gets. The resolver may find another next to one of them.
+    static HashSet<string> s_given = [];
+
     public static void Build(string[] args)
     {
         ToolFailure RewriteError(string message) => args.Contains("--exceptions")
@@ -29,11 +32,13 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
         string refs = Path.GetDirectoryName(Path.GetFullPath(args[2]))!;
         resolver.AddSearchDirectory(refs);
         resolver.AddSearchDirectory(Path.Combine(refs, "fsharp"));
+        s_given = Directory.GetFiles(refs, "*.dll", SearchOption.AllDirectories).Select(Path.GetFileNameWithoutExtension).ToHashSet()!;
         foreach (string option in args.Skip(3))
         {
             if (option is "--entry" or "--full" or "--fsharp" or "--exceptions" or "--no-reflection" or "--checked-loops") continue;
             if (!File.Exists(option)) throw RewriteError($"missing assembly {option}");
             resolver.AddSearchDirectory(Path.GetDirectoryName(Path.GetFullPath(option))!);
+            s_given.Add(Path.GetFileNameWithoutExtension(option));
         }
 
         var options = new ReaderParameters { AssemblyResolver = resolver };
@@ -194,19 +199,33 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
                 result.GenericArguments.Add(Close(arg, owner));
             return result;
         }
-        if (type is ArrayType { IsVector: true } array)
-            return new ArrayType(Close(array.ElementType, owner));
+        if (type is ArrayType array)
+            return ArrayOf(Close(array.ElementType, owner), array);
         if (type.ContainsGenericParameter)
             throw Error($"unsupported signature {type} on {owner}");
         return type;
     }
+
+    // As many dimensions as the other.
+    static ArrayType ArrayOf(TypeReference element, ArrayType other)
+    {
+        var array = new ArrayType(element);
+        if (other.IsVector) return array;
+        array.Dimensions.Clear();
+        foreach (var dimension in other.Dimensions) array.Dimensions.Add(dimension);
+        return array;
+    }
+
+    // Also when the assembly is there, but no longer has the type.
+    static TypeDefinition Definition(TypeReference type) => type.Resolve() ??
+        throw new AssemblyResolutionException(type.Scope as AssemblyNameReference ?? new AssemblyNameReference(type.Scope?.Name ?? "?", new Version()));
 
     static IEnumerable<TypeReference> Interfaces(TypeReference target)
     {
         var seen = new HashSet<string>();
         IEnumerable<TypeReference> Walk(TypeReference owner)
         {
-            var definition = owner.Resolve();
+            var definition = Definition(owner);
             if (definition.BaseType != null && definition.BaseType.FullName != "System.Object")
                 foreach (var inherited in Walk(Close(definition.BaseType, owner)))
                     yield return inherited;

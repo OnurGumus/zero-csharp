@@ -1,0 +1,92 @@
+store at 9 with journal
+singleton: repo repo True
+scoped: True False
+scoped from the root: failed: Cannot resolve scoped service 'IRepo`1[System.Int32]' from root provider.
+transient: False
+captive: failed: Some services are not able to be constructed (Error while validating the service descriptor 'ServiceType: Captive Lifetime: Singleton ImplementationType: Captive': Cannot consume scoped service 'IRepo`1[System.Int32]' from singleton 'Captive'.)
+disposed: 1
+last open: other
+exact, open: exact of exact,repo
+open, exact: exact of repo,exact
+mixed: exact of repo,exact,other,exact,repo
+same object: True
+try: 2 exact repo
+the class itself: repo
+a base class: derived
+nested: nested
+two parameters: pair
+needs others: cache of other, repo other 
+optional, there: repo
+optional, missing: none
+by type: repo
+from a helper: repo
+arrays and nested arguments: repo repo
+none: Truerepo
+not registered: failed: No service for type 'IRepo`1[System.Int32]' has been registered.
+missing need: failed: Unable to resolve service for type 'IRepo`1[System.Int32]' while attempting to activate 'Cache`1[System.Int32]'.
+two arguments, one swapped class: swapped
+asked in its code: audits repo 1
+generic registration: repoTrue
+both types from the caller: other
+only the library asks: store at 9 with journal, store at 9 with journal
+ends in an exact one: level, level, last
+only what is called: repo
+needs a longer one: batches of repo
+in an interface's code: repo
+an array of T in its interface: grid repo
+an array of T in its constructor: failed: Unable to resolve service for type 'System.Int32[,]' while attempting to activate 'Cells`1[System.Int32]'.
+in a static abstract method: repo
+a service of a span: handler span handler
+delegates: 7 TrueFalse
+nullables: map map
+not a value type: ArgumentException: GenericArguments[0], 'System.String', on 'Map`2[T,U]' violates the constraint of type 'T'.
+types that can't be services: exact
+a library that doesn't name the container: store at 9 with journal, store at 9 with journal
+an interface of itself: True
+a struct: point repo True
+an open struct: small repo
+a struct without a constructor: failed: A suitable constructor for type 'NoConstructor' could not be located. Ensure the type is concrete and services are registered for all parameters of a public constructor.
+an object of a class that can't be made: 2
+a string: text
+a span's type: True 2
+swapped: ArgumentException: Implementation type 'Swapped`2[System.Int32,System.String]' can't be converted to service type 'IPair`2[System.Int32,System.String]'
+swapped in a list: ArgumentException: Implementation type 'Swapped`2[System.Int32,System.String]' can't be converted to service type 'IPair`2[System.Int32,System.String]'
+swapped, then right: pair
+needs a swapped one: failed: Some services are not able to be constructed (Error while validating the service descriptor 'ServiceType: NeedsPair Lifetime: Singleton ImplementationType: NeedsPair': Implementation type 'Swapped`2[System.Int32,System.String]' can't be converted to service type 'IPair`2[System.Int32,System.String]')
+unrelated, open: ArgumentException: Implementation type 'UnrelatedOpen`1[System.Int32]' can't be converted to service type 'IRepo`1[System.Int32]'
+unrelated: ArgumentException: Implementation type 'Unrelated' can't be converted to service type 'IRepo`1[System.Int32]'
+unrelated, validated: failed: Some services are not able to be constructed (Error while validating the service descriptor 'ServiceType: IRepo`1[System.Int32] Lifetime: Singleton ImplementationType: Unrelated': Implementation type 'Unrelated' can't be converted to service type 'IRepo`1[System.Int32]')
+unrelated in a list: ArgumentException: Implementation type 'Unrelated' can't be converted to service type 'IRepo`1[System.Int32]'
+an unrelated object: ArgumentException: Constant value of type 'Unrelated' can't be converted to service type 'IRepo`1[System.Int32]'
+an unrelated object in a list: ArgumentException: Constant value of type 'Unrelated' can't be converted to service type 'IRepo`1[System.Int32]'
+an object of a derived class: puppy 5
+as object: True
+struct: struct||
+class: |class|class
+new: new|new||
+interface: animal|animal|animal|
+base: dog|dog|
+itself: same|
+sorted: sorted|sorted||
+list: list|list|list||
+unmanaged: plain|plain|plain|
+one that can't: ArgumentException: GenericArguments[0], 'System.String', on 'OnlyStruct`1[T]' violates the constraint of type 'T'.
+closed: exact exact
+closed class itself: exact
+an object: exact
+a factory: exact
+descriptors: ServiceType: IRepo`1[T] Lifetime: Scoped ImplementationType: Repo`1[T] | ServiceType: IRepo`1[System.Int32] Lifetime: Transient ImplementationType: Exact TrueTrue
+factory descriptors: exact,exact,exact SingletonScopedTransientTrue
+missing: failed: Unable to resolve service for type 'IRepo`1[System.Int32]' while attempting to activate 'Captive'.
+arity: ArgumentException: Arity of open generic service type 'IRepo`1[T]' does not equal arity of open generic implementation type 'Pair`2[A,B]'. (Parameter 'descriptors')
+open and closed: ArgumentException: Open generic service type 'IRepo`1[T]' requires registering an open generic implementation type. (Parameter 'descriptors')
+closed and open: ArgumentException: Cannot instantiate implementation type 'Repo`1[T]' for service type 'IRepo`1[System.Int32]'.
+an open factory: ArgumentException: Open generic service type 'IRepo`1[T]' requires registering an open generic implementation type. (Parameter 'descriptors')
+an interface: ArgumentException: Cannot instantiate implementation type 'IRepo`1[System.Int32]' for service type 'IRepo`1[System.Int32]'.
+an open interface: ArgumentException: Cannot instantiate implementation type 'IRepo`1[T]' for service type 'IRepo`1[T]'.
+a circle: True
+True True True False False False
+True True True True True
+not generic: This operation is only valid on generic types.
+library: store at 9 with journal
+open generics passed

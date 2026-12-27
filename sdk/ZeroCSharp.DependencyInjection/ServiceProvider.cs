@@ -155,6 +155,10 @@ namespace Microsoft.Extensions.DependencyInjection
         internal ServiceKind Kind;
         internal ServiceLifetime Lifetime;
         internal Service? Earlier;        // registered before it for the same type
+        internal Service? Last;           // the end of that chain, if this isn't: see AddClosed
+        internal int Order;               // of its registration
+        internal string? Violation;       // why the class can't be this service
+        internal bool Omitted;            // it breaks a constraint: lists do without it, as in .NET
         internal int Slot;                // in ServiceScopeState._instances, if scoped
         internal object? Instance;        // a singleton's
         internal ServiceContract? Contract;
@@ -573,9 +577,11 @@ namespace Microsoft.Extensions.DependencyInjection
             ValidateScopes = options.ValidateScopes;
             int slots = 0;
             var all = new List<Service>(services.Count);
+            List<Service>? open = null;
             for (int i = 0; i < services.Count; i++)
             {
                 ServiceDescriptor descriptor = services[i];
+                bool isOpen = TypeRegistrations.Used?.IsOpen(descriptor) ?? false;
                 var service = new Service
                 {
                     Type = descriptor.ServiceType,
@@ -586,19 +592,35 @@ namespace Microsoft.Extensions.DependencyInjection
                     Instance = descriptor.ImplementationInstance,
                     Disposes = descriptor.Disposes,
                     Kind = descriptor.Constructors != null ? ServiceKind.Constructor
-                        : descriptor.ImplementationFactory != null ? ServiceKind.Factory : ServiceKind.Instance
+                        : descriptor.ImplementationFactory != null ? ServiceKind.Factory : ServiceKind.Instance,
+                    Order = i,
+                    Violation = descriptor.Mismatch
                 };
+                if (isOpen)
+                {
+                    (open ??= new List<Service>()).Add(service);
+                    continue;
+                }
                 if (service.Lifetime == ServiceLifetime.Scoped) service.Slot = slots++;
                 _services.TryGetValue(service.Type, out service.Earlier);
                 _services[service.Type] = service;
                 AddLock(service);
                 all.Add(service);
             }
+            List<Service> offered = all;
+            if (open != null)
+            {
+                // Not among all: as in .NET, they aren't checked by ValidateOnBuild.
+                // (new List<Service>(all) would bring much code into every program.)
+                offered = new List<Service>(all.Count);
+                foreach (Service service in all) offered.Add(service);
+                TypeRegistrations.Used!.AddClosed(this, open, offered, ref slots);
+            }
             AddBuiltIn(typeof(IServiceProvider), "System.IServiceProvider", ServiceKind.Provider);
             AddBuiltIn(typeof(IServiceScopeFactory), "Microsoft.Extensions.DependencyInjection.IServiceScopeFactory",
                 ServiceKind.ScopeFactory);
             // IEnumerable<T> for each T, unless the program registered its own.
-            foreach (Service service in all)
+            foreach (Service service in offered)
             {
                 if (service.Contract == null || _services.ContainsKey(service.Contract.Enumerable)) continue;
                 Service items = Items(service.Contract, _services[service.Type]);
@@ -618,6 +640,85 @@ namespace Microsoft.Extensions.DependencyInjection
 
         bool OnHeap => ServiceScopeState.Same(_home, default);
 
+        // Refuses what .NET refuses.
+        internal static bool IsOpen(ServiceDescriptor descriptor, KnownTypes known)
+        {
+            OpenType? service = known.Open(descriptor.ServiceType);
+            OpenType? made = descriptor.ImplementationType == null ? null : known.Open(descriptor.ImplementationType);
+            if (service != null && made == null)
+                throw new ArgumentException("Open generic service type '" + service.Name
+                    + "' requires registering an open generic implementation type.", "descriptors");
+            if (service != null && made!.Arity != service.Arity)
+                throw new ArgumentException("Arity of open generic service type '" + service.Name
+                    + "' does not equal arity of open generic implementation type '" + made.Name + "'.", "descriptors");
+            bool canMake = service != null ? made!.CanMake
+                : made == null && (descriptor.ImplementationType == null || descriptor.Constructors != null);
+            if (!canMake)
+                throw new ArgumentException("Cannot instantiate implementation type '" + descriptor.ImplementationName
+                    + "' for service type '" + descriptor.ServiceName + "'.");
+            return service != null;
+        }
+
+        // IStore<Order>, for a program that registered IStore<>. An exact
+        // registration is used before an open one, wherever it was added,
+        // but the list keeps the order:
+        //
+        //   AddScoped(typeof(IStore<>), typeof(Store<>))     list: Store<Order>
+        //   AddScoped<IStore<Order>, OrderStore>()                 OrderStore    <- one
+        //   AddScoped(typeof(IStore<>), typeof(Cached<>))          Cached<Order>
+        internal void AddClosed(ClosedService closed, List<Service> open, List<Service> offered, ref int slots)
+        {
+            Type type = closed.Contract.Element;
+            _services.TryGetValue(type, out Service? exact);
+            Service? one = exact, last = exact;
+            foreach (Service registered in open)
+            {
+                if (registered.Type != closed.Open) continue;
+                KnownClass? made = null;
+                foreach (KnownClass candidate in closed.Implementations)
+                    if (candidate.Open == registered.Descriptor!.ImplementationType) made = candidate;
+                string name = closed.Contract.Name ?? "type";
+                // Swapped`2[A,B] for IPair`2[System.Int32,System.String], which it isn't:
+                // the build left it out.
+                string openName = registered.Descriptor!.ImplementationName;
+                string madeName = made?.Name ?? openName.Substring(0, openName.IndexOf('[')) + name.Substring(name.IndexOf('['));
+                var service = new Service
+                {
+                    Type = type,
+                    Name = name,
+                    Descriptor = new ServiceDescriptor(closed.Contract, registered.Lifetime, made?.Type ?? type,
+                        madeName, made?.Disposes ?? false, made?.Constructors ?? []),
+                    Contract = closed.Contract,
+                    Lifetime = registered.Lifetime,
+                    Disposes = made?.Disposes ?? false,
+                    Kind = ServiceKind.Constructor,
+                    Order = registered.Order,
+                    Violation = made == null ? ServiceDescriptor.NotConvertible(madeName, name) : made.Violation,
+                    Omitted = made?.Violation != null
+                };
+                if (service.Lifetime == ServiceLifetime.Scoped) service.Slot = slots++;
+                AddLock(service);
+                if (exact == null) one = service;
+                // Into the chain by order: open ones come in theirs.
+                if (last == null || last.Order < service.Order)
+                {
+                    service.Earlier = last;
+                    last = service;
+                }
+                else
+                {
+                    Service later = last;
+                    while (later.Earlier != null && later.Earlier.Order > service.Order) later = later.Earlier;
+                    service.Earlier = later.Earlier;
+                    later.Earlier = service;
+                }
+            }
+            if (last == null) return;
+            if (last != one) one!.Last = last;
+            _services[type] = one!;
+            if (exact == null) offered.Add(one!);
+        }
+
         // For singletons, and scoped services asked for without a scope.
         void AddLock(Service service)
         {
@@ -636,8 +737,10 @@ namespace Microsoft.Extensions.DependencyInjection
         // Cached as long as the shortest-lived item, as in .NET.
         static Service Items(ServiceContract contract, Service? last)
         {
+            last = last?.Last ?? last;
             int count = 0;
-            for (Service? s = last; s != null; s = s.Earlier) count++;
+            for (Service? s = last; s != null; s = s.Earlier)
+                if (!s.Omitted) count++;
             var items = new Service
             {
                 Type = contract.Enumerable,
@@ -648,6 +751,7 @@ namespace Microsoft.Extensions.DependencyInjection
             };
             for (Service? s = last; s != null; s = s.Earlier)
             {
+                if (s.Omitted) continue;
                 items.Needs[--count] = s;
                 // Each scope has a provider of its own: the list isn't kept.
                 if (s.Kind == ServiceKind.Provider) items.Lifetime = ServiceLifetime.Transient;
@@ -725,6 +829,7 @@ namespace Microsoft.Extensions.DependencyInjection
         void Plan(Service service, Service? askedBy)
         {
             if (service.Planned != 0) return;
+            if (service.Violation != null) throw new ArgumentException(service.Violation);
             for (Service? s = askedBy; s != null; s = s.AskedBy)
                 if (s == service) throw Circular(service, askedBy!);
             service.AskedBy = askedBy;

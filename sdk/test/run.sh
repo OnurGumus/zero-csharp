@@ -1181,7 +1181,7 @@ EOF
 test_injection() {
     local name="dependency injection in C# and F#" dir app kind line
     can_build "$name" || return
-    for app in injection injectionguide injectionguidefs; do
+    for app in injection injectionopen injectionguide injectionguidefs; do
         dir=$(fixture "$app")
         if ! run_in "$dir" "$app-build" build; then fail "$name" "$app failed to build"; return; fi
         LOG=$WORK/$app-run.log
@@ -1191,7 +1191,7 @@ test_injection() {
         fi
     done
     pass "$name"
-    test_package_apps "dependency injection in F# and in a server" injectionfs injectionhttp
+    test_package_apps "dependency injection in F# and in a server" injectionfs injectionopenfs injectionhttp
 
     name="dependency injection leaves nothing behind"
     dir=$(fixture injectionleaks)
@@ -1267,6 +1267,51 @@ EOF
     if ! grep -q "error ZERO041: .*a list of services can't be of T, which 'allows ref struct'" "$LOG"; then
         fail "$name" "no ZERO041 for a list of what may be a span"; return
     fi
+    # IEndless<int> needs IEndless<List<int>>, which needs IEndless<List<List<int>>>...
+    # The build stops somewhere, and so must the program. (.NET's stack overflows.)
+    dir=$(fixture injectionguide injection-endless)
+    cat >> "$dir/Program.cs" <<'EOF'
+interface IEndless<T> { }
+sealed class Endless<T>(IEndless<System.Collections.Generic.List<T>> next) : IEndless<T>
+{
+    public IEndless<System.Collections.Generic.List<T>> Next => next;
+}
+static class Registrations
+{
+    public static void Ask()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(typeof(IEndless<>), typeof(Endless<>));
+        services.BuildServiceProvider().GetRequiredService<IEndless<int>>();
+    }
+}
+EOF
+    sed -i.bak 's/^var services = .*/Registrations.Ask();&/' "$dir/Program.cs"
+    for kind in list array; do
+        if ! run_in "$dir" injection-endless-$kind build; then fail "$name" "a service that needs ever longer types failed to build ($kind)"; return; fi
+        LOG=$WORK/injection-endless-$kind-run.log
+        if run_limited 60 "$LOG" "$(exe "$dir/bin/Debug/$TFM/injectionguide")" ||
+            ! grep -q "Unable to resolve service for type 'IEndless" "$LOG"; then
+            fail "$name" "a service that needs ever longer types didn't fail ($kind)"; return
+        fi
+        sed -i.bak 's/System.Collections.Generic.List<T>/T[]/g' "$dir/Program.cs"
+    done
+    # A class whose typeof isn't where it is registered: the build can't know it.
+    dir=$(fixture injectionguide injection-unknown)
+    cat >> "$dir/Program.cs" <<'EOF'
+static class Registrations
+{
+    static readonly Type[] s_types = [typeof(Store)];
+    public static void Add(IServiceCollection services) => services.AddScoped(typeof(IStore), s_types[0]);
+}
+EOF
+    sed -i.bak 's/^var services = .*/&Registrations.Add(services);/' "$dir/Program.cs"
+    if ! run_in "$dir" injection-unknown build; then fail "$name" "the program with an unknown class failed to build"; return; fi
+    LOG=$WORK/injection-unknown-run.log
+    if run_limited 60 "$LOG" "$(exe "$dir/bin/Debug/$TFM/injectionguide")" ||
+        ! grep -q "The build doesn't know the constructors of the class registered for 'IStore'" "$LOG"; then
+        fail "$name" "a class the build didn't see was accepted"; return
+    fi
     # The rewritten program keeps its source lines: messages after it name one.
     dir=$(fixture injectionguide injection-lines)
     cat >> "$dir/Program.cs" <<'EOF'
@@ -1310,7 +1355,8 @@ EOF
     # Its own folder: a project file next to it would take the build over.
     mkdir -p "$WORK/injectionlib-host" && mv "$dir/host.cs" "$WORK/injectionlib-host/"
     if ! run_in "$WORK/injectionlib-host" injectionlib-host run host.cs -- \
-            "$(native_path "$dir/bin/Debug/$TFM/native/injectionlibfs$HOST_LIB_EXT")" || ! grep -q '^total 49' "$LOG"; then
+            "$(native_path "$dir/bin/Debug/$TFM/native/injectionlibfs$HOST_LIB_EXT")" ||
+        ! grep -q '^price 10' "$LOG" || ! grep -q '^total 49' "$LOG"; then
         fail "$name" "the native library didn't answer"; return
     fi
     pass "$name"
@@ -1336,14 +1382,19 @@ EOF
         if ! run_in "$dir" injection-wasm run -p:ZeroTarget=wasm || ! grep -q 'save: cake at 9:00' "$LOG"; then
             fail "$name" "the WASI program failed"; return
         fi
+        dir=$(fixture injectionopen injection-wasm-open)
+        if ! run_in "$dir" injection-wasm-open run -p:ZeroTarget=wasm || ! grep -q 'open generics passed' "$LOG"; then
+            fail "$name" "open generic services failed"; return
+        fi
         pass "$name"
     fi
 
     # The same programs with Microsoft's container.
     name="dependency injection on .NET 11"
     if ! has_dotnet_11; then skip "$name" "needs the .NET SDK 11"; return; fi
-    dir=$(fixture injection injection-net)
-    cat > "$dir/injection.csproj" <<EOF
+    for app in injection injectionopen; do
+        dir=$(fixture "$app" "$app-net")
+        cat > "$dir/$app.csproj" <<EOF
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -1354,12 +1405,13 @@ EOF
   </ItemGroup>
 </Project>
 EOF
-    if ! run_in "$dir" injection-net-build build; then fail "$name" "the .NET program failed to build"; return; fi
-    LOG=$WORK/injection-net-run.log
-    if ! run_limited 60 "$LOG" dotnet "$dir/bin/Debug/net11.0/injection.dll" ||
-        ! same_output "$LOG" "$(injection_expected injection)" "$WORK/injection-net.diff"; then
-        fail "$name" "expected.txt isn't what .NET prints"; return
-    fi
+        if ! run_in "$dir" "$app-net-build" build "$app.csproj"; then fail "$name" "$app failed to build for .NET"; return; fi
+        LOG=$WORK/$app-net-run.log
+        if ! run_limited 60 "$LOG" dotnet "$dir/bin/Debug/net11.0/$app.dll" ||
+            ! same_output "$LOG" "$(injection_expected "$app")" "$WORK/$app-net.diff"; then
+            fail "$name" "$app: expected.txt isn't what .NET prints"; return
+        fi
+    done
     pass "$name"
 
     name="dependency injection with ZeroTarget=dotnet"

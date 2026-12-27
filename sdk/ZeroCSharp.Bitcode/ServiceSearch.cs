@@ -1,0 +1,337 @@
+// Which services of open generic types a program asks for, and which classes
+// it registers by Type: see OpenServices.cs, which writes them down.
+//
+// It reads the code of the program and of the libraries that use the
+// container. Generic code is read once for each set of types it runs with:
+//
+//   Resolve<T>(p) => p.GetRequiredService<IStore<T>>()   and   Resolve<Order>(p)
+//
+// asks for IStore<Order>. So does the code of the classes the container makes
+// for a service, and what their constructors need. It goes on until nothing
+// new turns up.
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+
+namespace ZeroBitcode;
+
+sealed partial class Reflection
+{
+    /// <summary>A class an open registration can give a closed service. Violation: why it can't.</summary>
+    record MadeClass(TypeDefinition Open, GenericInstanceType Type, string? Violation);
+
+    sealed class ServiceSearch
+    {
+        // IStore<List<List<...>>>: deeper ones are asked for by code that never ends, or by a
+        // class that needs itself with a longer type until an exact registration ends that. If
+        // the program needs one after all, the container says that it isn't registered.
+        const int Deepest = 12;
+        int deepest;
+        // Virtual methods that each return a longer type multiply. After this many, only
+        // short types are followed further.
+        const int Most = 100_000, DeepestOfMany = 4;
+
+        // By name: two references with different versions are resolved to two of it.
+        readonly HashSet<string> modules;
+        readonly HashSet<string> reaching;
+        readonly Dictionary<MethodDefinition, (bool Registers, bool Defines)> kinds = new();
+        readonly Queue<(MethodDefinition Method, TypeReference[] Types, TypeReference[] Methods)> code = new();
+        readonly HashSet<string> queued = new();
+        readonly HashSet<string> seen = new();
+
+        /// <summary>typeof(IStore&lt;&gt;), anywhere.</summary>
+        internal readonly Dictionary<string, TypeDefinition> Open = new();
+        /// <summary>typeof(Store), in a method that registers by Type.</summary>
+        internal readonly Dictionary<string, TypeReference> Closed = new();
+        /// <summary>IStore&lt;Order&gt;, and what can be made for it.</summary>
+        internal readonly Dictionary<string, (GenericInstanceType Service, List<MadeClass> Classes)> Asked = new();
+        /// <summary>Whether anything is registered by Type. If not, the rest is empty.</summary>
+        internal readonly bool Any;
+
+        /// <summary>reaching: the libraries that use the container, and those that use them.</summary>
+        internal ServiceSearch(ModuleDefinition[] from, HashSet<string> reaching)
+        {
+            this.reaching = reaching;
+            modules = from.Select(Name).ToHashSet();
+            var methods = from.SelectMany(m => m.GetTypes()).SelectMany(t => t.Methods).Where(m => m.HasBody).ToArray();
+            Any = methods.Any(m => KindOf(m).Registers);
+            if (!Any) return; // typeof(List<>) for something else
+            foreach (var method in methods) FindOpen(method, [], []);
+            // Again if generic code named more open types: what was read may ask for those.
+            for (int known = -1; known != Open.Count;)
+            {
+                known = Open.Count;
+                deepest = Deepest;
+                queued.Clear();
+                seen.Clear();
+                Closed.Clear();
+                Asked.Clear();
+                foreach (var method in methods) Read(method, [], []);
+                foreach (var type in from.SelectMany(m => m.GetTypes()).Where(t => !t.HasGenericParameters))
+                    IfFound(() => SeeBases(type));
+                while (code.TryDequeue(out var next)) Read(next.Method, next.Types, next.Methods);
+            }
+        }
+
+        // A library may have code that nothing runs, for a package that isn't there.
+        // The compiler doesn't look at it, and the search passes over it.
+        static void IfFound(Action look)
+        {
+            try { look(); }
+            catch (AssemblyResolutionException) { }
+        }
+
+        // What is written down has to be there, and all the compiler needs to lay it out
+        // and make it: its bases, its fields and what its constructors take.
+        static void MustBeFound(TypeReference type)
+        {
+            var structs = new HashSet<string>();
+            void Find(TypeReference part)
+            {
+                if (part is ArrayType or PointerType or ByReferenceType or IModifierType) Find(part.GetElementType());
+                else if (part is GenericInstanceType generic)
+                {
+                    Find(generic.ElementType);
+                    foreach (var argument in generic.GenericArguments) Find(argument);
+                }
+                else if (part is not (GenericParameter or TypeSpecification) &&
+                    Definition(part).Module.Assembly.Name is { } name &&
+                    !s_given.Contains(name.Name)) throw new AssemblyResolutionException(name);
+            }
+            void FindFields(TypeReference owner)
+            {
+                var types = (owner as GenericInstanceType)?.GenericArguments.ToArray() ?? [];
+                foreach (var field in Definition(owner).Fields.Where(f => !f.IsStatic))
+                {
+                    var held = Fill(field.FieldType, types, []);
+                    Find(held);
+                    if (held is not (TypeSpecification and not GenericInstanceType or GenericParameter) &&
+                        IsValue(held) && structs.Add(Id(held))) FindFields(held);
+                }
+            }
+            Find(type);
+            if (type is ArrayType) return;
+            for (var t = type; t != null; t = Definition(t).BaseType is { } parent ? Close(parent, t) : null)
+            {
+                Find(t);
+                FindFields(t);
+            }
+            foreach (var contract in Interfaces(type)) Find(contract);
+            if (!IsClass(type)) return;
+            foreach (var parameter in Constructors(type, false).SelectMany(m => m.Parameters)) Find(Close(parameter.ParameterType, type));
+        }
+
+        static string Name(ModuleDefinition library) => library.Assembly.Name.Name;
+
+        // Defines: such as F#'s typedefof<IStore<_>>, typeof(IStore<object>).GetGenericTypeDefinition().
+        (bool Registers, bool Defines) KindOf(MethodDefinition method)
+        {
+            if (!kinds.TryGetValue(method, out var kind))
+                kinds[method] = kind = (method.Body.Instructions.Any(i => RegistersByType(i.Operand)),
+                    method.Body.Instructions.Any(i => i.Operand is MethodReference
+                        { Name: "GetGenericTypeDefinition", DeclaringType.FullName: "System.Type" }));
+            return kind;
+        }
+
+        /// <summary>Whether using it may run a library's code that uses the container.</summary>
+        internal bool MayReachContainer(MemberReference member) => member is MethodReference or FieldReference &&
+            member.DeclaringType?.GetElementType().Scope is AssemblyNameReference library && reaching.Contains(library.Name);
+
+        internal bool IsOpenService(TypeReference type) => Open.ContainsKey(Id(type.GetElementType()));
+
+        void FindOpen(MethodDefinition method, TypeReference[] types, TypeReference[] methods)
+        {
+            bool defines = KindOf(method).Defines;
+            foreach (var type in Tokens(method).Select(t => Fill(t, types, methods))) IfFound(() =>
+            {
+                if ((defines || type is not GenericInstanceType) && type is not (GenericParameter or ArrayType) &&
+                    CanBeArgument(type) && type.Resolve() is { HasGenericParameters: true } definition)
+                {
+                    MustBeFound(definition);
+                    Open[Id(definition)] = definition;
+                }
+            });
+        }
+
+        static IEnumerable<TypeReference> Tokens(MethodDefinition method) => method.Body.Instructions
+            .Where(i => i.OpCode == OpCodes.Ldtoken).Select(i => i.Operand).OfType<TypeReference>();
+
+        void Read(MethodDefinition method, TypeReference[] types, TypeReference[] methods)
+        {
+            foreach (var instruction in method.Body.Instructions)
+                if (instruction.Operand is MemberReference mentioned) IfFound(() => Follow(mentioned, types, methods));
+            if (KindOf(method).Defines) FindOpen(method, types, methods);
+            if (!KindOf(method).Registers) return;
+            foreach (var token in Tokens(method)) IfFound(() =>
+            {
+                var type = Fill(token, types, methods);
+                if (type.ContainsGenericParameter || !CanBeArgument(type) ||
+                    type is not (GenericInstanceType or ArrayType) && type.Resolve() is not { HasGenericParameters: false }) return;
+                MustBeFound(type);
+                if (!Closed.TryAdd(Id(type), type)) return;
+                See(type);
+                if (IsClass(type)) SeeConstructors(type);
+            });
+        }
+
+        // Its lambdas and async methods are those of generic classes, which it mentions.
+        // (A generic method called through an interface can't be compiled anyway.)
+        void Follow(MemberReference mentioned, TypeReference[] types, TypeReference[] methods)
+        {
+            foreach (var type in Mentioned(mentioned)) See(Fill(type, types, methods));
+            if (mentioned is not MethodReference { DeclaringType: not ArrayType } call ||
+                call is not GenericInstanceMethod && call.DeclaringType is not GenericInstanceType ||
+                call.Resolve() is not { } called || !modules.Contains(Name(called.Module))) return;
+            var owner = Fill(call.DeclaringType, types, methods);
+            var arguments = (call as GenericInstanceMethod)?.GenericArguments.Select(a => Fill(a, types, methods)).ToArray() ?? [];
+            if (!owner.ContainsGenericParameter && !arguments.Any(a => a.ContainsGenericParameter))
+                Queue(called, (owner as GenericInstanceType)?.GenericArguments.ToArray() ?? [], arguments);
+        }
+
+        void Queue(MethodDefinition method, TypeReference[] types, TypeReference[] methods)
+        {
+            if (queued.Count >= Most) deepest = DeepestOfMany;
+            if (method.HasBody && types.Concat(methods).All(IsShort) && queued.Add(Id(method.DeclaringType) + " " + method.FullName + List(types) + List(methods)))
+                code.Enqueue((method, types, methods));
+        }
+
+        static string List(TypeReference[] types) => "<" + string.Join(",", types.Select(Id)) + ">";
+
+        // Each closed generic type in it may be a service. Of its methods, those
+        // are read that nothing has to name: the rest are where they are called.
+        void See(TypeReference type)
+        {
+            foreach (var one in ClosedIn(type))
+            {
+                if (!IsShort(one) || !seen.Add(Id(one))) continue;
+                IfFound(() => Ask(one));
+                if (one.Resolve() is not { } definition || !modules.Contains(Name(definition.Module))) continue;
+                var types = one.GenericArguments.ToArray();
+                foreach (var method in definition.Methods.Where(m => !m.HasGenericParameters && (m.IsVirtual || m.IsConstructor || m.HasOverrides)))
+                    Queue(method, types, []);
+                SeeBases(one);
+            }
+        }
+
+        // An interface can have code, too.
+        void SeeBases(TypeReference type)
+        {
+            if (Definition(type).BaseType is { } parent) See(Close(parent, type));
+            foreach (var contract in Interfaces(type)) See(contract);
+        }
+
+        static IEnumerable<GenericInstanceType> ClosedIn(TypeReference type) =>
+            Generics(type).Where(g => !g.ContainsGenericParameter).ToArray();
+
+        void Ask(GenericInstanceType service)
+        {
+            if (!IsOpenService(service) || !CanBeArgument(service) || Violation(service.Resolve(), service) != null) return;
+            MustBeFound(service);
+            var classes = new List<MadeClass>();
+            Asked.Add(Id(service), (service, classes));
+            foreach (var open in Open.Values.ToArray()) IfFound(() =>
+            {
+                if (open.IsInterface || open.IsAbstract || IsDelegate(open) || open.GenericParameters.Count != service.GenericArguments.Count) return;
+                var made = new GenericInstanceType(open);
+                foreach (var argument in service.GenericArguments) made.GenericArguments.Add(argument);
+                if (!Fits(made, service)) return;
+                string? violation = Violation(open, made);
+                if (violation == null) MustBeFound(made);
+                classes.Add(new MadeClass(open, made, violation));
+                if (violation != null) return; // its type can't be loaded
+                See(made);
+                SeeConstructors(made);
+            });
+        }
+
+        void SeeConstructors(TypeReference type)
+        {
+            foreach (var parameter in Constructors(type, false).SelectMany(m => m.Parameters))
+                See(Close(parameter.ParameterType, type));
+        }
+
+        // T of ServiceContract<T>. (Supported goes by the reference, which doesn't always say it is a value type.)
+        static bool CanBeArgument(TypeReference type) => type.FullName != "System.Void" && Supported(type) &&
+            (type is ArrayType || !IsSpan(type));
+
+        // Neither deep nor wide: (T, T, T) of (T, T, T) of... has ever more parts.
+        bool IsShort(TypeReference type)
+        {
+            int parts = 0;
+            bool Look(TypeReference part, int depth) => ++parts <= 1000 && depth <= deepest && part switch
+            {
+                GenericInstanceType generic => generic.GenericArguments.All(a => Look(a, depth + 1)),
+                ArrayType array => Look(array.ElementType, depth + 1),
+                _ => true
+            };
+            return Look(type, 0);
+        }
+
+        static IEnumerable<TypeReference> Mentioned(MemberReference member)
+        {
+            if (member is TypeReference type)
+            {
+                yield return type;
+                yield break;
+            }
+            if (member.DeclaringType is { } owner) yield return owner;
+            if (member is GenericInstanceMethod method)
+                foreach (var argument in method.GenericArguments) yield return argument;
+        }
+
+        // Every generic type in it: both of IEnumerable<IStore<Order>>.
+        static IEnumerable<GenericInstanceType> Generics(TypeReference type) => type switch
+        {
+            ArrayType array => Generics(array.ElementType),
+            GenericInstanceType generic => generic.GenericArguments.SelectMany(Generics).Prepend(generic),
+            _ => []
+        };
+
+        internal bool Mentions(MemberReference member) => Mentioned(member).SelectMany(Generics).Any(IsOpenService);
+
+        // The type with a generic method's and its class's arguments filled in.
+        static TypeReference Fill(TypeReference type, TypeReference[] types, TypeReference[] methods)
+        {
+            if (type is GenericParameter parameter)
+            {
+                var from = parameter.Type == GenericParameterType.Method ? methods : types;
+                return parameter.Position < from.Length ? from[parameter.Position] : type;
+            }
+            if (type is ArrayType array) return ArrayOf(Fill(array.ElementType, types, methods), array);
+            if (type is not GenericInstanceType generic || !generic.ContainsGenericParameter) return type;
+            var result = new GenericInstanceType(generic.ElementType);
+            foreach (var argument in generic.GenericArguments) result.GenericArguments.Add(Fill(argument, types, methods));
+            return result;
+        }
+    }
+
+    static bool IsSpan(TypeReference type) => type is not ArrayType && type.Resolve() is { IsValueType: true } definition &&
+        definition.CustomAttributes.Any(a => a.AttributeType.FullName == "System.Runtime.CompilerServices.IsByRefLikeAttribute");
+
+    static bool RegistersByType(object? operand) => operand is MethodReference method &&
+        method.DeclaringType.Scope.Name == InjectionAssembly &&
+        method.DeclaringType.FullName is InjectionSpace + "ServiceCollectionServiceExtensions" or InjectionSpace + "ServiceDescriptor" or
+            InjectionSpace + "Extensions.ServiceCollectionDescriptorExtensions" &&
+        method.Parameters.Any(p => p.ParameterType.FullName == "System.Type");
+
+    static bool IsDelegate(TypeDefinition type) => type.BaseType?.FullName == "System.MulticastDelegate";
+
+    // What the container may have to make. Not an int, a string or a delegate: those are registered as they are.
+    static bool IsClass(TypeReference type) => type is not ArrayType && type.FullName != "System.String" &&
+        type.Resolve() is { } definition && !IsDelegate(definition) && !(definition.IsValueType &&
+            (definition.IsEnum || definition.Module.Assembly.Name.Name == "System.Private.CoreLib"));
+
+    // Key without the versions: two libraries may be built against two of a third.
+    static string Id(TypeReference type) => type switch
+    {
+        GenericInstanceType generic => Id(generic.ElementType) + "<" + string.Join(",", generic.GenericArguments.Select(Id)) + ">",
+        ArrayType array => Id(array.ElementType) + "[" + array.Rank + "]",
+        GenericParameter or TypeSpecification => Key(type),
+        _ => Found(type) is { } definition ? definition.Module.Assembly.Name.Name + ":" + definition.FullName : Key(type)
+    };
+
+    static TypeDefinition? Found(TypeReference type)
+    {
+        try { return type.Resolve(); }
+        catch (AssemblyResolutionException) { return null; }
+    }
+}
