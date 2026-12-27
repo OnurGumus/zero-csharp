@@ -66,7 +66,10 @@ static partial class TemporaryCheck
                     Code.Stelem_Ref or Code.Stelem_Any when own => !FillsNewArray(op, targets),
                     Code.Stelem_Ref => true,
                     Code.Ldsfld when own => FunctionConstructor(op) == null,
-                    Code.Stfld when own => !Initializes(m, (FieldReference)op.Operand),
+                    Code.Stfld when own => !Initializes(m, op, targets),
+                    // A constructor's this is new. It must stay that.
+                    Code.Starg or Code.Starg_S or Code.Ldarga or Code.Ldarga_S when own =>
+                        m.IsConstructor && ((ParameterDefinition)op.Operand).Index < 0,
                     Code.Stsfld or Code.Ldsflda or Code.Stobj when own => true,
                     // The library works on numbers and native memory: no
                     // object that was there before, and none to keep.
@@ -88,10 +91,23 @@ static partial class TemporaryCheck
                 if (op.Operand is not MethodReference call || FromCore(call.DeclaringType) && PrintfLeaf(call, own)) continue;
                 // The program's own function and the kind of output: the
                 // check of the program follows the one, and allows only the
-                // three kinds above for the other.
+                // three kinds above for the other. That is the type argument
+                // the program gave, so the library may not choose one itself.
                 if (own && op.OpCode.Code == Code.Callvirt && call.HasThis &&
                     (call.Name == "Invoke" && IsFunctionType(call.DeclaringType) ||
-                     call.DeclaringType.FullName == FSharpNamespace + "IPrintfTarget")) continue;
+                     call.DeclaringType.FullName == FSharpNamespace + "IPrintfTarget" &&
+                     op.Previous is { OpCode.Code: Code.Constrained, Operand: GenericParameter })) continue;
+                if (own && (TypeArguments(call.DeclaringType).Concat(TypeArguments(call)).Any(IsPrintfOutputType) ||
+                    // Called on an object that is there, not by newobj: only
+                    // the base's, on this, or a new struct's, in its local.
+                    call.Name == ".ctor" && op.OpCode.Code != Code.Newobj &&
+                        !(Below(op, call.Parameters.Count, targets) is { } made &&
+                            (m.IsConstructor && made.OpCode.Code == Code.Ldarg_0 || made.OpCode.Code is Code.Ldloca or Code.Ldloca_S)) ||
+                    // The one object here that changes later: a ref cell. It
+                    // can hold a number, but nothing to keep.
+                    call.Name != ".ctor" && IsRefCell(call.DeclaringType) && call.Parameters.Count > 0 &&
+                        !TypeArguments(call.DeclaringType).All(NativeType)))
+                    throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {m.FullName} at {op}");
                 var target = FromCore(call.DeclaringType) ? null : call.Resolve();
                 if (target == null || target.IsVirtual && !target.IsFinal && own ||
                     target.Module == lib && !(own ? PrintfOutput(target) : target.IsPInvokeImpl || !target.IsVirtual))
@@ -117,9 +133,54 @@ static partial class TemporaryCheck
     static bool IsFunctionType(TypeReference type) => type.GetElementType().FullName is { } name &&
         (name == FSharpNamespace + "FSharpFunc`2" || name.StartsWith(OptimizedFunction, StringComparison.Ordinal));
 
-    static bool Initializes(MethodDefinition m, FieldReference field) =>
-        field.DeclaringType.GetElementType().FullName == m.DeclaringType.FullName &&
-        (m.IsConstructor || m.DeclaringType.FullName == FSharpNamespace + "FSharpRef`1");
+    // A constructor's store in the object it makes, or a ref cell's setter,
+    // whose calls are checked.
+    static bool Initializes(MethodDefinition m, Op store, HashSet<Op> targets) =>
+        ((FieldReference)store.Operand).DeclaringType.GetElementType().FullName == m.DeclaringType.FullName &&
+        (m.IsConstructor && !m.IsStatic || IsRefCell(m.DeclaringType)) &&
+        Below(store, 1, targets) is { OpCode.Code: Code.Ldarg_0 };
+
+    static bool IsRefCell(TypeReference type) => type.GetElementType().FullName == FSharpNamespace + "FSharpRef`1";
+
+    static IEnumerable<TypeReference> TypeArguments(MemberReference member) =>
+        member is IGenericInstance { HasGenericArguments: true } g ? g.GenericArguments : [];
+
+    static bool IsPrintfOutputType(TypeReference type) => type is not GenericParameter && !FromCore(type) &&
+        type.Resolve() is { } t && t.Interfaces.Any(i => i.InterfaceType.FullName == FSharpNamespace + "IPrintfTarget");
+
+    // The instruction that puts the value on the stack that lies under the
+    // last ones op takes. Null unless it's plain: no jump on the way.
+    static Op? Below(Op op, int above, HashSet<Op> targets)
+    {
+        while (!targets.Contains(op) && op.Previous is { } before)
+        {
+            op = before;
+            if (op.OpCode.FlowControl is not (FlowControl.Next or FlowControl.Call or FlowControl.Meta)) return null;
+            int pushes = Pushes(op), pops = Pops(op);
+            if (above < pushes) return pushes == 1 ? op : null;
+            above += pops - pushes;
+        }
+        return null;
+    }
+
+    static int Pushes(Op op) => op.OpCode.StackBehaviourPush switch
+    {
+        StackBehaviour.Push0 => 0,
+        StackBehaviour.Push1_push1 => 2,
+        StackBehaviour.Varpush => op.Operand is MethodReference { ReturnType.MetadataType: MetadataType.Void } ? 0 : 1,
+        _ => 1
+    };
+
+    static int Pops(Op op) => op.OpCode.StackBehaviourPop switch
+    {
+        StackBehaviour.Pop0 => 0,
+        StackBehaviour.Pop1 or StackBehaviour.Popi or StackBehaviour.Popref => 1,
+        StackBehaviour.Pop1_pop1 or StackBehaviour.Popi_pop1 or StackBehaviour.Popi_popi or StackBehaviour.Popi_popi8 or
+            StackBehaviour.Popi_popr4 or StackBehaviour.Popi_popr8 or StackBehaviour.Popref_pop1 or StackBehaviour.Popref_popi => 2,
+        StackBehaviour.Varpop => op.Operand is MethodReference call
+            ? call.Parameters.Count + (call.HasThis && op.OpCode.Code != Code.Newobj ? 1 : 0) : 1000,
+        _ => 3
+    };
 
     static HashSet<Op> JumpTargets(MethodDefinition m)
     {

@@ -6860,7 +6860,8 @@ test_temporary_printf() {
         for guard in '35: .*badReturn .*after disposal' "35: .*badSave .*field 'saved'" \
             "35: .*badPartial .*field 'printer'" '36: .*badError .*eprintf' '36: .*badObject .*type Dish' \
             '36: .*badFive .*type Dish' '36: .*badHole .*box' '36: .*badFunction .*%a or %t' \
-            '36: .*badThen .*ksprintf' '36: .*badFormat .*PrintfFormat' '36: .*badArray .*format values' \
+            '36: .*badThen .*ksprintf' '36: .*badVia .*ksprintf' \
+            "35: .*badNote .*field 'saved'" "35: .*badLevel.*field 'saved'" '36: .*badFormat .*PrintfFormat' '36: .*badArray .*format values' \
             '36: .*badBranch .*ToString' \
             '36: .*badCaptures .*get_Captures' '36: .*badSink' \
             '36: .*badExposed ' '35: .*badLater .*after disposal' '35: .*badShow .*after disposal' \
@@ -6883,7 +6884,8 @@ test_temporary_printf() {
     # the way to the console.
     local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
     local tools=$payload/tools/zero-bitcode
-    for method in Text Values Builder Captures Jump Dispose ToString Instance Held; do
+    for method in Text Values Builder Captures Jump Dispose ToString Instance Held \
+        Other Again Cell Output Choice; do
         rm -rf "$WORK/printf-$method"
         cp -R "$payload/ref" "$WORK/printf-$method"
     done
@@ -6892,9 +6894,10 @@ test_temporary_printf() {
         "$payload/ref" "$WORK/printf" > "$LOG" 2>&1; then
         fail "$name" "could not build a retaining printf"; return
     fi
-    for method in Text Values Builder Captures Jump Dispose ToString Instance Held; do
+    for method in Text Values Builder Captures Jump Dispose ToString Instance Held \
+        Other Again Cell Output Choice; do
         if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$WORK/printf-$method/BflatLib.dll" \
-            "$WORK/printf-$method/new.txt" > "$LOG" 2>&1 || ! grep -qE 'ZERO035: .*(saved|Holder::|stelem.ref|IDisposable)' "$LOG"; then
+            "$WORK/printf-$method/new.txt" > "$LOG" 2>&1 || ! grep -qE 'ZERO035: .*(saved|Holder::|stelem.ref|IDisposable|Once::Held|Twice::|set_[Cc]ontents|Deliver<Keeper>)|through .*IPrintfTarget::Write' "$LOG"; then
             fail "$name" "generated a contract for retaining $method"; return
         fi
     done

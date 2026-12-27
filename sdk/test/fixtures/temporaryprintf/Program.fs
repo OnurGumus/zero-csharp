@@ -64,9 +64,16 @@ let long () =
 
 let inline log format = printfn format
 
+// These take something before the format as well.
+let inline note (level: string) format = printf "%s: " level; printfn format
+let inline tagged (tag: int) (name: string) format = printf "%d%s " tag name; sprintf format
+
 let logged (n: int) =
     use scope = Temporary.Open()
     log "logged %d" n
+    note "info" "n is %d" n
+    note "info" "%d %s" n (tagged 1 "a" "%d-%d" n n)
+    note "info" "plain"
     if n > 100 then printfn "big %d" n else printfn "small"
 
 // All the values printf takes, also from a function that the scope calls.
@@ -162,6 +169,22 @@ let badFunction (write: unit -> unit) =
 let badThen (n: int) =
     use scope = Temporary.Open()
     Printf.ksprintf (fun text -> saved <- text) "%d" n
+
+let inline via (keep: string -> int) (level: string) format = Printf.ksprintf keep format
+
+let badVia (n: int) =
+    use scope = Temporary.Open()
+    via (fun text -> saved <- text; 1) "info" "%d" n
+
+let badNote (n: int) =
+    use scope = Temporary.Open()
+    saved <- tagged 1 "a" "%d-%d" n n
+
+let inline remember (level: string) format = saved <- level; printfn format
+
+let badLevel (level: string) (n: int) =
+    use scope = Temporary.Open()
+    remember (level.Trim()) "%d" n
 
 let badFormat (format: PrintfFormat<unit, unit, unit, unit, unit>) =
     use scope = Temporary.Open()

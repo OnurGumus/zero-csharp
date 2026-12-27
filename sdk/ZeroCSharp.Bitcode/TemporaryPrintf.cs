@@ -189,15 +189,27 @@ static partial class TemporaryCheck
             bool several = !call.HasThis && call.Name == "InvokeFast" && generic != null;
             if (!several && !(call.HasThis && call.Name == "Invoke" && inputs.Length == 2)) return null;
             var function = inputs[0];
-            if (several && function.Function != null && inputs[1].Receiver == R.PrintfFormat)
+            if (several && inputs.Skip(1).Any(v => v.Receiver == R.PrintfFormat))
             {
-                // A function of the format that makes the printer. Name the
-                // printf call, not the generated function, in an error.
-                try { function = Apply(method, op, function, [inputs[1]], depth, contracts); }
+                // An inline helper: a function of the format, and of what the
+                // helper takes around it, that makes the printer. It gets as
+                // many arguments at a time as it takes, like InvokeFast does.
+                // Name the printf call, not the generated function, in an error.
+                int next = 1;
+                try
+                {
+                    while (next < inputs.Length && function is { Receiver: not R.Printer, Function.Target.Parameters.Count: > 0 and var takes } &&
+                        takes <= inputs.Length - next)
+                    {
+                        function = Apply(method, op, function, inputs[next..(next + takes)], depth, contracts);
+                        next += takes;
+                    }
+                }
                 catch (Refusal failure) { throw new Refusal(method, op, failure.Id, failure.Message); }
+                if (next == inputs.Length) return function;
+                // A format that no known function took.
+                if (inputs.Skip(next).Any(v => v.Receiver == R.PrintfFormat)) throw PrintfCallback(method, op);
             }
-            // ksprintf takes the program's function before the format.
-            if (several && inputs.Skip(2).Any(v => v.Receiver == R.PrintfFormat)) throw PrintfCallback(method, op);
             return function.Receiver != R.Printer ? null : PrintfResult(several ? generic!.GenericArguments[^1]
                 : ((GenericInstanceType)call.DeclaringType).GenericArguments[1], fresh);
         }

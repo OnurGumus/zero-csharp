@@ -95,6 +95,107 @@ jump ()
 late "Dispose" "IDisposable" "Dispose" (fun lib -> lib.TypeSystem.Void)
 late "ToString" "Object" "ToString" (fun lib -> lib.TypeSystem.String)
 
+// Text put in an object that the library made earlier: by the constructor of
+// another object, by calling its own constructor again, or in its ref cell.
+// Then an output of the library's own, which it calls or gives to a printf.
+let earlier label =
+    use lib = ModuleDefinition.ReadModule(Path.Combine(args.[1], "FSharp.Printf.dll"))
+    let ns = "Microsoft.FSharp.Core"
+    let m = lib.GetType(ns + ".PrintfRun").Methods |> Seq.find (fun m -> m.Name = "Deliver")
+    let core = lib.TypeSystem.Object.Scope
+    let fsharp = lib.AssemblyReferences |> Seq.find (fun r -> r.Name = "FSharp.Core")
+    let objectCtor = MethodReference(".ctor", lib.TypeSystem.Void, lib.TypeSystem.Object, HasThis = true)
+    let ctorFlags = MethodAttributes.Public ||| MethodAttributes.HideBySig ||| MethodAttributes.SpecialName ||| MethodAttributes.RTSpecialName
+    let refType = TypeReference(ns, "FSharpRef`1", lib, fsharp)
+    refType.GenericParameters.Add(GenericParameter("T", refType))
+    let textRef = GenericInstanceType refType
+    textRef.GenericArguments.Add lib.TypeSystem.String
+    let refCall name (result: TypeReference) =
+        let call = MethodReference(name, result, textRef, HasThis = true)
+        call.Parameters.Add(ParameterDefinition refType.GenericParameters.[0])
+        call
+
+    let make (name: string) (fields: FieldDefinition list) (parameters: TypeReference list) (body: ILProcessor -> Instruction list) =
+        let t = TypeDefinition("", name, TypeAttributes.Class ||| TypeAttributes.Sealed, lib.TypeSystem.Object)
+        let ctor = MethodDefinition(".ctor", ctorFlags, lib.TypeSystem.Void)
+        for f in fields do t.Fields.Add f
+        for p in parameters do ctor.Parameters.Add(ParameterDefinition p)
+        let il = ctor.Body.GetILProcessor()
+        il.Append(il.Create OpCodes.Ldarg_0)
+        il.Append(il.Create(OpCodes.Call, objectCtor))
+        for op in body il do il.Append op
+        il.Append(il.Create OpCodes.Ret)
+        t.Methods.Add ctor
+        lib.Types.Add t
+        t, ctor
+
+    let held = FieldDefinition("Held", FieldAttributes.Public, lib.TypeSystem.String)
+    let cell = FieldDefinition("Cell", FieldAttributes.Public, textRef)
+    let once, onceCtor =
+        make "Once" [ held; cell ] [] (fun il ->
+            [ il.Create OpCodes.Ldarg_0; il.Create OpCodes.Ldnull; il.Create(OpCodes.Newobj, refCall ".ctor" lib.TypeSystem.Void)
+              il.Create(OpCodes.Stfld, cell) ])
+    let instance = FieldDefinition("Instance", FieldAttributes.Static ||| FieldAttributes.Public ||| FieldAttributes.InitOnly, once)
+    once.Fields.Add instance
+    let cctor = MethodDefinition(".cctor", MethodAttributes.Static ||| MethodAttributes.Private ||| MethodAttributes.SpecialName ||| MethodAttributes.RTSpecialName, lib.TypeSystem.Void)
+    let il = cctor.Body.GetILProcessor()
+    for op in [ il.Create(OpCodes.Newobj, onceCtor); il.Create(OpCodes.Stsfld, instance); il.Create OpCodes.Ret ] do il.Append op
+    once.Methods.Add cctor
+
+    let il = m.Body.GetILProcessor()
+    let start = m.Body.Instructions.[0]
+    let insert ops = for op in ops do il.InsertBefore(start, op)
+    let targetType = lib.GetType(ns + ".IPrintfTarget")
+    let keeper () =
+        // Write saves the text; the constructor does nothing.
+        let saved = FieldDefinition("saved", FieldAttributes.Static ||| FieldAttributes.Private, lib.TypeSystem.String)
+        let t, ctor = make "Keeper" [ saved ] [] (fun _ -> [])
+        t.Interfaces.Add(InterfaceImplementation targetType)
+        for declared in targetType.Methods do
+            let own = MethodDefinition(declared.Name, MethodAttributes.Public ||| MethodAttributes.HideBySig ||| MethodAttributes.Virtual ||| MethodAttributes.NewSlot, declared.ReturnType)
+            for p in declared.Parameters do own.Parameters.Add(ParameterDefinition p.ParameterType)
+            let il = own.Body.GetILProcessor()
+            if declared.Name = "Write" then
+                for op in [ il.Create OpCodes.Ldarg_1; il.Create(OpCodes.Stsfld, saved); il.Create OpCodes.Ldnull ] do il.Append op
+            else il.Append(il.Create OpCodes.Ldc_I4_0)
+            il.Append(il.Create OpCodes.Ret)
+            t.Methods.Add own
+        t, ctor
+
+    match label with
+    | "Other" ->
+        let ctor = MethodDefinition(".ctor", ctorFlags, lib.TypeSystem.Void)
+        for p in [ once :> TypeReference; lib.TypeSystem.String ] do ctor.Parameters.Add(ParameterDefinition p)
+        let il' = ctor.Body.GetILProcessor()
+        for op in [ il'.Create OpCodes.Ldarg_0; il'.Create(OpCodes.Call, objectCtor); il'.Create OpCodes.Ldarg_1
+                    il'.Create OpCodes.Ldarg_2; il'.Create(OpCodes.Stfld, held); il'.Create OpCodes.Ret ] do il'.Append op
+        once.Methods.Add ctor
+        insert [ il.Create(OpCodes.Ldsfld, instance); il.Create OpCodes.Ldarg_1; il.Create(OpCodes.Newobj, ctor); il.Create OpCodes.Pop ]
+    | "Again" ->
+        let t, ctor =
+            make "Twice" [ FieldDefinition("Text", FieldAttributes.Public, lib.TypeSystem.String) ] [ lib.TypeSystem.String ] (fun _ -> [])
+        let il' = ctor.Body.GetILProcessor()
+        let last = ctor.Body.Instructions |> Seq.last
+        for op in [ il'.Create OpCodes.Ldarg_0; il'.Create OpCodes.Ldarg_1; il'.Create(OpCodes.Stfld, t.Fields.[0]) ] do il'.InsertBefore(last, op)
+        insert [ il.Create OpCodes.Ldnull; il.Create OpCodes.Ldarg_1; il.Create(OpCodes.Call, ctor) ]
+    | "Cell" ->
+        insert [ il.Create(OpCodes.Ldsfld, instance); il.Create(OpCodes.Ldfld, cell); il.Create OpCodes.Ldarg_1
+                 il.Create(OpCodes.Callvirt, refCall "set_contents" lib.TypeSystem.Void) ]
+    | "Output" ->
+        let _, ctor = keeper ()
+        let write = targetType.Methods |> Seq.find (fun m -> m.Name = "Write")
+        insert [ il.Create(OpCodes.Newobj, ctor); il.Create OpCodes.Ldarg_1; il.Create(OpCodes.Ldarg_S, m.Parameters.[3])
+                 il.Create(OpCodes.Callvirt, write); il.Create OpCodes.Pop ]
+    | _ ->
+        let t, _ = keeper ()
+        let call = GenericInstanceMethod m
+        call.GenericArguments.Add t
+        insert [ for p in m.Parameters do il.Create(OpCodes.Ldarg, p)
+                 il.Create(OpCodes.Call, call); il.Create OpCodes.Pop ]
+    lib.Write(Path.Combine(args.[2] + "-" + label, "FSharp.Printf.dll"))
+
+for label in [ "Other"; "Again"; "Cell"; "Output"; "Choice" ] do earlier label
+
 // The console's side: put the text in an object that a static holds, and in
 // one that comes from anywhere else.
 let hold label (load: FieldDefinition -> Instruction) =

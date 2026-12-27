@@ -76,10 +76,12 @@ static partial class TemporaryCheck
         type is GenericInstanceType g && g.Scope.Name == "FSharp.Core" &&
         g.ElementType.FullName == "Microsoft.FSharp.Core.FSharpFunc`2";
 
+    // The code of a function the compiler made. One of several arguments
+    // (OptimizedClosures) takes them together: Apply wants exactly these.
     static MethodDefinition? FSharpInvoke(MethodDefinition ctor)
     {
         var type = ctor.DeclaringType;
-        if (!type.IsSealed || !IsFSharpFunction(type.BaseType) ||
+        if (!type.IsSealed || !IsFSharpFunction(type.BaseType) && !IsOptimizedFunction(type.BaseType) ||
             !ctor.CustomAttributes.Any(a => a.AttributeType.FullName ==
                 "System.Runtime.CompilerServices.CompilerGeneratedAttribute")) return null;
         // Refuse ambiguous dispatch, including explicit method overrides.
@@ -88,7 +90,8 @@ static partial class TemporaryCheck
         {
             if (m.HasOverrides) return null;
             if (m.Name != "Invoke") continue;
-            if (invoke != null || !m.IsVirtual || m.IsNewSlot || m.Parameters.Count != 1) return null;
+            if (invoke != null || !m.IsVirtual || m.IsNewSlot ||
+                m.Parameters.Count != ((GenericInstanceType)type.BaseType).GenericArguments.Count - 1) return null;
             invoke = m;
         }
         return invoke;
