@@ -108,9 +108,14 @@ let badError (listener: TcpListener) =
         use client = listener.AcceptTcpClient()
         raise (IOException("a bad request"))))
 
-let badThrow bad =
+// Only the runtime's own exceptions are copied out of the scope.
+type Refused(host: string) =
+    inherit Exception()
+    member _.Host = host
+
+let badThrow (host: string) =
     use scope = Temporary.Open()
-    if bad then raise (IOException("outside Catch.Run"))
+    if host.Length > 5 then raise (Refused(host.Trim()))
 
 let badAddress (host: string) =
     use scope = Temporary.Open()

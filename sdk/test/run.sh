@@ -6650,7 +6650,7 @@ test_temporary_network() {
             fi
             for guard in Address Text Alias Socket Stream Client Error Throw Endpoint TimedEndpoint TimedSocket Outer Async; do
                 case "$guard" in
-                    Throw) expect='ZERO036: .*[Bb]adThrow .*IOException.ctor' ;;
+                    Throw) expect='ZERO036: .*[Bb]adThrow .*Refused.ctor' ;;
                     Alias) expect='ZERO036: .*[Bb]adAlias .*Object.ToString' ;;
                     Endpoint|TimedEndpoint|TimedSocket) expect="ZERO036: .*[Bb]ad$guard .*TryConnect" ;;
                     Outer) expect='ZERO036: .*[Bb]adOuter .*TcpClient.GetStream' ;;
