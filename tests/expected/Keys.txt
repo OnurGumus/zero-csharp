@@ -5,7 +5,7 @@ Hello, world!
 -7
 Your name? Hello, Ada.
 Read: x
-KeyAvailable: True
+KeyAvailable: True, IsInputRedirected: True
 echoed: a
 first: 65 'a'
 key  90 char   90 shift 1 alt 0 ctrl 0

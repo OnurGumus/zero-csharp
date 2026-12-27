@@ -154,6 +154,15 @@ namespace System
         /// <summary>Whether a key waits for ReadKey, without waiting for one.</summary>
         public static bool KeyAvailable => global::In.KeyAvailable();
 
+        /// <summary>Whether input comes from a file or a pipe, not a terminal.</summary>
+        public static bool IsInputRedirected => global::In.IsRedirected(0);
+
+        /// <summary>Whether output goes to a file or a pipe: leave out colors and progress bars then.</summary>
+        public static bool IsOutputRedirected => global::In.IsRedirected(1);
+
+        /// <summary>The same for standard error.</summary>
+        public static bool IsErrorRedirected => global::In.IsRedirected(2);
+
         /// <summary>
         /// Standard error, as a writer. Each Write and WriteLine goes out at once,
         /// after what Console.Write and Out hold, so the two stay in order when

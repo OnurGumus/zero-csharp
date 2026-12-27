@@ -27,6 +27,9 @@ public static partial class In
     [DllImport("libc")] static unsafe extern void cfmakeraw(byte* termios);
     [DllImport("libc")] static unsafe extern int poll(PollFd* fds, nuint count, int timeout);
 
+    /// <summary>Whether standard input, output or error (0, 1, 2) isn't a terminal.</summary>
+    internal static bool IsRedirected(int stream) => isatty(stream) != 1;
+
     struct PollFd
     {
         public int Fd;
