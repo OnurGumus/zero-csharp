@@ -254,6 +254,14 @@ namespace System.Runtime.CompilerServices
 
     public sealed class ParamCollectionAttribute : Attribute { }
 
+    // Of the overloads that fit a call, the compiler takes the highest priority.
+    [AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor | AttributeTargets.Property)]
+    public sealed class OverloadResolutionPriorityAttribute : Attribute
+    {
+        public OverloadResolutionPriorityAttribute(int priority) => Priority = priority;
+        public int Priority { get; }
+    }
+
     [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
     public sealed class CollectionBuilderAttribute : Attribute
     {
