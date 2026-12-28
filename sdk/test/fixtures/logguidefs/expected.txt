@@ -5,3 +5,7 @@ info: Startup[0]
 {"EventId":0,"LogLevel":"Information","Category":"Shop","Message":"Order 42 costs 12.5","State":{"Id":42,"Price":12.5,"{OriginalFormat}":"Order {Id} costs {Price}"},"Scopes":[{"Message":"request 7","RequestId":7,"{OriginalFormat}":"request {RequestId}"}]}
 dbug: Shop.Orders[0]
       shown
+info: Enums[0]
+      stage Sent
+info: Enums[0]
+      note Red

@@ -6,9 +6,12 @@ namespace ZeroBitcode;
 
 // The types a program turns into text inside its own generic code. In
 // "show<'T> value = value.ToString()" only the callers know what 'T is, and one
-// of them can be generic itself. Generic code of a library isn't followed.
+// of them can be generic itself. Generic code of a library isn't followed, but
+// the values of a log message are known to become text.
 static class FormattedTypes
 {
+    internal const string LogMethods = "Microsoft.Extensions.Logging.LoggerExtensions";
+
     // A box, or a direct call of ToString.
     internal static TypeReference? Of(Op op) => op.Operand is TypeReference t &&
         (op.OpCode.Code == Code.Box || (op.OpCode.Code == Code.Constrained &&
@@ -22,6 +25,7 @@ static class FormattedTypes
     {
         var formatted = new HashSet<GenericParameter>();
         var given = new Dictionary<GenericParameter, List<TypeReference>>();
+        var logged = new List<TypeReference>();
         void Give(IGenericParameterProvider? definition, IList<TypeReference> arguments)
         {
             for (int i = 0; i < arguments.Count; i++)
@@ -51,6 +55,10 @@ static class FormattedTypes
                         Look(type);
                         break;
                     case MethodReference call:
+                        if (call is GenericInstanceMethod { DeclaringType.FullName: LogMethods } log)
+                            foreach (var type in log.GenericArguments)
+                                if (Boxed(type) is GenericParameter value) formatted.Add(value);
+                                else logged.Add(type);
                         if (call is GenericInstanceMethod generic)
                             Give(call.DeclaringType.GetElementType() is TypeDefinition
                                 ? generic.ElementMethod.Resolve() : null, generic.GenericArguments);
@@ -61,6 +69,8 @@ static class FormattedTypes
                         break;
                 }
             }
+
+        foreach (var type in logged) yield return type;
 
         // From each formatted parameter back to the types given for it.
         var next = new Queue<GenericParameter>(formatted);

@@ -412,7 +412,8 @@ public sealed class InvocationGenerator : IIncrementalGenerator
     };
 
     static bool Prints(IMethodSymbol method) =>
-        method.ContainingType.ToDisplayString() is "System.Console" or "string" or "System.Text.StringBuilder" or "Out";
+        method.ContainingType.ToDisplayString() is "System.Console" or "string" or "System.Text.StringBuilder" or "Out" or
+            "Microsoft.Extensions.Logging.LoggerExtensions";
 
     static bool Prints(SemanticModel model, ArgumentSyntax argument) =>
         argument.Parent?.Parent is InvocationExpressionSyntax call &&

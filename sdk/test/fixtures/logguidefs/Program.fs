@@ -63,3 +63,23 @@ shop ()
 start ()
 json ()
 levels ()
+
+// Each enum is only ever logged: its names must still be there.
+type Stage =
+    | New = 0
+    | Sent = 1
+
+type Color =
+    | Blue = 0
+    | Red = 1
+
+let note (log: ILogger) (value: 'T) = log.LogInformation("note {A}", value)
+
+let enums () =
+    use factory =
+        LoggerFactory.Create(fun logging -> logging.AddConsole() |> ignore)
+    let log = factory.CreateLogger "Enums"
+    log.LogInformation("stage {A}", Stage.Sent)
+    note log Color.Red
+
+enums ()

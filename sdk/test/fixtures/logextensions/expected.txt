@@ -171,6 +171,12 @@ info: Calls[0]
 info: Calls[0]
       nullable 5 (null) 1.5 Error
 info: Calls[0]
+      enums Sent No
+info: Calls[0]
+      note Red
+info: Calls[0]
+      note Read, Write
+info: Calls[0]
 == colors
 [40m[37mtrce[39m[22m[49m: C[0] color
 [40m[37mdbug[39m[22m[49m: C[0] color

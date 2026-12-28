@@ -83,6 +83,7 @@ Work.Growth(console);
 Console.WriteLine("done");
 
 enum State { New, Sent }
+enum Step { First, Second } // only logged
 
 static class Work
 {
@@ -101,6 +102,9 @@ static class Work
         log.Log(LogLevel.Error, s_paid, "Paid " + name);
         log.LogInformation(new EventId(id, "Event " + name), "With id");
         log.LogDebug(5, "Number {Id:D3}", id);
+        int? count = id, unknown = null;
+        Step? step = Step.Second;
+        log.LogInformation("{Count} {Unknown} {Step} {Next}", count, unknown, step, id == 1 ? Step.First : step);
         if (log.IsEnabled(LogLevel.Trace)) log.LogTrace("Hidden {Name}", name);
     }
 

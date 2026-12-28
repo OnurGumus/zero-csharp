@@ -840,13 +840,11 @@ static partial class TemporaryCheck
                         Follow(op.Next.Next, frame);
                         continue;
                     }
-                    if (!library && op.Operand is VariableDefinition { VariableType: { FullName: ProcessTimeout } timeout } &&
-                        FromCore(timeout) && region.Contains(op.Next) && !targets.Contains(op.Next) &&
-                        op.Next is { OpCode.Code: Code.Initobj, Operand: TypeReference { FullName: ProcessTimeout } zero } &&
-                        FromCore(zero))
+                    if (!library && NewOptional(op, region, targets) is { } filled)
                     {
+                        if (filled != op.Next) CheckRead(op.Next); // the value
                         Assign(local, default);
-                        Follow(op.Next.Next, frame);
+                        Follow(filled.Next, frame);
                         continue;
                     }
                     if (contracts != null && DefaultRequestToken(op, region, targets))
@@ -1351,8 +1349,7 @@ static partial class TemporaryCheck
                         stack.Add(constructed);
                         break;
                     }
-                    if (!library && (DateOperation(ctor) || FromCore(ctor.DeclaringType) &&
-                        ctor.FullName == "System.Void System.Nullable`1<System.TimeSpan>::.ctor(!0)"))
+                    if (!library && (DateOperation(ctor) || OptionalValue(ctor.DeclaringType)))
                     {
                         stack.Add(default);
                         break;

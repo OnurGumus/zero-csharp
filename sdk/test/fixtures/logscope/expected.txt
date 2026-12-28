@@ -14,6 +14,8 @@ info: both[1]
 dbug: both[5]
       Number 001
 info: both[0]
+      1 (null) Second First
+info: both[0]
       Sent order 2
 info: both[0]
       2 Sent 1.50 01/01/1970 00:00:00
@@ -29,6 +31,8 @@ info: both[2]
 dbug: both[5]
       Number 002
 info: both[0]
+      2 (null) Second Second
+info: both[0]
       Sent order 3
 info: both[0]
       3 Sent 1.50 01/01/1970 00:00:00
@@ -43,6 +47,8 @@ info: both[3]
       With id
 dbug: both[5]
       Number 003
+info: both[0]
+      3 (null) Second Second
 info: Orders[0]
       Sent Alice's order
 info: both[0]
@@ -63,7 +69,9 @@ Information 0/ 1 7 1.5 1 (null)
   A=1
   B=7
   C=1.5
-  {OriginalFormat}={A} {B} {C}
+  D=1
+  E=
+  {OriginalFormat}={A} {B} {C} {D} {E}
 Warning 0/ Failed order 1 from before the scope
   Name=order 1
   {OriginalFormat}=Failed {Name}
@@ -74,6 +82,12 @@ Information 1/Event order 1 With id
 Debug 5/ Number 001 
   Id=1
   {OriginalFormat}=Number {Id:D3}
+Information 0/ 1 (null) Second First 
+  Count=1
+  Unknown=
+  Step=Second
+  Next=First
+  {OriginalFormat}={Count} {Unknown} {Step} {Next}
 Information 0/ Sent order 2 
   Name=order 2
   {OriginalFormat}=Sent {Name}
@@ -87,7 +101,9 @@ Information 0/ 2 7 1.5 2 (null)
   A=2
   B=7
   C=1.5
-  {OriginalFormat}={A} {B} {C}
+  D=2
+  E=
+  {OriginalFormat}={A} {B} {C} {D} {E}
 Warning 0/ Failed order 2 from before the scope
   Name=order 2
   {OriginalFormat}=Failed {Name}
@@ -98,6 +114,12 @@ Information 2/Event order 2 With id
 Debug 5/ Number 002 
   Id=2
   {OriginalFormat}=Number {Id:D3}
+Information 0/ 2 (null) Second Second 
+  Count=2
+  Unknown=
+  Step=Second
+  Next=Second
+  {OriginalFormat}={Count} {Unknown} {Step} {Next}
 Information 0/ Sent order 3 
   Name=order 3
   {OriginalFormat}=Sent {Name}
@@ -111,7 +133,9 @@ Information 0/ 3 7 1.5 3 (null)
   A=3
   B=7
   C=1.5
-  {OriginalFormat}={A} {B} {C}
+  D=3
+  E=
+  {OriginalFormat}={A} {B} {C} {D} {E}
 Warning 0/ Failed order 3 from before the scope
   Name=order 3
   {OriginalFormat}=Failed {Name}
@@ -122,6 +146,12 @@ Information 3/Event order 3 With id
 Debug 5/ Number 003 
   Id=3
   {OriginalFormat}=Number {Id:D3}
+Information 0/ 3 (null) Second Second 
+  Count=3
+  Unknown=
+  Step=Second
+  Next=Second
+  {OriginalFormat}={Count} {Unknown} {Step} {Next}
 Information 0/ Sent Alice's order 
   Order=Alice's order
   {OriginalFormat}=Sent {Order}
@@ -191,7 +221,9 @@ Information 0/ 9 7 1.5 9 (null)
   A=9
   B=7
   C=1.5
-  {OriginalFormat}={A} {B} {C}
+  D=9
+  E=
+  {OriginalFormat}={A} {B} {C} {D} {E}
 Warning 0/ Failed order 9 from before the scope
   Name=order 9
   {OriginalFormat}=Failed {Name}
@@ -199,6 +231,12 @@ Error 7/Paid Paid order 9
   {OriginalFormat}=Paid order 9
 Information 9/Event order 9 With id 
   {OriginalFormat}=With id
+Information 0/ 9 (null) Second Second 
+  Count=9
+  Unknown=
+  Step=Second
+  Next=Second
+  {OriginalFormat}={Count} {Unknown} {Step} {Next}
 3150 messages alone
 1050 messages, 25910 characters
 info: console[0]

@@ -82,6 +82,9 @@ Part("calls", b => b.AddConsole(), f =>
     int? count = 5, unknown = null;
     decimal? price = 1.50m;
     log.LogInformation("nullable {A} {B} {C:F1} {D}", count, unknown, price, (LogLevel?)LogLevel.Error);
+    log.LogInformation("enums {A} {B}", Stage.Sent, (Reply?)Reply.No);
+    Note(log, Color.Red);
+    Later(log, Rights.Read | Rights.Write);
     log.LogInformation("");
 });
 Part("colors", b => b.AddSimpleConsole(o => { o.ColorBehavior = LoggerColorBehavior.Enabled; o.SingleLine = true; })
@@ -221,6 +224,9 @@ static void Part(string title, Action<ILoggingBuilder> configure, Action<ILogger
     run(factory);
 }
 
+static void Note<T>(ILogger log, T value) => log.LogInformation("note {A}", value);
+static void Later<T>(ILogger log, T value) { using (log.BeginScope("later {A}", value)) Note(log, value); }
+
 void Messages(string title, Action<ILoggingBuilder> add)
 {
     Console.WriteLine("== " + title);
@@ -279,6 +285,12 @@ static async Task Inner(ILogger log)
         log.LogInformation("after a wait");
     }
 }
+
+// Each is only ever logged: its names must still be there.
+enum Stage { New, Sent }
+enum Reply { Yes, No }
+enum Color { Blue, Red }
+[Flags] enum Rights { None, Read, Write }
 
 class FailProvider(string? closing = null, string? asked = null) : ILoggerProvider
 {
