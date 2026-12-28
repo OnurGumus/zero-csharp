@@ -8,11 +8,13 @@ static partial class TemporaryCheck
 {
     // The delegate and its receiver need not have the same lifetime. A
     // delegate made inside the scope can point at an older capture object.
-    sealed record Callback(MethodDefinition Target, TemporaryOrigin Bound)
+    // Printers: the fields of the function that hold a checked printf
+    // function, one bit for each.
+    sealed record Callback(MethodDefinition Target, TemporaryOrigin Bound, ulong Printers = 0)
     {
         public static Callback? Join(Callback? a, Callback? b) =>
             a != null && a.Target == b?.Target
-                ? new Callback(a.Target, TemporaryFlow.Join(a.Bound, b.Bound))
+                ? new Callback(a.Target, TemporaryFlow.Join(a.Bound, b.Bound), a.Printers & b.Printers)
                 : null;
     }
 
@@ -74,10 +76,12 @@ static partial class TemporaryCheck
         type is GenericInstanceType g && g.Scope.Name == "FSharp.Core" &&
         g.ElementType.FullName == "Microsoft.FSharp.Core.FSharpFunc`2";
 
+    // The code of a function the compiler made. One of several arguments
+    // (OptimizedClosures) takes them together: Apply wants exactly these.
     static MethodDefinition? FSharpInvoke(MethodDefinition ctor)
     {
         var type = ctor.DeclaringType;
-        if (!type.IsSealed || !IsFSharpFunction(type.BaseType) ||
+        if (!type.IsSealed || !IsFSharpFunction(type.BaseType) && !IsOptimizedFunction(type.BaseType) ||
             !ctor.CustomAttributes.Any(a => a.AttributeType.FullName ==
                 "System.Runtime.CompilerServices.CompilerGeneratedAttribute")) return null;
         // Refuse ambiguous dispatch, including explicit method overrides.
@@ -86,7 +90,8 @@ static partial class TemporaryCheck
         {
             if (m.HasOverrides) return null;
             if (m.Name != "Invoke") continue;
-            if (invoke != null || !m.IsVirtual || m.IsNewSlot || m.Parameters.Count != 1) return null;
+            if (invoke != null || !m.IsVirtual || m.IsNewSlot ||
+                m.Parameters.Count != ((GenericInstanceType)type.BaseType).GenericArguments.Count - 1) return null;
             invoke = m;
         }
         return invoke;
@@ -102,6 +107,9 @@ static partial class TemporaryCheck
     static Value Apply(MethodDefinition method, Op op, Value function, Value[] arguments, int depth,
         Lazy<HashSet<string>>? contracts, bool catchAction = false)
     {
+        // Array.iter (printfn "%d"): checked where it was made.
+        if (function.Receiver == TemporaryReceiver.Printer)
+            return new Value(TemporaryOrigin.Alias, "a printf's result");
         if (function.Function is not { } callback || !callback.Target.HasBody ||
             depth >= 12 || callback.Target.Parameters.Count != arguments.Length)
             throw Unknown(method, op, "an unresolved callback");
@@ -119,7 +127,7 @@ static partial class TemporaryCheck
             nested = [.. target.Body.ExceptionHandlers];
         }
         var receiver = callback.Bound == TemporaryOrigin.Outside
-            ? default : new Value(callback.Bound, function.Source);
+            ? default : new Value(callback.Bound, function.Source, Function: callback.Printers != 0 ? callback : null);
         Value[] inputs = target.HasThis ? [receiver, .. arguments] : arguments;
         // Catch.Run handles a throw-only Action and ignores its void result.
         return Analyze(target, target.Body.Instructions.ToArray(), inputs, depth + 1, -1, contracts, nested,

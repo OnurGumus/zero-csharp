@@ -5343,6 +5343,7 @@ check_temporary_contracts() {
     for method in "$@"; do
         expected=$diagnostic
         if [ "$kind" = certificates ] && [ "$method" = Roots ]; then expected='ZERO035: .*X509Certificate2Collection::Add'; fi
+        if [ "$kind" = console ] && [ "$method" = Buffer ]; then expected='ZERO035: .*In::Peek.*newarr'; fi
         if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$copy/$method.dll" "$copy/new.txt" > "$LOG" 2>&1 ||
            ! grep -q "$expected" "$LOG"; then
             fail "$name" "generated a contract for retaining $method"; return 1
@@ -6887,6 +6888,172 @@ test_temporary_file_operations() {
     pass "$name"
 }
 
+# Console.ReadLine and Console.Read read standard input for a warm-up round
+# and 100 measured ones, then the end of the input.
+test_temporary_console() {
+    local name="temporary console input" lang project dir opt guard inlined
+    local fixtures=sdk/test/fixtures/temporaryconsole
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "console-$lang")
+        cp "$fixtures/Program.$lang" "$dir/Program.$lang"
+        : > "$dir/input"
+        : > "$dir/expected"
+        for _ in $(seq 101); do
+            cat "$fixtures/input.txt" >> "$dir/input"
+            cat "$fixtures/expected.txt" >> "$dir/expected"
+        done
+        echo "Your name? 0 dishes, 0" >> "$dir/expected"
+        for opt in true false; do
+            # An F# temporary { } is only allowed where the compiler inlines it.
+            inlined=()
+            if [ "$lang-$opt" = fs-true ]; then inlined=(-p:DefineConstants=INLINED); fi
+            if ! run_in "$dir" "console-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true ${inlined[@]+"${inlined[@]}"}; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" bash -c 'exec "$0" < input' "$(exe "bin/Debug/$TFM/$project")") ||
+               ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "console-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang kept console input with Optimize=$opt"; return
+            fi
+            for guard in 'Return .*after disposal' 'Save .*saved' 'Array .*an array element' \
+                'Word .*saved' 'Late .*after disposal'; do
+                if ! grep -q "ZERO035: .*[Bb]ad$guard" "$LOG"; then
+                    fail "$name" "$lang expected ZERO035 for bad$guard with Optimize=$opt"; return
+                fi
+            done
+            for guard in 'Line.*Console.ReadLine' 'Char.*Console.Read\.'; do
+                if [ "$lang" = cs ] && ! grep -q "ZERO036: .*BadAsync$guard" "$LOG"; then
+                    fail "$name" "expected ZERO036 for BadAsync$guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" console temporaryconsole/Retain.fsx Line Builder Buffer || return
+    pass "$name"
+}
+
+# F#'s printf, printfn and sprintf: a warm-up round and 100 measured ones.
+test_temporary_printf() {
+    local name="temporary F# printf" dir opt guard inlined method
+    local fixtures=sdk/test/fixtures/temporaryprintf
+    can_build "$name" || return
+    dir=$(fixture fstemporary printf-fs)
+    cp "$fixtures/Program.fs" "$dir/Program.fs"
+    awk '{print; line[NR]=$0} END {for(i=0;i<100;i++) for(j=1;j<=NR;j++) print line[j]
+        print "before 5\nin 1\n1 1 b\nin 2\n2 2 b\nagain 5\nafter 5\n5 5 a5 c\nbuilt 3"}' \
+        "$fixtures/expected.txt" > "$dir/expected"
+    for opt in true false; do
+        # A temporary { } is only allowed where the compiler inlines it.
+        inlined=()
+        if [ "$opt" = true ]; then inlined=(-p:DefineConstants=INLINED); fi
+        if ! run_in "$dir" "printf-$opt" build --no-incremental -p:Optimize="$opt" \
+            -p:ZeroDebugChecks=true -p:ZeroGuardPages=true ${inlined[@]+"${inlined[@]}"}; then
+            fail "$name" "build with Optimize=$opt"; return
+        fi
+        LOG=$dir/result
+        if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/fstemporary")") ||
+           ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+            fail "$name" "execution with Optimize=$opt"; return
+        fi
+        cp "$dir/bin/Debug/$TFM/fstemporary.dll" "$dir/good-$opt.dll"
+        if run_in "$dir" "printf-$opt-reject" build -p:ZeroBuildsNative=false \
+            -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+            fail "$name" "accepted unsafe printf calls with Optimize=$opt"; return
+        fi
+        for guard in '35: .*badReturn .*after disposal' "35: .*badSave .*field 'saved'" \
+            "35: .*badPartial .*field 'printer'" '36: .*badError .*eprintf' '36: .*badObject .*type Dish' \
+            '36: .*badFive .*type Dish' '36: .*badHole .*box' '36: .*badFunction .*%a or %t' \
+            '36: .*badThen .*ksprintf' '36: .*badVia .*ksprintf' \
+            "35: .*badNote .*field 'saved'" "35: .*badLevel.*field 'saved'" '36: .*badFormat .*PrintfFormat' '36: .*badArray .*format values' \
+            '36: .*badBranch .*ToString' \
+            '36: .*badCaptures .*get_Captures' '36: .*badSink' \
+            '36: .*badExposed ' '35: .*badLater .*after disposal' '35: .*badShow .*after disposal' \
+            '36: .*badBeside.* an unresolved callback' '36: .*badEither.* an unresolved callback'; do
+            if ! grep -q "ZERO0$guard" "$LOG"; then
+                fail "$name" "expected ZERO0$guard with Optimize=$opt"; return
+            fi
+        done
+    done
+    cp "$fixtures/Handlers.fs" "$dir/Program.fs"
+    echo "  Ada " > "$dir/input"
+    printf '%s\n' 'cell 5' 'done 0' 2 'no cell 7' 'done 7' -1 '<6>' nothing caught 'read Ada' 6 'a 5' 'b 7' > "$dir/expected"
+    for opt in true false; do
+        if ! run_in "$dir" "printf-$opt-handlers" build --no-incremental -p:Optimize="$opt" \
+            -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+            fail "$name" "handlers build with Optimize=$opt"; return
+        fi
+        LOG=$dir/result
+        if ! (cd "$dir" && run_limited 30 "$LOG" bash -c 'exec "$0" < input' "$(exe "bin/Debug/$TFM/fstemporary")") ||
+           ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+            fail "$name" "handlers execution with Optimize=$opt"; return
+        fi
+        if run_in "$dir" "printf-$opt-handlers-reject" build -p:ZeroBuildsNative=false \
+            -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+            fail "$name" "accepted unsafe handlers with Optimize=$opt"; return
+        fi
+        for guard in Text Catch Finally Box Round Line; do
+            if ! grep -q "ZERO035: .*bad$guard " "$LOG"; then
+                fail "$name" "expected ZERO035 for bad$guard with Optimize=$opt"; return
+            fi
+        done
+    done
+    cp "$fixtures/Target.fs" "$dir/Program.fs"
+    for opt in true false; do
+        if run_in "$dir" "printf-$opt-target" build -p:ZeroBuildsNative=false -p:Optimize="$opt" ||
+           ! grep -q 'ZERO036: .*badTarget .*a printf to PrintfToOut' "$LOG" ||
+           ! grep -q 'ZERO036: .*badUnset .*a printf to PrintfToOut' "$LOG"; then
+            fail "$name" "accepted an output of the program's own with Optimize=$opt"; return
+        fi
+    done
+    # The packaging pass reads the library's side of printf. It must refuse
+    # one that keeps the text, the values or the text's builder, there or on
+    # the way to the console.
+    local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
+    local tools=$payload/tools/zero-bitcode
+    for method in Text Values Builder Captures Jump Dispose ToString Instance Held \
+        Other Again Cell Output Choice Keep Value Copy Struct Generic Around Open Twice Lost Clear Grow \
+        Raw Echo Skip Local Inside; do
+        rm -rf "$WORK/printf-$method"
+        cp -R "$payload/ref" "$WORK/printf-$method"
+    done
+    LOG=$WORK/printf-contracts.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec "$fixtures/Retain.fsx" \
+        "$payload/ref" "$WORK/printf" > "$LOG" 2>&1; then
+        fail "$name" "could not build a retaining printf"; return
+    fi
+    for method in Text Values Builder Captures Jump Dispose ToString Instance Held \
+        Other Again Cell Output Choice Keep Value Copy Struct Generic Around Open Twice Lost Clear Grow \
+        Raw Echo Skip Local Inside; do
+        if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$WORK/printf-$method/BflatLib.dll" \
+            "$WORK/printf-$method/new.txt" > "$LOG" 2>&1 || ! grep -qE 'ZERO035: .*(saved|Holder::|stelem.ref|IDisposable|Once::Held|Twice::|set_[Cc]ontents|Deliver<Keeper>|only return what|leaves a format scope open|out of its format scope|must return null|initobj|ldflda|StringBuilder)|through .*IPrintfTarget::Write' "$LOG"; then
+            fail "$name" "generated a contract for retaining $method"; return
+        fi
+    done
+    # A program that brings such a library gets no printf in a scope at all.
+    for opt in true false; do
+        LOG=$dir/other-$opt.log
+        if ! dotnet "$tools/zero-bitcode.dll" check-temporary "$dir/good-$opt.dll" --references \
+            "$payload/ref/BflatLib.dll" "$payload/ref/System.Private.CoreLib.dll" \
+            "$payload/ref/fsharp/FSharp.Core.dll" "$payload/ref/FSharp.Printf.dll" > "$LOG" 2>&1; then
+            fail "$name" "refused the SDK's own printf with Optimize=$opt"; return
+        fi
+        if dotnet "$tools/zero-bitcode.dll" check-temporary "$dir/good-$opt.dll" --references \
+            "$payload/ref/BflatLib.dll" "$payload/ref/System.Private.CoreLib.dll" \
+            "$payload/ref/fsharp/FSharp.Core.dll" "$WORK/printf-Text/FSharp.Printf.dll" > "$LOG" 2>&1 ||
+           ! grep -q 'ZERO036: .*handed ' "$LOG" || ! grep -q 'ZERO036: .*order ' "$LOG"; then
+            fail "$name" "accepted a printf that keeps its text with Optimize=$opt"; return
+        fi
+    done
+    pass "$name"
+}
+
 test_temporary_recovery() {
     local name="temporary file recovery" lang project dir opt expect
     can_build "$name" || return
@@ -8245,7 +8412,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_script temporary_compression temporary_database temporary_arrays temporary_tensors temporary_processes temporary_network temporary_tls temporary_certificates temporary_crypto temporary_file_operations temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_script temporary_compression temporary_database temporary_arrays temporary_tensors temporary_processes temporary_network temporary_tls temporary_certificates temporary_crypto temporary_file_operations temporary_console temporary_printf temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database
