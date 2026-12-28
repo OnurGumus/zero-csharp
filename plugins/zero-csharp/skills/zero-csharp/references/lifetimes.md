@@ -21,6 +21,13 @@ directly. C# console interpolation can also write string and built-in
 numeric values. Keep custom formatters, object overloads and composite
 formatting outside the scope because they can call user code.
 
+SDK 0.29.0 also checks `Console.ReadLine()`, new strings added to a list of
+the same scope, `foreach` over a list, a scope inside such a loop, and
+`try`, `catch` and `finally` beside the scope. In F#, `printf`, `printfn`
+and `sprintf` work with numbers, strings, `bool`, `char` and `decimal`, but
+not with records or options. SDK 0.28.0 can accept a `finally` that stores
+temporary data in an older object after a throw, so prefer 0.29.0 or later.
+
 - **ZERO035** indicates a possible escape or use after disposal. Look for
   stores in outer objects, callbacks, static fields and returned values.
 - **ZERO036** means the checker couldn't verify the operation. Move logging

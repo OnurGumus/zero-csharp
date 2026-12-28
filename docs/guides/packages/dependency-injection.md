@@ -333,7 +333,7 @@ services.AddScoped(typedefof<IStore<_>>, typedefof<Store<_>>) |> ignore
 type Checkout(orders: IStore<Order>, customers: IStore<Customer>) = class end
 ```
 
-This is called an open generic type, and you need an SDK newer than 0.28.0 for it. `Checkout` gets a `Store<Order>`
+This is called an open generic type, and you need SDK 0.29.0 or later for it. `Checkout` gets a `Store<Order>`
 and a `Store<Customer>`. The build sees which ones your program asks for, and prepares those:
 
 ```text
