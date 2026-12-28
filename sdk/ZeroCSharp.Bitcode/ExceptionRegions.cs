@@ -577,6 +577,9 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     // kept[0] = last = value
                     else if (value.OpCode.Code is Code.Stloc or Code.Starg or Code.Stsfld && value.Previous?.OpCode.Code == Code.Dup &&
                         !Jumps[value].Any()) Before(value.Previous);
+                    // some ? null : scope, as an IDisposable: stored in a local of that type and read back.
+                    else if (value.OpCode.Code is Code.Ldloc && value.Previous is { OpCode.Code: Code.Stloc } kept &&
+                        kept.Operand == value.Operand && !Jumps[value].Any()) Before(kept);
                     else found.Add(value.OpCode.FlowControl == FlowControl.Cond_Branch ? null : value);
                 }
                 foreach (var jump in Jumps[at])

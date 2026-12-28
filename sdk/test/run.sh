@@ -1449,6 +1449,11 @@ static class Arrays
 #elif NULLED
             IServiceScope? scope = provider.CreateScope();
             kept[0] = (object?)scope ?? "none";
+#elif TYPED
+            owned[0] = some ? null : provider.CreateScope();
+#elif TYPEDNULL
+            IServiceScope? scope = provider.CreateScope();
+            owned[0] = (IDisposable?)scope ?? owned[0];
 #elif ASSIGNED
             object opened;
             kept[0] = opened = provider.CreateScope();
@@ -1473,6 +1478,8 @@ static class Arrays
             kept[6] = last = Compute();
             owned[0] = (IDisposable)Compute();
             owned[0] = Compute() as IDisposable;
+            owned[0] = some ? null : owned[0];
+            owned[0] = some ? plugin as IDisposable : new System.IO.MemoryStream();
             owned[0] = plugin as IDisposable;
             owned[0] = (IDisposable)(object)new System.IO.MemoryStream();
             throw new InvalidOperationException("after");
@@ -1482,7 +1489,7 @@ static class Arrays
 }
 EOF
     if ! run_in "$dir" injection-csarray run || ! grep -q "after 55annFalse" "$LOG"; then fail "$name" "a C# array of objects in a try failed"; return; fi
-    for kind in BRANCH CAST NULLED ASSIGNED HOLDER HOLDERMADE; do
+    for kind in BRANCH CAST NULLED TYPED TYPEDNULL ASSIGNED HOLDER HOLDERMADE; do
         if run_in "$dir" "injection-csarray-$kind" build -p:DefineConstants="$kind" || ! grep -q 'ZERO039.*Fill.*ServiceScope' "$LOG"; then
             fail "$name" "a scope went into a C# array ($kind)"; return
         fi
