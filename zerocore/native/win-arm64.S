@@ -10,7 +10,9 @@
 // A garbage collector needs to know about every such store, so the compiler
 // routes them through these functions and passes arguments in registers of
 // its own choosing. That calling convention is why they're in assembly.
-// Without a garbage collector they only have to do the store.
+// Without a garbage collector they only have to do the store, but in order, as
+// .NET does: a thread that reads the reference must find the object whole (its
+// type, its fields), so all that was written before it goes first (stlr).
 
     .text
 
@@ -20,7 +22,8 @@
     .global RhpCheckedAssignRefArm64
 RhpAssignRefArm64:
 RhpCheckedAssignRefArm64:
-    str     x15, [x14], #8
+    stlr    x15, [x14]
+    add     x14, x14, #8
     ret
 
 // Copying a reference from one place to another (struct copies).
@@ -30,7 +33,8 @@ RhpCheckedAssignRefArm64:
     .global RhpByRefAssignRefArm64
 RhpByRefAssignRefArm64:
     ldr     x15, [x13], #8
-    str     x15, [x14], #8
+    stlr    x15, [x14]
+    add     x14, x14, #8
     ret
 
 // Calling an interface method on an object whose type isn't known at build
