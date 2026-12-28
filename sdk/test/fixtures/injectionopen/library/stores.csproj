@@ -1,0 +1,11 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- For this library only: the program that uses it doesn't have it. -->
+    <ProjectReference Include="../optional/optional.csproj" PrivateAssets="all" />
+    <PackageReference Include="ZeroCSharp.DependencyInjection" Version="$(ZeroSdkVersion)" />
+  </ItemGroup>
+</Project>

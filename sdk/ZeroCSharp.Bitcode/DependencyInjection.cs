@@ -66,6 +66,7 @@ sealed partial class Reflection
             instruction.Operand = replacement;
         }
         foreach (var (method, instruction, items) in openItems) NameItems(method, instruction, items);
+        WriteKnownServices();
         var factories = FactoryCode();
         foreach (var method in module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody))
             CheckDelegates(method, factories.Contains(method));
@@ -212,7 +213,7 @@ sealed partial class Reflection
     static string DotnetName(TypeReference type) => type switch
     {
         GenericInstanceType g => DotnetName(g.ElementType) + "[" + string.Join(",", g.GenericArguments.Select(DotnetName)) + "]",
-        ArrayType a => DotnetName(a.ElementType) + a.FullName[a.ElementType.FullName.Length..],
+        ArrayType a => DotnetName(a.ElementType) + "[" + new string(',', a.Rank - 1) + "]",
         _ => type.FullName.Replace('/', '+')
     };
 
@@ -263,7 +264,7 @@ sealed partial class Reflection
         return method;
     }
 
-    // Close refuses what it can't fill in, such as T[,] or a ref T.
+    // Close refuses what it can't fill in, such as a ref T.
     static bool IsService(TypeReference parameter, TypeReference owner) =>
         Supported(parameter) && Closes(parameter) && Supported(Close(parameter, owner));
 
@@ -271,9 +272,26 @@ sealed partial class Reflection
     {
         GenericParameter => true,
         GenericInstanceType generic => generic.GenericArguments.All(Closes),
-        ArrayType { IsVector: true } array => Closes(array.ElementType),
+        ArrayType array => Closes(array.ElementType),
         _ => !type.ContainsGenericParameter
     };
+
+    static bool Disposes(TypeReference type) =>
+        Interfaces(type).Any(i => i.FullName is "System.IDisposable" or "System.IAsyncDisposable");
+
+    // The public ones, most parameters first. None that can be used is an
+    // error only if the container is sure to need one.
+    static MethodDefinition[] Constructors(TypeReference type, bool needed = true)
+    {
+        var all = type.Resolve().Methods.Where(m => m.IsConstructor && m.IsPublic && !m.IsStatic).ToArray();
+        // One with a span or a ref can't be used, but another may do.
+        var constructors = all.Where(m => m.Parameters.All(p => IsService(p.ParameterType, type)))
+            .OrderByDescending(m => m.Parameters.Count).ToArray();
+        if (needed && constructors.Length == 0 && all.Length > 0)
+            throw InjectionError($"{DotnetName(type)}: a constructor parameter of type " +
+                $"{all[0].Parameters.First(p => !IsService(p.ParameterType, type)).ParameterType} can't be a service");
+        return constructors;
+    }
 
     MethodDefinition Registration(GenericInstanceMethod call)
     {
@@ -285,14 +303,8 @@ sealed partial class Reflection
         int lifetime = call.Name.EndsWith("Singleton", StringComparison.Ordinal) ? 0
             : call.Name.EndsWith("Scoped", StringComparison.Ordinal) ? 1 : 2;
         bool returns = call.ReturnType.MetadataType != MetadataType.Void;
-        bool disposes = Interfaces(type).Any(i => i.FullName is "System.IDisposable" or "System.IAsyncDisposable");
-        var all = definition.Methods.Where(m => m.IsConstructor && m.IsPublic && !m.IsStatic).ToArray();
-        // One with a span or a ref can't be used, but another may do.
-        var constructors = all.Where(m => m.Parameters.All(p => IsService(p.ParameterType, type)))
-            .OrderByDescending(m => m.Parameters.Count).ToArray();
-        if (constructors.Length == 0 && all.Length > 0)
-            throw InjectionError($"{DotnetName(type)}: a constructor parameter of type " +
-                $"{all[0].Parameters.First(p => !IsService(p.ParameterType, type)).ParameterType} can't be a service");
+        bool disposes = Disposes(type);
+        var constructors = Constructors(type);
         var create = NewFactory("Register" + registrations.Count, returns
             ? module.ImportReference(call.Resolve().ReturnType) : SystemType("Void"));
         create.Parameters.Add(new ParameterDefinition(module.ImportReference(call.Resolve().Parameters[0].ParameterType)));
@@ -305,6 +317,16 @@ sealed partial class Reflection
         EmitType(il, type);
         il.Emit(OpCodes.Ldstr, DotnetName(type));
         il.Emit(disposes ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0);
+        EmitConstructors(il, constructors, type);
+        il.Emit(OpCodes.Call, Generic(InjectionMethod("ServiceRegistration", "Add"), service));
+        if (!returns) il.Emit(OpCodes.Pop);
+        il.Emit(OpCodes.Ret);
+        return create;
+    }
+
+    // new ServiceConstructor[] { ... }
+    void EmitConstructors(ILProcessor il, MethodDefinition[] constructors, TypeReference type)
+    {
         var constructor = InjectionMethod("ServiceConstructor", ".ctor");
         il.Emit(OpCodes.Ldc_I4, constructors.Length);
         il.Emit(OpCodes.Newarr, constructor.DeclaringType);
@@ -317,10 +339,6 @@ sealed partial class Reflection
             il.Emit(OpCodes.Newobj, constructor);
             il.Emit(OpCodes.Stelem_Ref);
         }
-        il.Emit(OpCodes.Call, Generic(InjectionMethod("ServiceRegistration", "Add"), service));
-        if (!returns) il.Emit(OpCodes.Pop);
-        il.Emit(OpCodes.Ret);
-        return create;
     }
 
     // A parameter's default as IL can load it. decimal's is an attribute.
@@ -366,6 +384,7 @@ sealed partial class Reflection
             il.Emit(OpCodes.Call, Generic(InjectionMethod("ServiceArguments", HasDefault(parameter) ? "GetOr" : "Get"), type));
         }
         il.Emit(OpCodes.Newobj, Bind(module, constructor, owner));
+        if (owner.Resolve().IsValueType) il.Emit(OpCodes.Box, module.ImportReference(owner));
         il.Emit(OpCodes.Ret);
 
         var make = new MethodReference(".ctor", SystemType("Void"), callback) { HasThis = true };

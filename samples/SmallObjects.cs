@@ -208,6 +208,13 @@ public static class Program
         Check("generic class of a reference type", stringBox is Box<string> s && s.Value == "hi"
             && !(stringBox is Box<int>));
         Check("generic method", Pick(Opaque(1) == 1, 1, 2) == 1 && Pick(Opaque(1) == 2, "a", "b") == "b");
+        Type closed = intBox.GetType(), open = typeof(Box<>);
+        Check("generic type definition", closed.IsGenericType && !closed.IsGenericTypeDefinition
+            && open.IsGenericType && open.IsGenericTypeDefinition && closed != open
+            && closed.GetGenericTypeDefinition() == open && open.GetGenericTypeDefinition() == open
+            && stringBox.GetType().GetGenericTypeDefinition() == open
+            && typeof(IBox<int>).GetGenericTypeDefinition() == typeof(IBox<>)
+            && !Opaque((object)"text").GetType().IsGenericType);
         object boxed = Opaque((object)7);
         Check("boxing and unboxing", boxed is int && (int)boxed == 7 && !(boxed is long));
         object boxedPoint = Opaque(new Point(1, 2));

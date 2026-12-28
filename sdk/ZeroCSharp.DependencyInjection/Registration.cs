@@ -30,20 +30,72 @@ namespace Microsoft.Extensions.DependencyInjection
         internal readonly ServiceContract? Contract; // knows IEnumerable of the service
         internal readonly ServiceConstructor[]? Constructors;
         internal readonly bool Disposes; // whether what it makes may be IDisposable
+        internal readonly string? Mismatch; // the class isn't the service
         readonly string? _implementationName;
 
         public ServiceDescriptor(Type serviceType, object instance)
         {
             ArgumentNullException.ThrowIfNull(serviceType);
             ArgumentNullException.ThrowIfNull(instance);
+            Contract = TypeRegistrations.Used?.Contract(serviceType);
             ServiceType = serviceType;
             ImplementationInstance = instance;
+            Mismatch = TypeRegistrations.Used?.Mismatch(serviceType, instance);
         }
+
+        /// <summary>Both types may be open: typeof(IStore&lt;&gt;) and typeof(Store&lt;&gt;).</summary>
+        public ServiceDescriptor(Type serviceType, Type implementationType, ServiceLifetime lifetime)
+        {
+            ArgumentNullException.ThrowIfNull(serviceType);
+            ArgumentNullException.ThrowIfNull(implementationType);
+            Contract = KnownServices.Types.Contract(serviceType);
+            ServiceType = serviceType;
+            ImplementationType = implementationType;
+            Lifetime = lifetime;
+            if (KnownServices.Types.Open(implementationType) is { } open)
+            {
+                _implementationName = open.Name;
+                return;
+            }
+            // .NET reads the constructors from any Type. Here the build must
+            // have seen which class it is.
+            KnownClass known = KnownServices.Implementation(implementationType)
+                ?? throw new InvalidOperationException("The build doesn't know the constructors of the class registered for '"
+                    + ServiceName + "'. Write its typeof(...) in the method that registers it.");
+            _implementationName = known.Name;
+            Disposes = known.Disposes;
+            Constructors = known.Constructors;
+            if (Constructors != null && Contract != null && !known.Services.Contains(serviceType))
+                Mismatch = NotConvertible(known.Name, ServiceName);
+        }
+
+        internal static string NotConvertible(string implementation, string service) =>
+            "Implementation type '" + implementation + "' can't be converted to service type '" + service + "'";
+
+        public static ServiceDescriptor Describe(Type serviceType, Type implementationType, ServiceLifetime lifetime) =>
+            new(serviceType, implementationType, lifetime);
+        public static ServiceDescriptor Describe(Type serviceType, Func<IServiceProvider, object> implementationFactory,
+            ServiceLifetime lifetime) => new(serviceType, implementationFactory, lifetime);
+        public static ServiceDescriptor Singleton(Type service, Type implementationType) =>
+            new(service, implementationType, ServiceLifetime.Singleton);
+        public static ServiceDescriptor Singleton(Type serviceType, object implementationInstance) =>
+            new(serviceType, implementationInstance);
+        public static ServiceDescriptor Singleton(Type serviceType, Func<IServiceProvider, object> implementationFactory) =>
+            new(serviceType, implementationFactory, ServiceLifetime.Singleton);
+        public static ServiceDescriptor Scoped(Type service, Func<IServiceProvider, object> implementationFactory) =>
+            new(service, implementationFactory, ServiceLifetime.Scoped);
+        public static ServiceDescriptor Transient(Type service, Func<IServiceProvider, object> implementationFactory) =>
+            new(service, implementationFactory, ServiceLifetime.Transient);
+        public static ServiceDescriptor Scoped(Type service, Type implementationType) =>
+            new(service, implementationType, ServiceLifetime.Scoped);
+        public static ServiceDescriptor Transient(Type service, Type implementationType) =>
+            new(service, implementationType, ServiceLifetime.Transient);
 
         public ServiceDescriptor(Type serviceType, Func<IServiceProvider, object> factory, ServiceLifetime lifetime)
         {
             ArgumentNullException.ThrowIfNull(serviceType);
             ArgumentNullException.ThrowIfNull(factory);
+            Contract = TypeRegistrations.Used?.Contract(serviceType);
             ServiceType = serviceType;
             ImplementationFactory = factory;
             Lifetime = lifetime;
@@ -74,7 +126,7 @@ namespace Microsoft.Extensions.DependencyInjection
         public object? ImplementationInstance { get; }
         public Func<IServiceProvider, object>? ImplementationFactory { get; }
 
-        internal string ServiceName => Contract?.Name ?? "type";
+        internal string ServiceName => Contract?.Name ?? TypeRegistrations.Used?.Open(ServiceType)?.Name ?? "type";
         internal string ImplementationName => _implementationName ?? ServiceName;
 
         public override string ToString()
@@ -176,6 +228,55 @@ namespace Microsoft.Extensions.DependencyInjection
             return services;
         }
 
+        public static IServiceCollection AddSingleton(this IServiceCollection services, Type serviceType, Type implementationType) =>
+            Add(services, serviceType, implementationType, ServiceLifetime.Singleton);
+        public static IServiceCollection AddSingleton(this IServiceCollection services, Type serviceType) =>
+            Add(services, serviceType, serviceType, ServiceLifetime.Singleton);
+        public static IServiceCollection AddSingleton(this IServiceCollection services, Type serviceType,
+            Func<IServiceProvider, object> implementationFactory)
+        {
+            ArgumentNullException.ThrowIfNull(services);
+            services.Add(new ServiceDescriptor(serviceType, implementationFactory, ServiceLifetime.Singleton));
+            return services;
+        }
+        public static IServiceCollection AddScoped(this IServiceCollection services, Type serviceType, Type implementationType) =>
+            Add(services, serviceType, implementationType, ServiceLifetime.Scoped);
+        public static IServiceCollection AddScoped(this IServiceCollection services, Type serviceType) =>
+            Add(services, serviceType, serviceType, ServiceLifetime.Scoped);
+        public static IServiceCollection AddScoped(this IServiceCollection services, Type serviceType,
+            Func<IServiceProvider, object> implementationFactory)
+        {
+            ArgumentNullException.ThrowIfNull(services);
+            services.Add(new ServiceDescriptor(serviceType, implementationFactory, ServiceLifetime.Scoped));
+            return services;
+        }
+        public static IServiceCollection AddTransient(this IServiceCollection services, Type serviceType, Type implementationType) =>
+            Add(services, serviceType, implementationType, ServiceLifetime.Transient);
+        public static IServiceCollection AddTransient(this IServiceCollection services, Type serviceType) =>
+            Add(services, serviceType, serviceType, ServiceLifetime.Transient);
+        public static IServiceCollection AddTransient(this IServiceCollection services, Type serviceType,
+            Func<IServiceProvider, object> implementationFactory)
+        {
+            ArgumentNullException.ThrowIfNull(services);
+            services.Add(new ServiceDescriptor(serviceType, implementationFactory, ServiceLifetime.Transient));
+            return services;
+        }
+
+        public static IServiceCollection AddSingleton(this IServiceCollection services, Type serviceType, object implementationInstance)
+        {
+            ArgumentNullException.ThrowIfNull(services);
+            services.Add(new ServiceDescriptor(serviceType, implementationInstance));
+            return services;
+        }
+
+        static IServiceCollection Add(IServiceCollection services, Type serviceType, Type implementationType,
+            ServiceLifetime lifetime)
+        {
+            ArgumentNullException.ThrowIfNull(services);
+            services.Add(new ServiceDescriptor(serviceType, implementationType, lifetime));
+            return services;
+        }
+
         static IServiceCollection Add<TService>(IServiceCollection services,
             Func<IServiceProvider, object> factory, ServiceLifetime lifetime)
         {
@@ -258,8 +359,10 @@ namespace Microsoft.Extensions.DependencyInjection
         internal override object Collect(ServiceScopeState scope, Service[] items)
         {
             var result = new T[items.Length];
+            // Not into the array itself, which refuses an IShow<object> as an IShow<string>.
+            Span<T> places = result;
             for (int i = 0; i < items.Length; i++)
-                result[i] = (T)scope.Resolve(items[i])!;
+                places[i] = System.Runtime.TypeCast.To<T>(scope.Resolve(items[i]));
             return result;
         }
     }
@@ -295,7 +398,7 @@ namespace Microsoft.Extensions.DependencyInjection
         public T Get<T>(int index)
         {
             object? value = _scope.Resolve(_services[index]!);
-            return value == null ? default! : (T)value;
+            return value == null ? default! : System.Runtime.TypeCast.To<T>(value);
         }
 
         public T GetOr<T>(int index, T fallback) => _services[index] == null ? fallback : Get<T>(index);
@@ -358,12 +461,42 @@ namespace Microsoft.Extensions.DependencyInjection.Extensions
             Func<IServiceProvider, TService> implementationFactory) where TService : class =>
             TryAdd<TService>(collection, implementationFactory, ServiceLifetime.Transient);
 
+        public static void TryAddSingleton(this IServiceCollection collection, Type service, Type implementationType) =>
+            TryAdd(collection, new ServiceDescriptor(service, implementationType, ServiceLifetime.Singleton));
+        public static void TryAddSingleton(this IServiceCollection collection, Type service) =>
+            TryAdd(collection, new ServiceDescriptor(service, service, ServiceLifetime.Singleton));
+        public static void TryAddSingleton(this IServiceCollection collection, Type service,
+            Func<IServiceProvider, object> implementationFactory) =>
+            TryAdd(collection, new ServiceDescriptor(service, implementationFactory, ServiceLifetime.Singleton));
+        public static void TryAddScoped(this IServiceCollection collection, Type service, Type implementationType) =>
+            TryAdd(collection, new ServiceDescriptor(service, implementationType, ServiceLifetime.Scoped));
+        public static void TryAddScoped(this IServiceCollection collection, Type service) =>
+            TryAdd(collection, new ServiceDescriptor(service, service, ServiceLifetime.Scoped));
+        public static void TryAddScoped(this IServiceCollection collection, Type service,
+            Func<IServiceProvider, object> implementationFactory) =>
+            TryAdd(collection, new ServiceDescriptor(service, implementationFactory, ServiceLifetime.Scoped));
+        public static void TryAddTransient(this IServiceCollection collection, Type service, Type implementationType) =>
+            TryAdd(collection, new ServiceDescriptor(service, implementationType, ServiceLifetime.Transient));
+        public static void TryAddTransient(this IServiceCollection collection, Type service) =>
+            TryAdd(collection, new ServiceDescriptor(service, service, ServiceLifetime.Transient));
+        public static void TryAddTransient(this IServiceCollection collection, Type service,
+            Func<IServiceProvider, object> implementationFactory) =>
+            TryAdd(collection, new ServiceDescriptor(service, implementationFactory, ServiceLifetime.Transient));
+
         static void TryAdd<TService>(IServiceCollection collection, Func<IServiceProvider, object> factory,
             ServiceLifetime lifetime)
         {
             ArgumentNullException.ThrowIfNull(collection);
             ArgumentNullException.ThrowIfNull(factory);
             TryAdd(collection, new ServiceDescriptor(ServiceContract.Of<TService>(), factory, lifetime));
+        }
+
+        public static IServiceCollection Add(this IServiceCollection collection, ServiceDescriptor descriptor)
+        {
+            ArgumentNullException.ThrowIfNull(collection);
+            ArgumentNullException.ThrowIfNull(descriptor);
+            ((ICollection<ServiceDescriptor>)collection).Add(descriptor);
+            return collection;
         }
 
         public static void TryAdd(this IServiceCollection collection, ServiceDescriptor descriptor)
