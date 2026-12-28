@@ -11,8 +11,8 @@ every result can be calculated on its own, such as the pixels of an image or the
 On this page you write such a calculation as a C# method, run it on the GPU of an Apple Silicon Mac, and check the
 results on the CPU. You don't have to learn a separate GPU language: the build compiles the same C# file for both.
 
-This feature is experimental. It produces a format of Apple's that isn't documented, so a new version of Xcode can break the build.
-There is also a version for [NVIDIA GPUs](#run-on-nvidia-gpus), which hasn't yet run on a real one.
+The Metal target is experimental. It produces a format of Apple's that isn't documented, so a new version of Xcode can break the build.
+You can also run the same kernels on [NVIDIA GPUs with CUDA](#run-on-nvidia-gpus).
 
 ## How a GPU works
 
@@ -70,7 +70,7 @@ Sum:   4718580 (the CPU says 4718580), 85 us on the GPU
 "us" means microseconds, millionths of a second. The project is an ordinary zero project with one more property, `ZeroGpu`:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.28.0">
+<Project Sdk="ZeroCSharp.Sdk/0.29.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroGpu>Metal</ZeroGpu>
@@ -200,9 +200,11 @@ template does.
 
 ## Run on NVIDIA GPUs
 
-The same kernels can also be built for a Linux machine with an NVIDIA GPU. You change one property, and the C# stays the same. The program then uses CUDA, NVIDIA's system for running code on its GPUs.
+To run the same C# kernels on an NVIDIA GPU, set `ZeroGpu` to `Cuda` and choose the Linux target for your CPU.
 
-**This is not tested on real hardware.** The compiled kernels are checked with NVIDIA's own tool, but no kernel has yet run on an NVIDIA GPU. If you have one and try it, a report is welcome.
+We tested the `zerogpu` template with ZeroCSharp.Sdk 0.28.0 on Linux x64 with an NVIDIA A40.
+All 1,048,576 results from `Saxpy` matched the CPU, and both versions of `Sum` returned 4,718,580.
+The SDK also builds for Linux ARM64. We haven't run that target on NVIDIA hardware.
 
 ### Change the project
 
@@ -247,7 +249,7 @@ If `ptxas`, a tool from the CUDA toolkit, is on your `PATH`, the build uses it t
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-This section is for people working on zero-csharp itself, with a clone of the repository. It builds GPU programs without the SDK packages:
+### Test the Metal samples
 
 ```bash
 ./build.sh --gpu Gpu       # bin/gpu/Gpu
@@ -263,13 +265,21 @@ compiler.
 `samples/Gpu.cs` has eleven kernels, each checked against the CPU and timed against a C# loop. [Targets](../../platforms/targets.html#the-gpu-metal) explains how the
 build works. The kernels are first compiled for a 32-bit target, which is why a buffer is limited to 2 GB.
 
-This section is for people working on zero-csharp itself, with a clone of the repository.
+### Test the CUDA samples
+
+CI builds the Linux programs and checks their PTX with `ptxas`. The runners have no NVIDIA GPU.
+To check only the PTX locally, run `./build.sh --cuda-ptx Gpu`. To run all three samples,
+use a Linux host with the NVIDIA driver and compare the results with the CPU.
 
 ```bash
-./build.sh --cuda-ptx Gpu  # the kernels as PTX, checked by ptxas
-./build.sh --cuda Gpu      # bin/cuda/Gpu, for Linux with an NVIDIA GPU
+./build.sh --cuda Gpu GpuJson GpuGrep
+./bin/cuda/Gpu
+./bin/cuda/GpuJson
+./bin/cuda/GpuGrep
 ```
 
-CI builds `--cuda` and checks the PTX with `ptxas`. No CI machine has an NVIDIA GPU.
+All three passed on an NVIDIA A40 with driver 595.112.13 on Linux x64.
+`GpuJson` checks the string state at every input byte. It covers one stage of JSON parsing.
+`GpuGrep` checks fixed-length ID matches, including two hits on one line.
 
 CUDA starts threads only in whole groups. Metal doesn't start threads outside the grid, so for CUDA each kernel begins with a check that ends them. Buffers are CUDA managed memory.

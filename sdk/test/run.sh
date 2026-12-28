@@ -1974,7 +1974,7 @@ test_gpu_errors() {
     pass "$name"
 }
 
-# ZeroGpu=Cuda (experimental): the zerogpu template's program, built for
+# ZeroGpu=Cuda: the zerogpu template's program, built for
 # NVIDIA GPUs on Linux. It needs a clang 18 or later with the NVPTX backend
 # (Ubuntu 24.04's runners have one) and NativeAOT-LLVM (Docker on a Mac). No
 # runner has an NVIDIA GPU, so on Linux the program must say there's no
@@ -4873,6 +4873,19 @@ test_fsharp_enum_events() {
         '    System.Console.WriteLine("{0}", Job.Paint)' '    0' > "$dir/Program.fs"
     if ! run_in "$dir" fsenumevents-format build -t:Rebuild || [ "$("$program" | tr -d '\r')" != Paint ]; then
         fail "$name" "a boxed enum printed its number"; return
+    fi
+    printf '%s\n' 'type Job = | Paint = 1' '[<EntryPoint>]' 'let main _ =' \
+        '    System.Console.WriteLine(box (System.Nullable Job.Paint))' '    0' > "$dir/Program.fs"
+    if ! run_in "$dir" fsenumevents-nullable build -t:Rebuild || [ "$("$program" | tr -d '\r')" != Paint ]; then
+        fail "$name" "a boxed nullable enum printed its number"; return
+    fi
+    # Only the caller of generic code knows the enum.
+    printf '%s\n' 'open System' 'open System.Runtime.CompilerServices' 'type Job = | Paint = 1' \
+        '[<MethodImpl(MethodImplOptions.NoInlining)>]' "let show (job: Nullable<'T>) = String.Format(\"{0}\", job)" \
+        '[<MethodImpl(MethodImplOptions.NoInlining)>]' "let outer (job: 'T) = show (Nullable job)" \
+        '[<EntryPoint>]' 'let main _ =' '    Console.WriteLine(outer Job.Paint)' '    0' > "$dir/Program.fs"
+    if ! run_in "$dir" fsenumevents-generic build -t:Rebuild || [ "$("$program" | tr -d '\r')" != Paint ]; then
+        fail "$name" "a nullable enum in generic code printed its number"; return
     fi
     pass "$name"
 }

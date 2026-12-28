@@ -166,8 +166,9 @@ leave nothing in memory. But don't store the row first: with `string row = $"...
 
 `printfn` makes no string for the row, but it leaves a small object, 88 bytes in each call. In `arena work { }`,
 that object goes into an [arena](../../reference/glossary.html#arena), a block of memory that you made before, and
-is freed at the closing brace. So 100 calls leave nothing. (A
-[temporary scope](../../memory/temporary/temporary-scopes.html) refuses `printfn` with error `ZERO036`.)
+is freed at the closing brace. So 100 calls leave nothing. (With SDK 0.29.0 or later, a
+[temporary scope](../../memory/temporary/temporary-scopes-newer.html#read-a-line-and-print-the-answer) does the same without an
+arena. Earlier versions refuse `printfn` there with error `ZERO036`.)
 
 Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
 can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).

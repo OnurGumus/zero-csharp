@@ -20,7 +20,6 @@ The first two sections affect almost every program. Read those, and use the rest
 | A list is sorted in another order | [Sorting text](#sorting-text) |
 | The program prints `object` or `type` instead of a name | [Names of types](#names-of-types) |
 | `Casts that need generic variance aren't supported` | [Casts](#casts) |
-| `Boxing a nullable struct isn't supported` | [Casts](#casts) |
 | A hash code is the same in every run | [Hash codes](#hash-codes) |
 | An exception in `Parallel.For` stops the program | [Threads](#threads) |
 | `Avx2.IsSupported` is `false` on a computer that has AVX2 | [Things decided during the build](#things-decided-during-the-build) |
@@ -178,9 +177,6 @@ In F#, the same thing happens with `box names :?> seq<obj>`.
 Cast to the exact type, `IEnumerable<string>`, or make a new sequence with `names.Cast<object>()`. On the Commodore 64,
 the Commander X16 and the Arduino Uno R4, the form that works elsewhere is off by default too.
 [Casts and variance](what-works.html#casts-and-variance) says how to turn it on.
-
-**A nullable value can't be stored in an `object`.** `object o = (int?)5` stops the program with
-`Boxing a nullable struct isn't supported`. Use the value itself: check `HasValue`, then store `Value`.
 
 ## Hash codes
 

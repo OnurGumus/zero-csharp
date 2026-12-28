@@ -38,7 +38,7 @@ To see what a property changed, run `dotnet build -v:n`. The line that starts wi
 | `ZeroTargets` | Builds for several of these with one command ([Build for several targets](../platforms/build-for-another-target.html#build-for-several-targets)) | target names, separated by `;` | none |
 | `NativeLib` | With `OutputType` set to `Library`, makes a native library that C and other languages can call, in the folder `native/` ([Build a native library](../guides/libraries/build-a-native-library.html)) | `Shared` | none: a library for other zero projects |
 | `ZeroDotnetTypes` | With `ZeroTarget=dotnet`, chooses whose `Task`, streams and sockets the program uses ([Build for .NET](../platforms/build-for-dotnet.html)) | `Zero` (this library's) or `Net` (.NET's own) | `Zero` |
-| `ZeroGpu` | Also compiles the methods marked `[RuntimeExport]` for the graphics processor ([Run code on the GPU](../guides/speed/run-code-on-the-gpu.html)) | `Metal` with `osx-arm64`, or `Cuda` with `linux-x64` or `linux-arm64` (experimental) | none |
+| `ZeroGpu` | Also compiles the methods marked `[RuntimeExport]` for the graphics processor ([Run code on the GPU](../guides/speed/run-code-on-the-gpu.html)) | `Metal` with `osx-arm64`, or `Cuda` with `linux-x64` or `linux-arm64` | none |
 
 ## Settings for one target
 
