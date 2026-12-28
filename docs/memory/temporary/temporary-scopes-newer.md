@@ -362,8 +362,10 @@ static bool CountLetters()
     string? line = Console.ReadLine();
     if (line == null) return false;
     var words = new List<string>();
-    foreach (string word in line.Split(' '))
-        words.Add(word.Trim());
+    var options = StringSplitOptions.RemoveEmptyEntries
+                | StringSplitOptions.TrimEntries;
+    foreach (string word in line.Split(' ', options))
+        words.Add(word);
     int letters = 0;
     foreach (string word in words)
         letters += word.Length;
@@ -381,8 +383,11 @@ let countLetters () =
     if isNull line then false
     else
         let words = ResizeArray<string>()
-        for word in line.Split(' ') do
-            words.Add(word.Trim())
+        let options =
+            StringSplitOptions.RemoveEmptyEntries
+            ||| StringSplitOptions.TrimEntries
+        for word in line.Split(' ', options) do
+            words.Add(word)
         let mutable letters = 0
         for word in words do
             letters <- letters + word.Length
