@@ -206,6 +206,25 @@ static class Work
         using var scope = Temporary.Open();
         log.LogInformation("{Value}", value);
     }
+#elif EVENTNUMBER || EVENTMADE
+    static EventId s_event;
+
+    // Nor does it stop being one as the number of an event.
+    public static unsafe void Refused(ILogger log)
+    {
+        using var scope = Temporary.Open();
+        var box = new Box();
+        fixed (int* p = &box.Value)
+        {
+#if EVENTNUMBER
+            s_event = (int)p;
+#else
+            s_event = new EventId((int)p, "address");
+#endif
+        }
+    }
+
+    class Box { public int Value; }
 #elif ADDRESS || ADDRESSLOCAL
     static long? s_kept;
 

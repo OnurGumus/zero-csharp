@@ -1203,7 +1203,8 @@ test_log_extensions() {
     local refused what
     for refused in 'VALUE:value of type Line' 'MANY:array of values' 'DIRECT:ILogger.Log' 'BEGIN:LoggerExtensions.BeginScope' \
         'ENABLED:may call Kept.IsEnabled' 'INHERITED:may call Curious.IsEnabled' 'BASE:may call Asks.IsEnabled' \
-        'DEFAULT:may call ICurious.' 'GENERIC:value of type T' 'ADDRESS:s_kept' 'ADDRESSLOCAL:address-taken'; do
+        'DEFAULT:may call ICurious.' 'GENERIC:value of type T' 'ADDRESS:s_kept' 'ADDRESSLOCAL:address-taken' \
+        'EVENTNUMBER:s_event' 'EVENTMADE:s_event'; do
         what=${refused#*:}
         refused=${refused%%:*}
         if run_in "$dir" "logscope-$refused" build -p:DefineConstants="$refused" ||
@@ -1343,6 +1344,58 @@ test_injection() {
         if run_in "$dir" "injection-$kind" build -p:Case="$kind" ||
            ! grep -q 'ZERO039.*Indirect.*Recover.*ServiceScope' "$LOG"; then
             fail "$name" "missing service scope lifetime diagnostic ($kind)"; return
+        fi
+    done
+    # In F# an array of objects may get anything but a scope, whichever branch it comes from.
+    dir=$(fixture injectionfs injection-fsarray)
+    cat > "$dir/Program.fs" <<'EOF'
+module Program
+open System
+open Microsoft.Extensions.DependencyInjection
+
+let provider = ServiceCollection().BuildServiceProvider()
+
+#if BRANCH
+let refused (kept: obj[]) (some: bool) =
+    try
+        kept[0] <- (if some then box (provider.CreateScope()) else box 5)
+        failwith "after"
+    with _ -> Console.WriteLine "handled"
+refused (Array.zeroCreate 1) true
+#endif
+#if FLIPPED
+let refused (kept: obj[]) (some: bool) =
+    try
+        kept[0] <- (if some then box 5 else box (provider.CreateScope()))
+        failwith "after"
+    with _ -> Console.WriteLine "handled"
+refused (Array.zeroCreate 1) false
+#endif
+
+type Color = Red = 0 | Blue = 1
+type Point = { X: int }
+
+let allowed (kept: obj[]) (some: bool) (name: string) =
+    try
+        kept[0] <- box (if some then 5 else 6)
+        kept[1] <- (if some then box 5 else box "text")
+        kept[2] <- box name
+        kept[3] <- box Color.Blue
+        kept[4] <- box { X = 1 }
+        kept[5] <- box (name.ToUpper())
+        kept[6] <- null
+        kept[7] <- (match name with "a" -> box 1.5 | "b" -> box 'c' | _ -> box [ 1; 2 ])
+        kept[8] <- box (if some then name else "none")
+        kept[9] <- box [| 1 |]
+        failwith "after"
+    with e -> Console.WriteLine(e.Message + " " + string kept[0] + string kept[1] + string kept[2] + string kept[5] + string (isNull kept[6]))
+
+allowed (Array.zeroCreate 10) true "ann"
+EOF
+    if ! run_in "$dir" injection-fsarray run || ! grep -q "after 55annANNTrue" "$LOG"; then fail "$name" "an F# array of objects in a try failed"; return; fi
+    for kind in BRANCH FLIPPED; do
+        if run_in "$dir" "injection-fsarray-$kind" build -p:DefineConstants="$kind" || ! grep -q 'ZERO039.*refused.*ServiceScope' "$LOG"; then
+            fail "$name" "a scope from a branch went into an F# array ($kind)"; return
         fi
     done
     dir=$(fixture injectionguide injection-boxed)

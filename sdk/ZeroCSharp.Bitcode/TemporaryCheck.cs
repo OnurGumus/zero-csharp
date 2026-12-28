@@ -1247,11 +1247,11 @@ static partial class TemporaryCheck
                     stack.Add(Fresh() with { Receiver = TemporaryReceiver.MemoryCache });
                     Follow(op.Next.Next, frame);
                     continue;
-                // The name may be the scope's. The package copies it with the message.
+                // The name may be the scope's, and the number an address of it. The package copies the name with the message.
                 case Code.Newobj when op.Operand is MethodReference eventId && NewEventId(eventId, contracts):
                     var eventName = Pop();
-                    Pop();
-                    stack.Add(eventName.Read());
+                    var eventNumber = Pop();
+                    stack.Add((eventName.Origin == TemporaryOrigin.Outside ? eventNumber : eventName).Read());
                     break;
                 case Code.Newobj when op.Operand is MethodReference made && IsHttpValue(made):
                     stack.Add(NewHttpValue(method, op, made, Inputs(made, construct: true)));
