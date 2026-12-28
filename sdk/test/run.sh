@@ -1143,6 +1143,14 @@ test_logging() {
     pass "$name"
 }
 
+# What .NET logs, without what is different in a file on Windows: the line end
+# is \r\n, also in a JSON text, there are no color codes, and only ASCII is
+# the same in the console's character set.
+dotnet_log_text() {
+    if [ "$HOST_OS" != Windows ]; then cat; return; fi
+    LC_ALL=C tr -d '\200-\377' | LC_ALL=C sed -e 's/\\r\\n/\\n/g' -e "s/$(printf '\033')\[[0-9;]*m//g"
+}
+
 # ILogger<T> and its console: what they print is .NET 11's output.
 test_log_extensions() {
     local name="Microsoft.Extensions.Logging in C# and F#" dir app
@@ -1230,10 +1238,11 @@ test_log_extensions() {
         dir=$(fixture "$app" "$app-net")
         if ! run_in "$dir" "$app-net-build" build -p:ZeroTarget=dotnet; then fail "$name" "$app failed to build for .NET"; return; fi
         LOG=$WORK/$app-net-run.log
-        # On Windows .NET's line end is \r\n, also in a JSON text.
-        if ! (cd "$dir" && run_limited 60 "$LOG" dotnet run --no-build -p:ZeroTarget=dotnet) ||
-            ! sed 's/\\r\\n/\\n/g' "$LOG" > "$LOG.lf" || ! same_output "$LOG.lf" "$dir/expected.txt" "$WORK/$app-net.diff"; then
-            fail "$name" "$app: expected.txt isn't what .NET prints"; return
+        if ! (cd "$dir" && run_limited 60 "$LOG" dotnet run --no-build -p:ZeroTarget=dotnet); then fail "$name" "$app failed on .NET"; return; fi
+        dotnet_log_text < "$LOG" > "$LOG.text"
+        dotnet_log_text < "$dir/expected.txt" > "$LOG.expected"
+        if ! same_output "$LOG.text" "$LOG.expected" "$WORK/$app-net.diff"; then
+            fail "$name" "$app: expected.txt isn't what .NET prints: $(head -c 400 "$WORK/$app-net.diff")"; return
         fi
     done
     pass "$name"
