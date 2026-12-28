@@ -817,6 +817,8 @@ public static class Program
             "while MinValue + 1 gives MaxValue");
         e = Catch.Run(static () => Words[0] = (string)Boxed(1));
         Check(e is InvalidCastException, "a cast to the wrong type throws InvalidCastException");
+        e = Catch.Run(static () => { Numbers[0] = ((int?)(object)(DayOfWeek)Opaque(1)).Value; });
+        Check(e is InvalidCastException, "and so does an enum cast to int?");
         e = Catch.Run(static () => { Numbers[0] = (int)Boxed(1u); });
         Check(e is InvalidCastException, "unboxing uint as int throws InvalidCastException");
         e = Catch.Run(static () => { Numbers[0] = (int)(DayOfWeek)Boxed(1L); });

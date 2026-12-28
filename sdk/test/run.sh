@@ -4874,6 +4874,19 @@ test_fsharp_enum_events() {
     if ! run_in "$dir" fsenumevents-format build -t:Rebuild || [ "$("$program" | tr -d '\r')" != Paint ]; then
         fail "$name" "a boxed enum printed its number"; return
     fi
+    printf '%s\n' 'type Job = | Paint = 1' '[<EntryPoint>]' 'let main _ =' \
+        '    System.Console.WriteLine(box (System.Nullable Job.Paint))' '    0' > "$dir/Program.fs"
+    if ! run_in "$dir" fsenumevents-nullable build -t:Rebuild || [ "$("$program" | tr -d '\r')" != Paint ]; then
+        fail "$name" "a boxed nullable enum printed its number"; return
+    fi
+    # Only the caller of generic code knows the enum.
+    printf '%s\n' 'open System' 'open System.Runtime.CompilerServices' 'type Job = | Paint = 1' \
+        '[<MethodImpl(MethodImplOptions.NoInlining)>]' "let show (job: Nullable<'T>) = String.Format(\"{0}\", job)" \
+        '[<MethodImpl(MethodImplOptions.NoInlining)>]' "let outer (job: 'T) = show (Nullable job)" \
+        '[<EntryPoint>]' 'let main _ =' '    Console.WriteLine(outer Job.Paint)' '    0' > "$dir/Program.fs"
+    if ! run_in "$dir" fsenumevents-generic build -t:Rebuild || [ "$("$program" | tr -d '\r')" != Paint ]; then
+        fail "$name" "a nullable enum in generic code printed its number"; return
+    fi
     pass "$name"
 }
 test_large_integers() { bcl_sample LargeIntegers "BigInteger arithmetic and arena rounds"; }
