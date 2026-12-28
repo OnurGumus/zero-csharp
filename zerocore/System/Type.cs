@@ -25,7 +25,8 @@ namespace System
         // compiles whether typeof(T) == typeof(int), and leaves out what only
         // the other types need.
         [System.Runtime.CompilerServices.Intrinsic]
-        public static Type GetTypeFromHandle(RuntimeTypeHandle handle) => Of((MethodTable*)handle._value);
+        public static Type? GetTypeFromHandle(RuntimeTypeHandle handle)
+            => handle._value == 0 ? null : Of((MethodTable*)handle._value);
 
         internal static Type Of(MethodTable* type)
         {

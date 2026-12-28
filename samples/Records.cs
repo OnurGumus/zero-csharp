@@ -66,6 +66,7 @@ public static class Program
         Check("arrays and generic types", new int[Opaque(1)].GetType() == typeof(int[]) &&
             typeof(Holds<int>).GetGenericTypeDefinition() == typeof(Holds<>));
         Check("in static fields", Statics());
+        Check("no type", Type.GetTypeFromHandle(Opaque(1) == 1 ? default(RuntimeTypeHandle) : default) is null);
         Section("types");
     }
 
