@@ -109,8 +109,9 @@ static partial class TemporaryCheck
         List<ExceptionHandler>? nested = null;
         if (target.Body.HasExceptionHandlers)
         {
-            // Native Catch.Run skips finally on a throw. On normal exits,
-            // follow each leave through the same cleanup as a scoped using.
+            // Each leave goes through the same cleanup as a scoped using, and
+            // so does a throw (native Catch.Run skips the finally then only
+            // with ZeroExceptionHandling=false).
             // A catch or filter has another entry path we cannot follow.
             if (!catchAction || target.Body.ExceptionHandlers.Any(h =>
                 h.HandlerType != ExceptionHandlerType.Finally || h.HandlerEnd == null))
@@ -120,7 +121,8 @@ static partial class TemporaryCheck
         var receiver = callback.Bound == TemporaryOrigin.Outside
             ? default : new Value(callback.Bound, function.Source);
         Value[] inputs = target.HasThis ? [receiver, .. arguments] : arguments;
+        // Catch.Run handles a throw-only Action and ignores its void result.
         return Analyze(target, target.Body.Instructions.ToArray(), inputs, depth + 1, -1, contracts, nested,
-            catchAction: catchAction);
+            catchAction: catchAction) ?? default;
     }
 }

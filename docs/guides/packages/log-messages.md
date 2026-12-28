@@ -369,8 +369,6 @@ first scope opens.
   `AddFilter<FileProvider>("Shop", LogLevel.Error)` instead. `[ProviderAlias]` is missing for the same reason.
 - **A failing provider** makes the call throw an `InvalidOperationException`. .NET throws an `AggregateException`.
 - **Not every call works in a temporary scope.** See [the list above](#log-inside-a-temporary-scope).
-- **A nullable number stops the program**, as in `log.LogInformation("{Count}", count)` with an `int? count`. zero mode
-  [can't store one in an `object`](../../from-dotnet/limits.html). Check `HasValue`, and log `count.Value`.
 - **Not included:** `[LoggerMessage]`, `LoggerMessage.Define`, the systemd format, formatters of your own, and reading
   the settings again when their file changes.
 

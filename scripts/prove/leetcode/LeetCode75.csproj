@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <!-- The generated markers and Zero both declare NoThrowAttribute. -->
+    <NoWarn>$(NoWarn);CS0436</NoWarn>
+    <Optimize>true</Optimize>
+    <DefineConstants>$(DefineConstants);CONTRACTS_FULL</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <Compile Include="$(Annotations)" />
+    <Compile Include="$(Solutions)/*.cs" Condition="'$(Solutions)' != ''" />
+    <ProjectReference Include="../../../lib/BflatLib.csproj" />
+  </ItemGroup>
+</Project>

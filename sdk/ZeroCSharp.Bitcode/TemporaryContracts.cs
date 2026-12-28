@@ -127,7 +127,7 @@ static partial class TemporaryCheck
         {
             if (!method.HasBody || method.Body.HasExceptionHandlers || method.HasGenericParameters)
                 throw new ToolFailure("temporary-contracts", $"Cannot check {method.FullName}");
-            Value result;
+            Value? result;
             try
             {
                 result = Analyze(method, method.Body.Instructions.ToArray(), args, 0, -1, contracts: null);
@@ -136,7 +136,7 @@ static partial class TemporaryCheck
             {
                 throw new ToolFailure("temporary-contracts", error.Diagnostic(library));
             }
-            if (factory is { } kind && !result.Is(kind))
+            if (factory is { } kind && result?.Is(kind) != true)
                 throw new ToolFailure("temporary-contracts", $"{method.FullName} must always return a new local {kind}");
         }
         void Verify(MethodDefinition method, Value[] args, TemporaryReceiver? factory = null)

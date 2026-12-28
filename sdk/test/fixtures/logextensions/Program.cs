@@ -79,6 +79,9 @@ Part("calls", b => b.AddConsole(), f =>
     log.Log(LogLevel.Warning, "log {A}", 1.5);
     log.LogInformation("{{x}} {A,-4}|{B:X4}|{{{A}}}", 1, 255, 3);
     log.LogInformation("null {A}", (string?)null);
+    int? count = 5, unknown = null;
+    decimal? price = 1.50m;
+    log.LogInformation("nullable {A} {B} {C:F1} {D}", count, unknown, price, (LogLevel?)LogLevel.Error);
     log.LogInformation("");
 });
 Part("colors", b => b.AddSimpleConsole(o => { o.ColorBehavior = LoggerColorBehavior.Enabled; o.SingleLine = true; })

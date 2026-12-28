@@ -175,6 +175,7 @@ ALL_SAMPLES=(
     LineSums
     OrderQueue
     WordGroups
+    CountPrimes
     StringFuzz
     WebEncode
     QuizStep1
@@ -239,6 +240,7 @@ ALL_SAMPLES=(
     TensorTypes
     NetCollections
     OrderedCollections
+    LeetCode75
     Linq
     LinqErrors
     Unboxing
@@ -305,6 +307,7 @@ DOS_SAMPLES=(
     LineSums
     OrderQueue
     WordGroups
+    CountPrimes
     StringFuzz
     QuizStep1
     QuizStep2
@@ -358,6 +361,7 @@ DOS_SAMPLES=(
     NBody
     NetCollections
     OrderedCollections
+    LeetCode75
     Linq
     LinqErrors
     Unboxing
@@ -505,6 +509,7 @@ ARM_SAMPLES=(
     LineSums
     OrderQueue
     WordGroups
+    CountPrimes
     QuizStep1
     QuizStep2
     QuizStep3
@@ -556,6 +561,7 @@ ARM_SAMPLES=(
     NBody
     NetCollections
     OrderedCollections
+    LeetCode75
     Linq
     LinqErrors
     Unboxing
@@ -889,6 +895,10 @@ sample_sources() {
     fi
     if [ "$1" = QueriesAvx ]; then
         echo samples/Queries.cs
+        return
+    fi
+    if [ "$1" = LeetCode75 ]; then
+        echo samples/LeetCode75.cs samples/LeetCode75/*.cs
         return
     fi
     # The Kanban page's rules and HTML (web/Kanban), tested natively.

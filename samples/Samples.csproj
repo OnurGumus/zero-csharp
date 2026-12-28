@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="*.cs" />
+    <Compile Include="LeetCode75/*.cs" />
     <!-- libs/, which build.sh passes to every sample with -r (Shapes uses Geometry). -->
     <ProjectReference Include="Libs.csproj" />
     <!-- TensorTypes is top-level statements, which only an executable may have:

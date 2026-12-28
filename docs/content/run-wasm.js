@@ -231,11 +231,15 @@ function terminal(runner, sampleName) {
   const reset = runner.querySelector('[data-reset]');
   const exercise = runner.hasAttribute('data-exercise');
   const script = runner.dataset.exercise === 'ZeroScriptRunner';
+  let latest = 0; // the number of the newest run
   run.addEventListener('click', runPicked);
   args?.addEventListener('keydown', e => { if (e.key === 'Enter') runPicked(); });
   return runPicked;
 
   async function runPicked() {
+    // A sample picked while another one's module still loads replaces it: only
+    // the newest run may write to the page.
+    const thisRun = ++latest;
     run.disabled = true;
     if (reset) {
       reset.disabled = true;
@@ -254,6 +258,7 @@ function terminal(runner, sampleName) {
         args: (args?.value.match(/"[^"]*"|\S+/g) || []).map(a => a.replace(/^"(.*)"$/, '$1')),
         stdin: stdin?.value ?? '',
       });
+      if (thisRun !== latest) return;
       const ms = Math.max(1, Math.round(performance.now() - started));
       // Leave the editable rule above its result, without echoing it twice.
       const segments = script ? result.segments.filter(s => !s.input) : result.segments;
@@ -271,15 +276,18 @@ function terminal(runner, sampleName) {
       status.textContent = `${ending}, in ${ms} ms, from a ${kilobytes(result.size)} module.`;
       status.classList.toggle('failed', result.exitCode !== 0);
     } catch (e) {
+      if (thisRun !== latest) return;
       status.textContent = exercise
         ? "Couldn't load this exercise. Try the local instructions below."
         : `Couldn't run it: ${e.message}`;
       status.classList.add('failed');
     } finally {
-      run.disabled = false;
-      if (reset) {
-        reset.disabled = false;
-        stdin.readOnly = false;
+      if (thisRun === latest) {
+        run.disabled = false;
+        if (reset) {
+          reset.disabled = false;
+          stdin.readOnly = false;
+        }
       }
     }
   }

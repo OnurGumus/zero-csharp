@@ -137,10 +137,13 @@ static class Program
         return Serve(listener);
     }
 
-    static void BadThrow(bool bad)
+    // Only the runtime's own exceptions are copied out of the scope.
+    sealed class Refused(string host) : Exception { public readonly string Host = host; }
+
+    static void BadThrow(string host)
     {
         using var scope = Temporary.Open();
-        if (bad) throw new IOException("outside Catch.Run");
+        if (host.Length > 5) throw new Refused(host.Trim());
     }
 
     static IPAddress BadAddress(string host)

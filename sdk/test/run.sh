@@ -612,6 +612,10 @@ test_exception_handling() {
         fail "$name" "stackalloc in an outlined try needs a diagnostic"; return
     fi
     dir=$(fixture fsexceptions exceptions-sequence)
+    if run_in "$dir" exceptions-save-error build -p:ZeroBuildsNative=false -p:DefineConstants=REJECT ||
+        ! grep -q 'ZERO035: .*saveError .*array element' "$LOG"; then
+        fail "$name" "a caught temporary escaped through an F# array"; return
+    fi
     if run_in "$dir" exceptions-sequence build -p:DefineConstants=SEQUENCE ||
         ! grep -q 'ZERO039.*try/with in a sequence' "$LOG"; then
         fail "$name" "a handler that a sequence would ignore needs a diagnostic"; return
@@ -748,6 +752,21 @@ test_exception_state() {
         if ! out=$("$binary" 2>&1) || [ "$(echo "$out" | tr -d '\r')" != PASS ]; then
             fail "$name" "$cfg printed '$out'"; return
         fi
+        if run_in "$dir" "exception-state-$cfg-reject" build -c "$cfg" \
+            -p:ZeroBuildsNative=false -p:DefineConstants=REJECT; then
+            fail "$name" "$cfg accepted a temporary escape through a handler"; return
+        fi
+        local method
+        for method in ReadAfterDisposal SaveError SaveBeforeClear SaveFromFinally FillBorrowed ClearSometimes RejectedFilter; do
+            if ! grep -q "ZERO035: .*Program.$method " "$LOG"; then
+                fail "$name" "$cfg missing ZERO035 for $method"; return
+            fi
+        done
+        for method in ReadInCatch WriteInFinally; do
+            if ! grep -q "ZERO036: .*Program.$method .*stale value reference" "$LOG"; then
+                fail "$name" "$cfg missed stale dictionary reference in $method"; return
+            fi
+        done
     done
     dir=$(fixture exception-scopes)
     for cfg in Release Debug; do
@@ -4951,6 +4970,19 @@ test_fsharp_enum_events() {
     if ! run_in "$dir" fsenumevents-format build -t:Rebuild || [ "$("$program" | tr -d '\r')" != Paint ]; then
         fail "$name" "a boxed enum printed its number"; return
     fi
+    printf '%s\n' 'type Job = | Paint = 1' '[<EntryPoint>]' 'let main _ =' \
+        '    System.Console.WriteLine(box (System.Nullable Job.Paint))' '    0' > "$dir/Program.fs"
+    if ! run_in "$dir" fsenumevents-nullable build -t:Rebuild || [ "$("$program" | tr -d '\r')" != Paint ]; then
+        fail "$name" "a boxed nullable enum printed its number"; return
+    fi
+    # Only the caller of generic code knows the enum.
+    printf '%s\n' 'open System' 'open System.Runtime.CompilerServices' 'type Job = | Paint = 1' \
+        '[<MethodImpl(MethodImplOptions.NoInlining)>]' "let show (job: Nullable<'T>) = String.Format(\"{0}\", job)" \
+        '[<MethodImpl(MethodImplOptions.NoInlining)>]' "let outer (job: 'T) = show (Nullable job)" \
+        '[<EntryPoint>]' 'let main _ =' '    Console.WriteLine(outer Job.Paint)' '    0' > "$dir/Program.fs"
+    if ! run_in "$dir" fsenumevents-generic build -t:Rebuild || [ "$("$program" | tr -d '\r')" != Paint ]; then
+        fail "$name" "a nullable enum in generic code printed its number"; return
+    fi
     pass "$name"
 }
 test_large_integers() { bcl_sample LargeIntegers "BigInteger arithmetic and arena rounds"; }
@@ -6630,30 +6662,54 @@ test_temporary_database() {
 }
 
 test_temporary_arrays() {
-    local name="temporary arrays and numeric spans" lang project dir opt guard
+    local name="temporary arrays, lists and numeric spans" lang project dir opt guard config how
     local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
     can_build "$name" || return
     for lang in cs fs; do
         project=${lang}temporary
         dir=$(fixture "$project" "arrays-$lang")
         cp "sdk/test/fixtures/temporaryarrays/Program.$lang" "$dir/Program.$lang"
-        for opt in true false; do
-            if ! run_in "$dir" "arrays-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+        # Release: only there do two loops share a local.
+        for opt in true false release; do
+            config=Debug how=-p:Optimize=$opt
+            [ "$opt" != release ] || config=Release how=-p:Configuration=Release
+            if ! run_in "$dir" "arrays-$lang-$opt" build --no-incremental "$how" \
                 -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
                 fail "$name" "$lang build with Optimize=$opt"; return
             fi
             LOG=$dir/result
-            if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+            if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/$config/$TFM/$project")") ||
                ! grep -q '^arrays passed' "$LOG"; then
                 fail "$name" "$lang execution with Optimize=$opt"; return
             fi
             if run_in "$dir" "arrays-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
-                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                "$how" -p:DefineConstants=REJECT; then
                 fail "$name" "$lang accepted an escaping array or span"; return
             fi
             for guard in Bits Copy Span; do
                 if ! grep -q "ZERO035: .*[Bb]ad$guard .*after disposal" "$LOG"; then
                     fail "$name" "$lang expected ZERO035 for $guard with Optimize=$opt"; return
+                fi
+            done
+            for guard in 'OuterList .*a list element' 'EitherList .*a list element' 'InnerList .*a list element' \
+                'ListItem .*after disposal' 'ListSave .*saved' \
+                'EachSave .*saved' 'EachAdd .*a list element' 'EachInner .*a list element' \
+                'EachItem .*after disposal'; do
+                if ! grep -q "ZERO035: .*[Bb]ad$guard" "$LOG"; then
+                    fail "$name" "$lang expected ZERO035 for bad$guard with Optimize=$opt"; return
+                fi
+            done
+            # The enumerator itself, and helpers with a finally: C# only.
+            [ "$lang" = fs ] || for guard in '035: .*BadEachHelper .*after disposal' '035: .*BadEachWalker .*walker' \
+                '035: .*BadEachRound .*after disposal' '035: .*BadEachLater .*after disposal' \
+                '035: .*BadSometimes .*after disposal' '035: .*BadNextRound .*after disposal' \
+                '035: .*BadFinallySometimes .*after disposal' '035: .*BadFinallyReads .*after disposal' \
+                '035: .*BadFinallyInner .*after disposal' '035: .*BadFinallyCatch .*after disposal' \
+                '035: .*BadFinallyWithin .*after disposal' '035: .*BadFinallyReturn .*after disposal' \
+                '035: .*BadCatchInFinally .*after disposal' \
+                '035: .*BadReference .*after disposal' '036: .*BadEachFinally .*CountAndSave'; do
+                if ! grep -q "ZERO$guard" "$LOG"; then
+                    fail "$name" "expected ZERO$guard with Optimize=$opt"; return
                 fi
             done
             if ! grep -q 'ZERO036: .*[Bb]adStrings .*RuntimeHelpers.GetSubArray' "$LOG"; then
@@ -6794,7 +6850,7 @@ test_temporary_network() {
             fi
             for guard in Address Text Alias Socket Stream Client Error Throw Endpoint TimedEndpoint TimedSocket Outer Async; do
                 case "$guard" in
-                    Throw) expect='ZERO036: .*[Bb]adThrow .*IOException.ctor' ;;
+                    Throw) expect='ZERO036: .*[Bb]adThrow .*Refused.ctor' ;;
                     Alias) expect='ZERO036: .*[Bb]adAlias .*Object.ToString' ;;
                     Endpoint|TimedEndpoint|TimedSocket) expect="ZERO036: .*[Bb]ad$guard .*TryConnect" ;;
                     Outer) expect='ZERO036: .*[Bb]adOuter .*TcpClient.GetStream' ;;
@@ -6966,6 +7022,56 @@ test_temporary_recovery() {
                 'ZERO035: .*[Bb]adReturn .*after disposal'; do
                 if ! grep -q "$expect" "$LOG"; then
                     fail "$name" "$lang expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    pass "$name"
+}
+
+# A finally in a scope, also when an exception runs it.
+test_temporary_finally() {
+    local name="finally blocks in temporary scopes" lang project dir opt guard cases
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "finally-$lang")
+        cp "sdk/test/fixtures/temporaryfinally/Program.$lang" "$dir/Program.$lang"
+        cases='Store Round PutBack Reset Before Maybe'
+        [ "$lang" = fs ] || cases='Store Round Inner Caught PutBack Reset Lookup Before Out NullKey KeyRound Second Filter Clear Again Sometimes AfterNull Unset StoreNull NullList CatchStore CatchAfter CatchRound CatchFilter CatchFinally Later Null Boxed Maybe'
+        for opt in true false; do
+            if ! run_in "$dir" "finally-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               [ "$(grep -c 'nothing read' "$LOG")" != 3 ] || ! grep -q '^finally passed' "$LOG"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "finally-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted a finally that uses freed memory with Optimize=$opt"; return
+            fi
+            for guard in $cases; do
+                if ! grep -q "ZERO035: .*[Bb]ad$guard" "$LOG"; then
+                    fail "$name" "$lang expected ZERO035 for bad$guard with Optimize=$opt"; return
+                fi
+            done
+            if [ "$lang" = cs ] && ! grep -q 'ZERO036: .*BadGrow .*stale value reference' "$LOG"; then
+                fail "$name" "$lang expected ZERO036 for BadGrow with Optimize=$opt"; return
+            fi
+            for guard in $([ "$lang" = fs ] || echo NullKeeper NullGeneric NullMethod); do
+                if ! grep -q "ZERO036: .*Bad$guard .*Keep" "$LOG"; then
+                    fail "$name" "$lang expected ZERO036 for Bad$guard with Optimize=$opt"; return
+                fi
+            done
+            if [ "$lang" = cs ] && ! grep -q 'ZERO036: .*Replace ' "$LOG"; then
+                fail "$name" "$lang expected ZERO036 in the helper of BadHelper with Optimize=$opt"; return
+            fi
+            for guard in Store Round; do
+                if ! grep -q "ZERO035: .*[Bb]ad$guard.*An exception can run this finally" "$LOG"; then
+                    fail "$name" "$lang didn't name the exception for bad$guard with Optimize=$opt"; return
                 fi
             done
         done
@@ -8277,6 +8383,7 @@ ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async t
     native_library_visual_studio
     fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_shapes fsharp_generated_shapes csharp_shapes enum_events fsharp_enum_events large_integers fsharp_bigint concurrent_collections alternate_lookups frozen_collections immutable_collections immutable_sequences immutable_sorted_collections immutable_updates generic_numbers checked_numbers binary_data numeric_parsing numeric_formatting network_uris fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
     reflection
+    temporary_finally
     csharp_fsharp_library csharp_fsharp_library_bitcode
     fsharp_native_library fsharp_native_library_cross fsharp_native_library_errors
     fsharp_native_library_bindings fsharp_program_calls_native_library fsharp_native_library_bindings_all_types)

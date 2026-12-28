@@ -29,7 +29,7 @@ Here it saves each mistake as a string. The tutorial saves the numbers and forma
     <button type="button" data-sample="LineSums" data-args="12,8,5 3,oops,4 9,2" data-note="Give each sum as a comma-separated argument. Try fixing oops. Each sum gets a temporary StringBuilder.">Strings</button>
     <button type="button" data-sample="OrderQueue" data-args="2 1 2 3" data-note="Queue tickets 1 to 3 in any order. Repeats count once. Each order gets a temporary list and dictionary.">Collections</button>
     <button type="button" data-sample="Casts" data-note="Casts, is, as and type patterns.">Casts</button>
-    <button type="button" data-sample="Threads" data-note="Parallel.For. WebAssembly in a page has one thread, so the loop runs on it.">Threads</button>
+    <button type="button" data-sample="CountPrimes" data-args="10000 4" data-note="Count primes with Parallel.For, one part of the range per pass. Change the limit or the number of parts. WebAssembly in a page has one thread, so the loop runs on it.">Threads</button>
     <button type="button" data-sample="SmallTemporary" data-args="temporary-order" data-note="Closing the outer scope first stops the program. Clear the argument to run 1,000 rounds in the right order.">Guards</button>
     <button type="button" data-sample="Tiny" data-note="The smallest program.">Tiny</button>
   </div>

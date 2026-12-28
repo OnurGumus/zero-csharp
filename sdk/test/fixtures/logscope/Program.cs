@@ -96,7 +96,7 @@ static class Work
         string name = "order " + id;
         log.LogInformation("Sent {Name}", name);
         log.LogInformation("{Id} {State} {Price} {At}", id, State.Sent, s_price, DateTime.UnixEpoch);
-        log.LogInformation("{A} {B} {C}", (nint)id, (nuint)7, s_half);
+        log.LogInformation("{A} {B} {C} {D} {E}", (nint)id, (nuint)7, s_half, (int?)id, (decimal?)null);
         log.LogWarning(problem, "Failed {Name}", name);
         log.Log(LogLevel.Error, s_paid, "Paid " + name);
         log.LogInformation(new EventId(id, "Event " + name), "With id");
