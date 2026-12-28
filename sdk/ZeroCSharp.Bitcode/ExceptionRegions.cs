@@ -514,25 +514,58 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
 
         // stelem.ref and stind.ref have no type operand. Check the value
         // being written without treating every reference array as a scope.
-        bool StoresScopeReference(Op store)
-        {
-            var value = store.Previous;
-            while (value?.OpCode.Code is Code.Nop or Code.Dup) value = value.Previous;
-            return value?.OpCode.Code switch
-            {
-                Code.Box => ContainsScope((TypeReference)value.Operand),
-                Code.Call or Code.Callvirt when value.Operand is MethodReference call =>
-                    ContainsScope(call.ReturnType, call.DeclaringType, call),
-                Code.Ldloc or Code.Ldarg => ContainsScope(originalTypes[slots[value.Operand]]),
-                Code.Ldfld or Code.Ldsfld when value.Operand is FieldReference field =>
-                    ContainsScope(field.FieldType, field.DeclaringType),
-                _ => false
-            };
-        }
+        bool StoresScopeReference(Op store) => StoredValues(store).Any(value => IsScopeValue(value) == true);
 
         // fsc fills an object[] with stelem.any, where C# uses stelem.ref.
+        // Only values that are known not to be a scope are let through.
         bool StoresOtherObject(Op store) => store.OpCode.Code == Code.Stelem_Any &&
-            store.Operand is TypeReference type and not GenericParameter && MayHoldService(type) && !StoresScopeReference(store);
+            store.Operand is TypeReference type and not GenericParameter && MayHoldService(type) &&
+            StoredValues(store).All(value => IsScopeValue(value) == false);
+
+        // Null if the instruction that made the value doesn't tell.
+        bool? IsScopeValue(Op? value) => value?.OpCode.Code switch
+        {
+            Code.Box or Code.Unbox_Any or Code.Castclass or Code.Ldelem_Any or Code.Ldobj =>
+                ContainsScope((TypeReference)value.Operand),
+            Code.Call or Code.Callvirt when value.Operand is MethodReference call =>
+                ContainsScope(call.ReturnType, call.DeclaringType, call),
+            Code.Newobj when value.Operand is MethodReference made => ContainsScope(made.DeclaringType),
+            Code.Ldloc or Code.Ldarg => ContainsScope(originalTypes[slots[value.Operand]]),
+            Code.Ldfld or Code.Ldsfld when value.Operand is FieldReference field =>
+                ContainsScope(field.FieldType, field.DeclaringType),
+            Code.Ldstr or Code.Ldnull or Code.Newarr => false,
+            _ => null
+        };
+
+        // What may have pushed the value that this stores: an if expression
+        // has one for each branch. Null for one that can't be followed.
+        HashSet<Op?> StoredValues(Op store)
+        {
+            var found = new HashSet<Op?>();
+            var seen = new HashSet<Op>();
+            Before(store);
+            return found;
+
+            void Before(Op at)
+            {
+                if (!seen.Add(at)) return;
+                if (at.Previous is { } value && value.OpCode.FlowControl is not
+                    (FlowControl.Branch or FlowControl.Return or FlowControl.Throw))
+                {
+                    if (value.OpCode.Code is Code.Nop or Code.Dup) Before(value);
+                    else found.Add(value.OpCode.FlowControl == FlowControl.Cond_Branch ? null : value);
+                }
+                foreach (var jump in Jumps[at])
+                    if (jump.OpCode.Code is Code.Br or Code.Br_S) Before(jump);
+                    else found.Add(null);
+            }
+        }
+
+        // The branches to each instruction.
+        ILookup<Op, Op>? jumps;
+        ILookup<Op, Op> Jumps => jumps ??= source.Instructions
+            .SelectMany(from => from.Operand is Op one ? [(from, to: one)] : from.Operand is Op[] all ? all.Select(to => (from, to)) : [])
+            .ToLookup(jump => jump.to, jump => jump.from);
 
         // The local lives in the original method. A try may assign it
         // for an enclosing handler to read or dispose. Count only marks
