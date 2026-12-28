@@ -201,6 +201,8 @@ info: Calls[0]
 info: Calls[0]
       note Two
 info: Calls[0]
+      gone Two
+info: Calls[0]
       info Tin, Zinc Tin
 info: Calls[0]
       own list Owl

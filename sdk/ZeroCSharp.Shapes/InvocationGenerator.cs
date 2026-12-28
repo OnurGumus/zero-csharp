@@ -62,7 +62,8 @@ public sealed class InvocationGenerator : IIncrementalGenerator
             // symbol for them; for an SDK project, zero-bitcode leaves it out
             // (ModuleInitializers.cs), as its IL is compiled once for all targets.
             spc.AddSource("ZeroInvocations.g.cs", "#if !NO_MODULE_INITIALIZERS\n#nullable disable\n#pragma warning disable\nnamespace Zero.Generated {\n" +
-                "internal static class Invocations {\n" + classes +
+                // In obsolete code, a type that is obsolete as an error is allowed.
+                "[global::System.Obsolete]\ninternal static class Invocations {\n" + classes +
                 "[global::System.Runtime.CompilerServices.ModuleInitializer]\n" +
                 "internal static void Register() {\n" + init + "}\n}\n}\n#endif\n");
         });
@@ -95,7 +96,7 @@ public sealed class InvocationGenerator : IIncrementalGenerator
             // A union printed directly shows no case: it has no ToString.
             Printed(type, found, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default), certain ? null : new List<ITypeSymbol>());
             foreach (var t in found)
-                if (t.TypeKind != kind || !Closed(t) || Refused(t)) continue;
+                if (t.TypeKind != kind || !Closed(t)) continue;
                 else if (model.Compilation.IsSymbolAccessibleWithin(t, model.Compilation.Assembly) && Nameable(t))
                     targets.Add(new Use(t, null));
                 else if (certain)
@@ -423,12 +424,6 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 return null;
         }
     }
-
-    // [Obsolete("", error: true)]: no pragma lets the generated file name it.
-    static bool Refused(ITypeSymbol? type) => type != null && (Refused(type.ContainingType) ||
-        type is INamedTypeSymbol t && t.TypeArguments.Any(Refused) || type is IArrayTypeSymbol a && Refused(a.ElementType) ||
-        type.GetAttributes().Any(o => o.AttributeClass?.ToDisplayString() == "System.ObsoleteAttribute" &&
-            o.ConstructorArguments.Length > 1 && o.ConstructorArguments[1].Value is true));
 
     // Whether the generated file can name every part of a type: no file-local
     // or anonymous one, such as Action<Local> or the type of (ref int x) => {}.
