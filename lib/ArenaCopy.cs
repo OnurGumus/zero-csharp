@@ -128,7 +128,7 @@ public partial struct Arena
             // SAFETY: a live object's type, address and bytes.
             MethodTable* type = box.m_pEEType;
             object copy = type->HasPointers && IsLive((void*)Unsafe.As<object, nint>(ref box)) ? CopyOut(box)!
-                : RuntimeExports.RhBox(type, ref Unsafe.As<RawData>(box).Data);
+                : RuntimeExports.RhBox(type, ref Unsafe.As<RawData>(box).Data)!; // a box is never of an int?
             CopyFields(copy, box, depth);
             return copy;
         }
