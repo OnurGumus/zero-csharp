@@ -209,8 +209,8 @@
          For ZeroTarget osx-arm64, on an Apple Silicon Mac with Xcode, its Metal
          Toolchain (xcodebuild -downloadComponent MetalToolchain) and Docker,
          which runs NativeAOT-LLVM, the compiler of the kernels' first step.
-         Cuda (experimental: not yet run on an NVIDIA GPU) does the same for
-         NVIDIA GPUs: ZeroTarget linux-x64 or linux-arm64, built on any host
+         Cuda does the same for NVIDIA GPUs on Linux. Use ZeroTarget linux-x64
+         or linux-arm64. Build on any host
          with a clang that has the NVPTX backend (Linux's clang, LLVM's own,
          Homebrew's llvm; not Apple's), found or set as ZeroCudaClang. The
          kernels are PTX for ZeroCudaArch (default sm_70), checked by ptxas
