@@ -128,11 +128,13 @@ namespace Microsoft.Extensions.Logging.Console
             Func<LogValues, Exception?, string> formatter, LogScopes? scopes)
         {
             Caller caller = state?.Caller ?? Caller.Here();
+            // Not the program's: a logger that passes a message on may have made the formatter in its call.
+            CollectionHome here = CollectionHome.Here();
             Temporary.Scope round = Round.Open(); // no finally: see Round
             string? message;
             if (ReferenceEquals(formatter, LoggerExtensions.Text)) message = state!.Text(caller);
             else
-                using (caller.EnterCaller()) message = formatter(state!, exception);
+                using (here.Enter()) message = formatter(state!, exception);
             if (message != null || exception != null) Print(level, id, state!, message, exception, scopes, caller);
             round.Dispose();
         }

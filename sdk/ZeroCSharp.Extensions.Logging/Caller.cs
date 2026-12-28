@@ -13,6 +13,10 @@
 //   the code of an object made in the arena    runs with the arena's memory
 //   a filter, and the code of older objects    runs with the heap
 //
+// The formatter of a direct call to Log is none of these, but code that the
+// caller chose to run, as if it called it on the line before. So it runs with
+// the memory in use at that call, whatever object it belongs to.
+//
 // The console is done with everything when the call returns, and so is a
 // logger that says it IKeepsNothing. Any other may keep what it gets, for
 // longer than whoever made it: a text can be a scoped service's, wherever new
@@ -101,9 +105,6 @@ namespace Microsoft.Extensions.Logging
 
         /// <summary>The heap, for what is older than any arena: a filter, a provider.</summary>
         internal static CollectionHome.Scope EnterHeap() => default(CollectionHome).Enter();
-
-        /// <summary>For the formatter of a direct call to Log, whose text nobody keeps.</summary>
-        internal CollectionHome.Scope EnterCaller() => _home.Enter();
 
         /// <summary>For the code of an object the program gave the logger. Its arena's, unless it is older than the scope there.</summary>
         CollectionHome.Scope Enter(object owner) => Owns(owner) ? _home.Enter() : EnterHeap();

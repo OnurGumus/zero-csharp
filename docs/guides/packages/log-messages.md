@@ -270,6 +270,9 @@ runs your code in the memory that the logger frees.
 If you log in an [arena](../../memory/index.html), what stays goes to that arena when the object was made there. The
 text of an older object stays on the heap.
 
+A formatter that you pass to `Log` is code of your own, like the line before the call: what it creates goes to the
+memory in use there. So in an arena, an object from before it must not keep the text that its formatter creates.
+
 ### Log inside a temporary scope
 
 A [temporary scope](../../memory/temporary/temporary-scopes.html) frees everything your code creates in it. You can log
@@ -350,7 +353,8 @@ type FileLogger(file: StreamWriter) =
 
 It is a promise. While `Log` runs, everything it creates goes to memory that is used again after the call. So it must
 not store the message, a value or a new string, and must not hand them to something that does. Get the text by calling
-the formatter, as above. Don't call `ToString()` on a value of a class yourself: that class may keep its text.
+the formatter, as above. Don't call `ToString()` on a value of a class yourself, or `Message` on an exception: that class
+may keep its text. The same goes for a formatter of your own, if your logger passes messages on to another one.
 
 `BeginScope` runs in the memory of the code that opens the scope. The logger may keep the state and what it creates
 there until the scope is disposed, but not longer. So create a list of the open scopes in the constructor, not when the

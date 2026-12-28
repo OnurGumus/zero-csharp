@@ -102,6 +102,21 @@ unsafe { using (work.AllocateObjectsHere()) early = new Order(); }
 using (careful.BeginScope(early)) Rounds.In(careful, work);
 for (int i = 0; i < 100; i++) Rounds.Overwrite(work, i);
 screen.WriteLine($"early {early.Text}");
+// What a formatter makes is gone with the call, or with the arena.
+var reader = new Reader();
+ILogger read = LoggerFactory.Create(b => b.AddProvider(reader)).CreateLogger("one");
+foreach (ILogger log in (ILogger[])[text, read])
+{
+    // One that adds to the messages and passes them on.
+    ILogger adding = LoggerFactory.Create(b => b.AddProvider(new Adding(log))).CreateLogger("adding");
+    Measure.Growth("added to", adding, 0, static (log, i) => log.LogInformation("{I} {S}", i, "text"));
+    Measure.Growth("added to in an arena", adding, 0, (log, i) => Rounds.FormatPlain(log, work));
+    ILogger prefixed = LoggerFactory.Create(b => b.AddProvider(new Prefixed(log))).CreateLogger("prefixed");
+    Measure.Growth("prefixed", prefixed, 0, static (log, i) => log.LogInformation("{I} {S}", i, "text"));
+    Measure.Growth("prefixed in an arena", prefixed, 0, (log, i) => Rounds.LogPlain(log, work, i));
+    Measure.Growth("formatter", log, 0, (log, i) => Rounds.FormatPlain(log, work));
+    Measure.Growth("formatter of the arena", log, 0, (log, i) => Rounds.FormatOwn(log, work, i));
+}
 // One that ended by an exception doesn't count any more.
 try { Rounds.Throw(work); }
 catch (ArgumentOutOfRangeException) { screen.WriteLine("caught"); }
@@ -203,6 +218,27 @@ sealed class Rounds
         using var scope = Temporary.Open(work);
         log.LogInformation("in an arena with an older object");
     }
+    // SAFETY, in all of these: nothing from the arena is used after the block.
+    public static void FormatPlain(ILogger log, Arena work)
+    {
+        unsafe { work.Reset(); using (work.AllocateObjectsHere()) log.Log(LogLevel.Information, 1, null!, null, static (_, _) => "text " + 1.5); }
+    }
+    public static void LogPlain(ILogger log, Arena work, int i)
+    {
+        unsafe { work.Reset(); using (work.AllocateObjectsHere()) log.LogInformation("{I} {S}", i, "text"); }
+    }
+    public static void FormatOwn(ILogger log, Arena work, int i)
+    {
+        unsafe
+        {
+            work.Reset();
+            using (work.AllocateObjectsHere())
+            {
+                string name = "name " + i;
+                log.Log(LogLevel.Information, 1, null!, null, (_, _) => name + " of the arena");
+            }
+        }
+    }
     public static void Throw(Arena work)
     {
         using var scope = Temporary.Open(work);
@@ -227,6 +263,42 @@ sealed class Rounds
         for (int n = 0; n < 40; n++) text += "xxxxxxxxxx" + i;
         if (text.Length == 0) Console.WriteLine("no text");
     }
+}
+
+/// <summary>Reads each message and keeps none.</summary>
+sealed class Reader : ILoggerProvider, ILogger, IKeepsNothing
+{
+    public int Length;
+    public ILogger CreateLogger(string categoryName) => this;
+    public void Dispose() { }
+    public bool IsEnabled(LogLevel logLevel) => true;
+    public IDisposable? BeginScope(object state) => null;
+    public void Log(LogLevel level, EventId id, LogValues state, Exception? exception, Func<LogValues, Exception?, string> formatter) =>
+        Length = (formatter(state, exception) + level + id.Id).Length;
+}
+
+/// <summary>Puts a text before each message, for another logger, with a method of its own.</summary>
+sealed class Prefixed(ILogger next) : ILoggerProvider, ILogger, IKeepsNothing
+{
+    readonly string _prefix = "[" + 1.5 + "] ";
+    string Format(LogValues values, Exception? error) => _prefix + values;
+    public ILogger CreateLogger(string categoryName) => this;
+    public void Dispose() { }
+    public bool IsEnabled(LogLevel logLevel) => true;
+    public IDisposable? BeginScope(object state) => null;
+    public void Log(LogLevel level, EventId id, LogValues state, Exception? exception, Func<LogValues, Exception?, string> formatter) =>
+        next.Log(level, id, state, exception, Format);
+}
+
+/// <summary>The same with a lambda, which is an object for each message.</summary>
+sealed class Adding(ILogger next) : ILoggerProvider, ILogger, IKeepsNothing
+{
+    public ILogger CreateLogger(string categoryName) => this;
+    public void Dispose() { }
+    public bool IsEnabled(LogLevel logLevel) => true;
+    public IDisposable? BeginScope(object state) => null;
+    public void Log(LogLevel level, EventId id, LogValues state, Exception? exception, Func<LogValues, Exception?, string> formatter) =>
+        next.Log(level, id, state, exception, (values, error) => "[web] " + formatter(values, error));
 }
 
 sealed class Texts { public override string ToString() => "text " + 1.5; }
