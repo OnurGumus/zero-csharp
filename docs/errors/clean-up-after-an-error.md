@@ -569,8 +569,9 @@ after the block.
 **Don't use `AllocateObjectsHere()` and `Reset()` in a `finally` for this.** An exception that no `catch` takes is still
 on its way to the caller when the `finally` runs. The `Reset` would free it, and the caller would read freed memory.
 
-The shorter `Temporary.Open()` can't be used here: the build refuses a `catch` inside a temporary scope with
-`ZERO036`.
+SDK 0.28.0 reports `ZERO036` for a handler inside `Temporary.Open()`. In newer builds you can
+[catch inside a temporary scope](../memory/temporary/temporary-scopes-newer.html#catch-an-error-inside-or-outside-the-scope)
+when the checker can also follow the calls you make there.
 
 #### Keep the exception longer
 
