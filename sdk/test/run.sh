@@ -1371,6 +1371,15 @@ let refused (kept: obj[]) (some: bool) =
     with _ -> Console.WriteLine "handled"
 refused (Array.zeroCreate 1) false
 #endif
+#if NAMED
+let refused (kept: obj[]) =
+    try
+        let scopes = Array.init 1 (fun _ -> box (provider.CreateScope()))
+        kept[0] <- box (scopes[0] :?> IServiceScope)
+        failwith "after"
+    with _ -> Console.WriteLine "handled"
+refused (Array.zeroCreate 1)
+#endif
 #if ELEMENT
 let refused (kept: obj[]) =
     try
@@ -1384,7 +1393,7 @@ refused (Array.zeroCreate 1)
 type Color = Red = 0 | Blue = 1
 type Point = { X: int }
 
-let allowed (kept: obj[]) (some: bool) (name: string) (stream: IO.Stream) =
+let allowed (kept: obj[]) (some: bool) (name: string) (stream: IO.Stream) (owned: IDisposable[]) =
     try
         kept[0] <- box (if some then 5 else 6)
         kept[1] <- (if some then box 5 else box "text")
@@ -1399,13 +1408,15 @@ let allowed (kept: obj[]) (some: bool) (name: string) (stream: IO.Stream) =
         kept[10] <- obj ()
         kept[11] <- kept[0]
         kept[12] <- box (stream :> IDisposable)
+        owned[0] <- owned[1]
+        kept[10] <- box owned[0]
         failwith "after"
     with e -> Console.WriteLine(e.Message + " " + string kept[0] + string kept[1] + string kept[2] + string kept[5] + string (isNull kept[6]) + string kept[11])
 
-allowed (Array.zeroCreate 13) true "ann" (new IO.MemoryStream())
+allowed (Array.zeroCreate 13) true "ann" (new IO.MemoryStream()) (Array.zeroCreate 2)
 EOF
     if ! run_in "$dir" injection-fsarray run || ! grep -q "after 55annANNTrue5" "$LOG"; then fail "$name" "an F# array of objects in a try failed"; return; fi
-    for kind in BRANCH FLIPPED ELEMENT; do
+    for kind in BRANCH FLIPPED ELEMENT NAMED; do
         if run_in "$dir" "injection-fsarray-$kind" build -p:DefineConstants="$kind" || ! grep -q 'ZERO039.*refused.*ServiceScope' "$LOG"; then
             fail "$name" "a scope from a branch went into an F# array ($kind)"; return
         fi

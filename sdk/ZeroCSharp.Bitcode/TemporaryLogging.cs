@@ -42,7 +42,7 @@ static partial class TemporaryCheck
         if (call.DeclaringType.Scope is not AssemblyNameReference { Name: LoggingPackage } ||
             !contracts.Value.Contains(LoggingPackage)) return null;
         if (FromLogging(call, EventId) && call is { HasThis: false, Name: "op_Implicit" } && Takes(call, "System.Int32"))
-            return inputs[0].Read(); // the number may be an address
+            return inputs[0].Read(); // may be an address: the rules of an int
         if (FromLogging(call, Logging + "ILogger") && call.Name == "IsEnabled")
             return OwnLogger(method.Module) is { } own
                 ? throw Unknown(method, op, $"ILogger.IsEnabled, which may call {own}")

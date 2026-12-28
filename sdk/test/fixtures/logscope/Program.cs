@@ -168,16 +168,15 @@ static class Work
         log.LogDebug("hidden {Name}", name);
     }
 
-    enum Kind { New = 1, Paid = 2 }
-    sealed class Sale { public Kind Kind; public int Number; }
+    sealed class Sale { public int Kind, Number; }
     static EventId s_kind, s_numbered;
 
     public static EventId Event(int kind)
     {
         using (var scope = Temporary.Open())
         {
-            var sale = new Sale { Kind = (Kind)kind, Number = 40 };
-            s_kind = (int)sale.Kind;
+            var sale = new Sale { Kind = kind, Number = 40 };
+            s_kind = sale.Kind;
             s_numbered = new EventId(sale.Number, "number");
         }
         return s_kind.Id + s_numbered.Id;

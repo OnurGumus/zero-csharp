@@ -533,14 +533,16 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 ContainsScope(field.FieldType, field.DeclaringType),
             // Copying one object[] to another is fine, as C#'s ldelem.ref is,
             // but not taking an element of an IServiceScope[].
-            Code.Ldelem_Any when value.Operand is TypeReference { FullName: "System.Object" } => false,
-            Code.Ldelem_Any => ContainsScope((TypeReference)value.Operand),
+            Code.Ldelem_Any => value.Operand is TypeReference element && ContainsScope(element) && !HidesScope(element),
             // A scope becomes an object by box, so a new object isn't one.
             Code.Newobj or Code.Newarr or Code.Ldstr or Code.Ldnull => false,
-            // To a type that no scope has: see StoredValues.
-            Code.Castclass or Code.Isinst or Code.Unbox_Any => false,
+            // To object or IDisposable: see StoredValues.
+            Code.Castclass or Code.Isinst or Code.Unbox_Any => ContainsScope((TypeReference)value.Operand),
             _ => null
         };
+
+        // A scope can be in it, but nothing says so.
+        static bool HidesScope(TypeReference type) => type.FullName is "System.Object" or "System.IDisposable" or "System.ValueType";
 
         // What may have pushed the value that this stores: an if expression
         // has one for each branch. Null for one that can't be followed.
@@ -560,9 +562,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     // A cast to object or IDisposable leaves open what it is.
                     // F# boxes a reference, too, which does nothing.
                     if (value.OpCode.Code is Code.Nop or Code.Dup ||
-                        (value.OpCode.Code is Code.Castclass or Code.Isinst or Code.Unbox_Any ||
-                            value.OpCode.Code == Code.Box && value.Operand is TypeReference boxed and not GenericParameter && MayHoldService(boxed)) &&
-                        ContainsScope((TypeReference)value.Operand)) Before(value);
+                        value.OpCode.Code is Code.Castclass or Code.Isinst or Code.Unbox_Any or Code.Box &&
+                        HidesScope((TypeReference)value.Operand)) Before(value);
                     // kept[0] = last = value
                     else if (value.OpCode.Code is Code.Stloc or Code.Starg or Code.Stsfld && value.Previous?.OpCode.Code == Code.Dup &&
                         !Jumps[value].Any()) Before(value.Previous);
