@@ -185,6 +185,14 @@ info: Calls[0]
 info: Calls[0]
       all Monday
 info: Calls[0]
+      note Oak
+info: Calls[0]
+      many 123456 Fig
+info: Calls[0]
+      info Tin, Zinc Tin
+info: Calls[0]
+      own list Owl
+info: Calls[0]
 == colors
 [40m[37mtrce[39m[22m[49m: C[0] color
 [40m[37mdbug[39m[22m[49m: C[0] color

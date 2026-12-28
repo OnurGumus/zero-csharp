@@ -123,17 +123,14 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         {
             for (int i = 0; i < arguments.Length; i++)
             {
-                // It can also pass a list on to a log message.
-                var item = model.Compilation.GetTypeByMetadataName(LogMethods) == null ? null : Item(arguments[i]);
-                if (!NeedsTable(arguments[i]) && (item == null || !NeedsTable(item)) ||
-                    !UsesText(model.Compilation, code, i, new HashSet<ISymbol>(SymbolEqualityComparer.Default)))
+                if (!NeedsTable(arguments[i]) || !UsesText(model.Compilation, code, i, new HashSet<ISymbol>(SymbolEqualityComparer.Default)))
                     continue;
-                Add(item, TypeKind.Enum, certain: false);
                 Add(arguments[i], TypeKind.Enum, certain: false);
                 Add(arguments[i], TypeKind.Delegate, certain: false);
             }
         }
-        // A log message shows an array or a list as its items.
+        // A log message shows an array or a list as its items. (A program can
+        // also pass one on in ways that aren't followed: see the end.)
         void Logged(IMethodSymbol method, SeparatedSyntaxList<ArgumentSyntax> arguments)
         {
             foreach (var type in method.TypeArguments)
@@ -203,6 +200,8 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 break;
         }
         Converted(context.Node);
+        if (context.Node is ExpressionSyntax any && model.Compilation.GetTypeByMetadataName(LogMethods) != null)
+            Add(Item(model.GetTypeInfo(any).Type), TypeKind.Enum, certain: false);
         GenericType(UnionOf(model, context.Node));
         return targets.ToArray();
     }
@@ -283,8 +282,7 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         bool Any(ISymbol inner, ImmutableArray<ITypeSymbol> arguments)
         {
             for (int i = 0; i < arguments.Length; i++)
-                if ((Mentions(arguments[i], parameter) || inner is IMethodSymbol log && Logs(log) && Mentions(Item(arguments[i]), parameter)) &&
-                    UsesText(compilation, inner, i, seen)) return true;
+                if (Mentions(arguments[i], parameter) && UsesText(compilation, inner, i, seen)) return true;
             return false;
         }
         bool AnyType(INamedTypeSymbol? type)

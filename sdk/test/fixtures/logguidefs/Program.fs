@@ -85,6 +85,17 @@ type Day =
     | Sunday = 0
     | Monday = 1
 
+type Tree =
+    | Elm = 0
+    | Oak = 1
+
+type Bird =
+    | Crow = 0
+    | Owl = 1
+
+type Birds() =
+    inherit ResizeArray<Bird>()
+
 let note (log: ILogger) (value: 'T) = log.LogInformation("note {A}", value)
 
 let all (log: ILogger) (values: 'T[]) = log.LogInformation("all {A}", values)
@@ -98,5 +109,9 @@ let enums () =
     log.LogInformation("list {A}", [ Size.Small; Size.Large ])
     note log [| Pet.Dog |]
     all log [| Day.Monday |]
+    log.LogInformation("{A}{B}{C}{D}{E}{F} {G}", 1, 2, 3, 4, 5, 6, [ Tree.Oak ])
+    let birds = Birds()
+    birds.Add Bird.Owl
+    log.LogInformation("own list {A}", birds)
 
 enums ()

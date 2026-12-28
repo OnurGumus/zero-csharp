@@ -21,19 +21,10 @@ static class FormattedTypes
     internal static TypeReference Boxed(TypeReference type) =>
         type is GenericInstanceType { ElementType.FullName: "System.Nullable`1" } nullable ? nullable.GenericArguments[0] : type;
 
-    // What a log message can show of a value: an array or a list as its items.
-    static IEnumerable<TypeReference> Shown(TypeReference type) => Boxed(type) switch
-    {
-        ArrayType array => Shown(array.ElementType),
-        GenericInstanceType generic => generic.GenericArguments.SelectMany(Shown),
-        var value => [value]
-    };
-
     internal static IEnumerable<TypeReference> InGenericCode(ModuleDefinition module)
     {
         var formatted = new HashSet<GenericParameter>();
         var given = new Dictionary<GenericParameter, List<TypeReference>>();
-        var logged = new List<TypeReference>();
         void Give(IGenericParameterProvider? definition, IList<TypeReference> arguments)
         {
             for (int i = 0; i < arguments.Count; i++)
@@ -53,6 +44,7 @@ static class FormattedTypes
                 Give(instance.ElementType as TypeDefinition, instance.GenericArguments);
             else if (type is TypeSpecification part) Look(part.ElementType);
         }
+        var logged = new List<TypeReference>();
         foreach (var method in module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody))
             foreach (var op in method.Body.Instructions)
             {
@@ -64,8 +56,8 @@ static class FormattedTypes
                         break;
                     case MethodReference call:
                         if (call is GenericInstanceMethod { DeclaringType.FullName: LogMethods } log)
-                            foreach (var type in log.GenericArguments.SelectMany(Shown))
-                                if (type is GenericParameter value) formatted.Add(value);
+                            foreach (var type in log.GenericArguments)
+                                if (Boxed(type) is GenericParameter value) formatted.Add(value);
                                 else logged.Add(type);
                         if (call is GenericInstanceMethod generic)
                             Give(call.DeclaringType.GetElementType() is TypeDefinition
@@ -79,15 +71,59 @@ static class FormattedTypes
             }
 
         foreach (var type in logged) yield return type;
-        // The program's own generic code can pass a list on to a log message.
-        bool logs = module.GetMemberReferences().Any(m => m.DeclaringType.FullName == LogMethods);
+        if (module.GetMemberReferences().Any(m => m.DeclaringType.FullName == LogMethods))
+            foreach (var type in Items(module)) yield return type;
 
         // From each formatted parameter back to the types given for it.
         var next = new Queue<GenericParameter>(formatted);
         while (next.TryDequeue(out var parameter))
             foreach (var type in given.GetValueOrDefault(parameter) ?? [])
-                foreach (var part in logs ? Shown(type) : [Boxed(type)])
-                    if (part is not GenericParameter outer) yield return part;
-                    else if (formatted.Add(outer)) next.Enqueue(outer);
+                if (Boxed(type) is not GenericParameter outer) yield return type;
+                else if (formatted.Add(outer)) next.Enqueue(outer);
+    }
+
+    // A log message shows an array or a list as its items, however it got
+    // there: in an object, or through the program's own code. So in a program
+    // that logs, these are all that its arrays and generic types can hold.
+    static IEnumerable<TypeReference> Items(ModuleDefinition module)
+    {
+        var items = new List<TypeReference>();
+        void Look(TypeReference? type)
+        {
+            if (type is ArrayType array) items.Add(array.ElementType);
+            if (type is GenericInstanceType generic)
+                foreach (var argument in generic.GenericArguments)
+                {
+                    items.Add(argument);
+                    Look(argument);
+                }
+            else if (type is TypeSpecification part) Look(part.ElementType);
+        }
+        foreach (var type in module.GetTypes())
+        {
+            Look(type.BaseType);
+            foreach (var its in type.Interfaces) Look(its.InterfaceType);
+            foreach (var method in type.Methods.Where(m => m.HasBody))
+                foreach (var op in method.Body.Instructions)
+                {
+                    if (op.Operand is TypeReference made)
+                    {
+                        if (op.OpCode.Code == Code.Newarr) items.Add(made);
+                        Look(made);
+                    }
+                    else if (op.Operand is MemberReference member)
+                    {
+                        Look(member.DeclaringType);
+                        Look((member as MethodReference)?.ReturnType ?? (member as FieldReference)?.FieldType);
+                        if (member is GenericInstanceMethod call)
+                            foreach (var argument in call.GenericArguments)
+                            {
+                                items.Add(argument);
+                                Look(argument);
+                            }
+                    }
+                }
+        }
+        return items;
     }
 }

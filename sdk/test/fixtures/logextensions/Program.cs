@@ -89,6 +89,10 @@ Part("calls", b => b.AddConsole(), f =>
     log.LogInformation("seven {A}{B}{C}{D}{E}{F} {G}", 1, 2, 3, 4, 5, 6, new[] { Pet.Dog });
     Note(log, new[] { Month.May });
     All(log, new[] { Day.Monday });
+    Wrap(log, new[] { Tree.Oak });
+    Many(log, new[] { Fruit.Fig });
+    Info(log, "info {A} {B}", new[] { Metal.Tin, Metal.Zinc }, Metal.Tin);
+    log.LogInformation("own list {A}", new Birds { Bird.Owl });
     log.LogInformation("");
 });
 Part("colors", b => b.AddSimpleConsole(o => { o.ColorBehavior = LoggerColorBehavior.Enabled; o.SingleLine = true; })
@@ -230,6 +234,9 @@ static void Part(string title, Action<ILoggingBuilder> configure, Action<ILogger
 
 static void Note<T>(ILogger log, T value) => log.LogInformation("note {A}", value);
 static void All<T>(ILogger log, T[] values) => log.LogInformation("all {A}", values);
+static void Wrap<T>(ILogger log, T[] values) => Note(log, values);
+static void Many<T>(ILogger log, T[] values) => log.LogInformation("many {A}{B}{C}{D}{E}{F} {G}", 1, 2, 3, 4, 5, 6, values);
+static void Info(ILogger log, string message, params object[] values) => log.LogInformation(message, values);
 static void Later<T>(ILogger log, T value) { using (log.BeginScope("later {A}", value)) Note(log, value); }
 
 void Messages(string title, Action<ILoggingBuilder> add)
@@ -300,6 +307,11 @@ enum Shape { Square, Round }
 enum Pet { Cat, Dog }
 enum Month { May = 5 }
 enum Day { Sunday, Monday }
+enum Tree { Elm, Oak }
+enum Fruit { Pear, Fig }
+enum Metal { Zinc, Tin }
+enum Bird { Crow, Owl }
+class Birds : List<Bird>;
 [Flags] enum Rights { None, Read, Write }
 
 class FailProvider(string? closing = null, string? asked = null) : ILoggerProvider

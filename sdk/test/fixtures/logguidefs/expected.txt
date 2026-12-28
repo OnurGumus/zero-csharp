@@ -15,3 +15,7 @@ info: Enums[0]
       note Dog
 info: Enums[0]
       all Monday
+info: Enums[0]
+      123456 Oak
+info: Enums[0]
+      own list Owl
