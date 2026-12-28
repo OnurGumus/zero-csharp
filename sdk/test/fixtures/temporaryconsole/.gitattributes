@@ -1,0 +1,3 @@
+# The program counts the characters it reads up to a line end, so the input is
+# the same on every host.
+input.txt text eol=lf
