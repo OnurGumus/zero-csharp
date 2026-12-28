@@ -17,6 +17,7 @@ namespace Internal.Runtime
     {
         private const uint KindMask = 0x00030000;
         private const uint ParameterizedKind = 0x00020000; // arrays, pointers, byrefs
+        private const uint GenericDefinitionKind = 0x00030000; // typeof(List<>)
         private const uint HasDispatchMapFlag = 0x00040000;
         private const uint HasFinalizerFlag = 0x00100000;
         private const uint HasSealedVTableEntriesFlag = 0x00400000;
@@ -153,6 +154,8 @@ namespace Internal.Runtime
         // optional fields after the sealed virtual slots: its generic
         // definition (IEnumerable<T>) and its type arguments.
         internal bool IsGeneric => (_flags & IsGenericFlag) != 0;
+
+        internal bool IsGenericDefinition => (_flags & KindMask) == GenericDefinitionKind;
 
         private byte* GenericDefinitionField
         {

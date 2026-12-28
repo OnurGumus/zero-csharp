@@ -4,6 +4,27 @@ open System
 let mutable order = 0
 let step n = order <- order * 10 + n
 
+let catchOutside i =
+    try
+        use scope = Temporary.Open()
+        [|42|].[i]
+    with :? IndexOutOfRangeException -> -1
+
+let catchInside i =
+    use scope = Temporary.Open()
+    let cells = [|42|]
+    try cells.[i]
+    with :? IndexOutOfRangeException -> cells.[0] + 1
+
+#if REJECT
+let saveError (errors: exn[]) i =
+    use scope = Temporary.Open()
+    try [|42|].[i]
+    with :? IndexOutOfRangeException as error ->
+        errors.[0] <- error
+        -1
+#endif
+
 let work fail =
     step 1
     if fail then raise (ArgumentNullException("x"))
@@ -171,6 +192,8 @@ let main _ =
         elif not (closed ()) then 5
         elif not (listens ()) then 6
         elif not (ends ()) then 7
+        elif catchOutside 0 <> 42 || catchOutside 1 <> -1 then 8
+        elif catchInside 0 <> 42 || catchInside 1 <> 43 then 9
         else
             Console.WriteLine("PASS")
             0

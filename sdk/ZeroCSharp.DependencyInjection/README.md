@@ -20,7 +20,9 @@ scope has its own memory: disposing it disposes its services and frees all of
 them. Don't use an object from a scope afterwards, and copy text that a
 singleton should keep.
 
-Register classes in the program itself, not in a library. Open generics,
-keyed services and async scopes are not included.
+One generic class can serve many types: `services.AddScoped(typeof(IRepository<>),
+typeof(Repository<>))`. In a library, register classes with `typeof`, as in
+`AddScoped(typeof(IOrders), typeof(Orders))`. Keyed services and async scopes
+are not included.
 
 Guide: https://onurgumus.github.io/zero-csharp/guides/packages/dependency-injection.html
