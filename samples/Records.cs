@@ -67,12 +67,24 @@ public static class Program
             typeof(Holds<int>).GetGenericTypeDefinition() == typeof(Holds<>));
         Check("in static fields", Statics());
         Check("of a class without objects", Which(typeof(NeverMade)) == "never made" && Which(type) == "another" &&
-            Which(typeof(IFormattable)) == "an interface");
+            Which(typeof(IFormattable)) == "an interface" && Kept.Same());
         Check("no type", Type.GetTypeFromHandle(Opaque(1) == 1 ? default(RuntimeTypeHandle) : default) is null);
         Section("types");
     }
 
     class NeverMade { } // only its Type is
+    class NeverMade<T> { }
+
+    static class Kept // filled at build time
+    {
+        static readonly Type s_class = typeof(NeverMade), s_generic = typeof(NeverMade<>), s_string = typeof(NeverMade<string>);
+
+        public static bool Same() => s_class == typeof(NeverMade) && s_generic == typeof(NeverMade<>) &&
+            s_string.GetGenericTypeDefinition() == s_generic && s_string == Of<string>() && s_string != Of<Person>();
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static Type Of<T>() => typeof(NeverMade<T>);
+    }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     static string Which(Type type)
