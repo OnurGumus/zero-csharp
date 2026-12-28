@@ -1371,6 +1371,15 @@ let refused (kept: obj[]) (some: bool) =
     with _ -> Console.WriteLine "handled"
 refused (Array.zeroCreate 1) false
 #endif
+#if ELEMENT
+let refused (kept: obj[]) =
+    try
+        let scopes = Array.init 2 (fun _ -> provider.CreateScope() :> IServiceScope)
+        kept[0] <- box scopes[0]
+        failwith "after"
+    with _ -> Console.WriteLine "handled"
+refused (Array.zeroCreate 1)
+#endif
 
 type Color = Red = 0 | Blue = 1
 type Point = { X: int }
@@ -1396,7 +1405,7 @@ let allowed (kept: obj[]) (some: bool) (name: string) (stream: IO.Stream) =
 allowed (Array.zeroCreate 13) true "ann" (new IO.MemoryStream())
 EOF
     if ! run_in "$dir" injection-fsarray run || ! grep -q "after 55annANNTrue5" "$LOG"; then fail "$name" "an F# array of objects in a try failed"; return; fi
-    for kind in BRANCH FLIPPED; do
+    for kind in BRANCH FLIPPED ELEMENT; do
         if run_in "$dir" "injection-fsarray-$kind" build -p:DefineConstants="$kind" || ! grep -q 'ZERO039.*refused.*ServiceScope' "$LOG"; then
             fail "$name" "a scope from a branch went into an F# array ($kind)"; return
         fi
@@ -1424,6 +1433,12 @@ static class Arrays
 #elif CAST
             object scope = provider.CreateScope();
             kept[0] = scope as IDisposable;
+#elif NULLED
+            object? scope = provider.CreateScope();
+            kept[0] = scope ?? "none";
+#elif ASSIGNED
+            object opened;
+            kept[0] = opened = provider.CreateScope();
 #elif HOLDER
             kept[0] = new Holder { Scope = provider.CreateScope() };
 #elif HOLDERMADE
@@ -1433,7 +1448,10 @@ static class Arrays
             for (int i = 1; i < 3; i++) kept[i] = new object();
             kept[3] = kept[0];
             kept[4] = (object?)(some ? "ann" : null);
+            object last;
             kept[5] = plugin;
+            kept[6] = last = "last";
+            kept[7] = kept[4] as string ?? "none";
             owned[0] = plugin as IDisposable;
             owned[0] = (IDisposable)(object)new System.IO.MemoryStream();
             throw new InvalidOperationException("after");
@@ -1443,7 +1461,7 @@ static class Arrays
 }
 EOF
     if ! run_in "$dir" injection-csarray run || ! grep -q "after 55annFalse" "$LOG"; then fail "$name" "a C# array of objects in a try failed"; return; fi
-    for kind in BRANCH CAST HOLDER HOLDERMADE; do
+    for kind in BRANCH CAST NULLED ASSIGNED HOLDER HOLDERMADE; do
         if run_in "$dir" "injection-csarray-$kind" build -p:DefineConstants="$kind" || ! grep -q 'ZERO039.*Fill.*ServiceScope' "$LOG"; then
             fail "$name" "a scope went into a C# array ($kind)"; return
         fi

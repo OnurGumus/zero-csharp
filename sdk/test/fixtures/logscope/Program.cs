@@ -64,6 +64,11 @@ Work.Send(forward, 9, problem);
 for (int i = 0; i < 100; i++) Work.Overwrite(i);
 kept.Print();
 
+// The number of an event may come from the scope: it's only a number.
+EventId last = Work.Event(new Random(1).Next(1) + 2);
+Work.Overwrite(1);
+Console.WriteLine($"event {last.Id}");
+
 // Without a factory, too.
 Work.Growth(Microsoft.Extensions.Logging.Abstractions.NullLogger<Orders>.Instance);
 Work.Growth(new Logger<Orders>(Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance));
@@ -161,6 +166,21 @@ static class Work
         log.LogInformation("{Name} {I}", name, i);
         if (log.IsEnabled(LogLevel.Debug)) log.LogDebug("hidden {Name}", name);
         log.LogDebug("hidden {Name}", name);
+    }
+
+    enum Kind { New = 1, Paid = 2 }
+    sealed class Sale { public Kind Kind; public int Number; }
+    static EventId s_kind, s_numbered;
+
+    public static EventId Event(int kind)
+    {
+        using (var scope = Temporary.Open())
+        {
+            var sale = new Sale { Kind = (Kind)kind, Number = 40 };
+            s_kind = (int)sale.Kind;
+            s_numbered = new EventId(sale.Number, "number");
+        }
+        return s_kind.Id + s_numbered.Id;
     }
 
 #if VALUE

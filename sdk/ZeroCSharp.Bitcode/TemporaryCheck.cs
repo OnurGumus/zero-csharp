@@ -1172,8 +1172,9 @@ static partial class TemporaryCheck
                         throw Unknown(method, op, "a write through an unverified or stale value reference");
                     break;
                 case Code.Ldfld: case Code.Ldflda:
-                    bool scalar = op.OpCode.Code == Code.Ldfld &&
-                        ((FieldReference)op.Operand).FieldType.MetadataType is >= MetadataType.Boolean and <= MetadataType.Double;
+                    bool scalar = op.OpCode.Code == Code.Ldfld && ((FieldReference)op.Operand).FieldType is var fieldType &&
+                        (fieldType.MetadataType is >= MetadataType.Boolean and <= MetadataType.Double ||
+                            fieldType.MetadataType == MetadataType.ValueType && IsEnum(fieldType));
                     var owner = Pop();
                     // Recover the constructor's guarantee only for the
                     // readonly field of a verified local reader.

@@ -531,9 +531,12 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             Code.Ldloc or Code.Ldarg => ContainsScope(originalTypes[slots[value.Operand]]),
             Code.Ldfld or Code.Ldsfld when value.Operand is FieldReference field =>
                 ContainsScope(field.FieldType, field.DeclaringType),
-            // A scope becomes an object by box, so a new object isn't one. An
-            // array's element was checked when it was stored there.
-            Code.Newobj or Code.Newarr or Code.Ldstr or Code.Ldnull or Code.Ldelem_Ref or Code.Ldelem_Any => false,
+            // Copying one object[] to another is fine, as C#'s ldelem.ref is,
+            // but not taking an element of an IServiceScope[].
+            Code.Ldelem_Any when value.Operand is TypeReference { FullName: "System.Object" } => false,
+            Code.Ldelem_Any => ContainsScope((TypeReference)value.Operand),
+            // A scope becomes an object by box, so a new object isn't one.
+            Code.Newobj or Code.Newarr or Code.Ldstr or Code.Ldnull => false,
             // To a type that no scope has: see StoredValues.
             Code.Castclass or Code.Isinst or Code.Unbox_Any => false,
             _ => null
@@ -560,10 +563,16 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                         (value.OpCode.Code is Code.Castclass or Code.Isinst or Code.Unbox_Any ||
                             value.OpCode.Code == Code.Box && value.Operand is TypeReference boxed and not GenericParameter && MayHoldService(boxed)) &&
                         ContainsScope((TypeReference)value.Operand)) Before(value);
+                    // kept[0] = last = value
+                    else if (value.OpCode.Code is Code.Stloc or Code.Starg or Code.Stsfld && value.Previous?.OpCode.Code == Code.Dup &&
+                        !Jumps[value].Any()) Before(value.Previous);
                     else found.Add(value.OpCode.FlowControl == FlowControl.Cond_Branch ? null : value);
                 }
                 foreach (var jump in Jumps[at])
                     if (jump.OpCode.Code is Code.Br or Code.Br_S) Before(jump);
+                    // value ?? other: dup, brtrue, pop, other
+                    else if (jump.OpCode.Code is Code.Brtrue or Code.Brtrue_S or Code.Brfalse or Code.Brfalse_S &&
+                        jump.Previous?.OpCode.Code == Code.Dup && !Jumps[jump].Any()) Before(jump.Previous);
                     else found.Add(null);
             }
         }
