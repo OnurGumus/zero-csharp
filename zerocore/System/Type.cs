@@ -15,15 +15,14 @@ namespace System
     // scope, so a record compared inside a scope can't leave a pointer into
     // the arena.
     //
-    // There must never be two: the compiler turns == into a comparison of the
-    // objects' addresses when one side is a typeof.
+    // There must never be two: == compares the objects' addresses.
     public abstract unsafe class Type
     {
         private protected MethodTable* _type; // first: the compiler fills it in
 
-        // Intrinsic, as == and != below: the compiler then knows while it
-        // compiles whether typeof(T) == typeof(int), and leaves out what only
-        // the other types need.
+        // Intrinsic: the compiler then has the object while it compiles. So it
+        // knows whether typeof(T) == typeof(int), and leaves out what only the
+        // other types need.
         [System.Runtime.CompilerServices.Intrinsic]
         public static Type? GetTypeFromHandle(RuntimeTypeHandle handle)
             => handle._value == 0 ? null : Of((MethodTable*)handle._value);
@@ -62,11 +61,12 @@ namespace System
             return Of(_type->GenericDefinition);
         }
 
-        [System.Runtime.CompilerServices.Intrinsic]
-        public static bool operator ==(Type? a, Type? b)
-            => (object?)a == (object?)b || ((object?)a != null && (object?)b != null && a._type == b._type);
+        // Not intrinsic as it is in .NET: for type == typeof(P), ILC would take it
+        // that they differ if the program never makes a P and has no metadata
+        // for it, and put an endless loop where they are equal. Without
+        // reflection no type has metadata, but typeof(P) has its Type.
+        public static bool operator ==(Type? a, Type? b) => (object?)a == (object?)b;
 
-        [System.Runtime.CompilerServices.Intrinsic]
         public static bool operator !=(Type? a, Type? b) => !(a == b);
 
         public override bool Equals(object? obj) => obj is Type other && this == other;

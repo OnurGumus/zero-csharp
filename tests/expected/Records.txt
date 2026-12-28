@@ -4,7 +4,7 @@ PASS record struct (4 checks)
 Person { Name = Ann, Age = 41 }
 Employee { Name = Ann, Age = 41, Team = Compilers }
 PASS record class (4 checks)
-PASS types (8 checks)
+PASS types (9 checks)
 { Name = pen, Price = 3 }
 PASS anonymous types (1 checks)
 count=5, ratio=2.5, ok=True

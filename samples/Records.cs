@@ -66,8 +66,20 @@ public static class Program
         Check("arrays and generic types", new int[Opaque(1)].GetType() == typeof(int[]) &&
             typeof(Holds<int>).GetGenericTypeDefinition() == typeof(Holds<>));
         Check("in static fields", Statics());
+        Check("of a class without objects", Which(typeof(NeverMade)) == "never made" && Which(type) == "another" &&
+            Which(typeof(IFormattable)) == "an interface");
         Check("no type", Type.GetTypeFromHandle(Opaque(1) == 1 ? default(RuntimeTypeHandle) : default) is null);
         Section("types");
+    }
+
+    class NeverMade { } // only its Type is
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static string Which(Type type)
+    {
+        if (type == typeof(NeverMade)) return "never made";
+        if (typeof(IFormattable) != type) return "another";
+        return "an interface";
     }
 
     static int s_failures;
