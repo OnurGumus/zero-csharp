@@ -1,6 +1,8 @@
 // What samples/GpuAdd.cs's Gpu class calls on macOS: Metal, behind a small C API.
 // The kernels are in a metallib that gpu/kernels.s embeds in the program.
 #import <Metal/Metal.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #include <stdint.h>
 #include <stdio.h>
 
@@ -44,6 +46,26 @@ void* gpu_buffer_new(int64_t bytes, void** contents) {
     if (!buffer) { *contents = NULL; return NULL; }
     *contents = buffer.contents;
     return (__bridge_retained void*)buffer;
+}
+
+// Share the file cache's pages with a read-only kernel. A private mapping
+// makes the first Metal dispatch on each new mapping much more expensive.
+// Keep the file stable and only access its original byte length.
+// The caller has checked the open file and closes it after mmap.
+void* gpu_map_file(int fd, int32_t length, void** contents) {
+    @autoreleasepool {
+        if (length <= 0) return NULL;
+        size_t page = (size_t)getpagesize();
+        size_t size = ((size_t)length + page - 1) & ~(page - 1);
+        void* p = mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0);
+        if (p == MAP_FAILED) return NULL;
+        id<MTLBuffer> buffer = [s_device newBufferWithBytesNoCopy:p length:size
+            options:MTLResourceStorageModeShared
+            deallocator:^(void* bytes, NSUInteger n) { munmap(bytes, n); }];
+        if (!buffer) { munmap(p, size); return NULL; }
+        *contents = p;
+        return (__bridge_retained void*)buffer;
+    }
 }
 
 void gpu_buffer_free(void* handle) {

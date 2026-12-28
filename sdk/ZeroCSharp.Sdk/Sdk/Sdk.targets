@@ -708,7 +708,7 @@
     zero-bitcode gpu-kernels makes Metal kernels of them with Xcode's Metal
     compiler, a metallib in kernels.o, and compiles metal.m (Metal behind the
     C functions lib/Gpu.cs calls) to metal.o. ZeroNativeBuild links both.
-    ZeroGpu=Cuda (experimental): the same bitcode; zero-bitcode cuda-kernels
+    ZeroGpu=Cuda: the same bitcode; zero-bitcode cuda-kernels
     makes PTX of the kernels with a clang that has the NVPTX backend, and an
     ELF object, kernels.o, that holds it. ZeroNativeBuild links that and the
     payload's cuda.o (gpu/cuda.c: CUDA's driver API, opened at run time).
@@ -1291,7 +1291,7 @@
     <Error Condition="('$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16') and '$(ZeroHostRid)' == 'linux-arm64'"
            Text="ZeroTarget $(ZeroTarget) builds on Linux x64, Windows x64 or an Apple Silicon Mac: llvm-mos, the compiler for the 6502, has no build for Linux arm64." />
     <Error Condition="'$(ZeroGpu)' != '' and '$(ZeroGpu)' != 'Metal' and '$(ZeroGpu)' != 'Cuda'"
-           Text="ZeroGpu '$(ZeroGpu)' isn't supported. Use Metal (an Apple Silicon Mac's GPU) or Cuda (an NVIDIA GPU on Linux; experimental)." />
+           Text="ZeroGpu '$(ZeroGpu)' isn't supported. Use Metal (an Apple Silicon Mac's GPU) or Cuda (an NVIDIA GPU on Linux)." />
     <Error Condition="'$(ZeroGpu)' == 'Metal' and '$(ZeroTarget)' != 'osx-arm64'"
            Text="ZeroGpu=Metal builds for ZeroTarget osx-arm64: the kernels run on an Apple Silicon Mac's GPU, through Metal." />
     <Error Condition="'$(ZeroGpu)' == 'Metal' and '$(ZeroHostRid)' != 'osx-arm64'"

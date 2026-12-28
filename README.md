@@ -132,7 +132,7 @@ in a static field. The prover names the helper that kept it.
 | Garbage collector | **No** | Yes | Yes | No |
 | Memory control | [Temporary scopes](#memory-without-a-gc) and arenas | GC and native buffers | GC and native buffers | Ownership and `Drop` |
 | Example [targets](#targets) | Desktop, Wasm, UEFI, Pico 2, C64 | Windows, Linux, macOS | Windows, Linux, macOS | [Desktop, Wasm, UEFI, bare metal][rust-targets] |
-| GPU kernels | [Metal and CUDA][zero-gpu] (experimental) | [ComputeSharp][gpu-net] | [ComputeSharp][gpu-net] | [Rust GPU][gpu-rust] (experimental) |
+| GPU kernels | [Metal (experimental) and CUDA][zero-gpu] | [ComputeSharp][gpu-net] | [ComputeSharp][gpu-net] | [Rust GPU][gpu-rust] (experimental) |
 | SIMD in loops | [LLVM auto-vectorization](#n-body-benchmark) | [Explicit vectors][simd] | [Explicit vectors][simd] | [LLVM auto-vectorization][rust-simd] |
 | Allocation checks | `[NoAlloc]` on methods | [C# analyzer][alloc-net] | [C# analyzer][alloc-net] | [Test allocator][alloc-rust] |
 | Escape checks | Temporary scopes and `[NoEscape]` | C# [`scoped` refs][scoped] | C# [`scoped` refs][scoped] | Lifetimes |
@@ -181,7 +181,7 @@ Build the same project for another machine with `dotnet build -p:ZeroTarget=win-
 | Linux | `linux-x64`, `linux-arm64`, `linux-musl-x64`, `linux-musl-arm64` |
 | Windows and macOS | `win-x64`, `win-arm64`, `osx-arm64` |
 | [Apple GPU (Metal)](https://onurgumus.github.io/zero-csharp/guides/speed/run-code-on-the-gpu.html) | `osx-arm64` with `ZeroGpu=Metal` |
-| [NVIDIA GPU (experimental CUDA)](https://onurgumus.github.io/zero-csharp/guides/speed/run-code-on-the-gpu.html#run-on-nvidia-gpus) | `linux-x64` or `linux-arm64` with `ZeroGpu=Cuda` |
+| [NVIDIA GPU (CUDA)](https://onurgumus.github.io/zero-csharp/guides/speed/run-code-on-the-gpu.html#run-on-nvidia-gpus) | `linux-x64` or `linux-arm64` with `ZeroGpu=Cuda` |
 | Android and iOS simulator (command line) | `android-arm64`, `iossimulator-arm64` |
 | WebAssembly (WASI or browser) | `wasm` |
 | UEFI firmware | `uefi-x64`, `uefi-arm64` |
@@ -198,7 +198,7 @@ Build the same project for another machine with `dotnet build -p:ZeroTarget=win-
 - **[TodoMVC](web/TodoMvc/README.md)** pairs a WebAssembly page with a native HTTP server and SQLite in C# or F#.
 - **[C64Llm](samples/C64Llm/README.md)** tells stories in F# on a Commodore 64 with 512 KB of expansion RAM.
 - **[Quiz](https://onurgumus.github.io/zero-csharp/get-started/tutorial/index.html)** builds a command-line game one step at a time.
-- **[GPU kernels](samples/Gpu.cs)** run matrix multiplication on Metal. The experimental CUDA build still awaits a test on NVIDIA hardware.
+- **[GPU kernels](samples/Gpu.cs)** run matrix multiplication on Metal and CUDA. We checked the results against the CPU on an Apple M2 Max and an NVIDIA A40.
 
 [Browse all samples](samples/) ·
 [Run a ZeroScript rule](https://onurgumus.github.io/zero-csharp/guides/zeroscript/command-line.html) ·

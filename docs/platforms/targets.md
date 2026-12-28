@@ -52,7 +52,7 @@ Silicon.
 | Arduino Uno R4 | `r4` | an `.elf` for QEMU | any SDK host | yes |
 | RISC-V (the Pico 2's Hazard3 cores) | none: repository only | a program that runs in QEMU | Linux, macOS | yes |
 | GPU kernels, Metal | `osx-arm64` with `ZeroGpu=Metal` | a macOS program that runs its kernels on the GPU | an Apple Silicon Mac with Xcode | yes |
-| GPU kernels, CUDA (experimental) | `linux-x64`, `linux-arm64` with `ZeroGpu=Cuda` | a Linux program that runs its kernels on an NVIDIA GPU | any SDK host | no |
+| GPU kernels, CUDA | `linux-x64`, `linux-arm64` with `ZeroGpu=Cuda` | a Linux program that runs its kernels on an NVIDIA GPU | any SDK host | no |
 | .NET | `dotnet` | an ordinary .NET program | Linux, macOS; Windows x64 and arm64 with a Zero SDK newer than 0.27.0 (all need the .NET SDK 11) | no |
 
 - **Windows on arm64** can run zero programs, but you can't build native programs on it yet.
@@ -127,7 +127,7 @@ like the other machine. The last column says whether the samples also ran on the
 | Arduino Uno R4 | run, in QEMU | no |
 | RISC-V | run, in QEMU | no |
 | GPU kernels, Metal | checked up to Metal's input, not run | yes, by hand |
-| GPU kernels, CUDA | checked by NVIDIA's `ptxas`, not run | never run on an NVIDIA GPU |
+| GPU kernels, CUDA | checked by NVIDIA's `ptxas`, not run | yes, by hand on an NVIDIA A40 (Linux x64) |
 | .NET | run | yes |
 
 "By hand" means that someone tried it, but it isn't tried again after each change. wasmtime and Node run WebAssembly outside a
@@ -281,8 +281,8 @@ kernels.
 ## NVIDIA GPUs (CUDA)
 
 The same kernels can be built for NVIDIA GPUs, into a Linux program, which opens CUDA's driver
-when it starts. Building needs nothing from NVIDIA. It is experimental: no kernel has run on an
-NVIDIA GPU yet.
+when it starts. Building needs nothing from NVIDIA. The [CUDA examples](../guides/speed/run-code-on-the-gpu.html#run-on-nvidia-gpus)
+passed on an NVIDIA A40 with Linux x64. Linux ARM64 execution remains untested.
 
 ## .NET
 

@@ -320,7 +320,7 @@ The arena still belongs to you, and you free it when you don't need it any more.
 
 ## Catch an error inside or outside the scope
 
-**Putting the handler and `Temporary.Open()` in the same function needs a build newer than SDK 0.28.0.**
+**Putting the handler and `Temporary.Open()` in the same function needs SDK 0.29.0 or later.**
 In 0.28.0, put the scope in a helper and catch in the caller.
 
 - **Catch outside** when you need the exception after the scope closes. Open the scope inside the
@@ -347,6 +347,65 @@ Stream? file = null;
 try { file = File.OpenRead(path); ... }     may throw before file is set
 finally { file?.Dispose(); }                file is null then: nothing to do
 ```
+
+<a id="read-a-line-and-print-the-answer"></a>
+
+## Read a line, fill a list and print
+
+**This needs SDK 0.29.0 or later.** A program that asks a question can read the answer, take it apart and print the
+result in one scope. Nothing stays in memory, however many lines it reads:
+
+```csharp no-sample
+static bool CountLetters()
+{
+    using var scope = Temporary.Open();
+    string? line = Console.ReadLine();
+    if (line == null) return false;
+    var words = new List<string>();
+    var options = StringSplitOptions.RemoveEmptyEntries
+                | StringSplitOptions.TrimEntries;
+    foreach (string word in line.Split(' ', options))
+        words.Add(word);
+    int letters = 0;
+    foreach (string word in words)
+        letters += word.Length;
+    Console.WriteLine($"{words.Count} words, {letters} letters");
+    return true;
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a fragment, built and run by hand with the SDK 0.29.0 sources"
+let countLetters () =
+    use scope = Temporary.Open()
+    let line = Console.ReadLine()
+    if isNull line then false
+    else
+        let words = ResizeArray<string>()
+        let options =
+            StringSplitOptions.RemoveEmptyEntries
+            ||| StringSplitOptions.TrimEntries
+        for word in line.Split(' ', options) do
+            words.Add(word)
+        let mutable letters = 0
+        for word in words do
+            letters <- letters + word.Length
+        printfn "%d words, %d letters" words.Count letters
+        true
+```
+
+- **The line is a string of the scope.** Returning or keeping it, or a piece of it, is `ZERO035`.
+- **A list may hold new strings** if you made it in the same scope, and you can go through it with
+  `foreach`, or `for` in F#. Adding such a string to an older list is `ZERO035`.
+
+<div class="lang-text" data-lang="fsharp">
+
+- **`printf`, `printfn` and `sprintf`** take numbers, `bool`, `char`, `decimal` and strings, up to 12 in one call. The text
+  from `sprintf` belongs to the scope. A record, an option or any other type is refused, because printing it can
+  run its own `ToString`. `eprintfn`, `failwithf`, `ksprintf`, `%a` and `%t` are refused too.
+
+</div>
 
 ## Use other objects
 
@@ -456,7 +515,7 @@ refuses `Exception.Message` because a subclass can override it.
 
 | Code | Use instead |
 |---|---|
-| Enumerating a `List`, a `ResizeArray` or a `Dictionary` | loop over an array, or use an index for a list of numbers or strings |
+| Enumerating a `Dictionary`; in SDK 0.28.0 also a `List` or a `ResizeArray` | loop over an array, or use an index for a list of numbers or strings |
 | Returning a string that you read from a temporary list, `list[0]` | use it inside the scope. You can return a number, a `bool` or a `char` |
 | `a[i]++` and `a[i] += n` in C# | `a[i] = a[i] + 1` and `a[i] = a[i] + n` |
 | `new[] { 1, 2, 3 }` in C#, an array written out with three or more fixed numbers | make the array before the scope, or make it empty and set each element |
@@ -466,8 +525,8 @@ refuses `Exception.Message` because a subclass can override it.
 | A lookup in a dictionary from outside the scope | read the value before the scope opens |
 | An instance method or a virtual property of your own object | a field, or a static function that takes the object |
 | LINQ; F# lists and their functions; `list.Sort()`; `HashSet` | an [object scope](temporary-scopes.html#use-an-object-scope-instead). In C#, first read what that section says about lambdas |
-| `sprintf` and `arena.Sprintf` in F# | [`String.Format` with numbered holes](../../guides/text/format-text.html#get-the-text-as-a-string) |
-| `printfn` in F# | [`Console.Write`](temporary-scopes.html#process-text-inside-a-scope) with one value at a time |
+| `arena.Sprintf` in F#; in SDK 0.28.0 also `sprintf` | [`String.Format` with numbered holes](../../guides/text/format-text.html#get-the-text-as-a-string) |
+| `eprintfn` in F#; in SDK 0.28.0 also `printfn` | [`Console.Write`](temporary-scopes.html#process-text-inside-a-scope) with one value at a time |
 | A `catch` inside a `finally` in the scope | [Catch outside the scope](#catch-an-error-inside-or-outside-the-scope) or move the handler out of the cleanup |
 | `await` | a [temporary async handler](temporary-async.html) |
 | `Task.Run`, an unpaired `Fiber.Spawn` | pass the task a number after closing the scope, or [wait for the fibers](../../guides/concurrency/use-channels.html#free-the-pipeline) |

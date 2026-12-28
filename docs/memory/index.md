@@ -181,7 +181,7 @@ builds, and you don't have to look for it yourself. It works with SDK 0.27.0 or 
 
 The check has a limit. It must understand everything the scope does. If it can't, it refuses the code
 with error `ZERO036`, even if the code is right. For example, it refuses LINQ, and a `foreach` over a
-list or a dictionary. SDK 0.27.0 also refuses every loop and `if` inside the scope. When your code
+dictionary. SDK 0.28.0 also refuses a `foreach` over a list, and 0.27.0 every loop and `if` inside the scope. When your code
 needs something that is refused, use [an object scope](#an-object-scope), further down.
 
 <div class="lang-text" data-lang="fsharp">

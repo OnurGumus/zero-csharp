@@ -55,9 +55,8 @@
 # Usage:  ./build.sh [--wasm | --dos | --c64 | --cx16 | --pico2 | --r4 | --riscv | --win | --win-arm64 | --mac | --ios | --android | --gpu | --uefi] [Sample ...]
 #         ./build.sh --wasm TodoMvc          SDK page (.NET 11, Node 24 and npm)
 #         ./build.sh --gpu-air [Sample ...]  the GPU build up to AIR, without a Mac (no program)     default: all samples
-#         ./build.sh --cuda-ptx [Sample ...] experimental: the kernels as PTX for NVIDIA GPUs, checked by ptxas
-#         ./build.sh --cuda [Sample ...]     experimental: Linux programs that run them through CUDA;
-#                                            not yet run on an NVIDIA GPU (see "CUDA (experimental)")
+#         ./build.sh --cuda-ptx [Sample ...] the kernels as PTX for NVIDIA GPUs, checked by ptxas
+#         ./build.sh --cuda [Sample ...]     Linux programs that run them through CUDA
 #         ./build.sh --sdk-payload <dir>     what the ZeroCSharp.Sdk package carries (sdk/)
 #         ./build.sh --dotnet-compat         libzerocompat.dll, which dotnet/test.sh needs on Windows (dotnet/out/win-*)
 #         ./build.sh --must-not-compile      check that tests/must-not-compile/*.cs are refused
@@ -268,7 +267,11 @@ ALL_SAMPLES=(
 WEB_SAMPLES=" ZeroCounter "
 NOT_WASM=" Fibers Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches ExceptionTraceOff ScratchCatches SmallFormatScope Network NetworkRaces FiberOrder Processes Catches Https SortingRoot Leaks "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
-GPU_SAMPLES=(Gpu)
+GPU_SAMPLES=(
+    Gpu
+    GpuGrep
+    GpuJson
+)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
 # Vga is a game for DOS and UEFI (lib/Dos.cs, lib/Uefi.cs: graphics, keyboard, clock).
 DOS_SAMPLES=(
@@ -921,6 +924,9 @@ sample_sources() {
         cat "bin/gen/layouts/$1/sources.txt"
     else
         echo "samples/$1.cs"
+    fi
+    if [ "$1" = GpuGrep ] || [ "$1" = GpuJson ]; then
+        echo samples/GpuInput.cs
     fi
     # zero-generate deletes the output when no generator emitted code.
     if [ -f "bin/gen/$1.g.cs" ]; then
@@ -2482,7 +2488,7 @@ check_must_not_compile_bitcode() {
     return "$failures"
 }
 
-# ---- CUDA (experimental) ----------------------------------------------------
+# ---- CUDA -------------------------------------------------------------------
 #
 # The GPU kernels again, for NVIDIA's GPUs: the same bitcode as --gpu-air,
 # rewritten for LLVM's NVPTX backend (zero-bitcode ll2ptx, Ptx.cs), compiled
@@ -2490,8 +2496,8 @@ check_must_not_compile_bitcode() {
 # links a Linux program with the PTX in it and gpu/cuda.c, which runs it
 # through the CUDA driver (libcuda, opened at run time).
 #
-# Untested on hardware: CI checks that the PTX assembles and the program
-# links, but no kernel has yet run on an NVIDIA GPU.
+# CI checks that the PTX assembles and the program links. Run bin/cuda/<name>
+# on Linux with an NVIDIA GPU to check the results against the CPU.
 #
 # llc (with the NVPTX target), ptxas and a C compiler come from the PATH when
 # there (CI: apt's llvm-15 and pip's nvidia-cuda-nvcc-cu12), else from the
@@ -2551,7 +2557,7 @@ build_cuda_link() {
     build_lib
     mkdir -p bin/cuda
     for name in "$@"; do
-        echo "[bflat] $name -> bin/cuda/$name (experimental: untested on an NVIDIA GPU)"
+        echo "[bflat] $name -> bin/cuda/$name"
         # shellcheck disable=SC2046
         compile_sample "$name" $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
             "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" \
