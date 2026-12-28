@@ -1,7 +1,7 @@
 PASS no arena: allocating calls fail cleanly (4 checks)
 PASS spans: compare, search, slice (27 checks)
 PASS spans: trim and split (9 checks)
-PASS spans: search any, count, replace, trim chars (40 checks)
+PASS spans: search any, count, replace, trim chars (43 checks)
 PASS spans: generic search (14 checks)
 PASS spans: MemoryMarshal (9 checks)
 PASS spans: split into ranges, lines, runes (22 checks)

@@ -240,6 +240,7 @@ ALL_SAMPLES=(
     TensorTypes
     NetCollections
     OrderedCollections
+    LeetCode75
     Linq
     LinqErrors
     Unboxing
@@ -360,6 +361,7 @@ DOS_SAMPLES=(
     NBody
     NetCollections
     OrderedCollections
+    LeetCode75
     Linq
     LinqErrors
     Unboxing
@@ -559,6 +561,7 @@ ARM_SAMPLES=(
     NBody
     NetCollections
     OrderedCollections
+    LeetCode75
     Linq
     LinqErrors
     Unboxing
@@ -892,6 +895,10 @@ sample_sources() {
     fi
     if [ "$1" = QueriesAvx ]; then
         echo samples/Queries.cs
+        return
+    fi
+    if [ "$1" = LeetCode75 ]; then
+        echo samples/LeetCode75.cs samples/LeetCode75/*.cs
         return
     fi
     # The Kanban page's rules and HTML (web/Kanban), tested natively.
