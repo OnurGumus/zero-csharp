@@ -1435,6 +1435,8 @@ struct Holder(ServiceScope scope) { public ServiceScope Scope = scope; }
 
 static class Arrays
 {
+    static object Compute() => new System.IO.MemoryStream();
+
     public static void Fill(ServiceProvider provider, object?[] kept, IDisposable?[] owned, bool some, Plugin plugin)
     {
         try
@@ -1443,10 +1445,10 @@ static class Arrays
             kept[0] = some ? (object)provider.CreateScope() : 5;
 #elif CAST
             object scope = provider.CreateScope();
-            kept[0] = scope as IDisposable;
+            kept[0] = (IServiceScope)scope;
 #elif NULLED
-            object? scope = provider.CreateScope();
-            kept[0] = scope ?? "none";
+            IServiceScope? scope = provider.CreateScope();
+            kept[0] = (object?)scope ?? "none";
 #elif ASSIGNED
             object opened;
             kept[0] = opened = provider.CreateScope();
@@ -1463,6 +1465,14 @@ static class Arrays
             kept[5] = plugin;
             kept[6] = last = "last";
             kept[7] = kept[4] as string ?? "none";
+            // Values that are only known to be an object.
+            object value = kept[0]!;
+            kept[0] = value ?? "none";
+            kept[0] = value ?? throw new ArgumentNullException();
+            kept[0] = value == null ? "none" : value;
+            kept[6] = last = Compute();
+            owned[0] = (IDisposable)Compute();
+            owned[0] = Compute() as IDisposable;
             owned[0] = plugin as IDisposable;
             owned[0] = (IDisposable)(object)new System.IO.MemoryStream();
             throw new InvalidOperationException("after");
