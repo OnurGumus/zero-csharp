@@ -65,6 +65,13 @@ namespace System
         // that they differ if the program never makes a P and has no metadata
         // for it, and put an endless loop where they are equal. Without
         // reflection no type has metadata, but typeof(P) has its Type.
+        //
+        // One wrong answer is left, and .NET 11's NativeAOT gives it too: a
+        // static field with the type of a pointer or a function pointer, filled
+        // at build time, isn't equal to the same typeof in code. ILC has two
+        // nodes for that object, and the JIT takes them for two objects.
+        // Comparing _type as well would be right, but the JIT can't fold it
+        // (JsonNodes: +83 KB).
         public static bool operator ==(Type? a, Type? b) => (object?)a == (object?)b;
 
         public static bool operator !=(Type? a, Type? b) => !(a == b);
