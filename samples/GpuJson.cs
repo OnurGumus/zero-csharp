@@ -129,7 +129,7 @@ public static class Program
             values.Length);
     }
 
-    static double Metal(GpuBuffer<byte> data, GpuBuffer<byte> output,
+    static double RunGpu(GpuBuffer<byte> data, GpuBuffer<byte> output,
         GpuBuffer<uint> chunks, GpuBuffer<uint> groups,
         GpuBuffer<uint> blocks, GpuBuffer<uint> total)
     {
@@ -198,11 +198,11 @@ public static class Program
         Span<double> wall = stackalloc double[Runs];
         Span<double> core = stackalloc double[Runs];
         Cpu(input, cpu.Span);
-        Metal(data, gpu, chunks, groups, blocks, total);
+        RunGpu(data, gpu, chunks, groups, blocks, total);
         for (int i = 0; i < Runs; i++)
         {
             long start = Clock.Monotonic;
-            device[i] = Metal(data, gpu, chunks, groups, blocks, total);
+            device[i] = RunGpu(data, gpu, chunks, groups, blocks, total);
             wall[i] = (Clock.Monotonic - start) / 1e6;
             start = Clock.Monotonic;
             Cpu(input, cpu.Span);
@@ -221,7 +221,7 @@ public static class Program
         {
             double ms = Median(wall), scalar = Median(core);
             Console.WriteLine($"{size} bytes: CPU {scalar:F3} ms, " +
-                $"GPU {Median(device):F3} ms, Metal wall {ms:F3} ms, " +
+                $"Device {Median(device):F3} ms, GPU wall {ms:F3} ms, " +
                 $"{size / (ms * 1e6):F3} GB/s, {scalar / ms:F3}x");
         }
         data.Free(); gpu.Free(); cpu.Free();
@@ -237,7 +237,7 @@ public static class Program
         Span<char> name = stackalloc char[64];
         Console.WriteLine($"{Gpu.DeviceName(name)}, Gpu.Open {open:F2} ms");
         Console.WriteLine("JSON string states, median of 7 warm runs, " +
-            "speedup over one scalar CPU core using Metal wall time");
+            "speedup over one scalar CPU core using GPU wall time");
         if (args.Length == 0)
         {
             // 65537 exercises a partial chunk and a partial threadgroup.

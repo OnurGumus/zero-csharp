@@ -1974,7 +1974,7 @@ test_gpu_errors() {
     pass "$name"
 }
 
-# ZeroGpu=Cuda (experimental): the zerogpu template's program, built for
+# ZeroGpu=Cuda: the zerogpu template's program, built for
 # NVIDIA GPUs on Linux. It needs a clang 18 or later with the NVPTX backend
 # (Ubuntu 24.04's runners have one) and NativeAOT-LLVM (Docker on a Mac). No
 # runner has an NVIDIA GPU, so on Linux the program must say there's no
