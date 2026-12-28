@@ -8,6 +8,9 @@
 
 # APIs for one kind of target, whose functions only that target has.
 linux,mac,android,wasm,dos,uefi,arm,c64: Path::GetFullPathNameW # OperatingSystem.IsWindows gates drive-relative resolution
+linux,mac,android,wasm,dos,uefi,arm,c64: In::GetStdHandle # OperatingSystem.IsWindows gates the colors of a console window
+linux,mac,android,wasm,dos,uefi,arm,c64: In::GetConsoleMode # OperatingSystem.IsWindows gates the colors of a console window
+linux,mac,android,wasm,dos,uefi,arm,c64: In::SetConsoleMode # OperatingSystem.IsWindows gates the colors of a console window
 win,wasm,dos,uefi,arm,c64: File/UnixCopy::* # File.Copy uses descriptors only on Linux, macOS and Android
 linux,mac,win,android,wasm,dos,arm,c64: Uefi::* # lib/Uefi.cs is for UEFI programs; efi/machine.c has these
 linux,mac,win,android,wasm,uefi,arm,c64: Dos::* # lib/Dos.cs is for DOS programs (UEFI's Vga uses lib/Uefi.cs's own); dos/runtime.c has these

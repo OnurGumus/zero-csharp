@@ -1152,7 +1152,7 @@ test_log_extensions() {
         fail "$name" "memory grew"; return
     fi
     if ! grep -q '^passed on True' "$LOG"; then fail "$name" "a message wasn't passed on"; return; fi
-    if ! grep -qE '^early order [0-9]+$' "$LOG"; then fail "$name" "an object lost what it made while it was logged in a scope"; return; fi
+    if ! grep -qE $'^early order [0-9]+\r?$' "$LOG"; then fail "$name" "an object lost what it made while it was logged in a scope"; return; fi
     if ! grep -q '^order 1|order 1 as x|line 2|own error 1.5|asked for own3' "$LOG" || ! grep -q '^20 errors in the writer' "$LOG"; then
         fail "$name" "the program's own code lost what it kept"; return
     fi
