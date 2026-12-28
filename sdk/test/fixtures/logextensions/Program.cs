@@ -97,6 +97,10 @@ Part("calls", b => b.AddConsole(), f =>
     var kept = new Kept<Metro>();
     kept.Add(Metro.Paris);
     kept.Dump(log);
+#pragma warning disable CS0618, X001
+    Note(log, Older.Two);
+    Note(log, Trial.Two);
+#pragma warning restore CS0618, X001
     Info(log, "info {A} {B}", new[] { Metal.Tin, Metal.Zinc }, Metal.Tin);
     log.LogInformation("own list {A}", new Birds { Bird.Owl });
     log.LogInformation("");
@@ -324,6 +328,8 @@ enum Rock { Chalk, Slate }
 enum Cloud { Cumulus, Cirrus }
 enum River { Elbe, Rhine }
 enum Metro { London, Paris }
+[Obsolete("use Metro")] enum Older { One, Two }
+[System.Diagnostics.CodeAnalysis.Experimental("X001")] enum Trial { One, Two }
 class Kept<T>
 {
     readonly List<T> _items = new();
