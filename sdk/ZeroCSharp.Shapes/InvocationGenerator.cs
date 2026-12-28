@@ -118,11 +118,18 @@ public sealed class InvocationGenerator : IIncrementalGenerator
             if (BoxedType(model, node) is { } type) Add(type, TypeKind.Enum, certain);
             if (CombinedType(model, node) is { } handler) Add(handler, TypeKind.Delegate, certain: false);
         }
-        // Generic code of the program's own can format or combine its T.
+        // Generic code of the program's own can format or combine its T. In a
+        // program that logs, it can also log a list of them, wherever it made it.
+        bool logs = model.Compilation.GetTypeByMetadataName(LogMethods) != null;
         void Generic(ISymbol code, ImmutableArray<ITypeSymbol> arguments)
         {
             for (int i = 0; i < arguments.Length; i++)
             {
+                if (logs)
+                {
+                    Add(arguments[i], TypeKind.Enum, certain: false);
+                    Add(Item(arguments[i]), TypeKind.Enum, certain: false);
+                }
                 if (!NeedsTable(arguments[i]) || !UsesText(model.Compilation, code, i, new HashSet<ISymbol>(SymbolEqualityComparer.Default)))
                     continue;
                 Add(arguments[i], TypeKind.Enum, certain: false);
@@ -200,7 +207,7 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 break;
         }
         Converted(context.Node);
-        if (context.Node is ExpressionSyntax any && model.Compilation.GetTypeByMetadataName(LogMethods) != null)
+        if (logs && context.Node is ExpressionSyntax any)
             Add(Item(model.GetTypeInfo(any).Type), TypeKind.Enum, certain: false);
         GenericType(UnionOf(model, context.Node));
         return targets.ToArray();

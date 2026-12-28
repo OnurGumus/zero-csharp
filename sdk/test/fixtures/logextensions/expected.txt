@@ -189,6 +189,14 @@ info: Calls[0]
 info: Calls[0]
       many 123456 Fig
 info: Calls[0]
+      all Slate
+info: Calls[0]
+      rest Cirrus
+info: Calls[0]
+      one Rhine
+info: Calls[0]
+      kept Paris
+info: Calls[0]
       info Tin, Zinc Tin
 info: Calls[0]
       own list Owl

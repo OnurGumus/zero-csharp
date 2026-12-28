@@ -91,6 +91,12 @@ Part("calls", b => b.AddConsole(), f =>
     All(log, new[] { Day.Monday });
     Wrap(log, new[] { Tree.Oak });
     Many(log, new[] { Fruit.Fig });
+    All(log, [Rock.Slate]);
+    Rest(log, Cloud.Cirrus);
+    One(log, River.Rhine);
+    var kept = new Kept<Metro>();
+    kept.Add(Metro.Paris);
+    kept.Dump(log);
     Info(log, "info {A} {B}", new[] { Metal.Tin, Metal.Zinc }, Metal.Tin);
     log.LogInformation("own list {A}", new Birds { Bird.Owl });
     log.LogInformation("");
@@ -234,6 +240,8 @@ static void Part(string title, Action<ILoggingBuilder> configure, Action<ILogger
 
 static void Note<T>(ILogger log, T value) => log.LogInformation("note {A}", value);
 static void All<T>(ILogger log, T[] values) => log.LogInformation("all {A}", values);
+static void Rest<T>(ILogger log, params T[] values) => log.LogInformation("rest {A}", values);
+static void One<T>(ILogger log, T value) => log.LogInformation("one {A}", new[] { value });
 static void Wrap<T>(ILogger log, T[] values) => Note(log, values);
 static void Many<T>(ILogger log, T[] values) => log.LogInformation("many {A}{B}{C}{D}{E}{F} {G}", 1, 2, 3, 4, 5, 6, values);
 static void Info(ILogger log, string message, params object[] values) => log.LogInformation(message, values);
@@ -312,6 +320,16 @@ enum Fruit { Pear, Fig }
 enum Metal { Zinc, Tin }
 enum Bird { Crow, Owl }
 class Birds : List<Bird>;
+enum Rock { Chalk, Slate }
+enum Cloud { Cumulus, Cirrus }
+enum River { Elbe, Rhine }
+enum Metro { London, Paris }
+class Kept<T>
+{
+    readonly List<T> _items = new();
+    public void Add(T item) => _items.Add(item);
+    public void Dump(ILogger log) => log.LogInformation("kept {A}", _items);
+}
 [Flags] enum Rights { None, Read, Write }
 
 class FailProvider(string? closing = null, string? asked = null) : ILoggerProvider
