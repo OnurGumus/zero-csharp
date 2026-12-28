@@ -272,7 +272,7 @@ You meet these only when you use the library's memory functions.
 | What | What happens | Use instead |
 |---|---|---|
 | Returning a list, a record, a closure or a struct with a string in it from `arena frame { }` | Error FS0041 | Return a number, a struct of numbers or a string ([Free memory in F#](fsharp-memory.html)) |
-| An F# list or `sprintf` in a `Temporary` scope | Error ZERO036: the build can't check it | `arena frame { }` ([When to use a temporary scope](fsharp-memory.html#temporary-scopes)) |
+| An F# list in a `Temporary` scope, and in SDK 0.28.0 and earlier also `printfn` and `sprintf` | Error ZERO036: the build can't check it | `arena frame { }` ([When to use a temporary scope](fsharp-memory.html#temporary-scopes)) |
 | A call to an `unsafe` member without a mark | Warning ZERO007 in every build | `[<Safety "...">]` or `[<RequiresUnsafe>]` ([Mark unsafe calls in F#](fsharp-safety.html)) |
 | `[<Safety>]` on an `inline` function | Error FS3151 | Drop `inline` |
 | Passing a span to `Arena.Scratch` by reference | Error ZERO006, with the callback's name | Pass it by value ([Use scratch memory in F#](fsharp-memory.html#use-scratch-memory-in-f)) |

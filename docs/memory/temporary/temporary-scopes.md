@@ -116,8 +116,9 @@ for name in names do
 ```
 
 This works for a loop over an array, a range of numbers or an F# list. **If you loop over a `List` with
-`foreach`** (in F#, over a `ResizeArray` with `for`), the build refuses a scope directly in the loop, because the
-compiler adds a hidden `try` to such a loop. Call a function that opens the scope, as in the first program.
+`foreach`** (in F#, over a `ResizeArray` with `for`), you need SDK 0.29.0 or later. Earlier versions refuse a scope
+directly in such a loop, because the compiler adds a hidden `try` to it. There, call a function that opens the
+scope, as in the first program.
 
 If you open one scope *around* the loop, all 1,000 lists stay in memory until the loop is over, which is
 the problem you wanted to solve. SDK 0.27.0 refuses it in any case
@@ -222,8 +223,8 @@ what the message means by an "explicit arena".
 ### A loop: open the scope inside it
 
 If every round of the loop is a piece of work of its own, put the scope into the loop, as in the first
-program. For a loop over a `List` or a `ResizeArray`, call a function that opens the scope. Outside the scope you
-can write any code you like.
+program. For a loop over a `List` or a `ResizeArray`, call a function that opens the scope, unless you have SDK 0.29.0
+or later. Outside the scope you can write any code you like.
 
 ### An `if`: take the number out first, then decide
 
@@ -580,6 +581,7 @@ this. These are the calls that the build accepts:
 | Replace | `Replace` with two characters or two strings, also with a `StringComparison` |
 | Split | `Split` with a character or a string. Read each field by its index: `fields[0]` |
 | Print | `Console.Write` and `Console.WriteLine` with one string, character, `bool` or number |
+| Read | `Console.ReadLine()` and `Console.Read()`, [with SDK 0.29.0 or later](temporary-scopes-newer.html#read-a-line-and-print-the-answer) |
 
 The results are temporary, like every other new object. `Trim` returns the same string when there is nothing
 to remove, but the build can't know that in advance, so you can't keep that result either. If you find out
@@ -595,7 +597,9 @@ as `{price:F2}`.
 
 <div class="lang-text" data-lang="fsharp">
 
-In F#, print each part with its own call: `Console.Write("Fruit: ")` and then `Console.WriteLine(name)`.
+With SDK 0.29.0 or later you can also print with
+[`printfn` and `sprintf`](temporary-scopes-newer.html#read-a-line-and-print-the-answer). In earlier versions, print each part
+with its own call: `Console.Write("Fruit: ")` and then `Console.WriteLine(name)`.
 F#'s `$"..."` makes a string first. Newer SDK builds can check
 [interpolation with simple values](../../guides/text/format-text.html#print-a-line-with-values-in-it).
 

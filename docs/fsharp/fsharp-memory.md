@@ -222,7 +222,8 @@ You may have seen `temporary { ... }` or `use scope = Temporary.Open()` on
 arena nor `[<Safety>]`, because the build itself proves that nothing leaves the block.
 
 The price is that the block may contain only code the build can prove. An `if` and a `while` loop are fine, but
-an F# list, `List.map` or `sprintf` inside such a block stops the build. (SDK 0.27.0 refuses an `if` and a loop too.) The list `[ 1 .. 100 ]` in our example
+an F# list or `List.map` inside such a block stops the build. `printfn` and `sprintf` work since SDK 0.29.0, with
+numbers, text, `bool` and `char`. (SDK 0.27.0 refuses an `if` and a loop too.) The list `[ 1 .. 100 ]` in our example
 gives:
 
 ```text
