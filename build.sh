@@ -268,7 +268,11 @@ ALL_SAMPLES=(
 WEB_SAMPLES=" ZeroCounter "
 NOT_WASM=" Fibers Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches ExceptionTraceOff ScratchCatches SmallFormatScope Network NetworkRaces FiberOrder Processes Catches Https SortingRoot Leaks "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
-GPU_SAMPLES=(Gpu)
+GPU_SAMPLES=(
+    Gpu
+    GpuGrep
+    GpuJson
+)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
 # Vga is a game for DOS and UEFI (lib/Dos.cs, lib/Uefi.cs: graphics, keyboard, clock).
 DOS_SAMPLES=(
@@ -921,6 +925,9 @@ sample_sources() {
         cat "bin/gen/layouts/$1/sources.txt"
     else
         echo "samples/$1.cs"
+    fi
+    if [ "$1" = GpuGrep ] || [ "$1" = GpuJson ]; then
+        echo samples/GpuInput.cs
     fi
     # zero-generate deletes the output when no generator emitted code.
     if [ -f "bin/gen/$1.g.cs" ]; then
