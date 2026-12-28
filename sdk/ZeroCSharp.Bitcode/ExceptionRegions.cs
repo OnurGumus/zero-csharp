@@ -525,15 +525,17 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         // Null if the instruction that made the value doesn't tell.
         bool? IsScopeValue(Op? value) => value?.OpCode.Code switch
         {
-            Code.Box or Code.Unbox_Any or Code.Castclass or Code.Ldelem_Any or Code.Ldobj =>
-                ContainsScope((TypeReference)value.Operand),
+            Code.Box or Code.Ldobj => ContainsScope((TypeReference)value.Operand),
             Code.Call or Code.Callvirt when value.Operand is MethodReference call =>
                 ContainsScope(call.ReturnType, call.DeclaringType, call),
-            Code.Newobj when value.Operand is MethodReference made => ContainsScope(made.DeclaringType),
             Code.Ldloc or Code.Ldarg => ContainsScope(originalTypes[slots[value.Operand]]),
             Code.Ldfld or Code.Ldsfld when value.Operand is FieldReference field =>
                 ContainsScope(field.FieldType, field.DeclaringType),
-            Code.Ldstr or Code.Ldnull or Code.Newarr => false,
+            // A scope becomes an object by box, so a new object isn't one. An
+            // array's element was checked when it was stored there.
+            Code.Newobj or Code.Newarr or Code.Ldstr or Code.Ldnull or Code.Ldelem_Ref or Code.Ldelem_Any => false,
+            // To a type that no scope has: see StoredValues.
+            Code.Castclass or Code.Isinst or Code.Unbox_Any => false,
             _ => null
         };
 
@@ -552,7 +554,12 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 if (at.Previous is { } value && value.OpCode.FlowControl is not
                     (FlowControl.Branch or FlowControl.Return or FlowControl.Throw))
                 {
-                    if (value.OpCode.Code is Code.Nop or Code.Dup) Before(value);
+                    // A cast to object or IDisposable leaves open what it is.
+                    // F# boxes a reference, too, which does nothing.
+                    if (value.OpCode.Code is Code.Nop or Code.Dup ||
+                        (value.OpCode.Code is Code.Castclass or Code.Isinst or Code.Unbox_Any ||
+                            value.OpCode.Code == Code.Box && value.Operand is TypeReference boxed and not GenericParameter && MayHoldService(boxed)) &&
+                        ContainsScope((TypeReference)value.Operand)) Before(value);
                     else found.Add(value.OpCode.FlowControl == FlowControl.Cond_Branch ? null : value);
                 }
                 foreach (var jump in Jumps[at])

@@ -1375,7 +1375,7 @@ refused (Array.zeroCreate 1) false
 type Color = Red = 0 | Blue = 1
 type Point = { X: int }
 
-let allowed (kept: obj[]) (some: bool) (name: string) =
+let allowed (kept: obj[]) (some: bool) (name: string) (stream: IO.Stream) =
     try
         kept[0] <- box (if some then 5 else 6)
         kept[1] <- (if some then box 5 else box "text")
@@ -1387,15 +1387,65 @@ let allowed (kept: obj[]) (some: bool) (name: string) =
         kept[7] <- (match name with "a" -> box 1.5 | "b" -> box 'c' | _ -> box [ 1; 2 ])
         kept[8] <- box (if some then name else "none")
         kept[9] <- box [| 1 |]
+        kept[10] <- obj ()
+        kept[11] <- kept[0]
+        kept[12] <- box (stream :> IDisposable)
         failwith "after"
-    with e -> Console.WriteLine(e.Message + " " + string kept[0] + string kept[1] + string kept[2] + string kept[5] + string (isNull kept[6]))
+    with e -> Console.WriteLine(e.Message + " " + string kept[0] + string kept[1] + string kept[2] + string kept[5] + string (isNull kept[6]) + string kept[11])
 
-allowed (Array.zeroCreate 10) true "ann"
+allowed (Array.zeroCreate 13) true "ann" (new IO.MemoryStream())
 EOF
-    if ! run_in "$dir" injection-fsarray run || ! grep -q "after 55annANNTrue" "$LOG"; then fail "$name" "an F# array of objects in a try failed"; return; fi
+    if ! run_in "$dir" injection-fsarray run || ! grep -q "after 55annANNTrue5" "$LOG"; then fail "$name" "an F# array of objects in a try failed"; return; fi
     for kind in BRANCH FLIPPED; do
         if run_in "$dir" "injection-fsarray-$kind" build -p:DefineConstants="$kind" || ! grep -q 'ZERO039.*refused.*ServiceScope' "$LOG"; then
             fail "$name" "a scope from a branch went into an F# array ($kind)"; return
+        fi
+    done
+    # The same in C#, which stores with another instruction.
+    dir=$(fixture injectionguide injection-csarray)
+    cat > "$dir/Program.cs" <<'EOF'
+using System;
+using Microsoft.Extensions.DependencyInjection;
+
+var provider = new ServiceCollection().BuildServiceProvider();
+Arrays.Fill(provider, new object?[8], new IDisposable?[1], args.Length == 0, new Plugin());
+
+class Plugin { }
+struct Holder(ServiceScope scope) { public ServiceScope Scope = scope; }
+
+static class Arrays
+{
+    public static void Fill(ServiceProvider provider, object?[] kept, IDisposable?[] owned, bool some, Plugin plugin)
+    {
+        try
+        {
+#if BRANCH
+            kept[0] = some ? (object)provider.CreateScope() : 5;
+#elif CAST
+            object scope = provider.CreateScope();
+            kept[0] = scope as IDisposable;
+#elif HOLDER
+            kept[0] = new Holder { Scope = provider.CreateScope() };
+#elif HOLDERMADE
+            kept[0] = new Holder(provider.CreateScope());
+#endif
+            kept[0] = some ? (object)5 : "text";
+            for (int i = 1; i < 3; i++) kept[i] = new object();
+            kept[3] = kept[0];
+            kept[4] = (object?)(some ? "ann" : null);
+            kept[5] = plugin;
+            owned[0] = plugin as IDisposable;
+            owned[0] = (IDisposable)(object)new System.IO.MemoryStream();
+            throw new InvalidOperationException("after");
+        }
+        catch (InvalidOperationException e) { Console.WriteLine(e.Message + " " + kept[0] + kept[3] + kept[4] + (kept[1] == kept[2])); }
+    }
+}
+EOF
+    if ! run_in "$dir" injection-csarray run || ! grep -q "after 55annFalse" "$LOG"; then fail "$name" "a C# array of objects in a try failed"; return; fi
+    for kind in BRANCH CAST HOLDER HOLDERMADE; do
+        if run_in "$dir" "injection-csarray-$kind" build -p:DefineConstants="$kind" || ! grep -q 'ZERO039.*Fill.*ServiceScope' "$LOG"; then
+            fail "$name" "a scope went into a C# array ($kind)"; return
         fi
     done
     dir=$(fixture injectionguide injection-boxed)
