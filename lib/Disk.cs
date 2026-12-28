@@ -57,7 +57,7 @@ public static class Disk
 
     /// <summary>
     /// Reads a folder, for Next to hand out: "" for the current one, "outer/inner" from there or "/outer" from the root, with "#9:" in front for
-    /// another device. False if there is no such device. A folder that isn't there has no entries.
+    /// another device. False if there is no such device or folder.
     /// </summary>
     public static bool OpenDirectory(ReadOnlySpan<char> folder = default)
     {
