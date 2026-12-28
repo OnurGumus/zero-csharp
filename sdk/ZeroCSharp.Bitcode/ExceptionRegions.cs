@@ -530,6 +530,10 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             };
         }
 
+        // fsc fills an object[] with stelem.any, where C# uses stelem.ref.
+        bool StoresOtherObject(Op store) => store.OpCode.Code == Code.Stelem_Any &&
+            store.Operand is TypeReference type and not GenericParameter && MayHoldService(type) && !StoresScopeReference(store);
+
         // The local lives in the original method. A try may assign it
         // for an enclosing handler to read or dispose. Count only marks
         // between that assignment and its outermost use in this method.
@@ -861,7 +865,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                         case Code.Call or Code.Callvirt or Code.Calli or Code.Newobj
                             when state == null && owner.ScopeByReference((IMethodSignature)op.Operand):
                         case Code.Stelem_Any or Code.Stobj or Code.Cpobj when state == null &&
-                            owner.ContainsScope((TypeReference)op.Operand):
+                            owner.ContainsScope((TypeReference)op.Operand) && !owner.StoresOtherObject(op):
                         case Code.Stelem_Ref or Code.Stind_Ref when state == null &&
                             owner.StoresScopeReference(op):
                             throw owner.Unsupported("passing or assigning ServiceScope, an allocator override or Arena.ObjectScope by reference " +
