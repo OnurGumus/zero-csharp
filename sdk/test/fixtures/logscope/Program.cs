@@ -206,6 +206,28 @@ static class Work
         using var scope = Temporary.Open();
         log.LogInformation("{Value}", value);
     }
+#elif ADDRESS || ADDRESSLOCAL
+    static long? s_kept;
+
+    // An address of the scope's memory stays one in a nullable number.
+    public static unsafe void Refused(ILogger log)
+    {
+        using var scope = Temporary.Open();
+        var box = new Box();
+        fixed (int* p = &box.Value)
+        {
+#if ADDRESS
+            s_kept = (long)p;
+#else
+            long address = (long)p;
+            long? kept = address;
+            log.LogInformation("{Address} {Kept}", address, kept);
+            s_kept = kept;
+#endif
+        }
+    }
+
+    class Box { public int Value; }
 #endif
 }
 

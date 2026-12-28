@@ -21,6 +21,14 @@ static class FormattedTypes
     internal static TypeReference Boxed(TypeReference type) =>
         type is GenericInstanceType { ElementType.FullName: "System.Nullable`1" } nullable ? nullable.GenericArguments[0] : type;
 
+    // What a log message can show of a value: an array or a list as its items.
+    static IEnumerable<TypeReference> Shown(TypeReference type) => Boxed(type) switch
+    {
+        ArrayType array => Shown(array.ElementType),
+        GenericInstanceType generic => generic.GenericArguments.SelectMany(Shown),
+        var value => [value]
+    };
+
     internal static IEnumerable<TypeReference> InGenericCode(ModuleDefinition module)
     {
         var formatted = new HashSet<GenericParameter>();
@@ -56,8 +64,8 @@ static class FormattedTypes
                         break;
                     case MethodReference call:
                         if (call is GenericInstanceMethod { DeclaringType.FullName: LogMethods } log)
-                            foreach (var type in log.GenericArguments)
-                                if (Boxed(type) is GenericParameter value) formatted.Add(value);
+                            foreach (var type in log.GenericArguments.SelectMany(Shown))
+                                if (type is GenericParameter value) formatted.Add(value);
                                 else logged.Add(type);
                         if (call is GenericInstanceMethod generic)
                             Give(call.DeclaringType.GetElementType() is TypeDefinition
@@ -71,12 +79,15 @@ static class FormattedTypes
             }
 
         foreach (var type in logged) yield return type;
+        // The program's own generic code can pass a list on to a log message.
+        bool logs = module.GetMemberReferences().Any(m => m.DeclaringType.FullName == LogMethods);
 
         // From each formatted parameter back to the types given for it.
         var next = new Queue<GenericParameter>(formatted);
         while (next.TryDequeue(out var parameter))
             foreach (var type in given.GetValueOrDefault(parameter) ?? [])
-                if (Boxed(type) is not GenericParameter outer) yield return type;
-                else if (formatted.Add(outer)) next.Enqueue(outer);
+                foreach (var part in logs ? Shown(type) : [Boxed(type)])
+                    if (part is not GenericParameter outer) yield return part;
+                    else if (formatted.Add(outer)) next.Enqueue(outer);
     }
 }

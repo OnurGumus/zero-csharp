@@ -73,7 +73,21 @@ type Color =
     | Blue = 0
     | Red = 1
 
+type Size =
+    | Small = 0
+    | Large = 1
+
+type Pet =
+    | Cat = 0
+    | Dog = 1
+
+type Day =
+    | Sunday = 0
+    | Monday = 1
+
 let note (log: ILogger) (value: 'T) = log.LogInformation("note {A}", value)
+
+let all (log: ILogger) (values: 'T[]) = log.LogInformation("all {A}", values)
 
 let enums () =
     use factory =
@@ -81,5 +95,8 @@ let enums () =
     let log = factory.CreateLogger "Enums"
     log.LogInformation("stage {A}", Stage.Sent)
     note log Color.Red
+    log.LogInformation("list {A}", [ Size.Small; Size.Large ])
+    note log [| Pet.Dog |]
+    all log [| Day.Monday |]
 
 enums ()

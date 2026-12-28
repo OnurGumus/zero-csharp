@@ -123,11 +123,27 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         {
             for (int i = 0; i < arguments.Length; i++)
             {
-                if (!NeedsTable(arguments[i]) || !UsesText(model.Compilation, code, i, new HashSet<ISymbol>(SymbolEqualityComparer.Default)))
+                // It can also pass a list on to a log message.
+                var item = model.Compilation.GetTypeByMetadataName(LogMethods) == null ? null : Item(arguments[i]);
+                if (!NeedsTable(arguments[i]) && (item == null || !NeedsTable(item)) ||
+                    !UsesText(model.Compilation, code, i, new HashSet<ISymbol>(SymbolEqualityComparer.Default)))
                     continue;
+                Add(item, TypeKind.Enum, certain: false);
                 Add(arguments[i], TypeKind.Enum, certain: false);
                 Add(arguments[i], TypeKind.Delegate, certain: false);
             }
+        }
+        // A log message shows an array or a list as its items.
+        void Logged(IMethodSymbol method, SeparatedSyntaxList<ArgumentSyntax> arguments)
+        {
+            foreach (var type in method.TypeArguments)
+            {
+                Add(type, TypeKind.Enum);
+                Add(Item(type), TypeKind.Enum);
+            }
+            if (method.Parameters.LastOrDefault() is not { IsParams: true } rest) return;
+            foreach (var argument in arguments.Skip(rest.Ordinal))
+                Add(Item(model.GetTypeInfo(argument.Expression).Type), TypeKind.Enum);
         }
         void GenericType(INamedTypeSymbol? type)
         {
@@ -177,7 +193,8 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 }
                 else
                 {
-                    Generic(method, method.TypeArguments);
+                    if (Logs(method)) Logged(method, call.ArgumentList.Arguments);
+                    else Generic(method, method.TypeArguments);
                     GenericType(method.ContainingType);
                 }
                 break;
@@ -266,7 +283,8 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         bool Any(ISymbol inner, ImmutableArray<ITypeSymbol> arguments)
         {
             for (int i = 0; i < arguments.Length; i++)
-                if (Mentions(arguments[i], parameter) && UsesText(compilation, inner, i, seen)) return true;
+                if ((Mentions(arguments[i], parameter) || inner is IMethodSymbol log && Logs(log) && Mentions(Item(arguments[i]), parameter)) &&
+                    UsesText(compilation, inner, i, seen)) return true;
             return false;
         }
         bool AnyType(INamedTypeSymbol? type)
@@ -412,8 +430,11 @@ public sealed class InvocationGenerator : IIncrementalGenerator
     };
 
     static bool Prints(IMethodSymbol method) =>
-        method.ContainingType.ToDisplayString() is "System.Console" or "string" or "System.Text.StringBuilder" or "Out" or
-            "Microsoft.Extensions.Logging.LoggerExtensions";
+        method.ContainingType.ToDisplayString() is "System.Console" or "string" or "System.Text.StringBuilder" or "Out" or LogMethods;
+
+    const string LogMethods = "Microsoft.Extensions.Logging.LoggerExtensions";
+
+    static bool Logs(IMethodSymbol method) => method.ContainingType.ToDisplayString() == LogMethods;
 
     static bool Prints(SemanticModel model, ArgumentSyntax argument) =>
         argument.Parent?.Parent is InvocationExpressionSyntax call &&

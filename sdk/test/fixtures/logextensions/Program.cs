@@ -85,6 +85,10 @@ Part("calls", b => b.AddConsole(), f =>
     log.LogInformation("enums {A} {B}", Stage.Sent, (Reply?)Reply.No);
     Note(log, Color.Red);
     Later(log, Rights.Read | Rights.Write);
+    log.LogInformation("lists {A} {B}", new[] { Size.Small, Size.Large }, new List<Shape> { Shape.Round });
+    log.LogInformation("seven {A}{B}{C}{D}{E}{F} {G}", 1, 2, 3, 4, 5, 6, new[] { Pet.Dog });
+    Note(log, new[] { Month.May });
+    All(log, new[] { Day.Monday });
     log.LogInformation("");
 });
 Part("colors", b => b.AddSimpleConsole(o => { o.ColorBehavior = LoggerColorBehavior.Enabled; o.SingleLine = true; })
@@ -225,6 +229,7 @@ static void Part(string title, Action<ILoggingBuilder> configure, Action<ILogger
 }
 
 static void Note<T>(ILogger log, T value) => log.LogInformation("note {A}", value);
+static void All<T>(ILogger log, T[] values) => log.LogInformation("all {A}", values);
 static void Later<T>(ILogger log, T value) { using (log.BeginScope("later {A}", value)) Note(log, value); }
 
 void Messages(string title, Action<ILoggingBuilder> add)
@@ -290,6 +295,11 @@ static async Task Inner(ILogger log)
 enum Stage { New, Sent }
 enum Reply { Yes, No }
 enum Color { Blue, Red }
+enum Size { Small, Large }
+enum Shape { Square, Round }
+enum Pet { Cat, Dog }
+enum Month { May = 5 }
+enum Day { Sunday, Monday }
 [Flags] enum Rights { None, Read, Write }
 
 class FailProvider(string? closing = null, string? asked = null) : ILoggerProvider

@@ -6,11 +6,14 @@ namespace ZeroBitcode;
 
 static partial class TemporaryCheck
 {
-    // A nullable number, date or enum: it holds no reference, so it can leave
-    // the scope. nint and nuint are left out, because they can be addresses.
+    // A nullable number, date or enum holds no reference.
     static bool OptionalValue(TypeReference? type) =>
         type is GenericInstanceType { ElementType.FullName: "System.Nullable`1" } maybe && FromCore(type) &&
-        maybe.GenericArguments[0] is { MetadataType: not (MetadataType.IntPtr or MetadataType.UIntPtr) } value && LogScalar(value);
+        LogScalar(maybe.GenericArguments[0]);
+
+    // But a number can be an address in the scope: "(long)p". Then it still is
+    // one in the nullable.
+    static Value InOptional(Value value) => value.Origin == TemporaryOrigin.Outside ? default : value.Read();
 
     // "int? a = null", "int? b = 5" and "int? c = d" are built in the local
     // itself. Its address goes to the one instruction that fills it, which is

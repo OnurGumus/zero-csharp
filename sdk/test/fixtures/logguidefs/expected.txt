@@ -9,3 +9,9 @@ info: Enums[0]
       stage Sent
 info: Enums[0]
       note Red
+info: Enums[0]
+      list Small, Large
+info: Enums[0]
+      note Dog
+info: Enums[0]
+      all Monday

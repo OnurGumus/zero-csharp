@@ -842,8 +842,16 @@ static partial class TemporaryCheck
                     }
                     if (!library && NewOptional(op, region, targets) is { } filled)
                     {
-                        if (filled != op.Next) CheckRead(op.Next); // the value
-                        Assign(local, default);
+                        var load = op.Next;
+                        Value held = default;
+                        if (Local(load) >= 0)
+                        {
+                            CheckRead(load);
+                            held = frame.Locals[Local(load)].Value;
+                        }
+                        else if (LoadedParameter(method, load) is { } given)
+                            held = args.ElementAtOrDefault(given.Index + (method.HasThis ? 1 : 0));
+                        Assign(local, InOptional(held));
                         Follow(filled.Next, frame);
                         continue;
                     }
@@ -1349,7 +1357,12 @@ static partial class TemporaryCheck
                         stack.Add(constructed);
                         break;
                     }
-                    if (!library && (DateOperation(ctor) || OptionalValue(ctor.DeclaringType)))
+                    if (!library && OptionalValue(ctor.DeclaringType))
+                    {
+                        stack.Add(InOptional(init[1]));
+                        break;
+                    }
+                    if (!library && DateOperation(ctor))
                     {
                         stack.Add(default);
                         break;
