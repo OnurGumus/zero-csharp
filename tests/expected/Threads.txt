@@ -3,5 +3,6 @@ PASS Parallel overloads (4 checks)
 PASS an arena per part (2 checks)
 PASS [ThreadStatic] (7 checks)
 PASS lock (8 checks)
+PASS types (1 checks)
 
 All checks passed.

@@ -137,6 +137,11 @@ namespace Internal.Runtime
         private static byte* ReadOptionalField(byte* field)
             => SupportsRelativePointers ? field + *(int*)field : *(byte**)field;
 
+        // Where the address of the type's Type is, or 0 if it has none yet
+        // (see Type.Of). The writable data comes second, after the type manager.
+        internal nint* RuntimeTypeSlot
+            => (nint*)ReadOptionalField((byte*)(InterfaceMap + _numInterfaces) + OptionalFieldSize);
+
         // The dispatch map comes third, after the type manager and writable data.
         private byte* DispatchMapField => (byte*)(InterfaceMap + _numInterfaces) + 2 * OptionalFieldSize;
 

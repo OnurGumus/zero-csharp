@@ -118,6 +118,32 @@ public static class Program
         return reads.Wrong == 0;
     }
 
+    class Many<T> { }
+
+    // Several threads ask at once for the Type of a type nobody asked for yet.
+    static bool OneType<T>()
+    {
+        var found = new Type[4];
+        var tasks = new Task[found.Length];
+        int ready = 0;
+        for (int i = 0; i < found.Length; i++)
+        {
+            int n = i;
+            tasks[n] = Task.RunOnThread(() =>
+            {
+                var many = new Many<T>();
+                Interlocked.Increment(ref ready);
+                // Not for ever: without threads, the others come later.
+                for (int spins = 0; spins < 100_000 && Volatile.Read(ref ready) < found.Length; spins++) { }
+                found[n] = many.GetType();
+            });
+        }
+        foreach (Task task in tasks) task.Wait();
+        foreach (Type type in found)
+            if (!ReferenceEquals(type, found[0]) || type == typeof(T)) return false;
+        return true;
+    }
+
     static void Section(string section)
     {
         Console.WriteLine($"{(s_sectionFailures == 0 ? "PASS" : "FAIL")} {section} ({s_sectionChecks} checks)");
@@ -554,6 +580,9 @@ public static class Program
         Check("only the holding thread takes it", held.Count == 0);
         Check("left again", !Monitor.IsEntered(held.Gate) && !held.Gate2.IsHeldByCurrentThread);
         Section("lock");
+        Check("one Type per type", OneType<int>() && OneType<long>() && OneType<string>() && OneType<Many<int>>() &&
+            OneType<Many<string>>() && OneType<byte>() && OneType<double>() && OneType<char>());
+        Section("types");
 
         // SAFETY: every Parallel.For has returned and no test data is used again.
         unsafe { s_data.Destroy(); }
