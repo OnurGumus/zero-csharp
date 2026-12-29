@@ -42,7 +42,9 @@ In a native library, in a program with GPU kernels, and with SDK 0.27.0 or earli
 
 Reflection is looking up a type's name, properties or methods while the program runs. The program
 doesn't keep that information, so `typeof(Person).Name` is a compile error (`CS1061`). You can
-still compare two types, as in `typeof(T) == typeof(int)`.
+still compare two types, as in `typeof(T) == typeof(int)`. Don't rely on it for the types of
+pointers and function pointers: `type == typeof(int*)` can be `false` when `type` is that type, as in
+a .NET NativeAOT program.
 
 Most programs need reflection only for JSON, and
 [`JsonSerializer`](../guides/formats/serialize-json.html) works without it, because the build writes

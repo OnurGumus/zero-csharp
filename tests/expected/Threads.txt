@@ -4,5 +4,6 @@ PASS an arena per part (2 checks)
 PASS [ThreadStatic] (7 checks)
 PASS objects from another thread (1 checks)
 PASS lock (8 checks)
+PASS types (1 checks)
 
 All checks passed.
