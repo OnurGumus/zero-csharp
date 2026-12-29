@@ -220,6 +220,27 @@ list](todomvc.html) adds a server and a database.
 A page module can't run in the terminal. `dotnet run` stops with an error that tells you to
 serve the folder `bin/Debug/zero03/wasm/` from a web server and to open the page.
 
+### A canvas game under 2 KB of WebAssembly
+
+[Play Beacon](https://onurgumus.github.io/zero-csharp/beacon/). Use the arrow keys or
+hold the edges of the canvas to reach the amber gate. Reload for a different maze.
+
+The [C# game](https://github.com/OnurGumus/zero-csharp/blob/master/web/Beacon/Beacon.cs)
+draws all 640 × 480 pixels, including the map. JavaScript reserves 19 pages of memory,
+passes the keys, elapsed time, buffer address and maze seed to `render`, and displays the
+pixels. The camera stays in the spare bytes after the image.
+
+This example has a special link step in the repository. It exports only `render` and
+memory, skips startup and uses link-time optimization to drop unused runtime code.
+It has no imports. To measure all three files before compression, follow the
+[repository setup](#in-the-zero-csharp-repository) and run
+
+```bash
+./test.sh --wasm Beacon
+wc -c bin/wasm/Beacon/*
+python3 -m http.server -d bin/wasm/Beacon
+```
+
 <a id="whats-different"></a>
 
 ## What works differently
