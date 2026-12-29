@@ -291,6 +291,10 @@ disposed
 == another text, for people
 info: T[0]
       mine: number 1
+== no formatter
+An error occurred while writing to logger(s). (Value cannot be null. (Parameter 'formatter'))
+info: T[0]
+      after it
 == no state
 fail: N[3]
       failed

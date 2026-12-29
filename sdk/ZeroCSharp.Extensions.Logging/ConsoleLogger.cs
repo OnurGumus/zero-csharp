@@ -127,6 +127,7 @@ namespace Microsoft.Extensions.Logging.Console
         internal void Write(LogLevel level, EventId id, LogValues state, Exception? exception,
             Func<LogValues, Exception?, string> formatter, LogScopes? scopes)
         {
+            ArgumentNullException.ThrowIfNull(formatter);
             Caller caller = state?.Caller ?? Caller.Here();
             // Not the program's: a logger that passes a message on may have made the formatter in its call.
             CollectionHome here = CollectionHome.Here();

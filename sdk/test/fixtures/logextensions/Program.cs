@@ -219,6 +219,13 @@ Part("another text", b => b.AddJsonConsole(o => o.IncludeScopes = true), f =>
     new Prefix(f.CreateLogger("T"), null).LogError("not shown {A}", 5);
 });
 Part("another text, for people", b => b.AddConsole(), f => new Prefix(f.CreateLogger("T")).LogInformation("number {A}", 1));
+Part("no formatter", b => b.AddConsole(), f =>
+{
+    ILogger log = new Prefix(f.CreateLogger("T"), none: true);
+    Try(() => log.LogInformation("number {A}", 1));
+    Try(() => log.LogDebug("off"));
+    f.CreateLogger("T").LogInformation("after it");
+});
 Part("no state", b => b.AddConsole(), f => NoState(f.CreateLogger("N")));
 Part("no state, JSON", b => b.AddJsonConsole(), f => NoState(f.CreateLogger("N")));
 
@@ -408,7 +415,7 @@ class AgainProvider : ILoggerProvider, ILogger
     }
 }
 
-class Prefix(ILogger to, string? prefix = "mine: ") : ILogger
+class Prefix(ILogger to, string? prefix = "mine: ", bool none = false) : ILogger
 {
     public bool IsEnabled(LogLevel logLevel) => to.IsEnabled(logLevel);
 #if ZERO && !ZERO_DOTNET
@@ -420,7 +427,7 @@ class Prefix(ILogger to, string? prefix = "mine: ") : ILogger
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
         Func<TState, Exception?, string> formatter)
 #endif
-        => to.Log(logLevel, eventId, state, exception, (s, e) => prefix == null ? null! : prefix + formatter(s, e));
+        => to.Log(logLevel, eventId, state, exception, none ? null! : (s, e) => prefix == null ? null! : prefix + formatter(s, e));
 }
 
 class KeepProvider(List<string>? lines = null, bool enabled = true) : ILoggerProvider
