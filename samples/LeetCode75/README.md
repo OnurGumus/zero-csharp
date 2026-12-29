@@ -65,7 +65,7 @@ files. Three stateful types use partial classes so the proof build alone can
 inspect their private state.
 
 Use the .NET 11 SDK, Z3 and a build of DotNetProve with
-[Zero sequence support](https://github.com/OnurGumus/DotNetProve/tree/0833eb61e1657470cc03967be4e38a6cdf9d4a92).
+[Zero sequence and cached weight support](https://github.com/OnurGumus/DotNetProve/tree/fa23e7131e15bee76596419fdb84faa8f6fd1ba5).
 Version 0.1.27 predates some of the required annotations. For a source build,
 set `DOTNET_PROVE_DLL` to the absolute path to `DotNetProve.dll` and
 `Z3` to the solver executable. Otherwise the checker uses the installed
@@ -85,6 +85,8 @@ the run. `PROVE_TIMEOUT` controls the seconds per solver query.
 The second command changes three comparisons or moves in temporary copies.
 It requires counterexamples at both widths for a tree tie, a missing maze
 direction and an inverted binary search. The normal sample is untouched.
+The `leetcode` CI job runs both commands with the pinned verifier when
+the solutions, proofs, or underlying libraries change.
 
 The [study plan](https://github.com/OnurGumus/DotNetProve/blob/9bdbabe1fbb014414df19b750a2179f8c9649142/docs/leetcode/study-plan.md)
 documents each input domain and model. The two backtracking proofs enumerate
@@ -92,6 +94,9 @@ their finite domains. The other proofs use symbolic checks, including
 induction and library contracts. Zero keeps 64-bit tree level sums and uses
 a span copy for the populated prefix in Find Difference. Runtime tests
 separately check arena lifetimes and edge cases beyond the study plan.
+Evaluate Division converts the input weights to exact fractions once per
+call and reuses them across queries. The paired array sort used by Maximum
+Subsequence Score reorders keys and values in place.
 
 To explore the bundled upstream C# and F# lesson, run
 `dotnet prove example MergeAlternately` or

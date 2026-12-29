@@ -166,15 +166,16 @@ namespace LeetCode75Sample.EvaluateDivision
             }
         }
 
-        private static double Query(IList<IList<string>> equations, double[] values, string source, string target)
+        private static double Query(IList<IList<string>> equations,
+            Tuple<BigInteger, BigInteger>[] weights, string source, string target)
         {
             var labels = new Dictionary<string, Tuple<BigInteger, BigInteger>>();
-            for (int pass = 0; pass < values.Length; pass++)
+            for (int pass = 0; pass < weights.Length; pass++)
             {
-                for (int i = 0; i < values.Length; i++)
+                for (int i = 0; i < weights.Length; i++)
                 {
                     var edge = equations[i];
-                    var weight = Fraction(values[i]);
+                    var weight = weights[i];
                     Extend(labels, source, edge[0], edge[1], weight.Item1, weight.Item2);
                     Extend(labels, source, edge[1], edge[0], weight.Item2, weight.Item1);
                 }
@@ -188,11 +189,15 @@ namespace LeetCode75Sample.EvaluateDivision
         /// <summary>After k passes every path of at most k edges has reached its endpoint.</summary>
         public double[] CalcEquation(IList<IList<string>> equations, double[] values, IList<IList<string>> queries)
         {
+            // Every traversal uses the same exact fraction for an edge.
+            var weights = new Tuple<BigInteger, BigInteger>[values.Length];
+            for (int i = 0; i < values.Length; i++)
+                weights[i] = Fraction(values[i]);
             var answers = new double[queries.Count];
             for (int i = 0; i < queries.Count; i++)
             {
                 var q = queries[i];
-                answers[i] = Query(equations, values, q[0], q[1]);
+                answers[i] = Query(equations, weights, q[0], q[1]);
             }
             return answers;
         }
