@@ -15,7 +15,7 @@
 //   KEYS_READ(console, record, count)  ReadConsoleInputW (or ...A, with KEYS_ANSI)
 //   KEYS_PEEK(console, record, count)  PeekConsoleInputW (or ...A)
 //   GetNumberOfConsoleInputEvents, GetConsoleMode, GetFileType, GetStdHandle,
-//   STD_INPUT_HANDLE
+//   STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE
 
 struct keys_record { // INPUT_RECORD, for a key event
     unsigned short type, padding;
@@ -42,8 +42,10 @@ static void *keys_console(void) { return GetStdHandle(STD_INPUT_HANDLE); }
 int isatty(int fd)
 {
     u32 mode;
-    void *console = keys_console();
-    return fd == 0 && GetFileType(console) == 2 && GetConsoleMode(console, &mode) ? 1 : 0;
+    if (fd < 0 || fd > 2)
+        return 0;
+    void *console = fd == 0 ? keys_console() : GetStdHandle(fd == 1 ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE);
+    return GetFileType(console) == 2 && GetConsoleMode(console, &mode) ? 1 : 0;
 }
 
 int tcgetattr(int fd, unsigned char *termios)

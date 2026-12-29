@@ -77,6 +77,7 @@ shows how to change that.
 | ZERO039 | A `try`, `using` or `lock` has a form that the build can't make work without .NET's runtime, for example a C# `catch` with a `when` condition, or a `try` in an iterator. The message names the method and the reason. | [What the build refuses](../errors/recover-from-errors.html#what-the-build-refuses) |
 | ZERO040 (warning) | A dependency injection scope is kept as an `IServiceScope`, an `IDisposable` or an `object`. That leaves a small object in memory for each scope. Declare it with `var`. | [Limits and differences from .NET](../guides/packages/dependency-injection.html#limits-and-differences-from.net) |
 | ZERO041 | A class can't be registered for dependency injection: it is abstract, one of its constructor parameters can't be a service, or the build can't know its type. | [When something is wrong](../guides/packages/dependency-injection.html#when-something-is-wrong) |
+| ZERO042 (warning) | A logger class of your own gets a copy of each message, because it may keep it. Nothing frees the copies. Add `IKeepsNothing` to a class that is done with a message when `Log` returns. If it does keep them, hide the warning with `<NoWarn>$(NoWarn);ZERO042</NoWarn>`. | [Send messages somewhere else](../guides/packages/log-messages.html#send-messages-somewhere-else) |
 
 ## Numbers with two meanings
 

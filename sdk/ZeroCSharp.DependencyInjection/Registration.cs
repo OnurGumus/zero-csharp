@@ -308,6 +308,12 @@ namespace Microsoft.Extensions.DependencyInjection
 
         public static ServiceContract Of<T>() => ServiceContract<T>.Instance;
 
+        /// <summary>
+        /// T as .NET's Type.ToString() has it, once the program registers T or
+        /// asks for it. Otherwise null: Type has no name in zero mode.
+        /// </summary>
+        public static string? NameOf<T>() => ServiceContract<T>.Instance.Name;
+
         /// <summary>The SDK calls this before each generic call of the program.</summary>
         public static void Named<T>(string name) => ServiceContract<T>.Instance.Name = name;
 

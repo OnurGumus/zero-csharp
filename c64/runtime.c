@@ -451,7 +451,7 @@ struct pollfd {
 
 static char keys_raw;
 
-i32 cs_isatty(i32 fd) { return fd == 0; }
+i32 cs_isatty(i32 fd) { return fd >= 0 && fd <= 2; }
 
 i32 cs_tcgetattr(i32 fd, unsigned char *termios)
 {

@@ -2514,27 +2514,37 @@
     the struct to an object nothing frees (DependencyInjection.cs in
     zero-bitcode). Not on .NET, which has a garbage collector.
     <NoWarn>ZERO040</NoWarn> turns it off.
+    And ZERO042 for a logger of the program's own that gets a copy of each
+    message (TemporaryLogging.cs). ZeroCSharp.Extensions.Logging comes with
+    the container.
   -->
   <Target Name="ZeroScopeCheck" AfterTargets="CoreCompile"
           Condition="'$(ZeroDependencyInjection)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroDotnet)' != 'true' and '$(ZeroTarget)' != 'dotnet'"
-          Inputs="@(IntermediateAssembly)" Outputs="$(IntermediateOutputPath)zero-scope-check.stamp">
+          Inputs="@(IntermediateAssembly);@(ReferencePath)" Outputs="$(IntermediateOutputPath)zero-scope-check.stamp">
     <PropertyGroup>
       <_ZeroScopeDotnet>$(DOTNET_HOST_PATH)</_ZeroScopeDotnet>
       <_ZeroScopeDotnet Condition="'$(_ZeroScopeDotnet)' == ''">dotnet</_ZeroScopeDotnet>
+      <_ZeroScopeRsp>$(IntermediateOutputPath)zero-scope-check.rsp</_ZeroScopeRsp>
     </PropertyGroup>
+    <!-- A logger's base may be a library's. -->
+    <ItemGroup>
+      <_ZeroScopeReference Include="$(ZeroSdkRoot)payload/ref/System.Private.CoreLib.dll;$(ZeroSdkRoot)payload/ref/BflatLib.dll" />
+      <_ZeroScopeReference Include="@(ReferencePath->'%(FullPath)')" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_ZeroScopeRsp)" Lines="@(_ZeroScopeReference->'&quot;%(Identity)&quot;')" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <!-- As ZERO028: if the tool fails, the build goes on. -->
-    <Exec Command="&quot;$(_ZeroScopeDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; boxed-scopes $(_ZeroCheckInput)"
+    <Exec Command="&quot;$(_ZeroScopeDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; boxed-scopes $(_ZeroCheckInput) &quot;@$(_ZeroScopeRsp)&quot;"
           EnvironmentVariables="@(IntermediateAssembly->'ZERO_CHECK_INPUT=%(FullPath)')"
           ConsoleToMSBuild="true" StandardOutputImportance="low" StandardErrorImportance="low" IgnoreExitCode="true">
       <Output TaskParameter="ConsoleOutput" ItemName="_ZeroScopeLines" />
       <Output TaskParameter="ExitCode" PropertyName="_ZeroScopeExit" />
     </Exec>
-    <Message Importance="low" Condition="'$(_ZeroScopeExit)' != '0'" Text="ZeroCSharp.Sdk: the check for dependency injection scopes copied to the heap (ZERO040) was skipped: zero-bitcode boxed-scopes exited with $(_ZeroScopeExit)." />
+    <Message Importance="low" Condition="'$(_ZeroScopeExit)' != '0'" Text="ZeroCSharp.Sdk: the check for dependency injection scopes copied to the heap (ZERO040) and for loggers that keep messages (ZERO042) was skipped: zero-bitcode boxed-scopes exited with $(_ZeroScopeExit)." />
     <!-- Noted as checked only if nothing was reported: the next build warns again. -->
     <Touch Files="$(IntermediateOutputPath)zero-scope-check.stamp" AlwaysCreate="true" Condition="'$(_ZeroScopeExit)' == '0' and '@(_ZeroScopeLines)' == ''" />
     <Delete Files="$(IntermediateOutputPath)zero-scope-check.stamp" Condition="'$(_ZeroScopeExit)' != '0' or '@(_ZeroScopeLines)' != ''" />
     <ItemGroup>
-      <FileWrites Include="$(IntermediateOutputPath)zero-scope-check.stamp" />
+      <FileWrites Include="$(IntermediateOutputPath)zero-scope-check.stamp;$(_ZeroScopeRsp)" />
     </ItemGroup>
   </Target>
   <!-- Fail closed. Recheck the intermediate assembly on incremental builds,

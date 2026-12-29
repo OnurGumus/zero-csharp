@@ -126,6 +126,8 @@ public static partial class Temporary
                 _objects.FreeOnDispose = mark.Owner != null;
 #if ZERO_DOTNET
                 Arena.OpenTemporary(_objects.Record, _objects.State, mark);
+#elif ZERO_SDK
+                if (_objects.FreeOnDispose) Arena.BeginScopeAt(_objects);
 #endif
             }
         }

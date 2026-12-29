@@ -1143,6 +1143,173 @@ test_logging() {
     pass "$name"
 }
 
+# What .NET logs, without what is different in a file on Windows: the line end
+# is \r\n, also in a JSON text, there are no color codes, and only ASCII is
+# the same in the console's character set.
+dotnet_log_text() {
+    if [ "$HOST_OS" != Windows ]; then cat; return; fi
+    LC_ALL=C tr -d '\200-\377' | LC_ALL=C sed -e 's/\\r\\n/\\n/g' -e "s/$(printf '\033')\[[0-9;]*m//g"
+}
+
+# ILogger<T> and its console: what they print is .NET 11's output.
+test_log_extensions() {
+    local name="Microsoft.Extensions.Logging in C# and F#" dir app
+    can_build "$name" || return
+    for app in logextensions logguide logguidefs; do
+        dir=$(fixture "$app")
+        if ! run_in "$dir" "$app-build" build; then fail "$name" "$app failed to build"; return; fi
+        LOG=$WORK/$app-run.log
+        if ! (cd "$dir" && run_limited 60 "$LOG" "$(exe "bin/Debug/$TFM/$app")"); then fail "$name" "$app failed to run"; return; fi
+        if ! same_output "$LOG" "$dir/expected.txt" "$WORK/$app.diff"; then
+            LOG=$WORK/$app.diff; fail "$name" "$app printed something else than on .NET"; return
+        fi
+    done
+    LOG=$WORK/logextensions-error.log
+    if ! "$(exe "$WORK/logextensions/bin/Debug/$TFM/logextensions")" error 2> "$LOG" | grep -q 'on standard output' ||
+        ! grep -q 'on standard error' "$LOG" || grep -q 'on standard output' "$LOG"; then
+        fail "$name" "LogToStandardErrorThreshold"; return
+    fi
+    pass "$name"
+
+    name="Microsoft.Extensions.Logging leaves nothing behind"
+    dir=$(fixture logleaks)
+    if ! run_in "$dir" logleaks-build build; then fail "$name" "logleaks failed to build"; return; fi
+    LOG=$WORK/logleaks-run.log
+    if ! run_limited 60 "$LOG" "$(exe "$dir/bin/Debug/$TFM/logleaks")" || ! grep -q '^logging leaves nothing behind' "$LOG"; then
+        fail "$name" "memory grew"; return
+    fi
+    if ! grep -q '^passed on True' "$LOG"; then fail "$name" "a message wasn't passed on"; return; fi
+    if ! grep -qE $'^early order [0-9]+\r?$' "$LOG"; then fail "$name" "an object lost what it made while it was logged in a scope"; return; fi
+    if ! grep -q '^order 1|order 1 as x|line 2|own error 1.5|asked for own3' "$LOG" || ! grep -q '^20 errors in the writer' "$LOG"; then
+        fail "$name" "the program's own code lost what it kept"; return
+    fi
+    if ! grep -q '"State":{"D":"NaN","F":"-Infinity"' "$LOG"; then fail "$name" "NaN in JSON"; return; fi
+    if [ "$(tr -d '\r' < "$LOG" | grep -cE '^      thread [0-3] [0-9]+$')" != 4000 ]; then fail "$name" "threads cut each other's lines"; return; fi
+    pass "$name"
+
+    # A private enum prints its number: the build says so, also where generic
+    # code logs it, but not for one that generic code never logs.
+    name="Microsoft.Extensions.Logging of private enums"
+    dir=$(fixture logguide loghidden)
+    cat > "$dir/Program.cs" <<'EOF'
+using System.Collections.Generic;
+using Microsoft.Extensions.Logging;
+
+Shop.Run(LoggerFactory.Create(b => b.AddConsole()).CreateLogger("Hidden"));
+
+static class Shop
+{
+    enum Direct { None, One }
+    enum Value { None, One }
+    enum Item { None, One }
+    enum Kept { None, One }
+    enum Box { None, One }
+    enum Silent { None, One }
+
+    static void Note<T>(ILogger log, T value) => Pass(log, value);
+    static void Pass<T>(ILogger log, T value) => log.LogInformation("note {A}", value);
+    static void All<T>(ILogger log, List<T> values) => log.LogInformation("all {A}", values);
+    static void Many<T>(ILogger log, T value) => log.LogInformation("many {A}{B}{C}{D}{E}{F}{G}", 0, 0, 0, 0, 0, 0, value);
+    static bool Same<T>(ILogger log, T a, T b) { log.LogInformation("same"); return EqualityComparer<T>.Default.Equals(a, b); }
+
+    sealed class Holds<T>(T value) { public void Write(ILogger log) => log.LogInformation("holds {A}", value); }
+
+    public static void Run(ILogger log)
+    {
+        log.LogInformation("direct {A}", Direct.One);
+        Note(log, Value.One);
+        All(log, new List<Item> { Item.One });
+        Many(log, Kept.One);
+        new Holds<Box>(Box.One).Write(log);
+        Same(log, Silent.One, Silent.None);
+    }
+}
+EOF
+    if ! run_in "$dir" loghidden run || ! grep -q 'holds 1' "$LOG"; then fail "$name" "loghidden failed"; return; fi
+    local hidden
+    for hidden in Direct Value Item Kept Box; do
+        if ! grep -q "ZERO038.*Shop.$hidden" "$LOG"; then fail "$name" "no ZERO038 for $hidden"; return; fi
+    done
+    if grep -q "ZERO038.*Shop.Silent" "$LOG"; then fail "$name" "ZERO038 for an enum that isn't logged"; return; fi
+    pass "$name"
+
+    # A provider that keeps everything finds it unharmed after the scope.
+    name="Microsoft.Extensions.Logging in a temporary scope"
+    dir=$(fixture logscope)
+    if ! run_in "$dir" logscope-build build; then fail "$name" "logscope failed to build"; return; fi
+    # Only the logger that may keep its messages is warned about.
+    if ! grep -q "Program.cs([0-9]*,.*warning ZERO042: Kept gets a copy" "$LOG" || grep 'warning ZERO042' "$LOG" | grep -vq 'ZERO042: Kept '; then
+        fail "$name" "the warning ZERO042"; return
+    fi
+    LOG=$WORK/logscope-run.log
+    if ! run_limited 60 "$LOG" "$(exe "$dir/bin/Debug/$TFM/logscope")"; then fail "$name" "logscope failed to run"; return; fi
+    grep -v '^         at ' "$LOG" > "$WORK/logscope.txt" # code addresses
+    if ! same_output "$WORK/logscope.txt" "$dir/expected.txt" "$WORK/logscope.diff"; then
+        LOG=$WORK/logscope.diff; fail "$name" "a value was lost with the scope"; return
+    fi
+    local refused what
+    for refused in 'VALUE:value of type Line' 'MANY:array of values' 'DIRECT:ILogger.Log' 'BEGIN:LoggerExtensions.BeginScope' \
+        'ENABLED:may call Kept.IsEnabled' 'INHERITED:may call Curious.IsEnabled' 'BASE:may call Asks.IsEnabled' \
+        'GENERICBASE:may call Remembers`1.IsEnabled' \
+        'DEFAULT:may call ICurious.' 'GENERIC:value of type T' 'ADDRESS:s_kept' 'ADDRESSLOCAL:address-taken' \
+        'ADDRESSLOGGED:a logged address' 'ADDRESSNULLABLE:a logged address' 'ADDRESSEVENT:a logged address' \
+        'ADDRESSNAMED:a logged address' 'ADDRESSPASSED:a logged address' 'ADDRESSENTRY:a logged address' 'ADDRESSLATER:a logged address' \
+        'EVENTNUMBER:s_event' 'EVENTMADE:s_event'; do
+        what=${refused#*:}
+        refused=${refused%%:*}
+        if run_in "$dir" "logscope-$refused" build -p:DefineConstants="$refused" ||
+            ! grep -Eq "ZERO03[56]: Work.(Refused|Pass) .*$what" "$LOG"; then
+            fail "$name" "$refused wasn't refused"; return
+        fi
+    done
+    # A library's scope is checked again with the program's loggers.
+    dir=$(fixture loglibrary)
+    if ! run_in "$dir/App" loglibrary run || ! grep -q "order 7, asked in the library" "$LOG"; then fail "$name" "loglibrary failed"; return; fi
+    # Each logger that may keep its messages is warned about once, whichever project its base is in.
+    if [ "$(grep -o 'ZERO042: [A-Za-z]*' "$LOG" | sort -u | tr '\n' ' ')" != "ZERO042: Finished ZERO042: Overrides " ]; then
+        fail "$name" "the warnings ZERO042 of loglibrary"; return
+    fi
+    if run_in "$dir/App" loglibrary-refused build -p:DefineConstants=KEEPS ||
+        ! grep -q 'ZERO036: Work.Send .*may call Mine.IsEnabled' "$LOG"; then
+        fail "$name" "a library asked a logger that keeps what it makes"; return
+    fi
+    # Its generic code logs the enums of an F# program by name.
+    dir=$(fixture loglibrary loglibraryfs)
+    if ! run_in "$dir/AppFSharp" loglibraryfs run || ! grep -q "note Red" "$LOG" || ! grep -q "note Small, Large" "$LOG"; then
+        fail "$name" "an F# enum that a library logs lost its name"; return
+    fi
+    # That program doesn't name the logging package anywhere.
+    if ! grep -q 'ZERO042: Quiet ' "$LOG"; then fail "$name" "no ZERO042 for a logger with a library's base"; return; fi
+    pass "$name"
+
+    name="Microsoft.Extensions.Logging on WebAssembly"
+    if [ "$HOST_OS" = Darwin ] && ! docker info > /dev/null 2>&1; then
+        skip "$name" "WebAssembly needs Docker on macOS"
+    else
+        dir=$(fixture logguide logguide-wasm)
+        if ! run_in "$dir" logguide-wasm run -p:ZeroTarget=wasm || ! grep -q 'Order 42 sent to Alice' "$LOG"; then
+            fail "$name" "the WASI program failed"; return
+        fi
+        pass "$name"
+    fi
+
+    # The same programs with Microsoft's packages.
+    name="Microsoft.Extensions.Logging on .NET 11"
+    if ! dotnet_target_usable; then skip "$name" "$DOTNET_TARGET_NEEDS"; return; fi
+    for app in logextensions logguide logguidefs; do
+        dir=$(fixture "$app" "$app-net")
+        if ! run_in "$dir" "$app-net-build" build -p:ZeroTarget=dotnet; then fail "$name" "$app failed to build for .NET"; return; fi
+        LOG=$WORK/$app-net-run.log
+        if ! (cd "$dir" && run_limited 60 "$LOG" dotnet run --no-build -p:ZeroTarget=dotnet); then fail "$name" "$app failed on .NET"; return; fi
+        dotnet_log_text < "$LOG" > "$LOG.text"
+        dotnet_log_text < "$dir/expected.txt" > "$LOG.expected"
+        if ! same_output "$LOG.text" "$LOG.expected" "$WORK/$app-net.diff"; then
+            fail "$name" "$app: expected.txt isn't what .NET prints: $(head -c 400 "$WORK/$app-net.diff")"; return
+        fi
+    done
+    pass "$name"
+}
+
 test_script() {
     test_package_apps "ZeroScript package" script
 
@@ -1234,10 +1401,158 @@ test_injection() {
     fi
     dir=$(fixture injection injection-lifetime)
     for kind in SCOPE_OUT SCOPE_REF SCOPE_FIELD SCOPE_STATIC SCOPE_ALIAS SCOPE_HOLDER SCOPE_CAPTURE \
-                SCOPE_SAVE SCOPE_IDENTITY SCOPE_FORWARD SCOPE_ARRAY BOX_ARRAY BOX_OUT BOX_FIELD; do
+                SCOPE_SAVE SCOPE_IDENTITY SCOPE_FORWARD SCOPE_ARRAY BOX_ARRAY BOX_OUT BOX_FIELD BOX_STEP BOX_CAPTURE; do
         if run_in "$dir" "injection-$kind" build -p:Case="$kind" ||
            ! grep -q 'ZERO039.*Indirect.*Recover.*ServiceScope' "$LOG"; then
             fail "$name" "missing service scope lifetime diagnostic ($kind)"; return
+        fi
+    done
+    # In F# an array of objects may get anything but a scope, whichever branch it comes from.
+    dir=$(fixture injectionfs injection-fsarray)
+    cat > "$dir/Program.fs" <<'EOF'
+module Program
+open System
+open Microsoft.Extensions.DependencyInjection
+
+let provider = ServiceCollection().BuildServiceProvider()
+
+#if BRANCH
+let refused (kept: obj[]) (some: bool) =
+    try
+        kept[0] <- (if some then box (provider.CreateScope()) else box 5)
+        failwith "after"
+    with _ -> Console.WriteLine "handled"
+refused (Array.zeroCreate 1) true
+#endif
+#if FLIPPED
+let refused (kept: obj[]) (some: bool) =
+    try
+        kept[0] <- (if some then box 5 else box (provider.CreateScope()))
+        failwith "after"
+    with _ -> Console.WriteLine "handled"
+refused (Array.zeroCreate 1) false
+#endif
+#if NAMED
+let refused (kept: obj[]) =
+    try
+        let scopes = Array.init 1 (fun _ -> box (provider.CreateScope()))
+        kept[0] <- box (scopes[0] :?> IServiceScope)
+        failwith "after"
+    with _ -> Console.WriteLine "handled"
+refused (Array.zeroCreate 1)
+#endif
+#if ELEMENT
+let refused (kept: obj[]) =
+    try
+        let scopes = Array.init 2 (fun _ -> provider.CreateScope() :> IServiceScope)
+        kept[0] <- box scopes[0]
+        failwith "after"
+    with _ -> Console.WriteLine "handled"
+refused (Array.zeroCreate 1)
+#endif
+
+type Color = Red = 0 | Blue = 1
+type Point = { X: int }
+
+let allowed (kept: obj[]) (some: bool) (name: string) (stream: IO.Stream) (owned: IDisposable[]) =
+    try
+        kept[0] <- box (if some then 5 else 6)
+        kept[1] <- (if some then box 5 else box "text")
+        kept[2] <- box name
+        kept[3] <- box Color.Blue
+        kept[4] <- box { X = 1 }
+        kept[5] <- box (name.ToUpper())
+        kept[6] <- null
+        kept[7] <- (match name with "a" -> box 1.5 | "b" -> box 'c' | _ -> box [ 1; 2 ])
+        kept[8] <- box (if some then name else "none")
+        kept[9] <- box [| 1 |]
+        kept[10] <- obj ()
+        kept[11] <- kept[0]
+        kept[12] <- box (stream :> IDisposable)
+        owned[0] <- owned[1]
+        kept[10] <- box owned[0]
+        failwith "after"
+    with e -> Console.WriteLine(e.Message + " " + string kept[0] + string kept[1] + string kept[2] + string kept[5] + string (isNull kept[6]) + string kept[11])
+
+allowed (Array.zeroCreate 13) true "ann" (new IO.MemoryStream()) (Array.zeroCreate 2)
+EOF
+    if ! run_in "$dir" injection-fsarray run || ! grep -q "after 55annANNTrue5" "$LOG"; then fail "$name" "an F# array of objects in a try failed"; return; fi
+    for kind in BRANCH FLIPPED ELEMENT NAMED; do
+        if run_in "$dir" "injection-fsarray-$kind" build -p:DefineConstants="$kind" || ! grep -q 'ZERO039.*refused.*ServiceScope' "$LOG"; then
+            fail "$name" "a scope from a branch went into an F# array ($kind)"; return
+        fi
+    done
+    # The same in C#, which stores with another instruction.
+    dir=$(fixture injectionguide injection-csarray)
+    cat > "$dir/Program.cs" <<'EOF'
+using System;
+using Microsoft.Extensions.DependencyInjection;
+
+var provider = new ServiceCollection().BuildServiceProvider();
+Arrays.Fill(provider, new object?[8], new IDisposable?[1], args.Length == 0, new Plugin());
+
+class Plugin { }
+struct Holder(ServiceScope scope) { public ServiceScope Scope = scope; }
+
+static class Arrays
+{
+    static object Compute() => new System.IO.MemoryStream();
+
+    public static void Fill(ServiceProvider provider, object?[] kept, IDisposable?[] owned, bool some, Plugin plugin)
+    {
+        try
+        {
+#if BRANCH
+            kept[0] = some ? (object)provider.CreateScope() : 5;
+#elif CAST
+            object scope = provider.CreateScope();
+            kept[0] = (IServiceScope)scope;
+#elif NULLED
+            IServiceScope? scope = provider.CreateScope();
+            kept[0] = (object?)scope ?? "none";
+#elif TYPED
+            owned[0] = some ? null : provider.CreateScope();
+#elif TYPEDNULL
+            IServiceScope? scope = provider.CreateScope();
+            owned[0] = (IDisposable?)scope ?? owned[0];
+#elif ASSIGNED
+            object opened;
+            kept[0] = opened = provider.CreateScope();
+#elif HOLDER
+            kept[0] = new Holder { Scope = provider.CreateScope() };
+#elif HOLDERMADE
+            kept[0] = new Holder(provider.CreateScope());
+#endif
+            kept[0] = some ? (object)5 : "text";
+            for (int i = 1; i < 3; i++) kept[i] = new object();
+            kept[3] = kept[0];
+            kept[4] = (object?)(some ? "ann" : null);
+            object last;
+            kept[5] = plugin;
+            kept[6] = last = "last";
+            kept[7] = kept[4] as string ?? "none";
+            // Values that are only known to be an object.
+            object value = kept[0]!;
+            kept[0] = value ?? "none";
+            kept[0] = value ?? throw new ArgumentNullException();
+            kept[0] = value == null ? "none" : value;
+            kept[6] = last = Compute();
+            owned[0] = (IDisposable)Compute();
+            owned[0] = Compute() as IDisposable;
+            owned[0] = some ? null : owned[0];
+            owned[0] = some ? plugin as IDisposable : new System.IO.MemoryStream();
+            owned[0] = plugin as IDisposable;
+            owned[0] = (IDisposable)(object)new System.IO.MemoryStream();
+            throw new InvalidOperationException("after");
+        }
+        catch (InvalidOperationException e) { Console.WriteLine(e.Message + " " + kept[0] + kept[3] + kept[4] + (kept[1] == kept[2])); }
+    }
+}
+EOF
+    if ! run_in "$dir" injection-csarray run || ! grep -q "after 55annFalse" "$LOG"; then fail "$name" "a C# array of objects in a try failed"; return; fi
+    for kind in BRANCH CAST NULLED TYPED TYPEDNULL ASSIGNED HOLDER HOLDERMADE; do
+        if run_in "$dir" "injection-csarray-$kind" build -p:DefineConstants="$kind" || ! grep -q 'ZERO039.*Fill.*ServiceScope' "$LOG"; then
+            fail "$name" "a scope went into a C# array ($kind)"; return
         fi
     done
     dir=$(fixture injectionguide injection-boxed)
@@ -8428,7 +8743,7 @@ test_fsharp_native_library_errors() {
 
 ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_script temporary_compression temporary_database temporary_arrays temporary_tensors temporary_processes temporary_network temporary_tls temporary_certificates temporary_crypto temporary_file_operations temporary_console temporary_printf temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
-    pipelines http_server authentication script logging
+    pipelines http_server authentication script logging log_extensions
     database
     fsharp_wasm
     generic_witness

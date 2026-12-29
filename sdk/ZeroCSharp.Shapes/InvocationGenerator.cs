@@ -61,8 +61,9 @@ public sealed class InvocationGenerator : IIncrementalGenerator
             // carry it: 5 KB for one enum on a Cortex-M4. build.sh defines the
             // symbol for them; for an SDK project, zero-bitcode leaves it out
             // (ModuleInitializers.cs), as its IL is compiled once for all targets.
-            spc.AddSource("ZeroInvocations.g.cs", "#if !NO_MODULE_INITIALIZERS\n#nullable disable\nnamespace Zero.Generated {\n" +
-                "internal static class Invocations {\n" + classes +
+            spc.AddSource("ZeroInvocations.g.cs", "#if !NO_MODULE_INITIALIZERS\n#nullable disable\n#pragma warning disable\nnamespace Zero.Generated {\n" +
+                // In obsolete code, a type that is obsolete as an error is allowed.
+                "[global::System.Obsolete]\ninternal static class Invocations {\n" + classes +
                 "[global::System.Runtime.CompilerServices.ModuleInitializer]\n" +
                 "internal static void Register() {\n" + init + "}\n}\n}\n#endif\n");
         });
@@ -118,16 +119,43 @@ public sealed class InvocationGenerator : IIncrementalGenerator
             if (BoxedType(model, node) is { } type) Add(type, TypeKind.Enum, certain);
             if (CombinedType(model, node) is { } handler) Add(handler, TypeKind.Delegate, certain: false);
         }
-        // Generic code of the program's own can format or combine its T.
+        // Generic code of the program's own can format or combine its T. In a
+        // program that logs, it can also log a list of them, wherever it made it.
+        bool logs = model.Compilation.GetTypeByMetadataName(LogMethods) != null;
         void Generic(ISymbol code, ImmutableArray<ITypeSymbol> arguments)
         {
             for (int i = 0; i < arguments.Length; i++)
             {
+                if (logs)
+                {
+                    Add(arguments[i], TypeKind.Enum, certain: false);
+                    Add(Item(arguments[i]), TypeKind.Enum, certain: false);
+                    // One that surely reaches a message is worth a warning if it's hidden.
+                    if ((NeedsTable(arguments[i]) || Item(arguments[i]) is { } item && NeedsTable(item)) &&
+                        LogsText(model.Compilation, code, i, new HashSet<ISymbol>(SymbolEqualityComparer.Default)))
+                    {
+                        Add(arguments[i], TypeKind.Enum);
+                        Add(Item(arguments[i]), TypeKind.Enum);
+                    }
+                }
                 if (!NeedsTable(arguments[i]) || !UsesText(model.Compilation, code, i, new HashSet<ISymbol>(SymbolEqualityComparer.Default)))
                     continue;
                 Add(arguments[i], TypeKind.Enum, certain: false);
                 Add(arguments[i], TypeKind.Delegate, certain: false);
             }
+        }
+        // A log message shows an array or a list as its items. (A program can
+        // also pass one on in ways that aren't followed: see the end.)
+        void Logged(IMethodSymbol method, SeparatedSyntaxList<ArgumentSyntax> arguments)
+        {
+            foreach (var type in method.TypeArguments)
+            {
+                Add(type, TypeKind.Enum);
+                Add(Item(type), TypeKind.Enum);
+            }
+            if (method.Parameters.FirstOrDefault(p => p.Type is IArrayTypeSymbol) is not { } values) return;
+            foreach (var argument in arguments.Skip(values.Ordinal))
+                Add(Item(model.GetTypeInfo(argument.Expression).Type), TypeKind.Enum);
         }
         void GenericType(INamedTypeSymbol? type)
         {
@@ -177,7 +205,8 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 }
                 else
                 {
-                    Generic(method, method.TypeArguments);
+                    if (Logs(method)) Logged(method, call.ArgumentList.Arguments);
+                    else Generic(method, method.TypeArguments);
                     GenericType(method.ContainingType);
                 }
                 break;
@@ -186,6 +215,8 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 break;
         }
         Converted(context.Node);
+        if (logs && context.Node is ExpressionSyntax any)
+            Add(Item(model.GetTypeInfo(any).Type), TypeKind.Enum, certain: false);
         GenericType(UnionOf(model, context.Node));
         return targets.ToArray();
     }
@@ -316,6 +347,39 @@ public sealed class InvocationGenerator : IIncrementalGenerator
         return false;
     }
 
+    // Whether generic code hands its parameter to a log message, itself or
+    // through other generic code of the program: as a T, a T[] or a List<T>.
+    static bool LogsText(Compilation compilation, ISymbol code, int index, HashSet<ISymbol> seen)
+    {
+        if (code is IMethodSymbol { ReducedFrom: { } extension }) code = extension;
+        code = code.OriginalDefinition;
+        if (code is IMethodSymbol log && Logs(log)) return true;
+        if (!FromProgram(code)) return false;
+        var parameters = code is IMethodSymbol m ? m.TypeParameters : ((INamedTypeSymbol)code).TypeParameters;
+        if (index >= parameters.Length || !seen.Add(parameters[index])) return false;
+        var parameter = parameters[index];
+        bool Shown(ITypeSymbol? type) => Mentions(type, parameter) || Mentions(Item(type), parameter);
+        bool Any(ISymbol inner, ImmutableArray<ITypeSymbol> arguments)
+        {
+            for (int i = 0; i < arguments.Length; i++)
+                if (Shown(arguments[i]) && LogsText(compilation, inner, i, seen)) return true;
+            return false;
+        }
+        foreach (var reference in code.DeclaringSyntaxReferences)
+        {
+            if (FromLibrary(reference.SyntaxTree)) continue;
+#pragma warning disable RS1030 // the generic code can be in another file
+            var model = compilation.GetSemanticModel(reference.SyntaxTree);
+#pragma warning restore RS1030
+            foreach (var call in reference.GetSyntax().DescendantNodes().OfType<InvocationExpressionSyntax>())
+                if (model.GetSymbolInfo(call).Symbol is IMethodSymbol method &&
+                    (Any(method, method.TypeArguments) || Any(method.ContainingType, method.ContainingType.TypeArguments) ||
+                     Logs(method) && call.ArgumentList.Arguments.Any(a => Shown(model.GetTypeInfo(a.Expression).Type))))
+                    return true;
+        }
+        return false;
+    }
+
     // The value type a node has before the compiler makes an object of it,
     // wherever it stands: an argument, a lambda's body, a yield, an arm of a
     // switch. Null if it isn't boxed.
@@ -412,7 +476,11 @@ public sealed class InvocationGenerator : IIncrementalGenerator
     };
 
     static bool Prints(IMethodSymbol method) =>
-        method.ContainingType.ToDisplayString() is "System.Console" or "string" or "System.Text.StringBuilder" or "Out";
+        method.ContainingType.ToDisplayString() is "System.Console" or "string" or "System.Text.StringBuilder" or "Out" or LogMethods;
+
+    const string LogMethods = "Microsoft.Extensions.Logging.LoggerExtensions";
+
+    static bool Logs(IMethodSymbol method) => method.ContainingType.ToDisplayString() == LogMethods;
 
     static bool Prints(SemanticModel model, ArgumentSyntax argument) =>
         argument.Parent?.Parent is InvocationExpressionSyntax call &&

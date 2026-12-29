@@ -1,0 +1,25 @@
+info: Program.Orders[0]
+      Order 42 sent to Alice
+info: Startup[0]
+      Listening on port 8080
+{"EventId":0,"LogLevel":"Information","Category":"Shop","Message":"Order 42 costs 12.5","State":{"Id":42,"Price":12.5,"{OriginalFormat}":"Order {Id} costs {Price}"},"Scopes":[{"Message":"request 7","RequestId":7,"{OriginalFormat}":"request {RequestId}"}]}
+dbug: Shop.Orders[0]
+      shown
+info: Enums[0]
+      stage Sent
+info: Enums[0]
+      note Red
+info: Enums[0]
+      list Small, Large
+info: Enums[0]
+      note Dog
+info: Enums[0]
+      all Monday
+info: Enums[0]
+      123456 Oak
+info: Enums[0]
+      own list Owl
+info: Enums[0]
+      one p, q
+info: Enums[0]
+      two 5 r

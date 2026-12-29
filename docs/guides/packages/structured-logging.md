@@ -1,6 +1,6 @@
 ---
 title: Write structured logs
-index: 5
+index: 6
 ---
 
 # Write structured logs
@@ -16,7 +16,8 @@ A **structured log** gives each fact a name. The same event becomes one line of 
 ```
 
 Now a log tool, or a short script, can ask for the lines where `orderId` is 42 and get only those.
-The `ZeroCSharp.Logging` package writes such lines. It writes them to any stream: the terminal, a
+If you want .NET's `ILogger<T>` and a level for each class, see [Log messages with ILogger](log-messages.html).
+The `ZeroCSharp.Logging` package on this page is smaller: one object that writes such lines. It writes them to any stream: the terminal, a
 file or memory.
 
 ## Add the package

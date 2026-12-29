@@ -369,7 +369,7 @@ struct pollfd {
 
 static int keys_raw;
 
-int isatty(int fd) { return fd == 0 && !input_file; }
+int isatty(int fd) { return fd == 0 ? !input_file : fd == 1 ? !output_file : fd == 2 && !error_file; }
 
 int tcgetattr(int fd, u8 *termios)
 {
