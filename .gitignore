@@ -57,4 +57,5 @@ sdk/trimmed/
 web/*/
 # except the pages in this repository.
 !web/Kanban/
+!web/PixelPost/
 !web/TodoMvc/

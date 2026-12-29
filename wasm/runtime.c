@@ -81,7 +81,13 @@ void *ZeroGetModuleHeader(void *shadowStack)
 
 // ---- transitions between native and managed code --------------------------
 
+#ifdef ZERO_CANVAS
+// build.sh reserves [1024, 1024 + 1 MiB) below static data. A constant base
+// lets LTO prove that references into this stack clear ILC's null guard.
+#define shadow_stack ((void *)1024)
+#else
 static char shadow_stack[1 << 20] __attribute__((aligned(16)));
+#endif
 
 // Entering managed code from native code: hand out the shadow stack. Callbacks
 // from native code back into managed code (nested reverse P/Invokes) aren't

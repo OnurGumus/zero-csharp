@@ -54,6 +54,7 @@
 #
 # Usage:  ./build.sh [--wasm | --dos | --c64 | --cx16 | --pico2 | --r4 | --riscv | --win | --win-arm64 | --mac | --ios | --android | --gpu | --uefi] [Sample ...]
 #         ./build.sh --wasm TodoMvc          SDK page (.NET 11, Node 24 and npm)
+#         ./build.sh --wasm PixelPost        standalone canvas with browser storage
 #         ./build.sh --gpu-air [Sample ...]  the GPU build up to AIR, without a Mac (no program)     default: all samples
 #         ./build.sh --cuda-ptx [Sample ...] the kernels as PTX for NVIDIA GPUs, checked by ptxas
 #         ./build.sh --cuda [Sample ...]     Linux programs that run them through CUDA
@@ -748,6 +749,10 @@ check_sample() {
     if [ "${TARGET:-}" = wasm ] && [[ "$WEB_SAMPLES" == *" $1 "* ]]; then
         return 0
     fi
+    if [ -f "web/$1/canvas" ] && [ "${TARGET:-}" != wasm ]; then
+        echo "Use ./build.sh --wasm $1 for a canvas page" >&2
+        return 1
+    fi
     if [ "$1" = TodoMvc ]; then
         if [ "${TARGET:-}" = wasm ]; then return 0; fi
         echo "Use ./build.sh --wasm TodoMvc or dotnet run --project web/TodoMvc" >&2
@@ -889,6 +894,7 @@ sample_sources() {
     # A web sample with a folder of its own (web/<Name>/): its C# files, and
     # the assemblies in bin/web/<Name>/ (sample_refs).
     if [ -d "web/$1" ]; then
+        if [ -f "web/$1/canvas" ]; then echo web/Canvas.cs; fi
         echo web/"$1"/*.cs
         return
     fi
@@ -1290,6 +1296,25 @@ build_wasm_link() {
     for name in "$@"; do
         obj=bin/wasm/obj/$name
         local web=()
+        # Standalone canvases supply their own entry points. Link only reachable
+        # code and fail if the renderer needs WASI or managed startup data.
+        if [ -f "web/$name/canvas" ]; then
+            local page=bin/wasm/$name
+            "$WASI_SDK/bin/clang" -target wasm32-wasip1 -Wno-override-module -Oz -flto \
+                "$obj/$name".*.bc wasm/runtime.c -DZERO_CANVAS -nostdlib \
+                -Wl,--no-entry,--no-stack-first,--global-base=$((1024 + 1024 * 1024)) \
+                -Wl,--export=render,--export=width,--export=height,--export=documentBytes,--export=stateBytes \
+                -Wl,--strip-all,--compress-relocations,--fatal-warnings -o "bin/wasm/$name.wasm"
+            # As for DOM pages below, discard assets from earlier builds.
+            rm -rf "$page"
+            mkdir -p "$page"
+            cp -R "web/$name/wwwroot/." "$page/"
+            cp "bin/wasm/$name.wasm" web/zero-canvas.js "$page/"
+            if grep -qx storage "web/$name/canvas"; then
+                cp web/zero-storage.js "$page/"
+            fi
+            continue
+        fi
         # The entry points the page calls, as ILC compiled them from the
         # [UnmanagedCallersOnly(EntryPoint = ...)] attributes: one name a line.
         if [ -f "$obj/exports.txt" ]; then

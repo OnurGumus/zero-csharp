@@ -15,6 +15,7 @@
 #         ./test.sh --wasm     WebAssembly (needs ./setup.sh --wasm)
 #         ./test.sh --wasm TodoMvc  C# and F# pages with both SQLite hosts
 #                              (.NET 11, Node 24, npm, SQLite 3.37+, optional CHROMIUM)
+#         ./test.sh --wasm PixelPost  standalone canvas and browser storage
 #         ./test.sh --dos      DOS, on an emulated 386 with 4 MB (needs ./setup.sh --dos)
 #         ./test.sh --c64      Commodore 64, in VICE (needs ./setup.sh --c64): the
 #                              samples that fit in it, which the Small ones are made to
@@ -1475,12 +1476,20 @@ test_native() {
     failures=$((failures + status))
 }
 
+test_canvas() {
+    if ! ./build.sh --wasm PixelPost || ! node tests/web-canvas.mjs; then
+        echo "FAIL PixelPost"
+        failures=$((failures + 1))
+    fi
+}
+
 test_wasm() {
     ./build.sh --wasm > /dev/null
     run_all "WebAssembly" wasm check
     if command -v node > /dev/null; then
         run_all "WebAssembly in the docs site's browser page (under Node)" page check
         test_web_component
+        test_canvas
     else
         echo "(skipping the browser page and web components: no node)"
     fi
@@ -1775,6 +1784,10 @@ case "${1:-}" in
     "")       test_native ;;
     --update) test_native update ;;
     --wasm)
+        if [ "${2:-}" = PixelPost ]; then
+            test_canvas
+            exit "$failures"
+        fi
         if [ "${2:-}" = TodoMvc ]; then test_todomvc required
         else test_wasm
         fi ;;

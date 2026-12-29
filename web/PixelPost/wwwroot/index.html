@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixel Post · Zero C#</title>
+<style>
+* { box-sizing: border-box }
+body {
+  margin: 0; color: #182347; font: 16px system-ui, sans-serif;
+  background: #e7e5da radial-gradient(#19244819 .7px, transparent .9px) 0 0 / 6px 6px
+}
+main { max-width: 860px; margin: 4vh auto; padding: 0 18px }
+header, footer, nav, .inks { display: flex; gap: 12px; align-items: center }
+h1 { font: bold clamp(30px, 5vw, 44px)/1 Georgia, serif; letter-spacing: -.05em; margin: 0 }
+header { margin-bottom: 18px }
+output, small { margin-left: auto; font: bold 12px monospace; letter-spacing: .05em }
+output::before { content: "● "; color: #27735e }
+article {
+  padding: clamp(12px, 2vw, 22px); background: #fffdf4; border-radius: 4px;
+  box-shadow: 0 1px 2px #18234740, 0 12px 36px #18234719
+}
+article::before {
+  content: ""; display: block; height: 6px; margin-bottom: 14px;
+  background: repeating-linear-gradient(-54deg,#364982 0 14px,transparent 14px 28px,#da5d55 28px 42px,transparent 42px 56px)
+}
+canvas { display: block; width: 100%; image-rendering: pixelated; cursor: crosshair; touch-action: none }
+nav { margin-top: 18px; flex-wrap: wrap }
+.inks { flex: 1; gap: 6px }
+button {
+  color: inherit; padding: 0 14px; height: 38px; border: 1px solid #18234755;
+  background: transparent; font: 600 15px system-ui; border-radius: 6px; cursor: pointer
+}
+button:hover { transform: translateY(-2px) }
+.inks button { padding: 0; width: 100%; max-width: 42px; border-color: #18234725 }
+[aria-pressed=true] { outline: 2px solid #182347; outline-offset: 2px }
+:focus-visible { box-shadow: 0 0 0 4px #da5d55 }
+footer { flex-wrap: wrap; margin: 18px 0; font-size: 14px }
+a { color: inherit }
+@media (max-width: 680px) {
+  .inks { flex-basis: 100%; justify-content: space-between; gap: 5px }
+  nav { gap: 16px; justify-content: end }
+  small { margin: 0 }
+  main { padding: 0 10px }
+}
+</style>
+<main>
+  <header>
+    <svg width="44" height="36" viewBox="0 0 44 36" aria-hidden="true">
+      <path fill="#182347" d="M0 5h44v29H0z"/>
+      <path fill="#fffdf4" d="M3 8h38v23H3z"/>
+      <path fill="#ee8192" d="M5 8h34L22 21z"/>
+      <path fill="#ffdf8a" d="M15 10h3V7h8v3h3v6h-3v3h-8v-3h-3z"/>
+      <path fill="none" stroke="#182347" stroke-width="3" d="m2 7 20 15L42 7M2 32l14-14m26 14L28 18"/>
+    </svg>
+    <h1>Pixel Post</h1>
+    <output data-status>Opening…</output>
+  </header>
+  <article>
+    <canvas data-wasm="PixelPost.wasm" data-store="pixel-post-v1"
+      data-keys="ArrowLeft ArrowUp ArrowRight ArrowDown Space KeyZ KeyC"
+      width="64" height="36" tabindex="0" aria-label="Postcard drawing" aria-describedby="help"></canvas>
+    <nav aria-label="Drawing tools">
+      <div class="inks" role="group" aria-label="Ink">
+        <button data-choice="0" style="background:#182347" aria-label="Midnight"></button>
+        <button data-choice="1" style="background:#364982" aria-label="Indigo"></button>
+        <button data-choice="2" style="background:#816da9" aria-label="Lavender"></button>
+        <button data-choice="3" style="background:#ee8192" aria-label="Rose"></button>
+        <button data-choice="4" style="background:#ffaf79" aria-label="Apricot"></button>
+        <button data-choice="5" style="background:#ffdf8a" aria-label="Honey"></button>
+        <button data-choice="6" style="background:#fff4d5" aria-label="Cream"></button>
+        <button data-choice="7" style="background:#88d6cf" aria-label="Mint"></button>
+        <button data-choice="8" style="background:#348da1" aria-label="Lake"></button>
+        <button data-choice="9" style="background:#195469" aria-label="Pine"></button>
+      </div>
+      <button data-key="KeyZ">Undo</button>
+      <button data-key="KeyC">Clear</button>
+    </nav>
+  </article>
+  <footer>
+    <span id="help">Drag to draw, or focus the postcard and use arrows and space.</span>
+    <small>64 × 36 &nbsp; / &nbsp; <a href="https://onurgumus.github.io/zero-csharp/">ZERO C#</a></small>
+  </footer>
+</main>
+<script type="module" src="zero-canvas.js"></script>
+</html>
