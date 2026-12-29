@@ -243,7 +243,11 @@ public static class Program
                 var ratios = new EvaluateDivision.Solution().CalcEquation(
                     new IList<string>[] { ["a", "b"], ["b", "c"] }, [2, 3],
                     new IList<string>[] { ["a", "c"], ["b", "a"], ["a", "a"], ["x", "x"] });
-                return Same(ratios, 6.0, 0.5, 1.0, -1.0);
+                // A reciprocal overflows binary64 here. The entire path still has ratio one.
+                var cancelled = new EvaluateDivision.Solution().CalcEquation(
+                    new IList<string>[] { ["b", "a"], ["b", "c"] }, [double.Epsilon, double.Epsilon],
+                    new IList<string>[] { ["a", "c"] });
+                return Same(ratios, 6.0, 0.5, 1.0, -1.0) && Same(cancelled, 1.0);
             case 1926:
                 var exit = new NearestExit.Solution();
                 return exit.NearestExit([['+', '+', '.'], ['.', '.', '.'], ['+', '+', '+']], [1, 0]) == 2
@@ -272,7 +276,10 @@ public static class Program
                 return new GuessNumber.Solution { Pick = int.MaxValue }.GuessNumber(int.MaxValue) == int.MaxValue;
             case 2300:
                 var spells = new SuccessfulPairs.Solution();
-                return Same(spells.SuccessfulPairs([5, 1, 3], [5, 4, 3, 2, 1], 7), 4, 0, 3)
+                int[] shared = [2, 1];
+                return Same(spells.SuccessfulPairs(shared, shared, 2), 2, 1)
+                    && Same(shared, 2, 1)
+                    && Same(spells.SuccessfulPairs([5, 1, 3], [5, 4, 3, 2, 1], 7), 4, 0, 3)
                     && Same(spells.SuccessfulPairs([100000], [100000], 10000000000L), 1);
             case 162:
                 var peak = new FindPeak.Solution();

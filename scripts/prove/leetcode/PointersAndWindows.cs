@@ -15,7 +15,7 @@ namespace LeetCode75Sample.MoveZeroes
         [Prove, NoThrow, NoOverflow]
         static bool StableOrder(int[] nums, int k)
         {
-            Prove.Assume(1 <= nums.Length && nums.Length <= 10000);
+            Prove.Assume(Prove.LengthBetween(nums, 1, 10000));
             Prove.Assume(0 <= k && k < nums.Length);
             int original = nums[k];
             int rank = k - nums.AsSpan(0, k).Count(0);
@@ -90,9 +90,9 @@ namespace LeetCode75Sample.MaxArea
         [Prove, NoThrow, NoOverflow]
         static bool BestContainer(int[] height)
         {
-            Prove.Assume(2 <= height.Length && height.Length <= 100000);
-            Prove.Assume(Contract.ForAll(0, height.Length, i => 0 <= height[i] && height[i] <= 10000));
-            Prove.Modifies(height, 0, 0);
+            Prove.Assume(Prove.LengthBetween(height, 2, 100000));
+            Prove.Assume(Prove.AllBetween(height, 0, 10000));
+            Prove.ReadOnly(height);
             int expected = AllPairs(height);
             return new Solution().MaxArea(height) == expected;
         }
@@ -138,8 +138,8 @@ namespace LeetCode75Sample.KSumPairs
         static bool MaximumPairs(int[] nums, int k)
         {
             Prove.Assume(1 <= nums.Length && nums.Length <= 100000 && 1 <= k && k <= 1000000000);
-            Prove.Assume(Contract.ForAll(0, nums.Length, i => 1 <= nums[i] && nums[i] <= 1000000000));
-            Prove.Modifies(nums, 0, 0);
+            Prove.Assume(Prove.AllBetween(nums, 1, 1000000000));
+            Prove.ReadOnly(nums);
             var best = Optima(nums, k);
             return new Solution().MaxOperations(nums, k) == best[nums.Length];
         }
@@ -158,8 +158,8 @@ namespace LeetCode75Sample.MaxAverage
         static bool BestMean(int[] nums, int k)
         {
             Prove.Assume(1 <= k && k <= nums.Length && nums.Length <= 100000);
-            Prove.Assume(Contract.ForAll(0, nums.Length, i => -10000 <= nums[i] && nums[i] <= 10000));
-            Prove.Modifies(nums, 0, 0);
+            Prove.Assume(Prove.AllBetween(nums, -10000, 10000));
+            Prove.ReadOnly(nums);
 
             var windows = Prove.Windows(nums, k);
             var sums = Prove.Sum(windows);
@@ -206,7 +206,7 @@ namespace LeetCode75Sample.LongestOnes
             Prove.Assume(1 <= nums.Length && nums.Length <= 100000 && 0 <= k && k <= nums.Length);
             Prove.Assume(0 <= a && a <= b && b <= nums.Length);
             Prove.Assume(Contract.ForAll(0, nums.Length, i => nums[i] == 0 || nums[i] == 1));
-            Prove.Modifies(nums, 0, 0);
+            Prove.ReadOnly(nums);
 
             int cost = nums.AsSpan(a, b - a).Count(0);
             int length = new Solution().LongestOnes(nums, k);
@@ -233,10 +233,10 @@ namespace LeetCode75Sample.DeleteOne
         [Prove, NoThrow, NoOverflow]
         static bool ExactlyOneDeletion(int[] nums, int a, int b)
         {
-            Prove.Assume(1 <= nums.Length && nums.Length <= 100000);
+            Prove.Assume(Prove.LengthBetween(nums, 1, 100000));
             Prove.Assume(0 <= a && a < b && b <= nums.Length);
             Prove.Assume(Contract.ForAll(0, nums.Length, i => nums[i] == 0 || nums[i] == 1));
-            Prove.Modifies(nums, 0, 0);
+            Prove.ReadOnly(nums);
 
             int cost = nums.AsSpan(a, b - a).Count(0);
             int width = new Solution().LongestSubarray(nums) + 1;
@@ -269,7 +269,7 @@ namespace LeetCode75Sample.LargestAltitude
         {
             Prove.Assume(1 <= gain.Length && gain.Length <= 100);
             Prove.Assume(Contract.ForAll(0, gain.Length, i => -100 <= gain[i] && gain[i] <= 100));
-            Prove.Modifies(gain, 0, 0);
+            Prove.ReadOnly(gain);
 
             int expected = Heights(gain).Max();
             return new Solution().LargestAltitude(gain) == expected;
@@ -304,7 +304,7 @@ namespace LeetCode75Sample.PivotIndex
         {
             Prove.Assume(1 <= nums.Length && nums.Length <= 10000);
             Prove.Assume(Contract.ForAll(0, nums.Length, j => -1000 <= nums[j] && nums[j] <= 1000));
-            Prove.Modifies(nums, 0, 0);
+            Prove.ReadOnly(nums);
 
             var sums = PrefixSums(nums);
             int result = new Solution().PivotIndex(nums);

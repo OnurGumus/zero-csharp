@@ -10,6 +10,7 @@
     <Compile Include="*.cs" />
     <Compile Include="$(Annotations)" />
     <Compile Include="$(Solutions)/*.cs" Condition="'$(Solutions)' != ''" />
+    <ProjectReference Include="../../../zerocore/ZeroCore.csproj" />
     <ProjectReference Include="../../../lib/BflatLib.csproj" />
   </ItemGroup>
 </Project>

@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 
 // 374. Guess number higher or lower
 namespace LeetCode75Sample.GuessNumber
@@ -48,9 +47,18 @@ namespace LeetCode75Sample.SuccessfulPairs
         /// <summary>Keep the spell order. Products can exceed the signed 32-bit range.</summary>
         public int[] SuccessfulPairs(int[] spells, int[] potions, long success)
         {
-            potions.AsSpan().Sort();
+            potions = (int[])potions.Clone();
+            Array.Sort(potions);
+            return CountAll(spells, potions, success);
+        }
+
+        internal static int[] CountAll(int[] spells, int[] potions, long success)
+        {
             var result = new int[spells.Length];
-            for (int i = 0; i < spells.Length; i++) result[i] = Count(potions, spells[i], success);
+            for (int i = 0; i < spells.Length; i++)
+            {
+                result[i] = Count(potions, spells[i], success);
+            }
             return result;
         }
     }
@@ -86,16 +94,22 @@ namespace LeetCode75Sample.EatingSpeed
         /// <summary>Charge a whole hour for any unfinished pile. Subtract before dividing.</summary>
         internal static int Hours(int pile, int speed) => 1 + (pile - 1) / speed;
 
+        internal static bool MeetsDeadline(long time, int h) => time <= h;
+
         /// <summary>Use a long for the total because slow speeds can require ten trillion hours.</summary>
         public int MinEatingSpeed(int[] piles, int h)
         {
-            int lo = 1, hi = piles.Max();
+            const int maximum = 1000000000;
+            int lo = 1, hi = maximum;
             while (lo < hi)
             {
                 int mid = lo + (hi - lo) / 2;
                 long time = 0;
-                foreach (int pile in piles) time += Hours(pile, mid);
-                if (time <= h) hi = mid;
+                for (int i = 0; i < piles.Length; i++)
+                {
+                    time += Hours(piles[i], mid);
+                }
+                if (MeetsDeadline(time, h)) hi = mid;
                 else lo = mid + 1;
             }
             return lo;
