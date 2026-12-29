@@ -58,4 +58,5 @@ web/*/
 # except the pages in this repository.
 !web/Beacon/
 !web/Kanban/
+!web/PixelPost/
 !web/TodoMvc/
