@@ -3,6 +3,7 @@
 // been used again.
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -70,6 +71,11 @@ Work.Send(forward, 9, problem);
 for (int i = 0; i < 100; i++) Work.Overwrite(i);
 kept.Print();
 
+kept.Clear();
+Work.Values(inner, 5);
+Work.Overwrite(1);
+kept.Print();
+
 // The number of an event may come from the scope: it's only a number.
 EventId last = Work.Event(new Random(1).Next(1) + 2);
 Work.Overwrite(1);
@@ -117,6 +123,46 @@ static class Work
         Step? step = Step.Second;
         log.LogInformation("{Count} {Unknown} {Step} {Next}", count, unknown, step, id == 1 ? Step.First : step);
         if (log.IsEnabled(LogLevel.Trace)) log.LogTrace("Hidden {Name}", name);
+    }
+
+    static readonly (int X, int Y) s_position = (7, 8);
+
+    sealed class Item
+    {
+        public decimal Price { get; } = 2.5m;
+        public State State { get; } = State.Sent;
+        public int? Count { get; } = 3;
+        public DateTime At = DateTime.UnixEpoch;
+        public LogLevel Level = LogLevel.Warning;
+        public int Id = 4;
+        public nint Handle = 9;
+        public (int X, int Y) Position = s_position;
+    }
+
+    // Values of the scope's objects are no addresses.
+    public static void Values(ILogger log, int id)
+    {
+        using var scope = Temporary.Open();
+        var item = new Item();
+        string text = "item " + id;
+        var ids = new List<int> { id, 6 };
+        var days = new List<DateTime> { item.At };
+        log.Log(item.Level, item.Id, "{Text} {Price} {State} {Count} {At}", text, item.Price, item.State, item.Count, item.At);
+        log.LogInformation("{Length} {Ids} {First} {Day} {Id} {Maybe}", text.Length, ids.Count, ids[0], days[0], (nint)item.Id, (int?)ids[1]);
+        var states = new List<State> { State.Sent };
+        int? code = (int)item.State;
+        log.LogInformation((int)item.State, "{Code} {Handle} {Other} {Listed} {Maybe}", (int)item.State, item.Handle, code, (long)states[0], (nint?)item.Handle);
+        foreach (State state in states) log.LogInformation("{State} {Code}", state, (int)state);
+        int joined = 0;
+        if (id > 0) joined = (int)item.State;
+        nint handle = id > 0 ? item.Handle : 0;
+        var row = new[] { State.New, State.Sent };
+        log.LogInformation(1000 + (int)item.State, "{Joined} {Handle} {Flags} {X} {Row}", joined, handle, (int)(item.State & State.Sent), item.Position.X, (int)row[1]);
+        for (int i = 0; i < row.Length; i++) log.LogInformation("{Code}", (int)row[i]);
+        var counts = new Dictionary<string, int>();
+        ref int slot = ref CollectionsMarshal.GetValueRefOrAddDefault(counts.GetAlternateLookup<ReadOnlySpan<char>>(), text.AsSpan(0, 4), out _);
+        unsafe { fixed (int* p = &slot) *p += 3; }
+        log.LogInformation("{Count}", counts["item"]);
     }
 
     // What fails in the scope is logged after it, by the caller.
@@ -250,6 +296,45 @@ static class Work
     }
 
     class Box { public int Value; }
+#elif ADDRESSLOGGED || ADDRESSNULLABLE || ADDRESSEVENT || ADDRESSNAMED || ADDRESSPASSED
+    static void Pass(ILogger log, long number) => log.LogInformation("{Number}", number);
+
+    // A provider's copy of an address outlives what it points to.
+    public static unsafe void Refused(ILogger log)
+    {
+        using var scope = Temporary.Open();
+        var box = new Box();
+        fixed (int* p = &box.Value)
+        {
+#if ADDRESSLOGGED
+            log.LogInformation("{Value} {Address}", box.Value, (nint)p);
+#elif ADDRESSNULLABLE
+            long next = box.Value == 0 ? (long)p + 4 : 0;
+            log.LogInformation("{Address}", (long?)next);
+#elif ADDRESSEVENT
+            log.LogInformation((int)p, "address");
+#elif ADDRESSNAMED
+            log.LogInformation(new EventId((int)p, "box " + "name"), "address");
+#else
+            Pass(log, (long)p);
+#endif
+        }
+    }
+
+    class Box { public int Value; }
+#elif ADDRESSENTRY || ADDRESSLATER
+    // Nor is the address of a dictionary's number one to keep.
+    public static unsafe void Refused(ILogger log)
+    {
+        using var scope = Temporary.Open();
+        string line = "abc " + "def";
+        var counts = new Dictionary<string, int>();
+        ref int slot = ref CollectionsMarshal.GetValueRefOrAddDefault(counts.GetAlternateLookup<ReadOnlySpan<char>>(), line.AsSpan(0, 3), out _);
+#if ADDRESSLATER
+        log.LogInformation("ends the use of the entry");
+#endif
+        fixed (int* p = &slot) log.LogInformation("{Address}", (nint)p);
+    }
 #elif ADDRESS || ADDRESSLOCAL
     static long? s_kept;
 

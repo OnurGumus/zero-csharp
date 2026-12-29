@@ -1251,11 +1251,13 @@ EOF
     for refused in 'VALUE:value of type Line' 'MANY:array of values' 'DIRECT:ILogger.Log' 'BEGIN:LoggerExtensions.BeginScope' \
         'ENABLED:may call Kept.IsEnabled' 'INHERITED:may call Curious.IsEnabled' 'BASE:may call Asks.IsEnabled' \
         'DEFAULT:may call ICurious.' 'GENERIC:value of type T' 'ADDRESS:s_kept' 'ADDRESSLOCAL:address-taken' \
+        'ADDRESSLOGGED:a logged address' 'ADDRESSNULLABLE:a logged address' 'ADDRESSEVENT:a logged address' \
+        'ADDRESSNAMED:a logged address' 'ADDRESSPASSED:a logged address' 'ADDRESSENTRY:a logged address' 'ADDRESSLATER:a logged address' \
         'EVENTNUMBER:s_event' 'EVENTMADE:s_event'; do
         what=${refused#*:}
         refused=${refused%%:*}
         if run_in "$dir" "logscope-$refused" build -p:DefineConstants="$refused" ||
-            ! grep -q "ZERO03[56]: Work.Refused .*$what" "$LOG"; then
+            ! grep -Eq "ZERO03[56]: Work.(Refused|Pass) .*$what" "$LOG"; then
             fail "$name" "$refused wasn't refused"; return
         fi
     done

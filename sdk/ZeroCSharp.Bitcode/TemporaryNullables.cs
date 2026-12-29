@@ -13,7 +13,7 @@ static partial class TemporaryCheck
 
     // But a number can be an address in the scope: "(long)p". Then it still is
     // one in the nullable.
-    static Value InOptional(Value value) => value.Origin == TemporaryOrigin.Outside ? default : value.Read();
+    static Value InOptional(Value value) => value.Origin == TemporaryOrigin.Outside ? default : value.Read().From(value);
 
     // "int? a = null", "int? b = 5" and "int? c = d" are built in the local
     // itself. Its address goes to the one instruction that fills it, which is

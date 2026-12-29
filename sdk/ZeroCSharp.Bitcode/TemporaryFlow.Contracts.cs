@@ -9,7 +9,8 @@ internal enum TemporaryOrigin { Outside, Allocation, Alias }
 // Http: a request, a reply, their headers and body, all types of the SDK's
 // HTTP package. Constant: null or Encoding.UTF8, which run none of the
 // program's code. FormatValues: an object[] of values printf may format;
-// FormatArray: one that is that only on some paths.
+// FormatArray: one that is that only on some paths. Address: of a field
+// or an entry, also as a number and in what is calculated from it.
 internal enum TemporaryReceiver
 {
     Unknown, Dictionary, StringBuilder, UriBuilder, AlternateLookup, DictionarySlot, Http, Constant,
@@ -22,7 +23,7 @@ internal enum TemporaryReceiver
     HttpValues, HttpIterator, HttpLookup, StreamingReply, StreamingContent, ResponseStream,
     TcpClient, Socket, Endpoint, NetworkStream, Tls, TlsOptions, ConnectResult, Addresses, IPAddress, MemoryCache, CheckedStringCache, StringKey,
     Certificate, Chain, ChainPolicy, ExtraStore, ApplicationPolicy, Oid, MessageCipher, Rsa,
-    PrintfFormat, FormatCaptures, PrintfSink, Printer, FormatValues, FormatArray
+    PrintfFormat, FormatCaptures, PrintfSink, Printer, FormatValues, FormatArray, Address
 }
 
 internal static class TemporaryFlow
@@ -33,7 +34,10 @@ internal static class TemporaryFlow
         a == b ? a : TemporaryOrigin.Alias;
 
     internal static TemporaryReceiver JoinReceiver(TemporaryReceiver a, TemporaryReceiver b) =>
-        a == b ? a : TemporaryReceiver.Unknown;
+        a == b ? a : IsAddress(a) || IsAddress(b) ? TemporaryReceiver.Address : TemporaryReceiver.Unknown;
+
+    internal static bool IsAddress(TemporaryReceiver receiver) =>
+        receiver is TemporaryReceiver.Address or TemporaryReceiver.DictionarySlot;
 
     internal static bool CanUse(TemporaryOrigin origin, TemporaryReceiver actual, TemporaryReceiver required) =>
         origin == TemporaryOrigin.Allocation && actual == required &&
@@ -75,7 +79,7 @@ internal static class TemporaryFlow
     // An address belongs to the current entries array, not to a future
     // replacement. A call that could edit the dictionary ends this loan.
     internal static TemporaryReceiver AfterCall(TemporaryReceiver receiver) =>
-        receiver == TemporaryReceiver.DictionarySlot ? TemporaryReceiver.Unknown : receiver;
+        receiver == TemporaryReceiver.DictionarySlot ? TemporaryReceiver.Address : receiver;
 
     internal static TemporaryOrigin Read(TemporaryOrigin owner, bool scalar) =>
         scalar || owner == TemporaryOrigin.Outside ? TemporaryOrigin.Outside : TemporaryOrigin.Alias;

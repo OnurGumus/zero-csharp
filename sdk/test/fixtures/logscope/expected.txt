@@ -240,6 +240,48 @@ Information 0/ 9 (null) Second Second
   Step=Second
   Next=Second
   {OriginalFormat}={Count} {Unknown} {Step} {Next}
+Warning 4/ item 5 2.5 Sent 3 01/01/1970 00:00:00 
+  Text=item 5
+  Price=2.5
+  State=Sent
+  Count=3
+  At=01/01/1970 00:00:00
+  {OriginalFormat}={Text} {Price} {State} {Count} {At}
+Information 0/ 6 2 5 01/01/1970 00:00:00 4 6 
+  Length=6
+  Ids=2
+  First=5
+  Day=01/01/1970 00:00:00
+  Id=4
+  Maybe=6
+  {OriginalFormat}={Length} {Ids} {First} {Day} {Id} {Maybe}
+Information 1/ 1 9 1 1 9 
+  Code=1
+  Handle=9
+  Other=1
+  Listed=1
+  Maybe=9
+  {OriginalFormat}={Code} {Handle} {Other} {Listed} {Maybe}
+Information 0/ Sent 1 
+  State=Sent
+  Code=1
+  {OriginalFormat}={State} {Code}
+Information 1001/ 1 9 1 7 1 
+  Joined=1
+  Handle=9
+  Flags=1
+  X=7
+  Row=1
+  {OriginalFormat}={Joined} {Handle} {Flags} {X} {Row}
+Information 0/ 0 
+  Code=0
+  {OriginalFormat}={Code}
+Information 0/ 1 
+  Code=1
+  {OriginalFormat}={Code}
+Information 0/ 3 
+  Count=3
+  {OriginalFormat}={Count}
 event 42
 3150 messages alone
 1050 messages, 25910 characters

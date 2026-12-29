@@ -302,6 +302,7 @@ The build refuses these calls there with error ZERO036, because something from t
 |---|---|
 | A value of a class of your own, or a list | its text or a number from it: `order.Id` |
 | More than six values | two messages |
+| A pointer as a number: `(nint)p` | the value it points to: `order.Id` instead of `&order.Id` |
 | `BeginScope` | open it before the temporary scope |
 | `log.Log(...)` with a formatter, as `ILogger` declares it | `LogInformation`, or `Log` with a message |
 | `IsEnabled`, if a logger class of your own does more there than compare | the call without it: a message below the level costs little |

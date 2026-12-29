@@ -389,6 +389,10 @@ static partial class TemporaryCheck
         public bool IsAllocation => Origin == TemporaryOrigin.Allocation;
         public bool Is(TemporaryReceiver type) => TemporaryFlow.CanUse(Origin, Receiver, type);
         public Value Read(bool scalar = false) => new(TemporaryFlow.Read(Origin, scalar), scalar ? null : Source);
+        // The address of something in the scope, or a number calculated from one.
+        public bool IsAddress => TemporaryFlow.IsAddress(Receiver);
+        public Value ToAddress() => Origin == TemporaryOrigin.Outside ? this : this with { Receiver = TemporaryReceiver.Address };
+        public Value From(Value source) => source.IsAddress ? this with { Receiver = TemporaryReceiver.Address } : this;
         public Value Join(Value other) =>
             // ReadLine initializes a builder lazily. On any path where a
             // call on it succeeds the receiver is the local builder.
@@ -1194,7 +1198,7 @@ static partial class TemporaryCheck
                     else if (!library && op.OpCode.Code == Code.Ldfld && HoldsPrinter(owner, (FieldReference)op.Operand))
                         stack.Add(owner.Read() with { Receiver = TemporaryReceiver.Printer });
                     else
-                        stack.Add(owner.Read(scalar));
+                        stack.Add(op.OpCode.Code == Code.Ldflda && !library ? owner.Read().ToAddress() : owner.Read(scalar));
                     break;
                 case Code.Dup:
                     var copy = Pop();
@@ -1251,7 +1255,7 @@ static partial class TemporaryCheck
                 case Code.Newobj when op.Operand is MethodReference eventId && NewEventId(eventId, contracts):
                     var eventName = Pop();
                     var eventNumber = Pop();
-                    stack.Add((eventName.Origin == TemporaryOrigin.Outside ? eventNumber : eventName).Read());
+                    stack.Add((eventName.Origin == TemporaryOrigin.Outside ? eventNumber : eventName).Read().From(eventNumber));
                     break;
                 case Code.Newobj when op.Operand is MethodReference made && IsHttpValue(made):
                     stack.Add(NewHttpValue(method, op, made, Inputs(made, construct: true)));
@@ -1504,7 +1508,7 @@ static partial class TemporaryCheck
                 case Code.Rem: case Code.Rem_Un: case Code.Div_Un:
                     var right = Pop();
                     var left = Pop();
-                    stack.Add((left.Origin == TemporaryOrigin.Outside ? right : left).Read());
+                    stack.Add((left.Origin == TemporaryOrigin.Outside ? right : left).Read().From(left).From(right));
                     break;
                 case Code.Ldelem_Ref: case Code.Ldelem_Any:
                     Pop(); // index

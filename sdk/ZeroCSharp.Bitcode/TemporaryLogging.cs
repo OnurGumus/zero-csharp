@@ -42,7 +42,7 @@ static partial class TemporaryCheck
         if (call.DeclaringType.Scope is not AssemblyNameReference { Name: LoggingPackage } ||
             !contracts.Value.Contains(LoggingPackage)) return null;
         if (FromLogging(call, EventId) && call is { HasThis: false, Name: "op_Implicit" } && Takes(call, "System.Int32"))
-            return inputs[0].Read(); // may be an address: the rules of an int
+            return inputs[0].Read().From(inputs[0]); // may be an address: the rules of an int
         if (FromLogging(call, Logging + "ILogger") && call.Name == "IsEnabled")
             return OwnLogger(method.Module) is { } own
                 ? throw Unknown(method, op, $"ILogger.IsEnabled, which may call {own}")
@@ -56,6 +56,8 @@ static partial class TemporaryCheck
         for (int i = 0; i < inputs.Length; i++)
             if (call.Parameters[i].ParameterType.FullName == "System.Exception" && inputs[i].Origin != TemporaryOrigin.Outside)
                 throw Unknown(method, op, "a logged exception from the scope. Catch it around the scope and log it there");
+            else if (inputs[i].IsAddress) // a provider's copy of it would outlive the scope's memory
+                throw Unknown(method, op, "a logged address in the scope. Log the value it points to");
         return default(Value);
     }
 
