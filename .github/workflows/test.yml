@@ -44,6 +44,7 @@ jobs:
     outputs:
       targets: ${{ steps.files.outputs.targets }}
       prove: ${{ steps.files.outputs.prove }}
+      leetcode: ${{ steps.files.outputs.leetcode }}
     steps:
       - id: files
         env:
@@ -54,6 +55,7 @@ jobs:
           if [ -z "$PR" ]; then
               echo 'targets=["all"]' >> "$GITHUB_OUTPUT"
               echo "prove=true" >> "$GITHUB_OUTPUT"
+              echo "leetcode=true" >> "$GITHUB_OUTPUT"
               exit 0
           fi
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
@@ -100,6 +102,10 @@ jobs:
                     r"\.github/workflows/test\.yml"]
           prove = [f for f in files if any(re.fullmatch(p, f) for p in proved)]
           print("prove=" + ("true" if prove or not files else "false"), flush=True)
+          lessons = ("samples/LeetCode75/", "samples/LeetCode75.cs", "scripts/prove/leetcode/",
+                     "zerocore/", "lib/", "Directory.Build.props", ".github/workflows/test.yml")
+          run_lessons = not files or any(path.startswith(lessons) for path in code)
+          print("leetcode=" + str(run_lessons).lower())
           print(f"{len(code)} of {len(files)} changed files are read by the tests", file=sys.stderr)
           PY
 
@@ -1052,6 +1058,39 @@ jobs:
           dotnet build BflatTest.slnx -v q
           dotnet build BflatTest.slnx -v q -p:ZeroTestHooks=true
 
+  # Build the tool beside Zero so each repository uses its own MSBuild settings.
+  leetcode:
+    needs: changes
+    if: needs.changes.outputs.leetcode == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: zero-csharp
+      - uses: actions/checkout@v4
+        with:
+          repository: OnurGumus/DotNetProve
+          ref: fa23e7131e15bee76596419fdb84faa8f6fd1ba5
+          path: DotNetProve
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Build DotNetProve with its pinned Z3
+        working-directory: DotNetProve
+        run: |
+          scripts/fetch-z3.sh --host
+          dotnet build src/DotNetProve -c Release -o "$RUNNER_TEMP/prover"
+          echo "DOTNET_PROVE_DLL=$RUNNER_TEMP/prover/DotNetProve.dll" >> "$GITHUB_ENV"
+          echo "Z3=$RUNNER_TEMP/prover/z3/z3" >> "$GITHUB_ENV"
+      - name: Prove the 75 solutions at both widths and reject deliberate mistakes
+        working-directory: zero-csharp
+        run: |
+          dotnet fsi scripts/prove/leetcode/check.fsx
+          dotnet fsi scripts/prove/leetcode/check.fsx --mistake
+
   # Z3 checks zerocore, the arena, collections, strings, optional libraries and F# contracts.
   # Run scripts/prove/check.sh for each variant because the fallbacks
   # differ per target. Unexpected failures, skips and timeouts fail the job.
@@ -1212,7 +1251,7 @@ jobs:
   # run's page says cancelled, and once passed without its tests having run.
   all-tests:
     name: all tests
-    needs: [changes, bflat, linux, windows, windows-native, windows-arm64, windows-arm64-native, uefi, mac-objects, macos, wasm, dos, c64, dotnet, dotnet-compat, dotnet-windows, harnesses, prove, microcontrollers, riscv]
+    needs: [changes, bflat, linux, windows, windows-native, windows-arm64, windows-arm64-native, uefi, mac-objects, macos, wasm, dos, c64, dotnet, dotnet-compat, dotnet-windows, harnesses, prove, leetcode, microcontrollers, riscv]
     if: always()
     runs-on: ubuntu-24.04
     steps:
