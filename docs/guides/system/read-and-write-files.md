@@ -789,8 +789,8 @@ stay inside the scope. Create the `FileInfo` there too.
 
 <div class="lang-text" data-lang="fsharp">
 
-Use `Console.Write` and `Console.WriteLine` here. The checker still
-refuses the format object that `printfn` creates.
+`printfn` works here too with SDK 0.29.0 or later. Earlier versions
+refuse the format object that it creates.
 
 </div>
 

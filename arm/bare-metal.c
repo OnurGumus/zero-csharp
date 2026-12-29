@@ -537,8 +537,15 @@ void RhpHandleUnhandledException(void *a, void *b)
     fatal("zero mode: unhandled exception\n");
 }
 
-void RhpAssignRef(void **destination, void *reference) { *destination = reference; }
-void RhpCheckedAssignRef(void **destination, void *reference) { *destination = reference; }
+// The Pico 2's other core must find the object whole that it reads the reference
+// of, so what was written before goes first. The Uno R4 has one core.
+#if defined(__riscv) || defined(__ARM_ARCH_8M_MAIN__) || defined(__ARM_ARCH_8_1M_MAIN__)
+#define STORE_REFERENCE(destination, reference) __atomic_store_n(destination, reference, __ATOMIC_RELEASE)
+#else
+#define STORE_REFERENCE(destination, reference) (*(destination) = (reference))
+#endif
+void RhpAssignRef(void **destination, void *reference) { STORE_REFERENCE(destination, reference); }
+void RhpCheckedAssignRef(void **destination, void *reference) { STORE_REFERENCE(destination, reference); }
 // Says so, as every other way out does: an exit code 134 with nothing printed
 // is then the emulator's, not the program's.
 void RhpInitialDynamicInterfaceDispatch(void) { fatal("zero mode: an interface call no type answers\n"); }

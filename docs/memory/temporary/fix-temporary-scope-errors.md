@@ -48,7 +48,7 @@ scope](temporary-scopes.html#use-an-object-scope-instead) shows a complete examp
 | Code inside the scope | The message names | What to do |
 |---|---|---|
 | `for`, `while`, `foreach` over an array | `br.s` | Open the scope inside the loop |
-| `foreach` over a `List`, also with the scope inside the loop | `nested exception handlers` | Open the scope in a function of its own, and call that from the loop. This loop contains a hidden `try` |
+| `foreach` over a `List`, also with the scope inside the loop | `nested exception handlers` | Use SDK 0.29.0 or later, or open the scope in a function of its own and call that from the loop. This loop contains a hidden `try` |
 | `a[i]++`, `a[i] += n` | `ldelema` | Write `a[i] = a[i] + 1` or `a[i] = a[i] + n` |
 | `new[] { 1, 2, 3 }`, an array written out with three or more fixed numbers | `ldtoken` | Make the array before the scope, or make it empty and set each element |
 | `-n`, `(byte)n`, `(double)n` | `neg`, `conv.u1`, `conv.r8` | Write `0 - n`. Do the conversions before or after the scope |
@@ -75,7 +75,7 @@ scope](temporary-scopes.html#use-an-object-scope-instead) shows a complete examp
 | Code inside the scope | The message names | What to do |
 |---|---|---|
 | `for` over a range, `while` | `blt.s`, `br.s` | Open the scope inside the loop |
-| `for` over a `ResizeArray`, also with the scope inside the loop | `nested exception handlers` | Open the scope in a function of its own, and call that from the loop. This loop contains a hidden `try` |
+| `for` over a `ResizeArray`, also with the scope inside the loop | `nested exception handlers` | Use SDK 0.29.0 or later, or open the scope in a function of its own and call that from the loop. This loop contains a hidden `try` |
 | `-n`, `byte n`, `float n` | `neg`, `conv.u1`, `conv.r8` | Write `0 - n`. Do the conversions before or after the scope |
 | `text = "Tea"` | `String.Equals` | Compare before or after the scope |
 | Five or more strings joined with `+` in one expression | `stelem.any`, or `String.Concat` in a newer build | Join up to four, and add the rest in the next line |
@@ -87,7 +87,7 @@ scope](temporary-scopes.html#use-an-object-scope-instead) shows a complete examp
 | A lambda | the name of your function with a line number, such as `countFood@12` | |
 | `items[0]` on a `ResizeArray` | `` List`1.get_Item `` | Use an array of numbers. A newer build lets you return a number that you read this way |
 | `Dictionary<_, _>()`, or a class of your own | `` Dictionary`2..ctor ``, `Dish..ctor`. `.ctor` means the constructor | |
-| `sprintf`, `printfn`, `string n`, `$"{n} dishes"` | `` PrintfFormat`5..ctor ``, `box` | Print after the scope |
+| `sprintf`, `printfn`, `string n`, `$"{n} dishes"` | `` PrintfFormat`5..ctor ``, `box` | Print after the scope. SDK 0.29.0 and later accept [`sprintf` and `printfn`](temporary-scopes-newer.html#read-a-line-and-print-the-answer) |
 | An array of strings written out with its items | `stelem.any`, the same name as for a long `+` | Make an empty `ResizeArray` and call `Add` |
 | Reading one item of an array of strings, `names[0]` | `ldelem.any` | Read it before the scope, and use the value inside. A newer build accepts it |
 | `try`, or a second scope inside the first | `nested exception handlers` | Close the first scope before you open the second |
@@ -156,7 +156,8 @@ error ZERO035: ... 'order' can outlive its temporary scope through field
 
 Store the number instead of the list.
 
-**You put a new string into a list.** This one is surprising, because the list is temporary as well:
+**You put a new string into a list, with SDK 0.28.0 or earlier.** This one is surprising, because the list is temporary
+as well:
 
 ```csharp no-sample
 var labels = new List<string>();
@@ -177,10 +178,13 @@ error ZERO035: ... 'label' can outlive its temporary scope through a list
 element. Keep it local or copy it to longer-lived storage.
 ```
 
-The build doesn't keep track of what is in a list. It therefore accepts only items that were made before the
+SDK 0.29.0 and later accept this, as long as the list was made in the same scope. A list from outside the scope would
+still hold the string after it is freed, so that stays an error.
+
+Earlier versions don't keep track of what is in a list. They accept only items that were made before the
 scope, such as `"Soup"` or a string that the caller passed in. In SDK 0.27.0 the same holds for the elements of an
-array. A newer build accepts new strings in an array that you made in the scope, but still not in a list.
-If you need a list of new strings, use an [object scope](temporary-scopes.html#use-an-object-scope-instead).
+array. Version 0.28.0 accepts new strings in an array that you made in the scope, but not in a list.
+If you need a list of new strings there, use an [object scope](temporary-scopes.html#use-an-object-scope-instead).
 
 ## In the zero-csharp repository
 

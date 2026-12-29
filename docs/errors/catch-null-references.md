@@ -342,8 +342,8 @@ any number of them.
 ### If the build refuses the scope
 
 The build checks every method that runs inside a temporary scope, and refuses what it can't check with
-[`ZERO036`](../memory/temporary/fix-temporary-scope-errors.html). A `foreach` over a list is an example, which is why `SumUpTo` counts
-with an index. For such code, open the scope with `OpenObjectScope()`. It frees the objects in the same way, but nobody
+[`ZERO036`](../memory/temporary/fix-temporary-scope-errors.html). A `foreach` over a dictionary is an example. SDK 0.28.0 and
+earlier also refuse a `foreach` over a list, which is why `SumUpTo` counts with an index. For such code, open the scope with `OpenObjectScope()`. It frees the objects in the same way, but nobody
 checks that none of them is used later, so it needs `unsafe`:
 
 ```csharp no-sample

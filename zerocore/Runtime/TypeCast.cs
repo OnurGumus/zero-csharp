@@ -278,6 +278,50 @@ namespace System.Runtime
         internal static T? AsInterface<T>(object value) where T : class =>
             Assignable(value.m_pEEType, MethodTable.Of<T>(), null) ? Unsafe.As<T>(value) : null;
 
+        // The same for a package that looks after objects by their Type. A
+        // struct has to be unboxed: the ordinary cast does that.
+        internal static bool Is<T>(object value)
+        {
+            MethodTable* type = MethodTable.Of<T>();
+            if (type->IsValueType || type->IsNullable)
+                return value is T;
+            // Where calls don't know variance, the ordinary cast says so.
+            return Assignable(value.m_pEEType, type, null) && (WorksWithoutVariantCalls(value.m_pEEType, type) || value is T);
+        }
+
+        internal static T To<T>(object? value)
+        {
+            MethodTable* type = MethodTable.Of<T>();
+            return value != null && !type->IsValueType && !type->IsNullable && Assignable(value.m_pEEType, type, null)
+                && WorksWithoutVariantCalls(value.m_pEEType, type) ? Unsafe.As<object, T>(ref value) : (T)value!;
+        }
+
+        // Of a conversion that Assignable allows. A Func<string> can always be
+        // called as a Func<object>. But a List<string> as an IEnumerable<object>,
+        // or a Func of one, needs interface calls that know variance, which a
+        // program can turn off (ZeroVariantDispatch).
+        private static bool WorksWithoutVariantCalls(MethodTable* from, MethodTable* to)
+        {
+            if (InterfaceDispatch.VariantDispatch || from == to)
+                return true;
+            if (to->IsParameterized)
+                return WorksWithoutVariantCalls(from->ElementType, to->ElementType);
+            if (to->IsInterface)
+                return Implements(from, to);
+            if (!to->HasGenericVariance)
+                return true;
+            MethodTable* definition = to->GenericDefinition;
+            uint arity = definition->BaseSize;
+            for (int i = 0; i < arity; i++)
+            {
+                MethodTable* a = from->GenericArgument(arity, i);
+                MethodTable* b = to->GenericArgument(arity, i);
+                if (!(definition->GenericVariance[i] == 2 ? WorksWithoutVariantCalls(b, a) : WorksWithoutVariantCalls(a, b)))
+                    return false;
+            }
+            return true;
+        }
+
         // Runtime casts still stop where variance could change the answer.
         // Implicit interface calls take the separate dispatch path above.
         private static bool ImplementsOrFails(MethodTable* type, MethodTable* target)

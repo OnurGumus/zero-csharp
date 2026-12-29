@@ -39,9 +39,9 @@ See `docs/platforms/build-for-dotnet.md`.
 
 - Use `dotnet new zerolib` for a library, `zeropico` for boards, `zerosdl`
   for an SDL window, `zerollama` for a language model and `zerogpu` for
-  Metal kernels. `ZeroGpu=Metal` requires Xcode on Apple Silicon.
-  `ZeroGpu=Cuda` is experimental on Linux. Compiling PTX alone cannot
-  verify behavior on a GPU.
+  GPU kernels. `ZeroGpu=Metal` requires Xcode on Apple Silicon.
+  `ZeroGpu=Cuda` targets Linux x64 and ARM64. The template passed on an
+  NVIDIA A40 on Linux x64. Run the program on the target GPU to check it.
 - `dotnet new zerotodo -o Shopping` creates a WebAssembly client and native
   server sharing rules. Add `-lang 'F#'` for F#. Follow
   `docs/platforms/web/todomvc.md` for the separate client and server builds.

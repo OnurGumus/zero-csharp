@@ -376,8 +376,94 @@ The arena still belongs to you, and you free it when you don't need it any more.
   can let other fibers run while the calling fiber keeps its own arena.
 - **Use one arena for each worker.** If several threads or fibers do such work, each needs its own.
 
-If the code throws and a `catch` outside the scope handles it, you can still use the exception. It is copied before the memory is
-freed.
+## Catch an error inside or outside the scope
+
+**Putting the handler and `Temporary.Open()` in the same function needs SDK 0.29.0 or later.**
+In 0.28.0, put the scope in a helper and catch in the caller.
+
+- **Catch outside** when you need the exception after the scope closes. Open the scope inside the
+  `try`. The runtime copies the exception out before freeing the memory. Other temporary objects
+  stay behind. The handler can't read a temporary array through a local you assigned in the `try`.
+- **Catch inside** when you need to read that array or just return a status. Open the scope before
+  the `try`. The handler still allocates in the scope, and the build checks it too. Saving the
+  exception in a field for later gives `ZERO035`. A `catch` inside a `finally` is still refused.
+
+Code in the scope can throw a new `Exception`, `InvalidOperationException`, `ArgumentException`,
+`FormatException` or `IOException`, with a message or without. Any other `throw new`, such as one of your
+own exception classes, is refused with `ZERO036`: return a status from the scope, and throw after it
+closes. In a function that the scope gives to `Catch.Run`, only `new IOException(message)` is accepted.
+
+In F#, use `use scope = Temporary.Open()` and `try ... with`. The same placement rules apply.
+
+A `catch` or `finally` runs with the variables as they were where the exception was thrown, so a
+variable the `try` sets may still hold its old value. The build checks that too. **SDK 0.28.0 doesn't:**
+it accepts a `finally` that stores temporary text in an older object this way. Start such a variable as
+`null` and test it, or use `using`:
+
+```text
+Stream? file = null;
+try { file = File.OpenRead(path); ... }     may throw before file is set
+finally { file?.Dispose(); }                file is null then: nothing to do
+```
+
+<a id="read-a-line-and-print-the-answer"></a>
+
+## Read a line, fill a list and print
+
+**This needs SDK 0.29.0 or later.** A program that asks a question can read the answer, take it apart and print the
+result in one scope. Nothing stays in memory, however many lines it reads:
+
+```csharp no-sample
+static bool CountLetters()
+{
+    using var scope = Temporary.Open();
+    string? line = Console.ReadLine();
+    if (line == null) return false;
+    var words = new List<string>();
+    var options = StringSplitOptions.RemoveEmptyEntries
+                | StringSplitOptions.TrimEntries;
+    foreach (string word in line.Split(' ', options))
+        words.Add(word);
+    int letters = 0;
+    foreach (string word in words)
+        letters += word.Length;
+    Console.WriteLine($"{words.Count} words, {letters} letters");
+    return true;
+}
+```
+
+<div class="fs-alt"></div>
+
+```fsharp no-sample no-check reason="a fragment, built and run by hand with the SDK 0.29.0 sources"
+let countLetters () =
+    use scope = Temporary.Open()
+    let line = Console.ReadLine()
+    if isNull line then false
+    else
+        let words = ResizeArray<string>()
+        let options =
+            StringSplitOptions.RemoveEmptyEntries
+            ||| StringSplitOptions.TrimEntries
+        for word in line.Split(' ', options) do
+            words.Add(word)
+        let mutable letters = 0
+        for word in words do
+            letters <- letters + word.Length
+        printfn "%d words, %d letters" words.Count letters
+        true
+```
+
+- **The line is a string of the scope.** Returning or keeping it, or a piece of it, is `ZERO035`.
+- **A list may hold new strings** if you made it in the same scope, and you can go through it with
+  `foreach`, or `for` in F#. Adding such a string to an older list is `ZERO035`.
+
+<div class="lang-text" data-lang="fsharp">
+
+- **`printf`, `printfn` and `sprintf`** take numbers, `bool`, `char`, `decimal` and strings, up to 12 in one call. The text
+  from `sprintf` belongs to the scope. A record, an option or any other type is refused, because printing it can
+  run its own `ToString`. `eprintfn`, `failwithf`, `ksprintf`, `%a` and `%t` are refused too.
+
+</div>
 
 ## Use other objects
 
@@ -387,7 +473,7 @@ To [handle malformed JSON](../../guides/network/use-httpclient.html#read-json), 
 `Catch.Run` with a synchronous `Action` whose body the SDK can check. Keep the
 returned exception in the scope. The callback can now
 [open and copy files](../../errors/recover-from-errors.html#free-the-memory-of-each-try)
-with `using` or `use`. The checker follows `finally` blocks on normal exits.
+with `using` or `use`. The checker follows the `finally` blocks of the callback too.
 For native exceptions, see [cleanup after an error](../../errors/clean-up-after-an-error.html). An unknown callback or one with a
 `catch` or filter is still refused.
 
@@ -487,7 +573,7 @@ refuses `Exception.Message` because a subclass can override it.
 
 | Code | Use instead |
 |---|---|
-| Enumerating a `List`, a `ResizeArray` or a `Dictionary` | loop over an array, or use an index for a list of numbers or strings |
+| Enumerating a `Dictionary`; in SDK 0.28.0 also a `List` or a `ResizeArray` | loop over an array, or use an index for a list of numbers or strings |
 | Returning a string that you read from a temporary list, `list[0]` | use it inside the scope. You can return a number, a `bool` or a `char` |
 | `a[i]++` and `a[i] += n` in C# | `a[i] = a[i] + 1` and `a[i] = a[i] + n` |
 | `new[] { 1, 2, 3 }` in C#, an array written out with three or more fixed numbers | make the array before the scope, or make it empty and set each element |
@@ -497,9 +583,9 @@ refuses `Exception.Message` because a subclass can override it.
 | A lookup in a dictionary from outside the scope | read the value before the scope opens |
 | An instance method or a virtual property of your own object | a field, or a static function that takes the object |
 | LINQ; F# lists and their functions; `list.Sort()`; `HashSet` | an [object scope](temporary-scopes.html#use-an-object-scope-instead). In C#, first read what that section says about lambdas |
-| `sprintf` and `arena.Sprintf` in F# | [`String.Format` with numbered holes](../../guides/text/format-text.html#get-the-text-as-a-string) |
-| `printfn` in F# | [`Console.Write`](temporary-scopes.html#process-text-inside-a-scope) with one value at a time |
-| `try` with `catch`, or `try ... with` in F#, inside the scope. A `try` with only `finally` is accepted | a handler around the call that opens the scope, or `Catch.Run` with a checked `Action` inside it |
+| `arena.Sprintf` in F#; in SDK 0.28.0 also `sprintf` | [`String.Format` with numbered holes](../../guides/text/format-text.html#get-the-text-as-a-string) |
+| `eprintfn` in F#; in SDK 0.28.0 also `printfn` | [`Console.Write`](temporary-scopes.html#process-text-inside-a-scope) with one value at a time |
+| A `catch` inside a `finally` in the scope | [Catch outside the scope](#catch-an-error-inside-or-outside-the-scope) or move the handler out of the cleanup |
 | `await` | a [temporary async handler](temporary-async.html) |
 | `Task.Run`, an unpaired `Fiber.Spawn` | pass the task a number after closing the scope, or [wait for the fibers](../../guides/concurrency/use-channels.html#free-the-pipeline) |
 

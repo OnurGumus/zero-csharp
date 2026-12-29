@@ -118,6 +118,83 @@ public static class Program
         return reads.Wrong == 0;
     }
 
+    class Many<T> { }
+
+    // Several threads ask at once for the Type of a type nobody asked for yet.
+    static bool OneType<T>()
+    {
+        var found = new Type[4];
+        var tasks = new Task[found.Length];
+        int ready = 0;
+        for (int i = 0; i < found.Length; i++)
+        {
+            int n = i;
+            tasks[n] = Task.RunOnThread(() =>
+            {
+                var many = new Many<T>();
+                Interlocked.Increment(ref ready);
+                // Not for ever: without threads, the others come later.
+                for (int spins = 0; spins < 100_000 && Volatile.Read(ref ready) < found.Length; spins++) { }
+                found[n] = many.GetType();
+            });
+        }
+        foreach (Task task in tasks) task.Wait();
+        foreach (Type type in found)
+            if (!ReferenceEquals(type, found[0]) || type == typeof(T)) return false;
+        return true;
+    }
+
+    sealed class Slots
+    {
+        public Arena Memory;
+        public readonly Whole?[] Items = new Whole?[Parallel.ProcessorCount > 1 ? 20000 : 20];
+        public int Wrong;
+    }
+
+    sealed class Whole(int number)
+    {
+        readonly int _a = number, _b = number, _c = number, _d = number, _e = number, _f = number;
+        public bool Is(int n) => _a == n && _b == n && _c == n && _d == n && _e == n && _f == n;
+    }
+
+    // One thread makes objects, another reads each as soon as it is there: it
+    // must find it whole. (On arm64 a store can overtake those before it.)
+    // One processor takes turns, perhaps with little memory: once is enough.
+    static bool ObjectsAreWhole()
+    {
+        var slots = TestData(static () => new Slots());
+        for (int round = 0; round < (Parallel.ProcessorCount > 1 ? 100 : 1); round++)
+        {
+            slots.Memory = Arena.Create(Parallel.ProcessorCount > 1 ? 1u << 20 : 4096u);
+            Array.Clear(slots.Items);
+            Parallel.For(0, 2, slots, static (s, part) =>
+            {
+                if (part == 0)
+                {
+                    // SAFETY: the arena goes after both parts have ended.
+                    Arena.ObjectScope objects;
+                    unsafe { objects = s.Memory.AllocateObjectsHere(); }
+                    using (objects)
+                        for (int i = 0; i < s.Items.Length; i++)
+                            s.Items[i] = new Whole(i + 1);
+                    return;
+                }
+                for (int i = 0; i < s.Items.Length; i++)
+                {
+                    Whole? seen;
+                    while ((seen = Volatile.Read(ref s.Items[i])) == null) { }
+                    if (!seen.Is(i + 1))
+                        s.Wrong++;
+                }
+            });
+            Array.Clear(slots.Items);
+            unsafe { slots.Memory.Destroy(); } // SAFETY: see above.
+        }
+        if (slots.Wrong != 0)
+            Console.WriteLine($"  {slots.Wrong} objects weren't whole");
+        return slots.Wrong == 0;
+    }
+
     static void Section(string section)
     {
         Console.WriteLine($"{(s_sectionFailures == 0 ? "PASS" : "FAIL")} {section} ({s_sectionChecks} checks)");
@@ -496,6 +573,9 @@ public static class Program
         Check("threads reading variables at once each get their own", NoTornValues());
         Section("[ThreadStatic]");
 
+        Check("another thread finds a new object whole", ObjectsAreWhole());
+        Section("objects from another thread");
+
         var shared = TestData(static () => new Shared());
         // docs:lock-loop
         Parallel.For(0, 20000, shared, static (s, i) =>
@@ -554,6 +634,9 @@ public static class Program
         Check("only the holding thread takes it", held.Count == 0);
         Check("left again", !Monitor.IsEntered(held.Gate) && !held.Gate2.IsHeldByCurrentThread);
         Section("lock");
+        Check("one Type per type", OneType<int>() && OneType<long>() && OneType<string>() && OneType<Many<int>>() &&
+            OneType<Many<string>>() && OneType<byte>() && OneType<double>() && OneType<char>());
+        Section("types");
 
         // SAFETY: every Parallel.For has returned and no test data is used again.
         unsafe { s_data.Destroy(); }

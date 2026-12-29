@@ -28,6 +28,7 @@ static partial class TemporaryCheck
         bool found = false, local = true;
         bool core = false, matches = true;
         bool reflection = false, reflectionMatches = true, fsharp = false, fsharpMatches = true;
+        bool printf = false, printfMatches = true;
         bool cache = false, cacheMatches = true;
         bool http = false, httpMatches = true;
         bool dataMatches = true, compression = false, compressionMatches = true;
@@ -49,7 +50,14 @@ static partial class TemporaryCheck
                     if (string.Equals(name, "FSharp.Core", StringComparison.OrdinalIgnoreCase))
                     {
                         fsharp = true;
-                        fsharpMatches &= lines.Contains(ReflectionUnbox + Fingerprint(file));
+                        string fingerprint = Fingerprint(file);
+                        fsharpMatches &= lines.Contains(ReflectionUnbox + fingerprint);
+                        printfMatches &= lines.Contains(PrintfCore + " " + fingerprint);
+                    }
+                    if (string.Equals(name, PrintfAssembly, StringComparison.OrdinalIgnoreCase))
+                    {
+                        printf = true;
+                        printfMatches &= lines.Contains(PrintfAssembly + " " + Fingerprint(file));
                     }
                     if (string.Equals(name, ReflectionApi, StringComparison.OrdinalIgnoreCase))
                     {
@@ -98,6 +106,7 @@ static partial class TemporaryCheck
             contracts.Add(ReflectionApi);
             if (fsharp && fsharpMatches) contracts.Add(ReflectionUnbox);
         }
+        if (printf && fsharp && printfMatches) contracts.Add(PrintfAssembly);
         if (cache && cacheMatches) contracts.Add(CachePackage);
         if (http && httpMatches) contracts.Add(HttpAssembly);
         if (compression && compressionMatches) contracts.Add(CompressionPackage);
@@ -120,7 +129,7 @@ static partial class TemporaryCheck
         {
             if (!method.HasBody || method.Body.HasExceptionHandlers || method.HasGenericParameters)
                 throw new ToolFailure("temporary-contracts", $"Cannot check {method.FullName}");
-            Value result;
+            Value? result;
             try
             {
                 result = Analyze(method, method.Body.Instructions.ToArray(), args, 0, -1, contracts: null);
@@ -129,7 +138,7 @@ static partial class TemporaryCheck
             {
                 throw new ToolFailure("temporary-contracts", error.Diagnostic(library));
             }
-            if (factory is { } kind && !result.Is(kind))
+            if (factory is { } kind && result?.Is(kind) != true)
                 throw new ToolFailure("temporary-contracts", $"{method.FullName} must always return a new local {kind}");
         }
         void Verify(MethodDefinition method, Value[] args, TemporaryReceiver? factory = null)
@@ -177,6 +186,7 @@ static partial class TemporaryCheck
         Verify(implementation, [reader, default]);
         Verify(entry, [reader]);
         VerifyFileOperations(module, signatures);
+        VerifyConsoleInput(module, signatures);
         VerifyNetwork(module, signatures);
         VerifyTls(module, signatures);
         VerifyCertificates(module, signatures);
@@ -215,6 +225,8 @@ static partial class TemporaryCheck
         if (File.Exists(reflection)) VerifyReflectionApi(reflection, signatures);
         var fsharp = Path.Combine(refs, "fsharp", "FSharp.Core.dll");
         if (File.Exists(fsharp)) VerifyReflectionUnbox(fsharp, signatures);
+        var printf = Path.Combine(refs, PrintfAssembly + ".dll");
+        if (File.Exists(fsharp) && File.Exists(printf)) VerifyPrintf(library, printf, fsharp, signatures);
         if (packages.Length == 6 || packages.Length > 0 &&
             System.Reflection.AssemblyName.GetAssemblyName(packages[^1]).Name == CachePackage)
         {

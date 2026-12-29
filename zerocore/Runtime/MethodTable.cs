@@ -17,6 +17,7 @@ namespace Internal.Runtime
     {
         private const uint KindMask = 0x00030000;
         private const uint ParameterizedKind = 0x00020000; // arrays, pointers, byrefs
+        private const uint GenericDefinitionKind = 0x00030000; // typeof(List<>)
         private const uint HasDispatchMapFlag = 0x00040000;
         private const uint HasFinalizerFlag = 0x00100000;
         private const uint HasSealedVTableEntriesFlag = 0x00400000;
@@ -29,6 +30,8 @@ namespace Internal.Runtime
         private const uint ElementTypeByRef = 0x19;
         private const uint ValueTypePaddingMask = 0x00E0; // in the low 16 bits, for types without a component size
         private const int ValueTypePaddingShift = 5;
+        private const uint NullableOffsetMask = 0x0700; // as a power of two, for a nullable
+        private const int NullableOffsetShift = 8;
         private const uint HasComponentSizeFlag = 0x80000000;
 
         private uint _flags; // the low 16 bits are the component size, for arrays and strings
@@ -66,6 +69,9 @@ namespace Internal.Runtime
         internal bool IsByRefOrPointer => ElementTypeKind >= ElementTypeByRef;
 
         internal bool IsNullable => !IsParameterized && ((_flags & ElementTypeMask) >> ElementTypeShift) == ElementTypeNullable;
+
+        // Of an int?: where the value is, after HasValue.
+        internal uint NullableValueOffset => 1u << (int)((_flags & NullableOffsetMask) >> NullableOffsetShift);
 
         // The size of a struct's fields: its boxed size without the object
         // header, the method table pointer and the padding added for boxing.
@@ -136,6 +142,11 @@ namespace Internal.Runtime
         private static byte* ReadOptionalField(byte* field)
             => SupportsRelativePointers ? field + *(int*)field : *(byte**)field;
 
+        // Where the address of the type's Type is, or 0 if it has none yet
+        // (see Type.Of). The writable data comes second, after the type manager.
+        internal nint* RuntimeTypeSlot
+            => (nint*)ReadOptionalField((byte*)(InterfaceMap + _numInterfaces) + OptionalFieldSize);
+
         // The dispatch map comes third, after the type manager and writable data.
         private byte* DispatchMapField => (byte*)(InterfaceMap + _numInterfaces) + 2 * OptionalFieldSize;
 
@@ -148,6 +159,8 @@ namespace Internal.Runtime
         // optional fields after the sealed virtual slots: its generic
         // definition (IEnumerable<T>) and its type arguments.
         internal bool IsGeneric => (_flags & IsGenericFlag) != 0;
+
+        internal bool IsGenericDefinition => (_flags & KindMask) == GenericDefinitionKind;
 
         private byte* GenericDefinitionField
         {

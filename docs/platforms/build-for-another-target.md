@@ -174,7 +174,7 @@ for both.
 Put the names in `ZeroTargets`, separated by semicolons:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.28.0">
+<Project Sdk="ZeroCSharp.Sdk/0.29.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTargets>linux-x64;win-x64;osx-arm64;dotnet</ZeroTargets>
@@ -307,7 +307,7 @@ library turns that into its own code. So one build of the library serves all nat
 only .NET needs a second one. You ask for both with `TargetFrameworks`, as in any .NET library:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.28.0">
+<Project Sdk="ZeroCSharp.Sdk/0.29.0">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFrameworks>$(ZeroFramework);net11.0</TargetFrameworks>

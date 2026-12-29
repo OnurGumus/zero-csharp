@@ -132,6 +132,7 @@ ok   native and signed integer Abs return the magnitude in the original type
 ok   native and signed integer Abs throw for MinValue
 ok   while MinValue + 1 gives MaxValue
 ok   a cast to the wrong type throws InvalidCastException
+ok   and so does an enum cast to int?
 ok   unboxing uint as int throws InvalidCastException
 ok   unboxing long as an int enum throws InvalidCastException
 ok   unboxing an array as int throws InvalidCastException

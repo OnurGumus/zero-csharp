@@ -612,6 +612,10 @@ test_exception_handling() {
         fail "$name" "stackalloc in an outlined try needs a diagnostic"; return
     fi
     dir=$(fixture fsexceptions exceptions-sequence)
+    if run_in "$dir" exceptions-save-error build -p:ZeroBuildsNative=false -p:DefineConstants=REJECT ||
+        ! grep -q 'ZERO035: .*saveError .*array element' "$LOG"; then
+        fail "$name" "a caught temporary escaped through an F# array"; return
+    fi
     if run_in "$dir" exceptions-sequence build -p:DefineConstants=SEQUENCE ||
         ! grep -q 'ZERO039.*try/with in a sequence' "$LOG"; then
         fail "$name" "a handler that a sequence would ignore needs a diagnostic"; return
@@ -748,6 +752,21 @@ test_exception_state() {
         if ! out=$("$binary" 2>&1) || [ "$(echo "$out" | tr -d '\r')" != PASS ]; then
             fail "$name" "$cfg printed '$out'"; return
         fi
+        if run_in "$dir" "exception-state-$cfg-reject" build -c "$cfg" \
+            -p:ZeroBuildsNative=false -p:DefineConstants=REJECT; then
+            fail "$name" "$cfg accepted a temporary escape through a handler"; return
+        fi
+        local method
+        for method in ReadAfterDisposal SaveError SaveBeforeClear SaveFromFinally FillBorrowed ClearSometimes RejectedFilter; do
+            if ! grep -q "ZERO035: .*Program.$method " "$LOG"; then
+                fail "$name" "$cfg missing ZERO035 for $method"; return
+            fi
+        done
+        for method in ReadInCatch WriteInFinally; do
+            if ! grep -q "ZERO036: .*Program.$method .*stale value reference" "$LOG"; then
+                fail "$name" "$cfg missed stale dictionary reference in $method"; return
+            fi
+        done
     done
     dir=$(fixture exception-scopes)
     for cfg in Release Debug; do
@@ -1181,7 +1200,7 @@ EOF
 test_injection() {
     local name="dependency injection in C# and F#" dir app kind line
     can_build "$name" || return
-    for app in injection injectionguide injectionguidefs; do
+    for app in injection injectionopen injectionguide injectionguidefs; do
         dir=$(fixture "$app")
         if ! run_in "$dir" "$app-build" build; then fail "$name" "$app failed to build"; return; fi
         LOG=$WORK/$app-run.log
@@ -1191,7 +1210,7 @@ test_injection() {
         fi
     done
     pass "$name"
-    test_package_apps "dependency injection in F# and in a server" injectionfs injectionhttp
+    test_package_apps "dependency injection in F# and in a server" injectionfs injectionopenfs injectionhttp
 
     name="dependency injection leaves nothing behind"
     dir=$(fixture injectionleaks)
@@ -1267,6 +1286,51 @@ EOF
     if ! grep -q "error ZERO041: .*a list of services can't be of T, which 'allows ref struct'" "$LOG"; then
         fail "$name" "no ZERO041 for a list of what may be a span"; return
     fi
+    # IEndless<int> needs IEndless<List<int>>, which needs IEndless<List<List<int>>>...
+    # The build stops somewhere, and so must the program. (.NET's stack overflows.)
+    dir=$(fixture injectionguide injection-endless)
+    cat >> "$dir/Program.cs" <<'EOF'
+interface IEndless<T> { }
+sealed class Endless<T>(IEndless<System.Collections.Generic.List<T>> next) : IEndless<T>
+{
+    public IEndless<System.Collections.Generic.List<T>> Next => next;
+}
+static class Registrations
+{
+    public static void Ask()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(typeof(IEndless<>), typeof(Endless<>));
+        services.BuildServiceProvider().GetRequiredService<IEndless<int>>();
+    }
+}
+EOF
+    sed -i.bak 's/^var services = .*/Registrations.Ask();&/' "$dir/Program.cs"
+    for kind in list array; do
+        if ! run_in "$dir" injection-endless-$kind build; then fail "$name" "a service that needs ever longer types failed to build ($kind)"; return; fi
+        LOG=$WORK/injection-endless-$kind-run.log
+        if run_limited 60 "$LOG" "$(exe "$dir/bin/Debug/$TFM/injectionguide")" ||
+            ! grep -q "Unable to resolve service for type 'IEndless" "$LOG"; then
+            fail "$name" "a service that needs ever longer types didn't fail ($kind)"; return
+        fi
+        sed -i.bak 's/System.Collections.Generic.List<T>/T[]/g' "$dir/Program.cs"
+    done
+    # A class whose typeof isn't where it is registered: the build can't know it.
+    dir=$(fixture injectionguide injection-unknown)
+    cat >> "$dir/Program.cs" <<'EOF'
+static class Registrations
+{
+    static readonly Type[] s_types = [typeof(Store)];
+    public static void Add(IServiceCollection services) => services.AddScoped(typeof(IStore), s_types[0]);
+}
+EOF
+    sed -i.bak 's/^var services = .*/&Registrations.Add(services);/' "$dir/Program.cs"
+    if ! run_in "$dir" injection-unknown build; then fail "$name" "the program with an unknown class failed to build"; return; fi
+    LOG=$WORK/injection-unknown-run.log
+    if run_limited 60 "$LOG" "$(exe "$dir/bin/Debug/$TFM/injectionguide")" ||
+        ! grep -q "The build doesn't know the constructors of the class registered for 'IStore'" "$LOG"; then
+        fail "$name" "a class the build didn't see was accepted"; return
+    fi
     # The rewritten program keeps its source lines: messages after it name one.
     dir=$(fixture injectionguide injection-lines)
     cat >> "$dir/Program.cs" <<'EOF'
@@ -1287,6 +1351,45 @@ EOF
     dir=$(fixture injectionguide injection-gpu)
     if run_in "$dir" injection-gpu build -p:ZeroGpu=Metal || ! grep -q "error ZERO034: ZeroCSharp.DependencyInjection can't be used" "$LOG"; then
         fail "$name" "a project with GPU kernels wasn't refused"; return
+    fi
+    # Without variance in interface calls, as on the Uno R4, delegates are still converted.
+    dir=$(fixture injectionguide injection-novariance)
+    cat > "$dir/Program.cs" <<'EOF'
+using System;
+using System.Collections.Generic;
+using Microsoft.Extensions.DependencyInjection;
+
+Func<string> text = () => "a text";
+Action<IComparable> print = value => Console.WriteLine(value);
+using (var provider = new ServiceCollection().AddSingleton<Func<object>>(text).AddSingleton(typeof(Func<IComparable>), text)
+    .AddSingleton(typeof(Func<object>[]), new Func<string>[] { text }).AddSingleton(typeof(Action<string>), print)
+    .AddSingleton(typeof(IEnumerable<string>[]), new List<string>[] { ["in a list"] }).BuildServiceProvider())
+{
+    Console.WriteLine(provider.GetRequiredService<Func<object>>()());
+    Console.WriteLine(provider.GetRequiredService<Func<IComparable>>()());
+    Console.WriteLine(provider.GetRequiredService<Func<object>[]>()[0]());
+    provider.GetRequiredService<Action<string>>()("printed");
+    foreach (string line in provider.GetRequiredService<IEnumerable<string>[]>()[0]) Console.WriteLine(line);
+}
+try
+{
+    using var provider = new ServiceCollection().AddSingleton(typeof(Func<string>), new object()).BuildServiceProvider();
+    provider.GetRequiredService<Func<string>>();
+}
+catch (ArgumentException) { Console.WriteLine("an unrelated object"); }
+if (args.Length == 0) return;
+Func<List<string>> lists = () => ["a"];
+new ServiceCollection().AddSingleton(typeof(Func<IEnumerable<object>>), lists);
+Console.WriteLine("accepted");
+EOF
+    if ! run_in "$dir" injection-novariance build -p:ZeroVariantDispatch=false; then fail "$name" "ZeroVariantDispatch=false failed to build"; return; fi
+    program=$(exe "$dir/bin/Debug/$TFM/injectionguide")
+    LOG=$WORK/injection-novariance-run.log
+    if ! run_limited 60 "$LOG" "$program" || [ "$(tr -d '\r' < "$LOG")" != "$(printf '%s\n' 'a text' 'a text' 'a text' printed 'in a list' 'an unrelated object')" ]; then
+        fail "$name" "wrong answers with ZeroVariantDispatch=false"; return
+    fi
+    if run_limited 60 "$LOG" "$program" more || ! grep -q "need generic variance" "$LOG"; then
+        fail "$name" "a conversion that needs variance was accepted"; return
     fi
     pass "$name"
 
@@ -1310,7 +1413,8 @@ EOF
     # Its own folder: a project file next to it would take the build over.
     mkdir -p "$WORK/injectionlib-host" && mv "$dir/host.cs" "$WORK/injectionlib-host/"
     if ! run_in "$WORK/injectionlib-host" injectionlib-host run host.cs -- \
-            "$(native_path "$dir/bin/Debug/$TFM/native/injectionlibfs$HOST_LIB_EXT")" || ! grep -q '^total 49' "$LOG"; then
+            "$(native_path "$dir/bin/Debug/$TFM/native/injectionlibfs$HOST_LIB_EXT")" ||
+        ! grep -q '^price 10' "$LOG" || ! grep -q '^total 49' "$LOG"; then
         fail "$name" "the native library didn't answer"; return
     fi
     pass "$name"
@@ -1336,14 +1440,19 @@ EOF
         if ! run_in "$dir" injection-wasm run -p:ZeroTarget=wasm || ! grep -q 'save: cake at 9:00' "$LOG"; then
             fail "$name" "the WASI program failed"; return
         fi
+        dir=$(fixture injectionopen injection-wasm-open)
+        if ! run_in "$dir" injection-wasm-open run -p:ZeroTarget=wasm || ! grep -q 'open generics passed' "$LOG"; then
+            fail "$name" "open generic services failed"; return
+        fi
         pass "$name"
     fi
 
     # The same programs with Microsoft's container.
     name="dependency injection on .NET 11"
     if ! has_dotnet_11; then skip "$name" "needs the .NET SDK 11"; return; fi
-    dir=$(fixture injection injection-net)
-    cat > "$dir/injection.csproj" <<EOF
+    for app in injection injectionopen; do
+        dir=$(fixture "$app" "$app-net")
+        cat > "$dir/$app.csproj" <<EOF
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -1354,12 +1463,13 @@ EOF
   </ItemGroup>
 </Project>
 EOF
-    if ! run_in "$dir" injection-net-build build; then fail "$name" "the .NET program failed to build"; return; fi
-    LOG=$WORK/injection-net-run.log
-    if ! run_limited 60 "$LOG" dotnet "$dir/bin/Debug/net11.0/injection.dll" ||
-        ! same_output "$LOG" "$(injection_expected injection)" "$WORK/injection-net.diff"; then
-        fail "$name" "expected.txt isn't what .NET prints"; return
-    fi
+        if ! run_in "$dir" "$app-net-build" build "$app.csproj"; then fail "$name" "$app failed to build for .NET"; return; fi
+        LOG=$WORK/$app-net-run.log
+        if ! run_limited 60 "$LOG" dotnet "$dir/bin/Debug/net11.0/$app.dll" ||
+            ! same_output "$LOG" "$(injection_expected "$app")" "$WORK/$app-net.diff"; then
+            fail "$name" "$app: expected.txt isn't what .NET prints"; return
+        fi
+    done
     pass "$name"
 
     name="dependency injection with ZeroTarget=dotnet"
@@ -1864,7 +1974,7 @@ test_gpu_errors() {
     pass "$name"
 }
 
-# ZeroGpu=Cuda (experimental): the zerogpu template's program, built for
+# ZeroGpu=Cuda: the zerogpu template's program, built for
 # NVIDIA GPUs on Linux. It needs a clang 18 or later with the NVPTX backend
 # (Ubuntu 24.04's runners have one) and NativeAOT-LLVM (Docker on a Mac). No
 # runner has an NVIDIA GPU, so on Linux the program must say there's no
@@ -4764,6 +4874,19 @@ test_fsharp_enum_events() {
     if ! run_in "$dir" fsenumevents-format build -t:Rebuild || [ "$("$program" | tr -d '\r')" != Paint ]; then
         fail "$name" "a boxed enum printed its number"; return
     fi
+    printf '%s\n' 'type Job = | Paint = 1' '[<EntryPoint>]' 'let main _ =' \
+        '    System.Console.WriteLine(box (System.Nullable Job.Paint))' '    0' > "$dir/Program.fs"
+    if ! run_in "$dir" fsenumevents-nullable build -t:Rebuild || [ "$("$program" | tr -d '\r')" != Paint ]; then
+        fail "$name" "a boxed nullable enum printed its number"; return
+    fi
+    # Only the caller of generic code knows the enum.
+    printf '%s\n' 'open System' 'open System.Runtime.CompilerServices' 'type Job = | Paint = 1' \
+        '[<MethodImpl(MethodImplOptions.NoInlining)>]' "let show (job: Nullable<'T>) = String.Format(\"{0}\", job)" \
+        '[<MethodImpl(MethodImplOptions.NoInlining)>]' "let outer (job: 'T) = show (Nullable job)" \
+        '[<EntryPoint>]' 'let main _ =' '    Console.WriteLine(outer Job.Paint)' '    0' > "$dir/Program.fs"
+    if ! run_in "$dir" fsenumevents-generic build -t:Rebuild || [ "$("$program" | tr -d '\r')" != Paint ]; then
+        fail "$name" "a nullable enum in generic code printed its number"; return
+    fi
     pass "$name"
 }
 test_large_integers() { bcl_sample LargeIntegers "BigInteger arithmetic and arena rounds"; }
@@ -5234,6 +5357,7 @@ check_temporary_contracts() {
     for method in "$@"; do
         expected=$diagnostic
         if [ "$kind" = certificates ] && [ "$method" = Roots ]; then expected='ZERO035: .*X509Certificate2Collection::Add'; fi
+        if [ "$kind" = console ] && [ "$method" = Buffer ]; then expected='ZERO035: .*In::Peek.*newarr'; fi
         if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$copy/$method.dll" "$copy/new.txt" > "$LOG" 2>&1 ||
            ! grep -q "$expected" "$LOG"; then
             fail "$name" "generated a contract for retaining $method"; return 1
@@ -6444,25 +6568,28 @@ test_temporary_database() {
 }
 
 test_temporary_arrays() {
-    local name="temporary arrays, lists and numeric spans" lang project dir opt guard
+    local name="temporary arrays, lists and numeric spans" lang project dir opt guard config how
     local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
     can_build "$name" || return
     for lang in cs fs; do
         project=${lang}temporary
         dir=$(fixture "$project" "arrays-$lang")
         cp "sdk/test/fixtures/temporaryarrays/Program.$lang" "$dir/Program.$lang"
-        for opt in true false; do
-            if ! run_in "$dir" "arrays-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+        # Release: only there do two loops share a local.
+        for opt in true false release; do
+            config=Debug how=-p:Optimize=$opt
+            [ "$opt" != release ] || config=Release how=-p:Configuration=Release
+            if ! run_in "$dir" "arrays-$lang-$opt" build --no-incremental "$how" \
                 -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
                 fail "$name" "$lang build with Optimize=$opt"; return
             fi
             LOG=$dir/result
-            if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+            if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/$config/$TFM/$project")") ||
                ! grep -q '^arrays passed' "$LOG"; then
                 fail "$name" "$lang execution with Optimize=$opt"; return
             fi
             if run_in "$dir" "arrays-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
-                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                "$how" -p:DefineConstants=REJECT; then
                 fail "$name" "$lang accepted an escaping array or span"; return
             fi
             for guard in Bits Copy Span; do
@@ -6471,9 +6598,24 @@ test_temporary_arrays() {
                 fi
             done
             for guard in 'OuterList .*a list element' 'EitherList .*a list element' 'InnerList .*a list element' \
-                'ListItem .*after disposal' 'ListSave .*saved'; do
+                'ListItem .*after disposal' 'ListSave .*saved' \
+                'EachSave .*saved' 'EachAdd .*a list element' 'EachInner .*a list element' \
+                'EachItem .*after disposal'; do
                 if ! grep -q "ZERO035: .*[Bb]ad$guard" "$LOG"; then
                     fail "$name" "$lang expected ZERO035 for bad$guard with Optimize=$opt"; return
+                fi
+            done
+            # The enumerator itself, and helpers with a finally: C# only.
+            [ "$lang" = fs ] || for guard in '035: .*BadEachHelper .*after disposal' '035: .*BadEachWalker .*walker' \
+                '035: .*BadEachRound .*after disposal' '035: .*BadEachLater .*after disposal' \
+                '035: .*BadSometimes .*after disposal' '035: .*BadNextRound .*after disposal' \
+                '035: .*BadFinallySometimes .*after disposal' '035: .*BadFinallyReads .*after disposal' \
+                '035: .*BadFinallyInner .*after disposal' '035: .*BadFinallyCatch .*after disposal' \
+                '035: .*BadFinallyWithin .*after disposal' '035: .*BadFinallyReturn .*after disposal' \
+                '035: .*BadCatchInFinally .*after disposal' \
+                '035: .*BadReference .*after disposal' '036: .*BadEachFinally .*CountAndSave'; do
+                if ! grep -q "ZERO$guard" "$LOG"; then
+                    fail "$name" "expected ZERO$guard with Optimize=$opt"; return
                 fi
             done
             if ! grep -q 'ZERO036: .*[Bb]adStrings .*RuntimeHelpers.GetSubArray' "$LOG"; then
@@ -6614,7 +6756,7 @@ test_temporary_network() {
             fi
             for guard in Address Text Alias Socket Stream Client Error Throw Endpoint TimedEndpoint TimedSocket Outer Async; do
                 case "$guard" in
-                    Throw) expect='ZERO036: .*[Bb]adThrow .*IOException.ctor' ;;
+                    Throw) expect='ZERO036: .*[Bb]adThrow .*Refused.ctor' ;;
                     Alias) expect='ZERO036: .*[Bb]adAlias .*Object.ToString' ;;
                     Endpoint|TimedEndpoint|TimedSocket) expect="ZERO036: .*[Bb]ad$guard .*TryConnect" ;;
                     Outer) expect='ZERO036: .*[Bb]adOuter .*TcpClient.GetStream' ;;
@@ -6760,6 +6902,172 @@ test_temporary_file_operations() {
     pass "$name"
 }
 
+# Console.ReadLine and Console.Read read standard input for a warm-up round
+# and 100 measured ones, then the end of the input.
+test_temporary_console() {
+    local name="temporary console input" lang project dir opt guard inlined
+    local fixtures=sdk/test/fixtures/temporaryconsole
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "console-$lang")
+        cp "$fixtures/Program.$lang" "$dir/Program.$lang"
+        : > "$dir/input"
+        : > "$dir/expected"
+        for _ in $(seq 101); do
+            cat "$fixtures/input.txt" >> "$dir/input"
+            cat "$fixtures/expected.txt" >> "$dir/expected"
+        done
+        echo "Your name? 0 dishes, 0" >> "$dir/expected"
+        for opt in true false; do
+            # An F# temporary { } is only allowed where the compiler inlines it.
+            inlined=()
+            if [ "$lang-$opt" = fs-true ]; then inlined=(-p:DefineConstants=INLINED); fi
+            if ! run_in "$dir" "console-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true ${inlined[@]+"${inlined[@]}"}; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 30 "$LOG" bash -c 'exec "$0" < input' "$(exe "bin/Debug/$TFM/$project")") ||
+               ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "console-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang kept console input with Optimize=$opt"; return
+            fi
+            for guard in 'Return .*after disposal' 'Save .*saved' 'Array .*an array element' \
+                'Word .*saved' 'Late .*after disposal'; do
+                if ! grep -q "ZERO035: .*[Bb]ad$guard" "$LOG"; then
+                    fail "$name" "$lang expected ZERO035 for bad$guard with Optimize=$opt"; return
+                fi
+            done
+            for guard in 'Line.*Console.ReadLine' 'Char.*Console.Read\.'; do
+                if [ "$lang" = cs ] && ! grep -q "ZERO036: .*BadAsync$guard" "$LOG"; then
+                    fail "$name" "expected ZERO036 for BadAsync$guard with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    check_temporary_contracts "$name" console temporaryconsole/Retain.fsx Line Builder Buffer || return
+    pass "$name"
+}
+
+# F#'s printf, printfn and sprintf: a warm-up round and 100 measured ones.
+test_temporary_printf() {
+    local name="temporary F# printf" dir opt guard inlined method
+    local fixtures=sdk/test/fixtures/temporaryprintf
+    can_build "$name" || return
+    dir=$(fixture fstemporary printf-fs)
+    cp "$fixtures/Program.fs" "$dir/Program.fs"
+    awk '{print; line[NR]=$0} END {for(i=0;i<100;i++) for(j=1;j<=NR;j++) print line[j]
+        print "before 5\nin 1\n1 1 b\nin 2\n2 2 b\nagain 5\nafter 5\n5 5 a5 c\nbuilt 3"}' \
+        "$fixtures/expected.txt" > "$dir/expected"
+    for opt in true false; do
+        # A temporary { } is only allowed where the compiler inlines it.
+        inlined=()
+        if [ "$opt" = true ]; then inlined=(-p:DefineConstants=INLINED); fi
+        if ! run_in "$dir" "printf-$opt" build --no-incremental -p:Optimize="$opt" \
+            -p:ZeroDebugChecks=true -p:ZeroGuardPages=true ${inlined[@]+"${inlined[@]}"}; then
+            fail "$name" "build with Optimize=$opt"; return
+        fi
+        LOG=$dir/result
+        if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/fstemporary")") ||
+           ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+            fail "$name" "execution with Optimize=$opt"; return
+        fi
+        cp "$dir/bin/Debug/$TFM/fstemporary.dll" "$dir/good-$opt.dll"
+        if run_in "$dir" "printf-$opt-reject" build -p:ZeroBuildsNative=false \
+            -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+            fail "$name" "accepted unsafe printf calls with Optimize=$opt"; return
+        fi
+        for guard in '35: .*badReturn .*after disposal' "35: .*badSave .*field 'saved'" \
+            "35: .*badPartial .*field 'printer'" '36: .*badError .*eprintf' '36: .*badObject .*type Dish' \
+            '36: .*badFive .*type Dish' '36: .*badHole .*box' '36: .*badFunction .*%a or %t' \
+            '36: .*badThen .*ksprintf' '36: .*badVia .*ksprintf' \
+            "35: .*badNote .*field 'saved'" "35: .*badLevel.*field 'saved'" '36: .*badFormat .*PrintfFormat' '36: .*badArray .*format values' \
+            '36: .*badBranch .*ToString' \
+            '36: .*badCaptures .*get_Captures' '36: .*badSink' \
+            '36: .*badExposed ' '35: .*badLater .*after disposal' '35: .*badShow .*after disposal' \
+            '36: .*badBeside.* an unresolved callback' '36: .*badEither.* an unresolved callback'; do
+            if ! grep -q "ZERO0$guard" "$LOG"; then
+                fail "$name" "expected ZERO0$guard with Optimize=$opt"; return
+            fi
+        done
+    done
+    cp "$fixtures/Handlers.fs" "$dir/Program.fs"
+    echo "  Ada " > "$dir/input"
+    printf '%s\n' 'cell 5' 'done 0' 2 'no cell 7' 'done 7' -1 '<6>' nothing caught 'read Ada' 6 'a 5' 'b 7' > "$dir/expected"
+    for opt in true false; do
+        if ! run_in "$dir" "printf-$opt-handlers" build --no-incremental -p:Optimize="$opt" \
+            -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+            fail "$name" "handlers build with Optimize=$opt"; return
+        fi
+        LOG=$dir/result
+        if ! (cd "$dir" && run_limited 30 "$LOG" bash -c 'exec "$0" < input' "$(exe "bin/Debug/$TFM/fstemporary")") ||
+           ! same_output "$LOG" "$dir/expected" "$dir/diff"; then
+            fail "$name" "handlers execution with Optimize=$opt"; return
+        fi
+        if run_in "$dir" "printf-$opt-handlers-reject" build -p:ZeroBuildsNative=false \
+            -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+            fail "$name" "accepted unsafe handlers with Optimize=$opt"; return
+        fi
+        for guard in Text Catch Finally Box Round Line; do
+            if ! grep -q "ZERO035: .*bad$guard " "$LOG"; then
+                fail "$name" "expected ZERO035 for bad$guard with Optimize=$opt"; return
+            fi
+        done
+    done
+    cp "$fixtures/Target.fs" "$dir/Program.fs"
+    for opt in true false; do
+        if run_in "$dir" "printf-$opt-target" build -p:ZeroBuildsNative=false -p:Optimize="$opt" ||
+           ! grep -q 'ZERO036: .*badTarget .*a printf to PrintfToOut' "$LOG" ||
+           ! grep -q 'ZERO036: .*badUnset .*a printf to PrintfToOut' "$LOG"; then
+            fail "$name" "accepted an output of the program's own with Optimize=$opt"; return
+        fi
+    done
+    # The packaging pass reads the library's side of printf. It must refuse
+    # one that keeps the text, the values or the text's builder, there or on
+    # the way to the console.
+    local payload="${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload"
+    local tools=$payload/tools/zero-bitcode
+    for method in Text Values Builder Captures Jump Dispose ToString Instance Held \
+        Other Again Cell Output Choice Keep Value Copy Struct Generic Around Open Twice Lost Clear Grow \
+        Raw Echo Skip Local Inside; do
+        rm -rf "$WORK/printf-$method"
+        cp -R "$payload/ref" "$WORK/printf-$method"
+    done
+    LOG=$WORK/printf-contracts.log
+    if ! dotnet fsi --reference:"$tools/Mono.Cecil.dll" --exec "$fixtures/Retain.fsx" \
+        "$payload/ref" "$WORK/printf" > "$LOG" 2>&1; then
+        fail "$name" "could not build a retaining printf"; return
+    fi
+    for method in Text Values Builder Captures Jump Dispose ToString Instance Held \
+        Other Again Cell Output Choice Keep Value Copy Struct Generic Around Open Twice Lost Clear Grow \
+        Raw Echo Skip Local Inside; do
+        if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$WORK/printf-$method/BflatLib.dll" \
+            "$WORK/printf-$method/new.txt" > "$LOG" 2>&1 || ! grep -qE 'ZERO035: .*(saved|Holder::|stelem.ref|IDisposable|Once::Held|Twice::|set_[Cc]ontents|Deliver<Keeper>|only return what|leaves a format scope open|out of its format scope|must return null|initobj|ldflda|StringBuilder)|through .*IPrintfTarget::Write' "$LOG"; then
+            fail "$name" "generated a contract for retaining $method"; return
+        fi
+    done
+    # A program that brings such a library gets no printf in a scope at all.
+    for opt in true false; do
+        LOG=$dir/other-$opt.log
+        if ! dotnet "$tools/zero-bitcode.dll" check-temporary "$dir/good-$opt.dll" --references \
+            "$payload/ref/BflatLib.dll" "$payload/ref/System.Private.CoreLib.dll" \
+            "$payload/ref/fsharp/FSharp.Core.dll" "$payload/ref/FSharp.Printf.dll" > "$LOG" 2>&1; then
+            fail "$name" "refused the SDK's own printf with Optimize=$opt"; return
+        fi
+        if dotnet "$tools/zero-bitcode.dll" check-temporary "$dir/good-$opt.dll" --references \
+            "$payload/ref/BflatLib.dll" "$payload/ref/System.Private.CoreLib.dll" \
+            "$payload/ref/fsharp/FSharp.Core.dll" "$WORK/printf-Text/FSharp.Printf.dll" > "$LOG" 2>&1 ||
+           ! grep -q 'ZERO036: .*handed ' "$LOG" || ! grep -q 'ZERO036: .*order ' "$LOG"; then
+            fail "$name" "accepted a printf that keeps its text with Optimize=$opt"; return
+        fi
+    done
+    pass "$name"
+}
+
 test_temporary_recovery() {
     local name="temporary file recovery" lang project dir opt expect
     can_build "$name" || return
@@ -6786,6 +7094,56 @@ test_temporary_recovery() {
                 'ZERO035: .*[Bb]adReturn .*after disposal'; do
                 if ! grep -q "$expect" "$LOG"; then
                     fail "$name" "$lang expected $expect with Optimize=$opt"; return
+                fi
+            done
+        done
+    done
+    pass "$name"
+}
+
+# A finally in a scope, also when an exception runs it.
+test_temporary_finally() {
+    local name="finally blocks in temporary scopes" lang project dir opt guard cases
+    can_build "$name" || return
+    for lang in cs fs; do
+        project=${lang}temporary
+        dir=$(fixture "$project" "finally-$lang")
+        cp "sdk/test/fixtures/temporaryfinally/Program.$lang" "$dir/Program.$lang"
+        cases='Store Round PutBack Reset Before Maybe'
+        [ "$lang" = fs ] || cases='Store Round Inner Caught PutBack Reset Lookup Before Out NullKey KeyRound Second Filter Clear Again Sometimes AfterNull Unset StoreNull NullList CatchStore CatchAfter CatchRound CatchFilter CatchFinally Later Null Boxed Maybe'
+        for opt in true false; do
+            if ! run_in "$dir" "finally-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
+                -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
+                fail "$name" "$lang build with Optimize=$opt"; return
+            fi
+            LOG=$dir/result
+            if ! (cd "$dir" && run_limited 45 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
+               [ "$(grep -c 'nothing read' "$LOG")" != 3 ] || ! grep -q '^finally passed' "$LOG"; then
+                fail "$name" "$lang execution with Optimize=$opt"; return
+            fi
+            if run_in "$dir" "finally-$lang-$opt-reject" build -p:ZeroBuildsNative=false \
+                -p:Optimize="$opt" -p:DefineConstants=REJECT; then
+                fail "$name" "$lang accepted a finally that uses freed memory with Optimize=$opt"; return
+            fi
+            for guard in $cases; do
+                if ! grep -q "ZERO035: .*[Bb]ad$guard" "$LOG"; then
+                    fail "$name" "$lang expected ZERO035 for bad$guard with Optimize=$opt"; return
+                fi
+            done
+            if [ "$lang" = cs ] && ! grep -q 'ZERO036: .*BadGrow .*stale value reference' "$LOG"; then
+                fail "$name" "$lang expected ZERO036 for BadGrow with Optimize=$opt"; return
+            fi
+            for guard in $([ "$lang" = fs ] || echo NullKeeper NullGeneric NullMethod); do
+                if ! grep -q "ZERO036: .*Bad$guard .*Keep" "$LOG"; then
+                    fail "$name" "$lang expected ZERO036 for Bad$guard with Optimize=$opt"; return
+                fi
+            done
+            if [ "$lang" = cs ] && ! grep -q 'ZERO036: .*Replace ' "$LOG"; then
+                fail "$name" "$lang expected ZERO036 in the helper of BadHelper with Optimize=$opt"; return
+            fi
+            for guard in Store Round; do
+                if ! grep -q "ZERO035: .*[Bb]ad$guard.*An exception can run this finally" "$LOG"; then
+                    fail "$name" "$lang didn't name the exception for bad$guard with Optimize=$opt"; return
                 fi
             done
         done
@@ -8068,7 +8426,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_script temporary_compression temporary_database temporary_arrays temporary_tensors temporary_processes temporary_network temporary_tls temporary_certificates temporary_crypto temporary_file_operations temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_script temporary_compression temporary_database temporary_arrays temporary_tensors temporary_processes temporary_network temporary_tls temporary_certificates temporary_crypto temporary_file_operations temporary_console temporary_printf temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
     pipelines http_server authentication script logging
     database
@@ -8097,6 +8455,7 @@ ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async t
     native_library_visual_studio
     fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_shapes fsharp_generated_shapes csharp_shapes enum_events fsharp_enum_events large_integers fsharp_bigint concurrent_collections alternate_lookups frozen_collections immutable_collections immutable_sequences immutable_sorted_collections immutable_updates generic_numbers checked_numbers binary_data numeric_parsing numeric_formatting network_uris fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
     reflection
+    temporary_finally
     csharp_fsharp_library csharp_fsharp_library_bitcode
     fsharp_native_library fsharp_native_library_cross fsharp_native_library_errors
     fsharp_native_library_bindings fsharp_program_calls_native_library fsharp_native_library_bindings_all_types)

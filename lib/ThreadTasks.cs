@@ -27,7 +27,8 @@
 //   threads), it has this fiber's;
 // - objects it makes with new are fine (zerocore's allocator is
 //   thread-safe), and so is returning them;
-// - static constructors aren't thread-safe: touch a type's statics first.
+// - static constructors are thread-safe: the first thread to reach a type
+//   runs its static constructor, and the others wait for it to finish.
 // A token is looked at when the call is made: a running call isn't stopped.
 // A throw in the call faults the task (awaiting it throws that again), as
 // in .NET's Task.Run.

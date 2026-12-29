@@ -103,7 +103,7 @@ also be built for other machines. You choose the machine, called the **target**,
 | Raspberry Pi Pico 2, Arduino Uno R4 | microcontroller programs, run in an emulator (QEMU) or on a real Pico 2 |
 | Commodore 64, Commander X16 | programs for old and new 8-bit computers. The Commodore 64 has 50 KB for the program and all its data. The X16 target is maintained by the community; the tests build it but don't run it |
 | DOS on a 386 with a 387 | command-line programs |
-| GPUs | functions that run on the graphics chip of an Apple Silicon Mac. NVIDIA support is experimental and hasn't been run on real hardware yet |
+| GPUs | C# kernels that run on Apple Silicon with Metal or on NVIDIA GPUs with CUDA on Linux |
 | .NET itself | an ordinary .NET program, to use .NET's debugger and profilers |
 
 DOS and the Pico 2's RISC-V processor cores can only be built

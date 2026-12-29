@@ -28,7 +28,7 @@ sealed class FSharpInvocations(ModuleDefinition module, ModuleDefinition core)
         module.GetMemberReferences().OfType<MethodReference>().Any(call => Multicast(call) ||
             call.DeclaringType.FullName == EnumType || call.Name == "ToString") ||
         module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody).SelectMany(m => m.Body.Instructions)
-            .Any(op => op.OpCode.Code == Code.Box && op.Operand is TypeReference { IsPrimitive: false } t &&
+            .Any(op => op.OpCode.Code == Code.Box && op.Operand is TypeReference { IsPrimitive: false } boxed && FormattedTypes.Boxed(boxed) is var t &&
                 (t is GenericParameter || (t is not TypeSpecification && t.Resolve() is { IsEnum: true })));
 
     public static bool Add(ModuleDefinition module, string corePath)
@@ -37,6 +37,7 @@ sealed class FSharpInvocations(ModuleDefinition module, ModuleDefinition core)
         var delegates = new Dictionary<string, TypeReference>();
         void Consider(TypeReference t, bool isEnum)
         {
+            if (isEnum) t = FormattedTypes.Boxed(t);
             if (t.ContainsGenericParameter || t is TypeSpecification and not GenericInstanceType ||
                 (!isEnum && t.IsValueType) || t.IsPrimitive) return;
             var types = isEnum ? enums : delegates;

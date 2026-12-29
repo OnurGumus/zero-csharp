@@ -208,10 +208,18 @@ public static class Program
         Check("generic class of a reference type", stringBox is Box<string> s && s.Value == "hi"
             && !(stringBox is Box<int>));
         Check("generic method", Pick(Opaque(1) == 1, 1, 2) == 1 && Pick(Opaque(1) == 2, "a", "b") == "b");
+        Type closed = intBox.GetType(), open = typeof(Box<>);
+        Check("generic type definition", closed.IsGenericType && !closed.IsGenericTypeDefinition
+            && open.IsGenericType && open.IsGenericTypeDefinition && closed != open
+            && closed.GetGenericTypeDefinition() == open && open.GetGenericTypeDefinition() == open
+            && stringBox.GetType().GetGenericTypeDefinition() == open
+            && typeof(IBox<int>).GetGenericTypeDefinition() == typeof(IBox<>)
+            && !Opaque((object)"text").GetType().IsGenericType);
         object boxed = Opaque((object)7);
         Check("boxing and unboxing", boxed is int && (int)boxed == 7 && !(boxed is long));
         object boxedPoint = Opaque(new Point(1, 2));
         Check("boxed struct", boxedPoint is Point p && p.Sum == 3);
+        Nullables();
         End("generics and boxing");
 
         Point point = new Point(Opaque(3), Opaque(4));
@@ -251,5 +259,30 @@ public static class Program
             Console.WriteLine(" checks FAILED.");
         }
         return s_failures;
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Size = 5)]
+    struct Odd : IEquatable<Odd>
+    {
+        public int Value;
+        public bool Equals(Odd other) => Value == other.Value;
+    }
+
+    static object? Box<T>(T value) => value;
+
+    static bool RoundTrips<T>(T value, T other) where T : struct, IEquatable<T>
+    {
+        object? boxed = Opaque(Box<T?>(value));
+        return Box<T?>(null) == null && boxed is T && ((T)boxed).Equals(value)
+            && ((T?)boxed).Value.Equals(value) && !((T?)boxed).Value.Equals(other)
+            && !((T?)Opaque(null)).HasValue && boxed is T?;
+    }
+
+    static void Nullables()
+    {
+        // The value starts 1 byte after HasValue, or 8 (on some targets 4 or 1).
+        // The last one ends before int? of its size does.
+        Check("boxed nullables", RoundTrips<byte>(7, 8) && RoundTrips(1L << 40, 0)
+            && RoundTrips(new Odd { Value = 70000 }, default));
     }
 }

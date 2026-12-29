@@ -222,6 +222,7 @@ SAMPLES=(
     TensorTypes
     NetCollections
     OrderedCollections
+    LeetCode75
     Linq
     LinqErrors
     Unboxing
@@ -349,6 +350,7 @@ DOS_SAMPLES=(
     NBody
     NetCollections
     OrderedCollections
+    LeetCode75
     Linq
     LinqErrors
     Unboxing
@@ -539,6 +541,7 @@ ARM_SAMPLES=(
     NBody
     NetCollections
     OrderedCollections
+    LeetCode75
     Linq
     LinqErrors
     Unboxing
@@ -1544,17 +1547,22 @@ test_web_component() {
     fi
 }
 
-# The GPU samples print timings, so their output isn't compared with a file:
-# each checks its kernels against the CPU itself and ends with OK or FAILED.
+GPU_SAMPLES=(
+    Gpu
+    GpuGrep
+    GpuJson
+)
+
+# Only the final verdict is stable. The other lines include timings.
 test_gpu() {
     local name out status
     ./build.sh --gpu > /dev/null
     echo
     echo "== GPU (Metal), macOS arm64"
-    for name in Gpu; do
+    for name in "${GPU_SAMPLES[@]}"; do
         status=0
         out=$(./run.sh --gpu "$name" < /dev/null 2>&1) || status=$?
-        if [ "$status" != 0 ] || [[ "$out" != *"OK: GPU matches CPU"* ]]; then
+        if [ "$status" != 0 ] || ! tail -1 <<< "$out" | diff -q "tests/expected/$name.txt" - > /dev/null; then
             echo "FAIL $name: exit code $status"
             echo "$out" | tail -8 | sed 's/^/       /'
             failures=$((failures + 1))
@@ -1562,6 +1570,7 @@ test_gpu() {
             echo "ok   $name (its own checks)"
         fi
     done
+    python3 scripts/check-gpu-input.py || failures=$((failures + 1))
 }
 
 # The GPU build up to AIR, with no Mac (CI runs it on Linux): every kernel
@@ -1579,7 +1588,7 @@ test_gpu_air() {
         failures=$((failures + 1))
         return
     fi
-    for name in Gpu; do
+    for name in "${GPU_SAMPLES[@]}"; do
         want=$(grep -c '\[RuntimeExport("' "samples/$name.cs")
         got=$(grep -c '^define void @' "bin/gpu/obj/$name/kernels.ll")
         if [ "$got" != "$want" ]; then

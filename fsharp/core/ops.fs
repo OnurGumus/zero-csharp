@@ -151,9 +151,10 @@ namespace Microsoft.FSharp.Core
         [<CompiledName("TypeOf")>]
         let inline typeof<'T> = Type.GetTypeFromHandle((# "ldtoken !0" type('T) : RuntimeTypeHandle #))
 
-        // No generic type definitions without reflection: the type itself.
         [<CompiledName("TypeDefOf")>]
-        let inline typedefof<'T> = Type.GetTypeFromHandle((# "ldtoken !0" type('T) : RuntimeTypeHandle #))
+        let inline typedefof<'T> =
+            let t = Type.GetTypeFromHandle((# "ldtoken !0" type('T) : RuntimeTypeHandle #))
+            if t.IsGenericType then t.GetGenericTypeDefinition() else t
 
         [<CompiledName("NameOf")>]
         let inline nameof<'T> (_: 'T) : string = raise (Exception "nameof is handled by the compiler")

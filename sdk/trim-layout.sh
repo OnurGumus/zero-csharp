@@ -47,13 +47,16 @@ set -euo pipefail
 (apt-get update -qq && apt-get install -y -qq strace) > /dev/null 2>&1
 P='"$payload"'
 F="--stdlib:none --langversion preview --compiler-feature updated-memory-safety-rules --no-reflection -i libc -i libm.so.6"
-R="-r $P/ref/BflatLib.dll -r $P/ref/System.Private.CoreLib.dll"
+R="-r $P/ref/BflatLib.dll"
 win() { local d=$P/native/win-$1; echo "--os windows --arch $1 --ldflags /entry:zero_start --ldflags $d/start.obj --ldflags $d/runtime.obj --ldflags $d/zerocore.obj"; }
 uefi() { local d=$P/native/uefi-$1; echo "--os uefi --arch $1 --ldflags $d/start.obj --ldflags $d/runtime.obj --ldflags $d/machine.obj --ldflags $d/stack.obj --ldflags $d/zerocore.obj --ldflags $d/libm.lib"; }
 n=0
 trace() {
     n=$((n + 1))
-    strace -f -qq -e trace=openat,execve -o /tmp/trace.$n /bflat/bflat build "$@" $R $F -o /tmp/out.$n > /tmp/log.$n 2>&1 \
+    # As in Sdk.targets: the core library of Windows and UEFI is another one.
+    local core=$P/ref
+    case "$*" in "--os "* | *" --os "*) core=$P/native/llp64 ;; esac
+    strace -f -qq -e trace=openat,execve -o /tmp/trace.$n /bflat/bflat build "$@" $R -r $core/System.Private.CoreLib.dll $F -o /tmp/out.$n > /tmp/log.$n 2>&1 \
         || { echo "A traced build failed: bflat build $*" >&2; cat /tmp/log.$n >&2; exit 1; }
 }
 for s in Minimal Strings Threads; do

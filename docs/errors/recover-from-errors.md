@@ -335,8 +335,10 @@ The message is printed inside the scope, because the exception is gone when the 
 `true` or `false` leaves the function. <span class="lang-text" data-lang="csharp">You promise that with
 `unsafe` and the `SAFETY` comment.</span><span class="lang-text" data-lang="fsharp">You promise that with
 `[<Safety "...">]`. The `try` is in a function of its own, because an `arena` block can't contain
-`try ... with`.</span> The SDK refuses a `catch` inside `Temporary.Open()` with `ZERO036`.
-Use the checked `Catch.Run` pattern above if you only need a status.
+`try ... with`.</span> If you only need a status, use the checked `Catch.Run` pattern above.
+SDK 0.29.0 and later also let you
+[catch inside a temporary scope](../memory/temporary/temporary-scopes-newer.html#catch-an-error-inside-or-outside-the-scope).
+The checker still refuses the virtual `Message` property inside that scope.
 
 **Calls that use the same arena must run one after another.** If two overlap, the first one to end frees
 memory that the other still needs, and the program crashes. Give each thread, and each task or fiber that

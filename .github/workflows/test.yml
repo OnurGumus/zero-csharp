@@ -786,7 +786,7 @@ jobs:
         env:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
         run: ./test.sh --gpu-air
-      # The same kernels for NVIDIA's GPUs (experimental): PTX from LLVM's
+      # The same kernels for NVIDIA's GPUs: PTX from LLVM's
       # NVPTX backend, assembled by NVIDIA's ptxas (pip's nvidia-cuda-nvcc-cu12,
       # no GPU needed), and the Linux program that runs them through the CUDA
       # driver, built. No runner here has an NVIDIA GPU to run it.

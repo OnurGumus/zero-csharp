@@ -29,7 +29,7 @@ static partial class TemporaryCheck
             if (!Direct(value)) return null;
             next = value.Next;
             if (Direct(next) && next.OpCode.Code == Code.Box &&
-                next.Operand is TypeReference box && FromCore(box) && CollectionScalar(box))
+                next.Operand is TypeReference box && PlainNumber(box))
             {
                 if (value.OpCode.Code is not (>= Code.Ldc_I4_M1 and <= Code.Ldc_R8 or
                     >= Code.Ldarg_0 and <= Code.Ldloc_3 or Code.Ldarg or Code.Ldarg_S or Code.Ldloc or Code.Ldloc_S))

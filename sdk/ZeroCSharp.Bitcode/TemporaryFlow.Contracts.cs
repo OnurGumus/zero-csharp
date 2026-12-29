@@ -8,7 +8,8 @@ internal enum TemporaryOrigin { Outside, Allocation, Alias }
 // Track the exact allocation even when the IL calls Object.ToString.
 // Http: a request, a reply, their headers and body, all types of the SDK's
 // HTTP package. Constant: null or Encoding.UTF8, which run none of the
-// program's code.
+// program's code. FormatValues: an object[] of values printf may format;
+// FormatArray: one that is that only on some paths.
 internal enum TemporaryReceiver
 {
     Unknown, Dictionary, StringBuilder, UriBuilder, AlternateLookup, DictionarySlot, Http, Constant,
@@ -20,7 +21,8 @@ internal enum TemporaryReceiver
     Properties, Constructors, Property, Constructor, ReflectedValue, AsyncHandler, FileInfo,
     HttpValues, HttpIterator, HttpLookup, StreamingReply, StreamingContent, ResponseStream,
     TcpClient, Socket, Endpoint, NetworkStream, Tls, TlsOptions, ConnectResult, Addresses, IPAddress, MemoryCache, CheckedStringCache, StringKey,
-    Certificate, Chain, ChainPolicy, ExtraStore, ApplicationPolicy, Oid, MessageCipher, Rsa
+    Certificate, Chain, ChainPolicy, ExtraStore, ApplicationPolicy, Oid, MessageCipher, Rsa,
+    PrintfFormat, FormatCaptures, PrintfSink, Printer, FormatValues, FormatArray
 }
 
 internal static class TemporaryFlow
