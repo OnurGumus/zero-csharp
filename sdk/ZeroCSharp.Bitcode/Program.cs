@@ -35,8 +35,9 @@
 //                                               arguments (Qemu.cs)
 //   zero-bitcode thread-capture PROGRAM.dll DLL...  ZERO028: arenas and collections
 //                                               shared between threads (ThreadCapture.cs)
-//   zero-bitcode boxed-scopes ASSEMBLY.dll      ZERO040: dependency injection scopes
-//                                               copied to the heap (DependencyInjection.cs)
+//   zero-bitcode boxed-scopes ASSEMBLY.dll DLL...  ZERO040: dependency injection scopes
+//                                               copied to the heap (DependencyInjection.cs).
+//                                               ZERO042: loggers that get copies (TemporaryLogging.cs)
 //   zero-bitcode wasm-bitcode, wasm-link, wasm-run  a WebAssembly module, and
 //                                               running one with wasmtime (WasmBuild.cs)
 //
@@ -87,7 +88,7 @@ static class Program
                zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR pico2|r4 QEMU.elf [BOARD.elf BOARD.uf2] [--arm DIR]
                zero-bitcode arm-ir FILE.ll...
                zero-bitcode compiler-caches CORE.dll OUTDIR ASSEMBLY.dll...
-               zero-bitcode temporary-contracts BflatLib.dll OUTPUT [DATA.dll SQLITE.dll POSTGRES.dll] [COMPRESSION.dll [HTTP.dll]] [MEMORYCACHE.dll]
+               zero-bitcode temporary-contracts BflatLib.dll OUTPUT [DATA.dll SQLITE.dll POSTGRES.dll] [COMPRESSION.dll [HTTP.dll]] [MEMORYCACHE.dll] [LOGGING.dll]
                zero-bitcode check-temporary ASSEMBLY.dll... [--references REFERENCE.dll...]
                zero-bitcode temporary-loops ASSEMBLY.dll OUTPUT.dll|--diagnose-only CONTROL.dll [REFERENCE.dll...]
                zero-bitcode check-volatile ASSEMBLY.dll...
@@ -107,7 +108,7 @@ static class Program
                zero-bitcode board-run BOARD.elf BOARD.uf2 [--serial PORT] [--timeout SECONDS] [-- ARG...]
                zero-bitcode qemu-run MACHINE PROGRAM.elf NAME [-- ARG...]
                zero-bitcode thread-capture PROGRAM.dll [REFERENCE.dll...]
-               zero-bitcode boxed-scopes ASSEMBLY.dll
+               zero-bitcode boxed-scopes ASSEMBLY.dll [REFERENCE.dll...]
         """;
 
     // @FILE: the arguments in FILE, separated by white space, "quoted" when
@@ -243,14 +244,15 @@ static class Program
                     return 0;
                 case "temporary-loops" when args.Length >= 4:
                     return TemporaryCheck.Run(args[1], args[2] == "--diagnose-only" ? null : args[2], args[3], args[4..]);
-                case "temporary-contracts" when args.Length is >= 3 and <= 9:
+                case "temporary-contracts" when args.Length is >= 3 and <= 10:
                     TemporaryCheck.WriteContracts(args[1], args[2], args[3..]);
                     return 0;
                 case "check-temporary" when args.Length >= 2:
                     int split = Array.IndexOf(args, "--references");
                     if (split == 1 || split == args.Length - 1) throw new ToolFailure("check-temporary", Usage);
                     string[] references = split < 0 ? [] : args[(split + 1)..];
-                    return args[1..(split < 0 ? args.Length : split)].Distinct()
+                    TemporaryCheck.s_together = [.. args[1..(split < 0 ? args.Length : split)].Distinct()];
+                    return TemporaryCheck.s_together
                         .Any(file => TemporaryCheck.Run(file, references: references) != 0) ? 1 : 0;
                 case "compiler-caches":
                     CompilerCaches.Command(args[1..]);
@@ -296,8 +298,9 @@ static class Program
                     return Board.Run(args[1..]);
                 case "qemu-run":
                     return Qemu.Run(args[1..]);
-                case "boxed-scopes" when args.Length == 2:
+                case "boxed-scopes" when args.Length >= 2:
                     Reflection.WarnOfBoxes(args[1]);
+                    TemporaryCheck.WarnOfKeptMessages(args[1], args[2..]);
                     return 0;
                 case "thread-capture" when args.Length >= 2:
                     return global::ThreadCaptureCommand.Run(args[1], args[2..]);

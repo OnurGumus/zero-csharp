@@ -49,6 +49,7 @@ IMPORT u32 WINAPI GetFileType(void *file);
 
 #define STD_INPUT_HANDLE ((u32)-10)
 #define STD_OUTPUT_HANDLE ((u32)-11)
+#define STD_ERROR_HANDLE STD_OUTPUT_HANDLE // see write
 #define HEAP_ZERO_MEMORY 8
 
 // ---- memory ------------------------------------------------------------------

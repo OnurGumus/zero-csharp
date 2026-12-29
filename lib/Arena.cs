@@ -71,6 +71,7 @@ using System.Threading;
 [assembly: InternalsVisibleTo("ZeroCSharp.Pipelines")]
 [assembly: InternalsVisibleTo("ZeroCSharp.Http")]
 [assembly: InternalsVisibleTo("ZeroCSharp.DependencyInjection")]
+[assembly: InternalsVisibleTo("ZeroCSharp.Extensions.Logging")]
 
 public partial struct Arena
 {
@@ -107,6 +108,10 @@ public partial struct Arena
         public bool Underruns;     // guard before the data instead of after it
         public bool Watched;       // on the leak report's list: Restore and Reset tell its growth watch
         public bool Pooled;        // TemporaryPool's
+#if ZERO_SDK && !ZERO_DOTNET
+        public Block* ScopeBlock;  // where the innermost scope that frees what is
+        public byte* ScopePtr;     // made in it began, or null (BeginScopeAt)
+#endif
         public nuint Used;         // bytes handed out, padding excluded
         public nuint Capacity;     // sum of all block sizes
         public nuint PeakUsed;     // the highest Used and Capacity so far;
@@ -158,6 +163,9 @@ public partial struct Arena
         internal uint Generation;
 #if ZERO_DOTNET
         internal int HandleCount;
+#elif ZERO_SDK
+        internal void* ScopeBlock; // the arena's when it was saved
+        internal byte* ScopePtr;
 #endif
     }
 
@@ -1007,6 +1015,9 @@ public partial struct Arena
                 Generation = state->Generation,
 #if ZERO_DOTNET
                 HandleCount = state->HandleCount,
+#elif ZERO_SDK
+                ScopeBlock = state->ScopeBlock,
+                ScopePtr = state->ScopePtr,
 #endif
             };
         }
@@ -1069,6 +1080,10 @@ public partial struct Arena
 
 #if ZERO_DOTNET
             FreeHandles(state, mark.HandleCount);
+#elif ZERO_SDK
+            // A scope that began since the mark is over, also if a throw left it.
+            state->ScopeBlock = (Block*)mark.ScopeBlock;
+            state->ScopePtr = mark.ScopePtr;
 #endif
             if (state->BeforeFree != null)
                 state->BeforeFree(state, &mark, false);
@@ -1260,6 +1275,9 @@ public partial struct Arena
         unsafe { scope = StartObjects(frames); }
         scope.Mark = mark;
         scope.FreeOnDispose = true;
+#if ZERO_SDK && !ZERO_DOTNET
+        BeginScopeAt(scope);
+#endif
         return scope;
     }
 
@@ -1391,6 +1409,49 @@ public partial struct Arena
         internal ulong Opened;
 #endif
     }
+
+#if ZERO_SDK && !ZERO_DOTNET
+    // Notes where a scope that frees what is made in it begins. Restoring its
+    // mark puts back the note of the scope around it.
+    internal static void BeginScopeAt(ObjectScope scope)
+    {
+        // SAFETY: a scope that was just opened: its arena and record are its own.
+        unsafe
+        {
+            State* state = (State*)scope.State;
+            state->ScopeBlock = (Block*)scope.Mark.Block;
+            state->ScopePtr = scope.Mark.Ptr;
+        }
+    }
+
+    // Whether value is in this arena, and lives as long as what is made in it
+    // now: an object from before the innermost scope lives longer.
+    internal bool IsInInnermostScope(object value)
+    {
+        unsafe
+        {
+            // SAFETY: compares addresses only, along the arena's own blocks.
+            byte* p = *(byte**)Unsafe.AsPointer(ref value);
+            State* state = _state;
+            if (state == null)
+                return false; // no arena: the heap, or an allocator of the program's own
+            bool begun = state->ScopeBlock == null;
+            for (Block* block = state->First; block != null; block = block->Next)
+            {
+                byte* start = block->Start;
+                if (block == state->ScopeBlock)
+                {
+                    begun = true;
+                    start = state->ScopePtr;
+                }
+                byte* end = block == state->Current ? state->Ptr : block->End;
+                if (begun && p >= start && p < end)
+                    return true;
+            }
+        }
+        return false;
+    }
+#endif
 
     // In a class of its own, so programs without object scopes don't lay out
     // the list (on the C64 statics sit in front of the heap).
@@ -2042,6 +2103,9 @@ public partial struct Arena
         {
 #if ZERO_DOTNET
             FreeHandles(state, 0);
+#elif ZERO_SDK
+            state->ScopeBlock = null;
+            state->ScopePtr = null;
 #endif
             if (state->BeforeFree != null)
                 state->BeforeFree(state, null, false);

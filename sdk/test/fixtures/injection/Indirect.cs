@@ -110,3 +110,51 @@ sealed class Indirect
     }
 }
 #endif
+#if BOX_STEP
+using System;
+using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+
+// The same with an await: the local is a field of the generated class then.
+sealed class Indirect
+{
+    public static async Task Recover(ServiceProvider provider)
+    {
+        IDisposable kept = null;
+        try
+        {
+            kept = provider.CreateScope();
+            await Task.Yield();
+            throw new InvalidOperationException();
+        }
+        catch
+        {
+            _ = ((IServiceScope)kept).ServiceProvider;
+        }
+    }
+}
+#endif
+#if BOX_CAPTURE
+using System;
+using Microsoft.Extensions.DependencyInjection;
+
+// A lambda's block stores it, and the method around the lambda uses it.
+sealed class Indirect
+{
+    public static void Recover(ServiceProvider provider)
+    {
+        IDisposable kept = null;
+        Action open = () =>
+        {
+            try
+            {
+                kept = provider.CreateScope();
+                throw new InvalidOperationException();
+            }
+            catch { }
+        };
+        open();
+        _ = ((IServiceScope)kept).ServiceProvider;
+    }
+}
+#endif

@@ -30,6 +30,7 @@ static partial class TemporaryCheck
         bool reflection = false, reflectionMatches = true, fsharp = false, fsharpMatches = true;
         bool printf = false, printfMatches = true;
         bool cache = false, cacheMatches = true;
+        bool logging = false, loggingMatches = true;
         bool http = false, httpMatches = true;
         bool dataMatches = true, compression = false, compressionMatches = true;
         HashSet<string> providers = new(StringComparer.Ordinal);
@@ -74,6 +75,11 @@ static partial class TemporaryCheck
                         cache = true;
                         cacheMatches &= lines.Contains(CachePackage + " " + Fingerprint(file));
                     }
+                    if (string.Equals(name, LoggingPackage, StringComparison.OrdinalIgnoreCase))
+                    {
+                        logging = true;
+                        loggingMatches &= lines.Contains(LoggingPackage + " " + Fingerprint(file));
+                    }
                     if (string.Equals(name, CompressionPackage, StringComparison.OrdinalIgnoreCase))
                     {
                         compression = true;
@@ -108,6 +114,7 @@ static partial class TemporaryCheck
         }
         if (printf && fsharp && printfMatches) contracts.Add(PrintfAssembly);
         if (cache && cacheMatches) contracts.Add(CachePackage);
+        if (logging && loggingMatches) contracts.Add(LoggingPackage);
         if (http && httpMatches) contracts.Add(HttpAssembly);
         if (compression && compressionMatches) contracts.Add(CompressionPackage);
         if (dataMatches) contracts.UnionWith(providers);
@@ -227,6 +234,11 @@ static partial class TemporaryCheck
         if (File.Exists(fsharp)) VerifyReflectionUnbox(fsharp, signatures);
         var printf = Path.Combine(refs, PrintfAssembly + ".dll");
         if (File.Exists(fsharp) && File.Exists(printf)) VerifyPrintf(library, printf, fsharp, signatures);
+        if (packages.Length > 0 && System.Reflection.AssemblyName.GetAssemblyName(packages[^1]).Name == LoggingPackage)
+        {
+            LoggingContracts(packages[^1], signatures);
+            packages = packages[..^1];
+        }
         if (packages.Length == 6 || packages.Length > 0 &&
             System.Reflection.AssemblyName.GetAssemblyName(packages[^1]).Name == CachePackage)
         {

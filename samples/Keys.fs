@@ -29,7 +29,7 @@ let c = Console.Read()
 printfn "Read: %c" (char c)
 // docs:end
 
-printfn $"KeyAvailable: {Console.KeyAvailable}"
+printfn $"KeyAvailable: {Console.KeyAvailable}, IsInputRedirected: {Console.IsInputRedirected}"
 Console.Write("echoed: ")
 let first = Console.ReadKey()
 Console.WriteLine()

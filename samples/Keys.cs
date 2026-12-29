@@ -35,7 +35,8 @@ public static class Program
         Console.WriteLine($"Read: {(char)c}");
         // docs:end
 
-        Console.WriteLine($"KeyAvailable: {Console.KeyAvailable}");
+        Console.WriteLine($"KeyAvailable: {Console.KeyAvailable}, "
+            + $"IsInputRedirected: {Console.IsInputRedirected}");
         Console.Write("echoed: ");
         ConsoleKeyInfo first = Console.ReadKey();
         Console.WriteLine();

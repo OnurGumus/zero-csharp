@@ -44,9 +44,9 @@ static partial class TemporaryCheck
             string refs = Path.GetDirectoryName(Path.GetFullPath(controlFile))!;
             resolver.AddSearchDirectory(refs);
             resolver.AddSearchDirectory(Path.Combine(refs, "fsharp"));
-            foreach (string dir in (references ?? []).Select(r => Path.GetDirectoryName(Path.GetFullPath(r))!).Distinct())
-                resolver.AddSearchDirectory(dir);
         }
+        foreach (string dir in (references ?? []).Select(r => Path.GetDirectoryName(Path.GetFullPath(r))!).Distinct())
+            resolver.AddSearchDirectory(dir);
         using var module = ModuleDefinition.ReadModule(file, new ReaderParameters { AssemblyResolver = resolver });
         var calls = module.GetMemberReferences().OfType<MethodReference>();
         // One binding per compilation. Do no reference I/O unless a
@@ -389,6 +389,10 @@ static partial class TemporaryCheck
         public bool IsAllocation => Origin == TemporaryOrigin.Allocation;
         public bool Is(TemporaryReceiver type) => TemporaryFlow.CanUse(Origin, Receiver, type);
         public Value Read(bool scalar = false) => new(TemporaryFlow.Read(Origin, scalar), scalar ? null : Source);
+        // The address of something in the scope, or a number calculated from one.
+        public bool IsAddress => TemporaryFlow.IsAddress(Receiver);
+        public Value ToAddress() => Origin == TemporaryOrigin.Outside ? this : this with { Receiver = TemporaryReceiver.Address };
+        public Value From(Value source) => source.IsAddress ? this with { Receiver = TemporaryReceiver.Address } : this;
         public Value Join(Value other) =>
             // ReadLine initializes a builder lazily. On any path where a
             // call on it succeeds the receiver is the local builder.
@@ -840,13 +844,19 @@ static partial class TemporaryCheck
                         Follow(op.Next.Next, frame);
                         continue;
                     }
-                    if (!library && op.Operand is VariableDefinition { VariableType: { FullName: ProcessTimeout } timeout } &&
-                        FromCore(timeout) && region.Contains(op.Next) && !targets.Contains(op.Next) &&
-                        op.Next is { OpCode.Code: Code.Initobj, Operand: TypeReference { FullName: ProcessTimeout } zero } &&
-                        FromCore(zero))
+                    if (!library && NewOptional(op, region, targets) is { } filled)
                     {
-                        Assign(local, default);
-                        Follow(op.Next.Next, frame);
+                        var load = op.Next;
+                        Value held = default;
+                        if (Local(load) >= 0)
+                        {
+                            CheckRead(load);
+                            held = frame.Locals[Local(load)].Value;
+                        }
+                        else if (LoadedParameter(method, load) is { } given)
+                            held = args.ElementAtOrDefault(given.Index + (method.HasThis ? 1 : 0));
+                        Assign(local, InOptional(held));
+                        Follow(filled.Next, frame);
                         continue;
                     }
                     if (contracts != null && DefaultRequestToken(op, region, targets))
@@ -1188,7 +1198,7 @@ static partial class TemporaryCheck
                     else if (!library && op.OpCode.Code == Code.Ldfld && HoldsPrinter(owner, (FieldReference)op.Operand))
                         stack.Add(owner.Read() with { Receiver = TemporaryReceiver.Printer });
                     else
-                        stack.Add(owner.Read(scalar));
+                        stack.Add(op.OpCode.Code == Code.Ldflda && !library ? owner.Read().ToAddress() : owner.Read(scalar));
                     break;
                 case Code.Dup:
                     var copy = Pop();
@@ -1241,6 +1251,12 @@ static partial class TemporaryCheck
                     stack.Add(Fresh() with { Receiver = TemporaryReceiver.MemoryCache });
                     Follow(op.Next.Next, frame);
                     continue;
+                // The name may be the scope's, and the number an address of it. The package copies the name with the message.
+                case Code.Newobj when op.Operand is MethodReference eventId && NewEventId(eventId, contracts):
+                    var eventName = Pop();
+                    var eventNumber = Pop();
+                    stack.Add((eventName.Origin == TemporaryOrigin.Outside ? eventNumber : eventName).Read().From(eventNumber));
+                    break;
                 case Code.Newobj when op.Operand is MethodReference made && IsHttpValue(made):
                     stack.Add(NewHttpValue(method, op, made, Inputs(made, construct: true)));
                     break;
@@ -1345,8 +1361,12 @@ static partial class TemporaryCheck
                         stack.Add(constructed);
                         break;
                     }
-                    if (!library && (DateOperation(ctor) || FromCore(ctor.DeclaringType) &&
-                        ctor.FullName == "System.Void System.Nullable`1<System.TimeSpan>::.ctor(!0)"))
+                    if (!library && OptionalValue(ctor.DeclaringType))
+                    {
+                        stack.Add(InOptional(init[1]));
+                        break;
+                    }
+                    if (!library && DateOperation(ctor))
                     {
                         stack.Add(default);
                         break;
@@ -1488,7 +1508,7 @@ static partial class TemporaryCheck
                 case Code.Rem: case Code.Rem_Un: case Code.Div_Un:
                     var right = Pop();
                     var left = Pop();
-                    stack.Add((left.Origin == TemporaryOrigin.Outside ? right : left).Read());
+                    stack.Add((left.Origin == TemporaryOrigin.Outside ? right : left).Read().From(left).From(right));
                     break;
                 case Code.Ldelem_Ref: case Code.Ldelem_Any:
                     Pop(); // index
@@ -1662,6 +1682,8 @@ static partial class TemporaryCheck
                         result = streaming;
                     else if (contracts != null && CacheCall(call, inputs, contracts) is { } cached)
                         result = cached;
+                    else if (contracts != null && LogCall(method, op, call, inputs, contracts) is { } logged)
+                        result = logged;
                     // Validation does not change ownership of the cache.
                     else if (CheckedCache(call) && contracts != null && contracts.Value.Contains(CachePackage))
                         result = inputs[0] with { Receiver = TemporaryReceiver.CheckedStringCache };

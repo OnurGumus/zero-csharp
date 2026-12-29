@@ -110,6 +110,69 @@ public partial struct Arena
     }
 
 #if !ZERO_DOTNET
+    internal static bool IsBox(object value)
+    {
+        unsafe { return value.m_pEEType->IsValueType; } // SAFETY: a live object's type
+    }
+
+    /// <summary>
+    /// A new box, wherever the old one is, with new copies of the texts in the
+    /// struct, whatever memory those are in, of the boxes in it, and of this
+    /// arena's objects. Boxes in boxes are followed eight deep: a box can be
+    /// made to hold itself.
+    /// </summary>
+    internal object CopyBox(object box, int depth = 0)
+    {
+        unsafe
+        {
+            // SAFETY: a live object's type, address and bytes.
+            MethodTable* type = box.m_pEEType;
+            object copy = type->HasPointers && IsLive((void*)Unsafe.As<object, nint>(ref box)) ? CopyOut(box)!
+                : RuntimeExports.RhBox(type, ref Unsafe.As<RawData>(box).Data)!; // a box is never of an int?
+            CopyFields(copy, box, depth);
+            return copy;
+        }
+    }
+
+    void CopyFields(object copy, object box, int depth)
+    {
+        unsafe
+        {
+            // SAFETY: only the reference fields of the copy are written, which
+            // nobody else has: the map is the compiler's, and a box is no array.
+            MethodTable* type = copy.m_pEEType;
+            if (!type->HasPointers)
+                return;
+            nint address = Unsafe.As<object, nint>(ref copy), from = Unsafe.As<object, nint>(ref box);
+            nint size = (nint)GraphCopy.SizeOf(address, type);
+            for (int series = 0; series < (int)type->GCSeriesCount; series++)
+            {
+                nint* field = (nint*)(address + type->GCSeriesOffset(series));
+                nint* end = (nint*)((byte*)field + type->GCSeriesSize(series) + size);
+                for (; field < end; field++)
+                {
+                    ref object? value = ref Unsafe.AsRef<object?>(field);
+                    if (value == null)
+                        continue;
+                    bool isBox = depth < 8 && IsBox(value);
+                    ref object old = ref Unsafe.AsRef<object>((void*)(from + ((nint)field - address)));
+                    if (!ReferenceEquals(value, old))
+                    {
+                        // CopyOut has copied it, but not a text of another arena in it.
+                        if (isBox)
+                            CopyFields(value, old, depth + 1);
+                    }
+                    else if (value is string text)
+                        value = new string(text.AsSpan());
+                    else if (isBox)
+                        value = CopyBox(value, depth + 1);
+                    else if (IsLive((void*)*field))
+                        value = CopyOut(value);
+                }
+            }
+        }
+    }
+
     // CopyOut for an exception that leaves a dependency injection scope.
     // Nobody can be told to make it in the scope: one outside this arena
     // isn't refused, but gets the copies of the arena's objects it points at.
@@ -671,7 +734,7 @@ public partial struct Arena
         // The object's size as the allocator counted it: BaseSize, which
         // includes a header slot zero mode puts at the end, plus the elements
         // of an array or a string.
-        static unsafe nuint SizeOf(nint address, MethodTable* type)
+        internal static unsafe nuint SizeOf(nint address, MethodTable* type)
         {
             unsafe
             {

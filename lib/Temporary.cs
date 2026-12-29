@@ -104,6 +104,9 @@ public static partial class Temporary
                 _objects = memory.AllocateObjectsHere();
                 _objects.Mark = mark;
                 _objects.FreeOnDispose = mark.Owner != null;
+#if ZERO_SDK
+                if (_objects.FreeOnDispose) Arena.BeginScopeAt(_objects);
+#endif
             }
         }
 

@@ -1,6 +1,6 @@
 ---
 title: Cache values
-index: 6
+index: 7
 ---
 
 # Cache values
