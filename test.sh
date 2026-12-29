@@ -13,6 +13,7 @@
 #
 # Usage:  ./test.sh            native, for this machine (or BFLAT_ARCH)
 #         ./test.sh --wasm     WebAssembly (needs ./setup.sh --wasm)
+#         ./test.sh --wasm Beacon   standalone canvas game (needs Node)
 #         ./test.sh --wasm TodoMvc  C# and F# pages with both SQLite hosts
 #                              (.NET 11, Node 24, npm, SQLite 3.37+, optional CHROMIUM)
 #         ./test.sh --dos      DOS, on an emulated 386 with 4 MB (needs ./setup.sh --dos)
@@ -1480,6 +1481,7 @@ test_wasm() {
     run_all "WebAssembly" wasm check
     if command -v node > /dev/null; then
         run_all "WebAssembly in the docs site's browser page (under Node)" page check
+        node tests/web-beacon.mjs bin/wasm/Beacon || failures=$((failures + 1))
         test_web_component
     else
         echo "(skipping the browser page and web components: no node)"
@@ -1776,6 +1778,9 @@ case "${1:-}" in
     --update) test_native update ;;
     --wasm)
         if [ "${2:-}" = TodoMvc ]; then test_todomvc required
+        elif [ "${2:-}" = Beacon ]; then
+            ./build.sh --wasm Beacon
+            node tests/web-beacon.mjs bin/wasm/Beacon
         else test_wasm
         fi ;;
     --dos)    test_dos ;;

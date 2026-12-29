@@ -53,6 +53,7 @@
 # ./run.sh --android runs them on a phone or emulator, through adb.
 #
 # Usage:  ./build.sh [--wasm | --dos | --c64 | --cx16 | --pico2 | --r4 | --riscv | --win | --win-arm64 | --mac | --ios | --android | --gpu | --uefi] [Sample ...]
+#         ./build.sh --wasm Beacon           standalone canvas game
 #         ./build.sh --wasm TodoMvc          SDK page (.NET 11, Node 24 and npm)
 #         ./build.sh --gpu-air [Sample ...]  the GPU build up to AIR, without a Mac (no program)     default: all samples
 #         ./build.sh --cuda-ptx [Sample ...] the kernels as PTX for NVIDIA GPUs, checked by ptxas
@@ -1289,6 +1290,21 @@ build_wasm_link() {
     local name obj bc
     for name in "$@"; do
         obj=bin/wasm/obj/$name
+        # Beacon has one export, no Main startup, managed data or WASI imports.
+        # LTO can drop the unused runtime helpers. Omit ILC's data and import
+        # objects entirely so a new dependency on either fails at link time.
+        if [ "$name" = Beacon ]; then
+            "$WASI_SDK/bin/clang" -target wasm32-wasip1 -Wno-override-module -Oz -flto \
+                "$obj/$name".*.bc wasm/runtime.c -nostdlib -Wl,--no-entry,--export=render \
+                -Wl,--strip-all,--compress-relocations,--fatal-warnings -o "bin/wasm/$name.wasm"
+            local page=bin/wasm/$name
+            mkdir -p "$page"
+            cp "bin/wasm/$name.wasm" "web/$name/wwwroot/game.js" "$page/"
+            LC_ALL=C awk -v wasm="$(wc -c < "$page/$name.wasm")" \
+                -v js="$(wc -c < "$page/game.js")" -f "web/$name/sizes.awk" \
+                "web/$name/wwwroot/index.html" > "$page/index.html"
+            continue
+        fi
         local web=()
         # The entry points the page calls, as ILC compiled them from the
         # [UnmanagedCallersOnly(EntryPoint = ...)] attributes: one name a line.
@@ -2768,6 +2784,7 @@ if [ $# -eq 0 ]; then
         for name in "${ALL_SAMPLES[@]}"; do
             [[ "$NOT_WASM" == *" $name "* ]] || set -- "$@" "$name"
         done
+        set -- "$@" Beacon
     else
         set -- "${ALL_SAMPLES[@]}"
     fi

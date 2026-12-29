@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang=en>
+<meta name=viewport content="width=device-width">
+<title>Beacon</title>
+<style>a{color:inherit}</style>
+<body style="background:#0a0b19;color:#afffee;text-align:center;text-wrap:balance;font:16px monospace">
+<p>BEACON / Built with <a href="../">Zero C#</a> / <a target=_blank href=https://github.com/OnurGumus/zero-csharp/blob/master/web/Beacon/Beacon.cs>View C# source</a>
+<h1 style="color:#ffb34c;font-size:min(8vw,36px)">@WASM@ bytes of WASM</h1>
+<p>+ @JS@ JS + @HTML@ HTML = <b>@TOTAL@ bytes</b> uncompressed
+<p><canvas id=view width=640 height=480 style="max-width:100%;touch-action:none"></canvas>
+<p id=goal>Reach the amber gate
+<p>Arrows or hold an edge
+<script type=module src="game.js"></script>
