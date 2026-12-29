@@ -60,6 +60,14 @@ for (int i = 0; i < 20; i++)
     using (var scope = openers.CreateScope()) scope.ServiceProvider.GetRequiredService<Opens>();
 kept.PrintScopes();
 
+// A factory of the program's that keeps the loggers it makes for scoped services.
+var keeper = new Keeper();
+var askers = new ServiceCollection().AddSingleton(keeper).AddScoped<Asking>().BuildServiceProvider();
+for (int i = 0; i < 20; i++)
+    using (var scope = askers.CreateScope()) scope.ServiceProvider.GetRequiredService<Asking>();
+for (int i = 0; i < 100; i++) Work.Overwrite(i);
+keeper.Print();
+
 // With an allocator of the program's own there is no arena to look in.
 OwnAllocator.Log(LoggerFactory.Create(b => b.AddConsole()).CreateLogger("own"), problem);
 
@@ -387,6 +395,35 @@ sealed class Maker
         var factory = new LoggerFactory([provider]);
         ILogger log = factory.CreateLogger("category made in scope " + number);
         if (number is 1 or 20) log.LogInformation("Logged in scope {Number}", number);
+    }
+}
+
+sealed class Asking
+{
+    public Asking(Keeper keeper) => new Logger<Asking>(keeper).LogInformation("asked");
+}
+
+sealed class Keeper : ILoggerFactory
+{
+    readonly List<Named> _made = new();
+    public ILogger CreateLogger(string categoryName)
+    {
+        foreach (Named one in _made) if (one.Name == categoryName) return one;
+        var made = new Named(categoryName);
+        _made.Add(made);
+        return made;
+    }
+    public void AddProvider(ILoggerProvider provider) { }
+    public void Dispose() { }
+    public void Print() { foreach (Named one in _made) Console.WriteLine($"{one.Name} {one.Messages}"); }
+
+    sealed class Named(string name) : ILogger, IKeepsNothing
+    {
+        public string Name => name;
+        public int Messages;
+        public IDisposable? BeginScope(object state) => null;
+        public bool IsEnabled(LogLevel level) => true;
+        public void Log(LogLevel level, EventId id, LogValues state, Exception? exception, Func<LogValues, Exception?, string> formatter) => Messages++;
     }
 }
 

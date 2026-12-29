@@ -14,6 +14,8 @@ Measure.Growth("date", json, 0, static (log, i) => log.LogInformation("{T:yyyy-M
 Measure.Growth("exception", json, 0, static (log, i) => log.LogError(Measure.Error, "failed {I}", i));
 // .NET 11.0 throws for these in JSON, its next version writes them as text.
 Measure.Growth("no numbers", json, 0, static (log, i) => log.LogInformation("{D} {F}", double.NaN, float.NegativeInfinity));
+// Only the Logger itself, not its category's name again.
+Measure.Growth("own factory", text, 40, static (log, i) => new Logger<Measure>(Measure.Factory).LogDebug("hidden"));
 Measure.Growth("hidden", text, 0, static (log, i) => log.LogDebug("hidden {I}", i));
 Measure.Growth("unused scope", text, 0, static (log, i) => { using (log.BeginScope("request {I}", i)) { } });
 Measure.Growth("native numbers", json, 0, static (log, i) => log.LogInformation("{I} {U} {H}", (nint)i, (nuint)7, (Half)1.5));
@@ -334,6 +336,14 @@ sealed class OwnError : Exception
 class Measure
 {
     public static readonly Exception Error = new Exception("bad");
+    public static readonly ILoggerFactory Factory = new Same();
+
+    sealed class Same : ILoggerFactory
+    {
+        public ILogger CreateLogger(string categoryName) => Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+        public void AddProvider(ILoggerProvider provider) { }
+        public void Dispose() { }
+    }
 
     public static void Growth(string name, ILogger log, long allowed, Action<ILogger, int> run)
     {

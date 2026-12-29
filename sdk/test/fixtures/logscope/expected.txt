@@ -208,6 +208,7 @@ category made in scope 1: Logged in scope 20
 scope: direct text 1 made in the scope 2.5
 scope: array text 1 made in the scope 3.5
 scope: text 1 made in the scope 4.5
+Asking 20
 fail: own[0]
       With an allocator of its own
       from before the scope

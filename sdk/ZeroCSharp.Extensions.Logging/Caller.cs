@@ -107,7 +107,7 @@ namespace Microsoft.Extensions.Logging
         internal static CollectionHome.Scope EnterHeap() => default(CollectionHome).Enter();
 
         /// <summary>For the code of an object the program gave the logger. Its arena's, unless it is older than the scope there.</summary>
-        CollectionHome.Scope Enter(object owner) => Owns(owner) ? _home.Enter() : EnterHeap();
+        internal CollectionHome.Scope Enter(object owner) => Owns(owner) ? _home.Enter() : EnterHeap();
 
         /// <summary>Whether owner was made in the caller's arena, and is gone when what is made there now is.</summary>
         internal bool Owns(object owner) => !_home.IsHeap && _arena.IsInInnermostScope(owner);

@@ -36,8 +36,19 @@ namespace Microsoft.Extensions.Logging
         public Logger(ILoggerFactory factory)
         {
             ArgumentNullException.ThrowIfNull(factory);
+            string category = s_category ?? Category();
+            // It may keep the logger for longer than the scoped service that asks for one.
+            using var own = Caller.Here().Enter(factory);
+            _logger = factory.CreateLogger(category);
+        }
+
+        static string? s_category; // made once, as a factory may keep it
+
+        static string Category()
+        {
+            using var own = Caller.EnterHeap();
             // The build writes down the name of each ILogger<...> it finds.
-            _logger = factory.CreateLogger(CategoryName.Of(ServiceContract.NameOf<ILogger<T>>()));
+            return s_category = CategoryName.Of(ServiceContract.NameOf<ILogger<T>>());
         }
 
         Caller IFilteredLogger.CallerAt(LogLevel level) => Caller.Of(_logger, level);
