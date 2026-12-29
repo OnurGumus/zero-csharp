@@ -68,7 +68,7 @@ public static class Program
         Check("in static fields", Statics());
         Check("of a class without objects", Which(typeof(NeverMade)) == "never made" && Which(type) == "another" &&
             Which(typeof(IFormattable)) == "an interface" && Kept.Same());
-        Check("no type", Type.GetTypeFromHandle(Opaque(1) == 1 ? default(RuntimeTypeHandle) : default) is null);
+        Check("no type", Type.GetTypeFromHandle(Opaque(default(RuntimeTypeHandle))) is null);
         Section("types");
     }
 
