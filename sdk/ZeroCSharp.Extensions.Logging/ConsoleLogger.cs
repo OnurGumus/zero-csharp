@@ -131,19 +131,23 @@ namespace Microsoft.Extensions.Logging.Console
             // Not the program's: a logger that passes a message on may have made the formatter in its call.
             CollectionHome here = CollectionHome.Here();
             Temporary.Scope round = Round.Open(); // no finally: see Round
-            string? message;
-            if (ReferenceEquals(formatter, LoggerExtensions.Text)) message = state!.Text(caller);
+            string? message, original;
+            if (ReferenceEquals(formatter, LoggerExtensions.Text)) original = message = state!.Text(caller);
             else
+            {
                 using (here.Enter()) message = formatter(state!, exception);
-            if (message != null || exception != null) Print(level, id, state!, message, exception, scopes, caller);
+                // JSON shows the text of the message too if the formatter gives another.
+                original = settings.IsJson && (message != null || exception != null) ? state?.Text(caller) : null;
+            }
+            if (message != null || exception != null) Print(level, id, state!, message, original, exception, scopes, caller);
             round.Dispose();
         }
 
-        void Print(LogLevel level, EventId id, LogValues state, string? message, Exception? exception, LogScopes? scopes, Caller caller)
+        void Print(LogLevel level, EventId id, LogValues state, string? message, string? original, Exception? exception, LogScopes? scopes, Caller caller)
         {
             bool error = level >= settings.Logger.LogToStandardErrorThreshold;
             List<object>? open = IncludeScopes ? scopes?.List() : null;
-            string text = settings.IsJson ? Json(level, id, state, message, exception, open, caller)
+            string text = settings.IsJson ? Json(level, id, state, message, original, exception, open, caller)
                 : Simple(level, id, message, exception, open, error ? errorColors : colors, caller);
             lock (s_console)
             {
@@ -230,7 +234,7 @@ namespace Microsoft.Extensions.Logging.Console
             return exception.StackTrace is { } trace ? text + line + "   " + trace : text;
         }
 
-        string Json(LogLevel level, EventId id, LogValues? state, string? message, Exception? exception, List<object>? scopes, Caller caller)
+        string Json(LogLevel level, EventId id, LogValues? state, string? message, string? original, Exception? exception, List<object>? scopes, Caller caller)
         {
             JsonConsoleFormatterOptions options = settings.Json;
             using var bytes = new MemoryStream();
@@ -250,6 +254,7 @@ namespace Microsoft.Extensions.Logging.Console
                 if (state != null)
                 {
                     json.WriteStartObject("State");
+                    if (original != message) json.WriteString("Message", original);
                     for (int i = 0; i < state.Count; i++) WriteItem(json, state[i], caller);
                     json.WriteEndObject();
                 }
@@ -295,6 +300,8 @@ namespace Microsoft.Extensions.Logging.Console
                 case uint value: json.WriteNumberValue(value); break;
                 case long value: json.WriteNumberValue(value); break;
                 case ulong value: json.WriteNumberValue(value); break;
+                // JSON has no NaN and no infinity: they are written as text. .NET 11.0
+                // throws there; its next version writes text too.
                 case float value when float.IsFinite(value): json.WriteNumberValue(value); break;
                 case double value when double.IsFinite(value): json.WriteNumberValue(value); break;
                 case decimal value: json.WriteNumberValue(value); break;

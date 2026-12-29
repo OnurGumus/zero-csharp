@@ -368,6 +368,8 @@ first scope opens.
   before it, and with offsets instead of a stack trace of method names.
 - **The console writes at once.** .NET writes from a thread of its own, a little later. Here the line is out when the
   call returns.
+- **`NaN` and infinity in JSON** are written as text: `"NaN"`. .NET 11.0 throws an exception for them; its next
+  version writes text too.
 - **Settings know the console only.** A section such as `Logging:File:LogLevel` for a provider of your own has no
   effect, because the program doesn't know the names of its classes. Write
   `AddFilter<FileProvider>("Shop", LogLevel.Error)` instead. `[ProviderAlias]` is missing for the same reason.

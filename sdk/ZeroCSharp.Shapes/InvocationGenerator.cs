@@ -130,6 +130,13 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 {
                     Add(arguments[i], TypeKind.Enum, certain: false);
                     Add(Item(arguments[i]), TypeKind.Enum, certain: false);
+                    // One that surely reaches a message is worth a warning if it's hidden.
+                    if ((NeedsTable(arguments[i]) || Item(arguments[i]) is { } item && NeedsTable(item)) &&
+                        LogsText(model.Compilation, code, i, new HashSet<ISymbol>(SymbolEqualityComparer.Default)))
+                    {
+                        Add(arguments[i], TypeKind.Enum);
+                        Add(Item(arguments[i]), TypeKind.Enum);
+                    }
                 }
                 if (!NeedsTable(arguments[i]) || !UsesText(model.Compilation, code, i, new HashSet<ISymbol>(SymbolEqualityComparer.Default)))
                     continue;
@@ -336,6 +343,39 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 if (Mentions(BoxedType(model, node), parameter) || Mentions(CombinedType(model, node), parameter))
                     return true;
             }
+        }
+        return false;
+    }
+
+    // Whether generic code hands its parameter to a log message, itself or
+    // through other generic code of the program: as a T, a T[] or a List<T>.
+    static bool LogsText(Compilation compilation, ISymbol code, int index, HashSet<ISymbol> seen)
+    {
+        if (code is IMethodSymbol { ReducedFrom: { } extension }) code = extension;
+        code = code.OriginalDefinition;
+        if (code is IMethodSymbol log && Logs(log)) return true;
+        if (!FromProgram(code)) return false;
+        var parameters = code is IMethodSymbol m ? m.TypeParameters : ((INamedTypeSymbol)code).TypeParameters;
+        if (index >= parameters.Length || !seen.Add(parameters[index])) return false;
+        var parameter = parameters[index];
+        bool Shown(ITypeSymbol? type) => Mentions(type, parameter) || Mentions(Item(type), parameter);
+        bool Any(ISymbol inner, ImmutableArray<ITypeSymbol> arguments)
+        {
+            for (int i = 0; i < arguments.Length; i++)
+                if (Shown(arguments[i]) && LogsText(compilation, inner, i, seen)) return true;
+            return false;
+        }
+        foreach (var reference in code.DeclaringSyntaxReferences)
+        {
+            if (FromLibrary(reference.SyntaxTree)) continue;
+#pragma warning disable RS1030 // the generic code can be in another file
+            var model = compilation.GetSemanticModel(reference.SyntaxTree);
+#pragma warning restore RS1030
+            foreach (var call in reference.GetSyntax().DescendantNodes().OfType<InvocationExpressionSyntax>())
+                if (model.GetSymbolInfo(call).Symbol is IMethodSymbol method &&
+                    (Any(method, method.TypeArguments) || Any(method.ContainingType, method.ContainingType.TypeArguments) ||
+                     Logs(method) && call.ArgumentList.Arguments.Any(a => Shown(model.GetTypeInfo(a.Expression).Type))))
+                    return true;
         }
         return false;
     }

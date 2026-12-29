@@ -12,6 +12,8 @@ Measure.Growth("values", text, 0, static (log, i) => log.LogInformation("{I} {D}
 Measure.Growth("json", json, 0, static (log, i) => log.LogInformation("{I} {D} {S} {B}", i, i * 0.5, "text", true));
 Measure.Growth("date", json, 0, static (log, i) => log.LogInformation("{T:yyyy-MM-dd} {G}", DateTime.UnixEpoch, default(Guid)));
 Measure.Growth("exception", json, 0, static (log, i) => log.LogError(Measure.Error, "failed {I}", i));
+// .NET 11.0 throws for these in JSON, its next version writes them as text.
+Measure.Growth("no numbers", json, 0, static (log, i) => log.LogInformation("{D} {F}", double.NaN, float.NegativeInfinity));
 Measure.Growth("hidden", text, 0, static (log, i) => log.LogDebug("hidden {I}", i));
 Measure.Growth("unused scope", text, 0, static (log, i) => { using (log.BeginScope("request {I}", i)) { } });
 Measure.Growth("native numbers", json, 0, static (log, i) => log.LogInformation("{I} {U} {H}", (nint)i, (nuint)7, (Half)1.5));

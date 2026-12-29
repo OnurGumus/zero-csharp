@@ -282,6 +282,15 @@ disposed
 N Trace shown
   {OriginalFormat}=shown
 disposed
+== another text
+{"EventId":0,"LogLevel":"Information","Category":"T","Message":"mine: number 1 b","State":{"Message":"number 1 b","A":1,"B":"b","{OriginalFormat}":"number {A} {B}"},"Scopes":[]}
+{"EventId":0,"LogLevel":"Information","Category":"T","Message":"mine: plain","State":{"Message":"plain","{OriginalFormat}":"plain"},"Scopes":[]}
+{"EventId":0,"LogLevel":"Error","Category":"T","Message":"mine: with an error 2","Exception":"failed","State":{"Message":"with an error 2","A":2,"{OriginalFormat}":"with an error {A}"},"Scopes":[]}
+{"EventId":0,"LogLevel":"Information","Category":"T","Message":"same 3","State":{"A":3,"{OriginalFormat}":"same {A}"},"Scopes":[]}
+{"EventId":0,"LogLevel":"Error","Category":"T","Message":null,"Exception":"failed","State":{"Message":"none 4","A":4,"{OriginalFormat}":"none {A}"},"Scopes":[]}
+== another text, for people
+info: T[0]
+      mine: number 1
 == no state
 fail: N[3]
       failed

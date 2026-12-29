@@ -1183,7 +1183,54 @@ test_log_extensions() {
     if ! grep -q '^order 1|order 1 as x|line 2|own error 1.5|asked for own3' "$LOG" || ! grep -q '^20 errors in the writer' "$LOG"; then
         fail "$name" "the program's own code lost what it kept"; return
     fi
+    if ! grep -q '"State":{"D":"NaN","F":"-Infinity"' "$LOG"; then fail "$name" "NaN in JSON"; return; fi
     if [ "$(tr -d '\r' < "$LOG" | grep -cE '^      thread [0-3] [0-9]+$')" != 4000 ]; then fail "$name" "threads cut each other's lines"; return; fi
+    pass "$name"
+
+    # A private enum prints its number: the build says so, also where generic
+    # code logs it, but not for one that generic code never logs.
+    name="Microsoft.Extensions.Logging of private enums"
+    dir=$(fixture logguide loghidden)
+    cat > "$dir/Program.cs" <<'EOF'
+using System.Collections.Generic;
+using Microsoft.Extensions.Logging;
+
+Shop.Run(LoggerFactory.Create(b => b.AddConsole()).CreateLogger("Hidden"));
+
+static class Shop
+{
+    enum Direct { None, One }
+    enum Value { None, One }
+    enum Item { None, One }
+    enum Kept { None, One }
+    enum Box { None, One }
+    enum Silent { None, One }
+
+    static void Note<T>(ILogger log, T value) => Pass(log, value);
+    static void Pass<T>(ILogger log, T value) => log.LogInformation("note {A}", value);
+    static void All<T>(ILogger log, List<T> values) => log.LogInformation("all {A}", values);
+    static void Many<T>(ILogger log, T value) => log.LogInformation("many {A}{B}{C}{D}{E}{F}{G}", 0, 0, 0, 0, 0, 0, value);
+    static bool Same<T>(ILogger log, T a, T b) { log.LogInformation("same"); return EqualityComparer<T>.Default.Equals(a, b); }
+
+    sealed class Holds<T>(T value) { public void Write(ILogger log) => log.LogInformation("holds {A}", value); }
+
+    public static void Run(ILogger log)
+    {
+        log.LogInformation("direct {A}", Direct.One);
+        Note(log, Value.One);
+        All(log, new List<Item> { Item.One });
+        Many(log, Kept.One);
+        new Holds<Box>(Box.One).Write(log);
+        Same(log, Silent.One, Silent.None);
+    }
+}
+EOF
+    if ! run_in "$dir" loghidden run || ! grep -q 'holds 1' "$LOG"; then fail "$name" "loghidden failed"; return; fi
+    local hidden
+    for hidden in Direct Value Item Kept Box; do
+        if ! grep -q "ZERO038.*Shop.$hidden" "$LOG"; then fail "$name" "no ZERO038 for $hidden"; return; fi
+    done
+    if grep -q "ZERO038.*Shop.Silent" "$LOG"; then fail "$name" "ZERO038 for an enum that isn't logged"; return; fi
     pass "$name"
 
     # A provider that keeps everything finds it unharmed after the scope.

@@ -207,6 +207,18 @@ using (var factory = new LoggerFactory())
 }
 foreach (string line in own.Lines) Console.WriteLine(line);
 
+// A logger can pass messages on with a text of its own.
+Part("another text", b => b.AddJsonConsole(o => o.IncludeScopes = true), f =>
+{
+    ILogger log = new Prefix(f.CreateLogger("T"));
+    log.LogInformation("number {A} {B}", 1, "b");
+    log.LogInformation("plain");
+    log.LogError(new Failed(), "with an error {A}", 2);
+    new Prefix(f.CreateLogger("T"), "").LogInformation("same {A}", 3);
+    new Prefix(f.CreateLogger("T"), null).LogError(new Failed(), "none {A}", 4);
+    new Prefix(f.CreateLogger("T"), null).LogError("not shown {A}", 5);
+});
+Part("another text, for people", b => b.AddConsole(), f => new Prefix(f.CreateLogger("T")).LogInformation("number {A}", 1));
 Part("no state", b => b.AddConsole(), f => NoState(f.CreateLogger("N")));
 Part("no state, JSON", b => b.AddJsonConsole(), f => NoState(f.CreateLogger("N")));
 
@@ -394,6 +406,21 @@ class AgainProvider : ILoggerProvider, ILogger
         Count++;
         Again = () => To!.Log(logLevel, eventId, state, exception, formatter);
     }
+}
+
+class Prefix(ILogger to, string? prefix = "mine: ") : ILogger
+{
+    public bool IsEnabled(LogLevel logLevel) => to.IsEnabled(logLevel);
+#if ZERO && !ZERO_DOTNET
+    public IDisposable? BeginScope(object state) => to.BeginScope(state);
+    public void Log(LogLevel logLevel, EventId eventId, LogValues state, Exception? exception,
+        Func<LogValues, Exception?, string> formatter)
+#else
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => to.BeginScope(state);
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+        Func<TState, Exception?, string> formatter)
+#endif
+        => to.Log(logLevel, eventId, state, exception, (s, e) => prefix == null ? null! : prefix + formatter(s, e));
 }
 
 class KeepProvider(List<string>? lines = null, bool enabled = true) : ILoggerProvider
