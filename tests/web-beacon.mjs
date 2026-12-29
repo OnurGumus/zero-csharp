@@ -5,7 +5,13 @@ import { readFileSync } from "node:fs";
 
 const read = name => readFileSync(process.argv[2] + "/" + name);
 const wasm = read("Beacon.wasm");
-const total = wasm.length + read("game.js").length + read("index.html").length;
+const js = read("game.js").length;
+const html = read("index.html");
+const total = wasm.length + js + html.length;
+const bytes = n => n.toLocaleString("en-US");
+assert(html.includes(`${bytes(wasm.length)} bytes of WASM`));
+assert(html.includes(`+ ${bytes(js)} JS + ${bytes(html.length)} HTML`));
+assert(html.includes(`${bytes(total)} bytes</b> uncompressed`));
 const game = new WebAssembly.Module(wasm);
 assert.deepEqual(WebAssembly.Module.imports(game), []);
 assert(wasm.length < 2000, "Beacon should fit in 2 KB of uncompressed WASM");
@@ -38,11 +44,17 @@ function solve(seed) {
     assert.equal(seen.size, 71); // 36 rooms and 35 connecting passages
     const route = queue.find(([x, y]) => x === 11 && y === 11)[2];
 
-    // A second at full reverse should stop against the starting wall.
+    // Walk into the starting wall. Another half second of reverse should
+    // leave the camera still, and walking away should move it again.
     const initial = pixels.slice();
-    for (let i = 0; i < 20; i++) assert.equal(frame(50, 8), 0);
+    for (let i = 0; i < 10; i++) assert.equal(frame(50, 8), 0);
     assert.equal(tile(1, 1), 0xffedff57);
-    assert(!pixels.every((pixel, i) => pixel === initial[i]));
+    const stopped = pixels.slice();
+    assert(pixels.some((pixel, i) => pixel !== initial[i]));
+    for (let i = 0; i < 10; i++) frame(50, 8);
+    assert(pixels.every((pixel, i) => pixel === stopped[i]));
+    frame(50, 2);
+    assert(pixels.some((pixel, i) => pixel !== stopped[i]));
 
     new Uint8Array(memory.buffer, address).fill(0);
     let heading = 0, won = 0;

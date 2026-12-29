@@ -1,11 +1,12 @@
 <!doctype html>
-<html lang="en">
-<meta name="viewport" content="width=device-width">
+<html lang=en>
+<meta name=viewport content="width=device-width">
 <title>Beacon</title>
-<body style="background:#0a0b19;color:#afffee;text-align:center;font:16px monospace">
-<h1>B E A C O N</h1>
-<canvas id="view" width=640 height=480 style="max-width:100%;touch-action:none"></canvas>
-<p>Arrows or hold an edge
-<p id="goal">Reach the amber gate
-<p><a href="../" style="color:inherit">Zero C#</a>
-<script type="module" src="game.js"></script>
+<body style="background:#0a0b19;color:#afffee;text-align:center;text-wrap:balance;font:16px monospace">
+<p>B E A C O N / <a href="../" style="color:inherit">Zero C#</a>
+<h1 style="color:#ffb34c;font-size:min(8vw,36px)">@WASM@ bytes of WASM</h1>
+<p>+ @JS@ JS + @HTML@ HTML = <b>@TOTAL@ bytes</b> uncompressed
+<p><canvas id=view width=640 height=480 style="max-width:100%;touch-action:none"></canvas>
+<p id=goal>Reach the amber gate
+<p>Arrow keys or hold an edge
+<script type=module src="game.js"></script>

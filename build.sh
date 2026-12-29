@@ -1299,7 +1299,10 @@ build_wasm_link() {
                 -Wl,--strip-all,--compress-relocations,--fatal-warnings -o "bin/wasm/$name.wasm"
             local page=bin/wasm/$name
             mkdir -p "$page"
-            cp "bin/wasm/$name.wasm" "web/$name/wwwroot/"* "$page/"
+            cp "bin/wasm/$name.wasm" "web/$name/wwwroot/game.js" "$page/"
+            LC_ALL=C awk -v wasm="$(wc -c < "$page/$name.wasm")" \
+                -v js="$(wc -c < "$page/game.js")" -f "web/$name/sizes.awk" \
+                "web/$name/wwwroot/index.html" > "$page/index.html"
             continue
         fi
         local web=()
