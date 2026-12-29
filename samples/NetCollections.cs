@@ -56,8 +56,34 @@ public static class Program
         return text.ToString();
     }
 
+    static void Arrays()
+    {
+        object[] strings = new string[] { "a", "b" };
+        var copy = (object[])strings.Clone();
+        Check("clone keeps the runtime type", copy is string[] && copy != strings && copy[0] == strings[0]);
+        int[] keys = [2, 1, 2, -1];
+        var original = (int[])keys.Clone();
+        string[] values = ["a", "b", "c", "d", "extra"];
+        Array.Sort(keys, values);
+        Check("paired sort", keys[0] == -1 && values[0] == "d" && keys[1] == 1 && values[1] == "b"
+            && keys[2] == 2 && keys[3] == 2 && values[2] == "a" && values[3] == "c" && values[4] == "extra");
+        Check("clone is independent", original[0] == 2 && original[3] == -1);
+        Check("index of", Array.IndexOf(keys, 2) == 2 && Array.IndexOf(keys, 3) == -1);
+        Array.Sort(original);
+        Array.Sort(keys, (a, b) => b.CompareTo(a));
+        var doubled = Array.ConvertAll(keys, n => 2 * n);
+        Check("sort and convert", original[0] == -1 && doubled[0] == 4 && doubled[3] == -2);
+        var pair = new Tuple<string, int>("x", 1);
+        var equal = new Tuple<string, int>("x", 1);
+        Check("reference pairs", pair != equal && pair.Equals(equal) && pair.GetHashCode() == equal.GetHashCode()
+            && pair.ToString() == "(x, 1)" && ((IComparable)pair).CompareTo(new Tuple<string, int>("x", 2)) < 0);
+        Check("binary scaling", Math.ILogB(double.Epsilon) == -1074 && Math.ScaleB(double.Epsilon, 1074) == 1);
+        Section("arrays, tuples and scaling");
+    }
+
     public static int Main()
     {
+        Arrays();
         Lists();
         Dictionaries();
         Sets();

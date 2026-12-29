@@ -45,6 +45,80 @@ namespace System
         internal abstract void ClearItems();
         internal abstract void CopyItemsTo(Array destination, int index);
 
+        /// <summary>A shallow copy with the same runtime element type.</summary>
+        public unsafe object Clone()
+        {
+            var copy = Unsafe.As<Array>(Runtime.RuntimeExports.RhpNewArray(m_pEEType, Length));
+            SpanHelpers.Memmove(ref copy.Data, ref Data, (nuint)Length * m_pEEType->ComponentSize);
+            return copy;
+        }
+
+        public static int IndexOf<T>(T[] array, T value)
+        {
+            if (array == null)
+                throw new ArgumentNullException(nameof(array));
+            var comparer = EqualityComparer<T>.Default;
+            for (int i = 0; i < array.Length; i++)
+                if (comparer.Equals(array[i], value)) return i;
+            return -1;
+        }
+
+        public static TOutput[] ConvertAll<TInput, TOutput>(TInput[] array, Converter<TInput, TOutput> converter)
+        {
+            if (array == null)
+                throw new ArgumentNullException(nameof(array));
+            if (converter == null)
+                throw new ArgumentNullException(nameof(converter));
+            var result = new TOutput[array.Length];
+            for (int i = 0; i < array.Length; i++)
+                result[i] = converter(array[i]);
+            return result;
+        }
+
+        // Sorting only permutes existing elements, even for a covariant array.
+        public static void Sort<T>(T[] array)
+        {
+            if (array == null)
+                throw new ArgumentNullException(nameof(array));
+            ArraySortHelper.Sort(ArrayTypeCheck.Own(array, 0, array.Length), Comparer<T>.Default);
+        }
+
+        public static void Sort<T>(T[] array, Comparison<T> comparison)
+        {
+            if (array == null)
+                throw new ArgumentNullException(nameof(array));
+            if (comparison == null)
+                throw new ArgumentNullException(nameof(comparison));
+            ArraySortHelper.Sort(ArrayTypeCheck.Own(array, 0, array.Length), comparison);
+        }
+
+        private readonly struct ByKey<TKey, TValue> : ISortComparer<(TKey, TValue)>
+        {
+            public int Compare((TKey, TValue) x, (TKey, TValue) y) =>
+                Comparer<TKey>.Default.Compare(x.Item1, y.Item1);
+        }
+
+        /// <summary>Permutes the corresponding items together with their keys.</summary>
+        public static void Sort<TKey, TValue>(TKey[] keys, TValue[]? items)
+        {
+            if (keys == null)
+                throw new ArgumentNullException(nameof(keys));
+            if (items == null)
+            {
+                Sort(keys);
+                return;
+            }
+            if (items.Length < keys.Length)
+                throw new ArgumentException("The items array is shorter than the keys array.");
+            if (keys.Length < 2) return;
+            var pairs = new (TKey, TValue)[keys.Length];
+            for (int i = 0; i < pairs.Length; i++)
+                pairs[i] = (keys[i], items[i]);
+            ArraySortHelper.IntrospectiveSort(new Span<(TKey, TValue)>(pairs), new ByKey<TKey, TValue>());
+            for (int i = 0; i < pairs.Length; i++)
+                (keys[i], items[i]) = pairs[i];
+        }
+
         /// <summary>Reverses the elements in place.</summary>
         public static void Reverse<T>(T[] array)
         {
