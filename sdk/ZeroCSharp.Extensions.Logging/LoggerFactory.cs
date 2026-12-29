@@ -24,12 +24,12 @@ namespace Microsoft.Extensions.Logging
         Caller CallerAt(LogLevel level);
         /// <summary>Whether anything shows the scopes.</summary>
         bool UsesScopes { get; }
-        /// <summary>The logger that this one passes everything to, or itself.</summary>
-        ILogger Target { get; }
     }
 
     /// <summary>A category for a class: ILogger&lt;Orders&gt; writes as Shop.Orders.</summary>
-    public class Logger<T> : ILogger<T>, IFilteredLogger
+    // Sealed, not as in .NET: a class that derives from it and has a Log of its
+    // own would get a message without the copies that it may keep.
+    public sealed class Logger<T> : ILogger<T>, IFilteredLogger
     {
         readonly ILogger _logger;
 
@@ -53,15 +53,14 @@ namespace Microsoft.Extensions.Logging
 
         Caller IFilteredLogger.CallerAt(LogLevel level) => Caller.Of(_logger, level);
         bool IFilteredLogger.UsesScopes => _logger is not IFilteredLogger { UsesScopes: false };
-        ILogger IFilteredLogger.Target => _logger is IFilteredLogger filtered ? filtered.Target : _logger;
         public bool IsEnabled(LogLevel logLevel)
         {
             // Another factory's logger may keep what it makes to answer.
             using (Caller.EnterHeap()) return _logger.IsEnabled(logLevel);
         }
-        public IDisposable? BeginScope(object state) => _logger.BeginScope(state);
+        public IDisposable? BeginScope(object state) => Caller.Begin(_logger, state);
         public void Log(LogLevel logLevel, EventId eventId, LogValues state, Exception? exception,
-            Func<LogValues, Exception?, string> formatter) => _logger.Log(logLevel, eventId, state, exception, formatter);
+            Func<LogValues, Exception?, string> formatter) => Caller.Log(_logger, logLevel, eventId, state, exception, formatter);
     }
 
     static class CategoryName
@@ -293,7 +292,6 @@ namespace Microsoft.Extensions.Logging
         internal Sink[] Sinks = [];
 
         public Caller CallerAt(LogLevel level) => Caller.Of(this, Volatile.Read(ref Sinks), level);
-        public ILogger Target => this;
 
         public bool UsesScopes
         {

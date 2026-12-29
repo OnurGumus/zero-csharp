@@ -407,16 +407,8 @@ namespace Microsoft.Extensions.Logging
         public static IDisposable? BeginScope(this ILogger logger, string messageFormat, params object?[]? args) =>
             Shown(logger) ? Begin(logger, messageFormat, args) : NullScope.Instance;
 
-        // A factory's logger copies the values for those that may keep them. A
-        // logger without one gets copies here, as in Write.
-        static IDisposable? Begin(ILogger logger, string messageFormat, object?[]? args)
-        {
-            ILogger target = logger is IFilteredLogger filtered ? filtered.Target : logger;
-            if (target is IFilteredLogger or IKeepsNothing) return logger.BeginScope(new LogValues(messageFormat, args));
-            Caller caller = Caller.Here();
-            using var own = Caller.EnterHeap();
-            return logger.BeginScope(new LogValues(Caller.Copy(messageFormat), caller.Copy(args)));
-        }
+        static IDisposable? Begin(ILogger logger, string messageFormat, object?[]? args) =>
+            Caller.Begin(logger, new LogValues(messageFormat, args));
 
         static bool Shown(ILogger logger)
         {

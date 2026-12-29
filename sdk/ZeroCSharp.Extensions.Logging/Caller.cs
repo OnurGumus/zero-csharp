@@ -141,6 +141,31 @@ namespace Microsoft.Extensions.Logging
                 new LogValues(this, Copy(message), Copy(values)), error, formatter);
         }
 
+        /// <summary>
+        /// Log and BeginScope of a logger that another one passes its calls to. A factory's copies
+        /// for its providers. One of the program's own may keep everything, unless it says it doesn't.
+        /// </summary>
+        internal static void Log(ILogger logger, LogLevel level, EventId id, LogValues state, Exception? error,
+            Func<LogValues, Exception?, string> formatter)
+        {
+            if (logger is IFilteredLogger or IKeepsNothing) logger.Log(level, id, state, error, formatter);
+            else if (state is { IsCopy: false }) state.LogCopy(Here(), logger, level, id, error, formatter);
+            else
+            {
+                // The name may be a scoped service's, wherever new objects go now.
+                using var own = EnterHeap();
+                logger.Log(level, id.Name is { } name ? new EventId(id.Id, Copy(name)) : id, state, error, formatter);
+            }
+        }
+
+        internal static IDisposable? Begin(ILogger logger, object state)
+        {
+            if (logger is IFilteredLogger or IKeepsNothing) return logger.BeginScope(state);
+            object kept = Here().Kept(state);
+            using var own = EnterHeap();
+            return logger.BeginScope(kept);
+        }
+
         /// <summary>Values that only zerocore formats, which keeps nothing.</summary>
         static bool IsPlain(object value) => value is string or int or long or bool or double or float or decimal
             or char or byte or sbyte or short or ushort or uint or ulong or nint or nuint or Half or Enum

@@ -55,10 +55,12 @@ for (int i = 0; i < 20; i++)
     using (var scope = makers.CreateScope()) scope.ServiceProvider.GetRequiredService<Maker>();
 
 // A scope of a logger without a factory, or with a factory of the program's.
+kept.Clear();
 var openers = new ServiceCollection().AddSingleton(kept).AddScoped<Opens>().BuildServiceProvider();
 for (int i = 0; i < 20; i++)
-    using (var scope = openers.CreateScope()) scope.ServiceProvider.GetRequiredService<Opens>();
+    using (var scope = openers.CreateScope()) scope.ServiceProvider.GetRequiredService<Opens>().Later();
 kept.PrintScopes();
+kept.Print();
 
 // A factory of the program's that keeps the loggers it makes for scoped services.
 var keeper = new Keeper();
@@ -430,14 +432,22 @@ sealed class Keeper : ILoggerFactory
 sealed class Opens
 {
     static int s_count;
+    readonly ILogger? _log;
     readonly string _text = "text " + ++s_count + " made in the scope";
     public Opens(Kept kept)
     {
         if (s_count != 1) return;
         kept.BeginScope("direct {Text} {Number}", _text, s_count + 1.5);
         kept.BeginScope("array {Text} {Other}", new object[] { _text, s_count + 2.5 });
-        new Logger<Opens>(new Plain(kept)).BeginScope(_text + " {Number}", s_count + 3.5);
+        ILogger log = _log = new Logger<Opens>(new Plain(kept));
+        log.BeginScope(_text + " {Number}", s_count + 3.5);
+        log.BeginScope((object)(_text + " as it is"));
+        log.Log(LogLevel.Warning, new EventId(5, _text + "!"), new LogValues(_text + " {Number}", s_count + 4.5), null,
+            static (values, _) => "own " + values);
     }
+
+    // New objects go to the heap here, but the text is still the scope's.
+    public void Later() => _log?.Log(LogLevel.Information, new EventId(8, _text), null!, null, static (_, _) => "no values");
 
     sealed class Plain(ILogger logger) : ILoggerFactory
     {

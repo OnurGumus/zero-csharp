@@ -376,6 +376,8 @@ first scope opens.
 - **Settings know the console only.** A section such as `Logging:File:LogLevel` for a provider of your own has no
   effect, because the program doesn't know the names of its classes. Write
   `AddFilter<FileProvider>("Shop", LogLevel.Error)` instead. `[ProviderAlias]` is missing for the same reason.
+- **`Logger<T>` is sealed.** Write a class that implements `ILogger` and passes its calls to a `Logger<T>` instead of
+  deriving from it.
 - **A failing provider** makes the call throw an `InvalidOperationException`. .NET throws an `AggregateException`.
 - **Not every call works in a temporary scope.** See [the list above](#log-inside-a-temporary-scope).
 - **Not included:** `[LoggerMessage]`, `LoggerMessage.Define`, the systemd format, formatters of your own, and reading
