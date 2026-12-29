@@ -21,6 +21,17 @@ static class Beacon
         return ((bits >> room ^ u) & 1) != 0;
     }
 
+    // A half-tile square overlaps at most four cells. Keep all four corners
+    // clear so a wall seam cannot expand to fill the camera at close range.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static bool Clear(float x, float y, int seed)
+    {
+        int left = (int)(x - 0.25f), right = (int)(x + 0.25f);
+        int top = (int)(y - 0.25f), bottom = (int)(y + 0.25f);
+        return !(Wall(left, top, seed) | Wall(right, top, seed) |
+            Wall(left, bottom, seed) | Wall(right, bottom, seed));
+    }
+
     public static void Main() { }
 
     // The host supplies elapsed milliseconds (0..50) and 640x480 RGBA pixels.
@@ -53,8 +64,8 @@ static class Beacon
         dx = a * scale;
         dy = b * scale;
         float nx = x + dx * walk, ny = y + dy * walk;
-        if (!Wall((int)nx, (int)y, seed)) x = nx;
-        if (!Wall((int)x, (int)ny, seed)) y = ny;
+        if (Clear(nx, y, seed)) x = nx;
+        if (Clear(x, ny, seed)) y = ny;
 
         unsafe
         {
@@ -135,7 +146,7 @@ static class Beacon
                 else if (t < -153 || t > 150)
                     color = 0xedff57;
                 else
-                    color = 0x261407 + (panel < 3 || (t & 63) < 2
+                    color = 0x261407 + (panel < 3 || (t & 63) == 32
                         ? 0 : light * 0x030200);
 
                 // Reject a wrapped address before the store. This also lets

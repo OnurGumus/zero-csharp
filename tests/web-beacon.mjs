@@ -72,4 +72,28 @@ function solve(seed) {
 }
 
 for (const seed of [0, -1, 0x58a139cd]) solve(seed);
+
+// These two approaches used to put the camera within 0.002 tiles of a
+// wall. Its horizontal seam then filled all 480 pixels of the center ray.
+function checkSeams(approach) {
+    let dark = 0;
+    for (let row = 0; row < 480; row++)
+        if (pixels[row * 640 + 320] === 0xff261407) dark++;
+    assert(dark > 0 && dark < 20, `${approach}: ${dark} seam pixels`);
+}
+
+const step = (ms, keys) => render(ms, keys, address, 0);
+new Uint8Array(memory.buffer, address).fill(0);
+for (let i = 0; i < 69; i++) step(50, 2);
+step(49.6, 2);
+checkSeams("straight wall");
+
+new Uint8Array(memory.buffer, address).fill(0);
+for (let i = 0; i < 7; i++) step(400 * Math.tan(Math.PI / 28), 4);
+for (let i = 0; i < 4; i++) step(50, 2);
+step(35.3, 2);
+checkSeams("diagonal corner");
+for (let i = 0; i < 10; i++) step(50, 2);
+assert.equal(tile(3, 1), 0xffedff57, "slide along the wall");
+
 console.log(`ok   Beacon (${wasm.length} bytes WASM, ${total} bytes including HTML and JS)`);
