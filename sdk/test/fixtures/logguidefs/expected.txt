@@ -19,3 +19,7 @@ info: Enums[0]
       123456 Oak
 info: Enums[0]
       own list Owl
+info: Enums[0]
+      one p, q
+info: Enums[0]
+      two 5 r

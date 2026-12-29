@@ -12,6 +12,31 @@ static class FormattedTypes
 {
     internal const string LogMethods = "Microsoft.Extensions.Logging.LoggerExtensions";
 
+    const string LoggingPackage = "ZeroCSharp.Extensions.Logging";
+
+    // Whether the program can log: itself, or through a library that it gives
+    // its values to, as in "note log Color.Red". C# programs ask the same with
+    // GetTypeByMetadataName, but fsc writes down only the references it used.
+    internal static bool Logs(ModuleDefinition module)
+    {
+        var seen = new HashSet<string>();
+        bool Uses(ModuleDefinition module)
+        {
+            foreach (var name in module.AssemblyReferences)
+            {
+                if (name.Name == LoggingPackage) return true;
+                if (name.Name is "BflatLib" or "System.Private.CoreLib" or "FSharp.Core" or "FSharp.Control" || !seen.Add(name.Name)) continue;
+                try
+                {
+                    if (module.AssemblyResolver.Resolve(name) is { } library && Uses(library.MainModule)) return true;
+                }
+                catch (AssemblyResolutionException) { } // not one of the program's libraries
+            }
+            return false;
+        }
+        return Uses(module);
+    }
+
     // A box, or a direct call of ToString.
     internal static TypeReference? Of(Op op) => op.Operand is TypeReference t &&
         (op.OpCode.Code == Code.Box || (op.OpCode.Code == Code.Constrained &&
@@ -71,7 +96,7 @@ static class FormattedTypes
             }
 
         foreach (var type in logged) yield return type;
-        if (module.GetMemberReferences().Any(m => m.DeclaringType.FullName == LogMethods))
+        if (Logs(module))
             foreach (var type in Items(module)) yield return type;
 
         // From each formatted parameter back to the types given for it.

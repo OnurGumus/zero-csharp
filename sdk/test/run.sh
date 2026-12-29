@@ -1219,6 +1219,11 @@ test_log_extensions() {
         ! grep -q 'ZERO036: Work.Send .*may call Mine.IsEnabled' "$LOG"; then
         fail "$name" "a library asked a logger that keeps what it makes"; return
     fi
+    # Its generic code logs the enums of an F# program by name.
+    dir=$(fixture loglibrary loglibraryfs)
+    if ! run_in "$dir/AppFSharp" loglibraryfs run || ! grep -q "note Red" "$LOG" || ! grep -q "note Small, Large" "$LOG"; then
+        fail "$name" "an F# enum that a library logs lost its name"; return
+    fi
     pass "$name"
 
     name="Microsoft.Extensions.Logging on WebAssembly"

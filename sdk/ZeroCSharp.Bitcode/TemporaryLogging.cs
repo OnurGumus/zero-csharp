@@ -48,7 +48,7 @@ static partial class TemporaryCheck
                 ? throw Unknown(method, op, $"ILogger.IsEnabled, which may call {own}")
                 : default(Value);
         if (!FromLogging(call, LogMethods) || call.HasThis || !call.Name.StartsWith("Log")) return null;
-        if (call.Parameters[^1].ParameterType is ArrayType)
+        if (call.Parameters.Any(p => p.ParameterType is ArrayType))
             throw Unknown(method, op, "a log message with an array of values. Pass up to six values");
         if (call is GenericInstanceMethod { GenericArguments: var types } &&
             types.FirstOrDefault(t => !LogScalar(t)) is { } type)

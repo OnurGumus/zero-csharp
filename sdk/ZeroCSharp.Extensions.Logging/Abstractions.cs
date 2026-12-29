@@ -226,6 +226,7 @@ namespace Microsoft.Extensions.Logging.Abstractions
         public IDisposable? BeginScope(object state) => NullScope.Instance;
         Caller IFilteredLogger.CallerAt(LogLevel level) => Caller.Nobody();
         bool IFilteredLogger.UsesScopes => false;
+        ILogger IFilteredLogger.Target => this;
     }
 
     public sealed class NullLogger<T> : NullLogger, ILogger<T>

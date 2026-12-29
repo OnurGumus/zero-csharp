@@ -26,10 +26,11 @@ sealed class FSharpInvocations(ModuleDefinition module, ModuleDefinition core)
     // String.Format("{0}", access) has only the box to show for itself.
     internal static bool Needed(ModuleDefinition module) =>
         module.GetMemberReferences().OfType<MethodReference>().Any(call => Multicast(call) ||
-            call.DeclaringType.FullName is EnumType or FormattedTypes.LogMethods || call.Name == "ToString") ||
+            call.DeclaringType.FullName == EnumType || call.Name == "ToString") ||
         module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody).SelectMany(m => m.Body.Instructions)
             .Any(op => op.OpCode.Code == Code.Box && op.Operand is TypeReference { IsPrimitive: false } boxed && FormattedTypes.Boxed(boxed) is var t &&
-                (t is GenericParameter || (t is not TypeSpecification && t.Resolve() is { IsEnum: true })));
+                (t is GenericParameter || (t is not TypeSpecification && t.Resolve() is { IsEnum: true }))) ||
+        FormattedTypes.Logs(module);
 
     public static bool Add(ModuleDefinition module, string corePath)
     {

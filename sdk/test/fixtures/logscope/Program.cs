@@ -53,6 +53,12 @@ var makers = new ServiceCollection().AddSingleton<Remembers>().AddScoped<Maker>(
 for (int i = 0; i < 20; i++)
     using (var scope = makers.CreateScope()) scope.ServiceProvider.GetRequiredService<Maker>();
 
+// A scope of a logger without a factory, or with a factory of the program's.
+var openers = new ServiceCollection().AddSingleton(kept).AddScoped<Opens>().BuildServiceProvider();
+for (int i = 0; i < 20; i++)
+    using (var scope = openers.CreateScope()) scope.ServiceProvider.GetRequiredService<Opens>();
+kept.PrintScopes();
+
 // With an allocator of the program's own there is no arena to look in.
 OwnAllocator.Log(LoggerFactory.Create(b => b.AddConsole()).CreateLogger("own"), problem);
 
@@ -299,6 +305,26 @@ sealed class Maker
     }
 }
 
+sealed class Opens
+{
+    static int s_count;
+    readonly string _text = "text " + ++s_count + " made in the scope";
+    public Opens(Kept kept)
+    {
+        if (s_count != 1) return;
+        kept.BeginScope("direct {Text} {Number}", _text, s_count + 1.5);
+        kept.BeginScope("array {Text} {Other}", new object[] { _text, s_count + 2.5 });
+        new Logger<Opens>(new Plain(kept)).BeginScope(_text + " {Number}", s_count + 3.5);
+    }
+
+    sealed class Plain(ILogger logger) : ILoggerFactory
+    {
+        public ILogger CreateLogger(string category) => logger;
+        public void AddProvider(ILoggerProvider provider) { }
+        public void Dispose() { }
+    }
+}
+
 static class OwnAllocator
 {
     static unsafe void* Allocate(void* context, nuint size)
@@ -425,7 +451,9 @@ sealed class Kept : ILoggerProvider, IAppLogger
 
     public ILogger CreateLogger(string category) => this;
     public void Dispose() { }
-    public IDisposable? BeginScope(object state) => null;
+    readonly List<object> _scopes = new();
+    public IDisposable? BeginScope(object state) { _scopes.Add(state); return null; }
+    public void PrintScopes() { foreach (object state in _scopes) Console.WriteLine("scope: " + state); }
 #if ENABLED
     string _asked = "";
     public bool IsEnabled(LogLevel level) { _asked = "asked for " + level; return true; }

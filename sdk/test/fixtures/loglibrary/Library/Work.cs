@@ -11,6 +11,8 @@ public abstract class AppLogger : ILogger, IKeepsNothing
 
 public static class Work
 {
+    public static void Note<T>(ILogger log, T value) => log.LogInformation("note {Value}", value);
+
     // Which loggers a program passes isn't known when this is built.
     public static void Send(ILogger log, int id)
     {

@@ -113,5 +113,8 @@ let enums () =
     let birds = Birds()
     birds.Add Bird.Owl
     log.LogInformation("own list {A}", birds)
+    // An array of strings is one value here: only one of objects isn't.
+    log.LogInformation("one {A}", [| "p"; "q" |])
+    log.LogInformation("two {A} {B}", [| box 5; box "r" |])
 
 enums ()

@@ -139,6 +139,13 @@ fail: cat\u001Begory[0]
       => scope\u001B[1m
       a\u001B[2J Bob\u001B[1;1H	b
       c\u007F d\u0085 e\u009F f\u0000 g h
+== arrays in scopes
+info: Scopes[0]
+      => scope p q => later p, q
+      note p, q
+info: Scopes[0]
+      => none {A} => later (null)
+      note (null)
 == calls
 fail: Calls[0]
       null exception 5
@@ -162,6 +169,33 @@ info: Calls[0]
       one p, q 5, r
 info: Calls[0]
       seven 1234567
+info: Calls[0]
+      note p, q
+info: Calls[0]
+      note 5, r
+info: Calls[0]
+      note (null)
+info: Calls[0]
+      note 5, r
+info: Calls[0]
+      all p, q
+info: Calls[0]
+      texts p q
+info: Calls[0]
+      none {A}
+info: Calls[0]
+      texts p q
+info: Calls[0]
+      lists 1, 2 3
+info: Calls[5]
+      id p q
+fail: Calls[0]
+      null exception p q
+fail: Calls[6]
+      both 5 r
+      failed
+warn: Calls[0]
+      log 5 r
 warn: Calls[0]
       log 1.5
 info: Calls[0]

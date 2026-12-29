@@ -60,6 +60,12 @@ Part("text from outside", b => b.AddSimpleConsole(o => o.IncludeScopes = true), 
     using (log.BeginScope("scope\u001B[1m"))
         log.LogError("a\u001B[2J {Name}\tb" + Environment.NewLine + "c\u007F d\u0085 e\u009F f\0 g\u00A0h", "Bob\u001B[1;1H");
 });
+Part("arrays in scopes", b => b.AddSimpleConsole(o => o.IncludeScopes = true), f =>
+{
+    ILogger log = f.CreateLogger("Scopes");
+    using (log.BeginScope("scope {A} {B}", new[] { "p", "q" })) Later(log, new[] { "p", "q" });
+    using (log.BeginScope("none {A}", (object[]?)null)) Later(log, (string[]?)null);
+});
 Part("calls", b => b.AddConsole(), f =>
 {
     ILogger log = f.CreateLogger("Calls");
@@ -76,6 +82,20 @@ Part("calls", b => b.AddConsole(), f =>
     log.LogInformation("one {A}", (IEnumerable<object>)pair);
     using (log.BeginScope("one {A}", (object)pair)) log.LogInformation("one {A} {B}", (object)new[] { "p", "q" }, pair);
     log.LogInformation("seven {A}{B}{C}{D}{E}{F}{G}", 1, 2, 3, 4, 5, 6, 7);
+    // Generic code doesn't know that its value is an array.
+    Note(log, new[] { "p", "q" });
+    Note(log, pair);
+    Note(log, (string[]?)null);
+    Note<object>(log, pair);
+    All(log, new[] { "p", "q" });
+    Texts(log, new[] { "p", "q" });
+    log.LogInformation("none {A}", null);
+    log.LogInformation("texts {A} {B}", ["p", "q"]);
+    log.LogInformation("lists {A} {B}", new[] { new[] { 1, 2 }, new[] { 3 } });
+    log.LogInformation(5, "id {A} {B}", new[] { "p", "q" });
+    log.LogError(null, "null exception {A} {B}", new[] { "p", "q" });
+    log.LogError(6, new Failed(), "both {A} {B}", pair);
+    log.Log(LogLevel.Warning, "log {A} {B}", pair);
     log.Log(LogLevel.Warning, "log {A}", 1.5);
     log.LogInformation("{{x}} {A,-4}|{B:X4}|{{{A}}}", 1, 255, 3);
     log.LogInformation("null {A}", (string?)null);
@@ -245,6 +265,7 @@ static void Part(string title, Action<ILoggingBuilder> configure, Action<ILogger
 
 static void Note<T>(ILogger log, T value) => log.LogInformation("note {A}", value);
 static void All<T>(ILogger log, T[] values) => log.LogInformation("all {A}", values);
+static void Texts<T>(ILogger log, T[] values) where T : class => log.LogInformation("texts {A} {B}", values);
 static void Rest<T>(ILogger log, params T[] values) => log.LogInformation("rest {A}", values);
 static void One<T>(ILogger log, T value) => log.LogInformation("one {A}", new[] { value });
 static void Wrap<T>(ILogger log, T[] values) => Note(log, values);
@@ -312,6 +333,9 @@ static async Task Inner(ILogger log)
 }
 
 // Each is only ever logged: its names must still be there.
+// Zero mode writes an exception's message, .NET its ToString().
+sealed class Failed() : Exception("failed") { public override string ToString() => Message; }
+
 enum Stage { New, Sent }
 enum Reply { Yes, No }
 enum Color { Blue, Red }

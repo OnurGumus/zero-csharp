@@ -24,6 +24,8 @@ namespace Microsoft.Extensions.Logging
         Caller CallerAt(LogLevel level);
         /// <summary>Whether anything shows the scopes.</summary>
         bool UsesScopes { get; }
+        /// <summary>The logger that this one passes everything to, or itself.</summary>
+        ILogger Target { get; }
     }
 
     /// <summary>A category for a class: ILogger&lt;Orders&gt; writes as Shop.Orders.</summary>
@@ -40,6 +42,7 @@ namespace Microsoft.Extensions.Logging
 
         Caller IFilteredLogger.CallerAt(LogLevel level) => Caller.Of(_logger, level);
         bool IFilteredLogger.UsesScopes => _logger is not IFilteredLogger { UsesScopes: false };
+        ILogger IFilteredLogger.Target => _logger is IFilteredLogger filtered ? filtered.Target : _logger;
         public bool IsEnabled(LogLevel logLevel)
         {
             // Another factory's logger may keep what it makes to answer.
@@ -279,6 +282,7 @@ namespace Microsoft.Extensions.Logging
         internal Sink[] Sinks = [];
 
         public Caller CallerAt(LogLevel level) => Caller.Of(this, Volatile.Read(ref Sinks), level);
+        public ILogger Target => this;
 
         public bool UsesScopes
         {

@@ -146,8 +146,8 @@ public sealed class InvocationGenerator : IIncrementalGenerator
                 Add(type, TypeKind.Enum);
                 Add(Item(type), TypeKind.Enum);
             }
-            if (method.Parameters.LastOrDefault() is not { IsParams: true } rest) return;
-            foreach (var argument in arguments.Skip(rest.Ordinal))
+            if (method.Parameters.FirstOrDefault(p => p.Type is IArrayTypeSymbol) is not { } values) return;
+            foreach (var argument in arguments.Skip(values.Ordinal))
                 Add(Item(model.GetTypeInfo(argument.Expression).Type), TypeKind.Enum);
         }
         void GenericType(INamedTypeSymbol? type)
