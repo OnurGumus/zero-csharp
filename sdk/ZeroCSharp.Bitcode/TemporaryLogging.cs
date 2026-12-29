@@ -56,7 +56,9 @@ static partial class TemporaryCheck
         for (int i = 0; i < inputs.Length; i++)
             if (call.Parameters[i].ParameterType.FullName == "System.Exception" && inputs[i].Origin != TemporaryOrigin.Outside)
                 throw Unknown(method, op, "a logged exception from the scope. Catch it around the scope and log it there");
-            else if (inputs[i].IsAddress) // a provider's copy of it would outlive the scope's memory
+            // A provider's copy of it would outlive the scope's memory. A number that an object
+            // has isn't followed, here or anywhere: storing an address in one hides it.
+            else if (inputs[i].IsAddress)
                 throw Unknown(method, op, "a logged address in the scope. Log the value it points to");
         return default(Value);
     }
@@ -84,11 +86,12 @@ static partial class TemporaryCheck
 
     static string? OwnLogger(ModuleDefinition module, HashSet<string> seen)
     {
-        IEnumerable<TypeDefinition> loggers;
+        IEnumerable<(TypeDefinition Type, ulong Levels)> loggers;
         try { loggers = module.GetTypes().SelectMany(LoggerParts).ToHashSet(); }
         catch (AssemblyResolutionException e) { return "a logger in " + e.AssemblyReference.Name; }
-        foreach (var asked in loggers.SelectMany(t => t.Methods).Where(m => m.Name.EndsWith("IsEnabled") &&
-            !m.IsAbstract && Takes(m, Logging + "LogLevel"))) // what overrides an abstract one is a logger's, too
+        foreach (var asked in loggers.SelectMany(t => t.Type.Methods.Where(m => m.Name.EndsWith("IsEnabled") &&
+            !m.IsAbstract && // what overrides an abstract one is a logger's, too
+            m.Parameters.Count == 1 && IsLevel(m.Parameters[0].ParameterType, t.Levels))))
             if (!asked.HasBody || asked.Body.Instructions.Any(i => i.OpCode.Code is Code.Newobj or Code.Newarr or Code.Box or
                 Code.Call or Code.Callvirt or Code.Calli or Code.Stsfld or Code.Stfld or Code.Stobj or Code.Stind_Ref or Code.Stelem_Ref))
                 return asked.DeclaringType.Name + ".IsEnabled";
@@ -108,11 +111,13 @@ static partial class TemporaryCheck
     // The types that a logger's methods may come from: its own, its bases, which
     // need not be loggers themselves, and interfaces with a body for a method.
     // None for a type that isn't a logger, whatever its methods are called.
-    static HashSet<TypeDefinition> LoggerParts(TypeDefinition type)
+    // Levels has a bit for each type parameter that is LogLevel there: in a
+    // Base<LogLevel>, IsEnabled(T) is a logger's method, but not in a Base<Flag>.
+    static HashSet<(TypeDefinition Type, ulong Levels)> LoggerParts(TypeDefinition type)
     {
-        var parts = new HashSet<TypeDefinition>();
+        var parts = new HashSet<(TypeDefinition, ulong)>();
         bool logger = false;
-        void Add(TypeReference? from)
+        void Add(TypeReference? from, ulong outer)
         {
             if (from == null) return;
             if (from.Scope is AssemblyNameReference { Name: LoggingPackage })
@@ -121,13 +126,21 @@ static partial class TemporaryCheck
                 logger |= from.Name is "ILogger" or "ILogger`1" || !from.Resolve().IsInterface;
                 return;
             }
-            if (FromCore(from) || from.Resolve() is not { } own || !parts.Add(own)) return;
-            foreach (var one in own.Interfaces) Add(one.InterfaceType);
-            Add(own.BaseType);
+            ulong levels = 0;
+            if (from is GenericInstanceType closed)
+                for (int i = 0; i < closed.GenericArguments.Count && i < 64; i++)
+                    if (IsLevel(closed.GenericArguments[i], outer)) levels |= 1UL << i;
+            if (FromCore(from) || from.Resolve() is not { } own || !parts.Add((own, levels))) return;
+            foreach (var one in own.Interfaces) Add(one.InterfaceType, levels);
+            Add(own.BaseType, levels);
         }
-        Add(type);
+        Add(type, 0);
         return logger ? parts : [];
     }
+
+    static bool IsLevel(TypeReference type, ulong levels) => type is GenericParameter p
+        ? p.Type == GenericParameterType.Type && p.Position < 64 && (levels >> p.Position & 1) != 0
+        : type.FullName == Logging + "LogLevel";
 
     // zero-bitcode boxed-scopes, too: a logger that writes to a file, as in any
     // .NET program, would leave a copy of each message on the heap.

@@ -273,7 +273,7 @@ static class Work
         using var scope = Temporary.Open();
         if (log.IsEnabled(LogLevel.Debug)) log.LogDebug("hidden");
     }
-#elif INHERITED || DEFAULT || BASE
+#elif INHERITED || DEFAULT || BASE || GENERICBASE
     public static void Refused(ILogger log)
     {
         using var scope = Temporary.Open();
@@ -524,6 +524,36 @@ abstract class Leveled : ILogger
     public void Log(LogLevel level, EventId id, LogValues state, Exception? exception, Func<LogValues, Exception?, string> formatter) { }
 }
 sealed class Always : Leveled, IKeepsNothing { public override bool IsEnabled(LogLevel level) => true; }
+
+// Methods of the same name that aren't the logger's, so a scope may ask it.
+class Features<T>
+{
+    string _asked = "";
+    public bool IsEnabled(T feature) { _asked = "asked for " + feature; return true; }
+    public bool IsEnabled<TOther>(TOther feature, int more = 0) { _asked = "asked for " + more; return true; }
+    public bool IsEnabled<TOther>(TOther feature) { _asked = "asked for another"; return true; }
+}
+sealed class WithFeatures : Features<string>, ILogger, IKeepsNothing
+{
+    public bool IsEnabled(LogLevel level) => true;
+    public IDisposable? BeginScope(object state) => null;
+    public void Log(LogLevel level, EventId id, LogValues state, Exception? exception, Func<LogValues, Exception?, string> formatter) { }
+}
+
+#if GENERICBASE
+// The method takes a T.
+class Remembers<T>
+{
+    string _asked = "";
+    public bool IsEnabled(T level) { _asked = "asked for " + level; return true; }
+}
+class Between<TOther, TLevel> : Remembers<TLevel> { }
+class Closed : Between<string, LogLevel>, ILogger
+{
+    public IDisposable? BeginScope(object state) => null;
+    public void Log(LogLevel level, EventId id, LogValues state, Exception? exception, Func<LogValues, Exception?, string> formatter) { }
+}
+#endif
 
 #if BASE
 // The method is from a class that isn't a logger.

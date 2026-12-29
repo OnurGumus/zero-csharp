@@ -1250,6 +1250,7 @@ EOF
     local refused what
     for refused in 'VALUE:value of type Line' 'MANY:array of values' 'DIRECT:ILogger.Log' 'BEGIN:LoggerExtensions.BeginScope' \
         'ENABLED:may call Kept.IsEnabled' 'INHERITED:may call Curious.IsEnabled' 'BASE:may call Asks.IsEnabled' \
+        'GENERICBASE:may call Remembers`1.IsEnabled' \
         'DEFAULT:may call ICurious.' 'GENERIC:value of type T' 'ADDRESS:s_kept' 'ADDRESSLOCAL:address-taken' \
         'ADDRESSLOGGED:a logged address' 'ADDRESSNULLABLE:a logged address' 'ADDRESSEVENT:a logged address' \
         'ADDRESSNAMED:a logged address' 'ADDRESSPASSED:a logged address' 'ADDRESSENTRY:a logged address' 'ADDRESSLATER:a logged address' \
