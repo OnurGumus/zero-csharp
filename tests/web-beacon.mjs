@@ -7,6 +7,7 @@ const read = name => readFileSync(process.argv[2] + "/" + name);
 const wasm = read("Beacon.wasm");
 const js = read("game.js").length;
 const html = read("index.html");
+assert(html.includes("https://github.com/OnurGumus/zero-csharp/blob/master/web/Beacon/Beacon.cs"));
 const total = wasm.length + js + html.length;
 const bytes = n => n.toLocaleString("en-US");
 assert(html.includes(`${bytes(wasm.length)} bytes of WASM`));
