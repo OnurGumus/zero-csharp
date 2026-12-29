@@ -2,7 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 //
 // The introspective sort of .NET's ArraySortHelper, adapted: List<T>.Sort
-// (and Array.Sort, when it comes) put items that compare equal in the same
+// and Array.Sort put items that compare equal in the same
 // order as .NET does, which only the same algorithm gives (it isn't stable).
 // Comparers are structs here, so sorting with a Comparison<T> allocates
 // nothing. Differences: a comparer that throws isn't wrapped in
@@ -51,8 +51,105 @@ namespace System.Collections.Generic
         internal static void Sort<T>(Span<T> keys, Comparison<T> comparison) =>
             IntrospectiveSort(keys, new ComparisonSort<T>(comparison));
 
+        // Keep the paired path separate so a keys-only sort pays no cost
+        // for the second span. Every move is a swap of the same two rows.
+        internal static void SortPairs<TKey, TValue>(Span<TKey> keys, Span<TValue> items)
+        {
+            if (keys.Length < 2) return;
+            int first = MoveNaNsToFront(keys, items);
+            if (keys.Length - first < 2) return;
+            var rows = new PairedSort<TKey, TValue>(keys, items);
+            rows.Sort(first, keys.Length - 1, 2 * (Log2((uint)(keys.Length - first)) + 1));
+        }
+
+        private readonly ref struct PairedSort<TKey, TValue>
+        {
+            private readonly Span<TKey> _keys;
+            private readonly Span<TValue> _items;
+            private readonly Comparer<TKey> _comparer;
+
+            internal PairedSort(Span<TKey> keys, Span<TValue> items)
+            {
+                _keys = keys;
+                _items = items;
+                _comparer = Comparer<TKey>.Default;
+            }
+
+            private void Swap(int i, int j)
+            {
+                (_keys[i], _keys[j]) = (_keys[j], _keys[i]);
+                (_items[i], _items[j]) = (_items[j], _items[i]);
+            }
+
+            private void SwapIfGreater(int i, int j)
+            {
+                if (_comparer.Compare(_keys[i], _keys[j]) > 0) Swap(i, j);
+            }
+
+            internal void Sort(int lo, int hi, int depth)
+            {
+                while (hi - lo >= IntrosortSizeThreshold)
+                {
+                    if (depth-- == 0)
+                    {
+                        int count = hi - lo + 1;
+                        for (int i = count / 2 - 1; i >= 0; i--) DownHeap(lo, i, count);
+                        while (--count > 0)
+                        {
+                            Swap(lo, lo + count);
+                            DownHeap(lo, 0, count);
+                        }
+                        return;
+                    }
+
+                    int mid = lo + ((hi - lo) >> 1);
+                    SwapIfGreater(lo, mid);
+                    SwapIfGreater(lo, hi);
+                    SwapIfGreater(mid, hi);
+                    TKey pivot = _keys[mid];
+                    Swap(mid, hi - 1);
+                    int left = lo, right = hi - 1;
+                    while (left < right)
+                    {
+                        while (_comparer.Compare(_keys[++left], pivot) < 0) { }
+                        while (_comparer.Compare(pivot, _keys[--right]) < 0) { }
+                        if (left < right) Swap(left, right);
+                    }
+                    if (left != hi - 1) Swap(left, hi - 1);
+                    Sort(left + 1, hi, depth);
+                    hi = left - 1;
+                }
+                if (hi - lo == 2)
+                {
+                    SwapIfGreater(lo, lo + 1);
+                    SwapIfGreater(lo, hi);
+                    SwapIfGreater(lo + 1, hi);
+                    return;
+                }
+                for (int i = lo + 1; i <= hi; i++)
+                    for (int j = i; j > lo && _comparer.Compare(_keys[j], _keys[j - 1]) < 0; j--)
+                        Swap(j, j - 1);
+            }
+
+            private void DownHeap(int lo, int i, int count)
+            {
+                while (i < count / 2)
+                {
+                    int child = 2 * i + 1;
+                    if (child + 1 < count &&
+                        _comparer.Compare(_keys[lo + child], _keys[lo + child + 1]) < 0) child++;
+                    if (_comparer.Compare(_keys[lo + i], _keys[lo + child]) >= 0) return;
+                    Swap(lo + i, lo + child);
+                    i = child;
+                }
+            }
+        }
+
         // The NaNs of a float or double span moved to its front: how many.
-        private static int MoveNaNsToFront<T>(Span<T> keys)
+        private static int MoveNaNsToFront<T>(Span<T> keys) =>
+            MoveNaNsToFront(keys, default(Span<byte>));
+
+        private static int MoveNaNsToFront<T, TValue>(Span<T> keys, Span<TValue> items)
         {
             int left = 0;
             if (typeof(T) == typeof(double))
@@ -65,6 +162,7 @@ namespace System.Collections.Generic
                         double t = d[left];
                         d[left] = d[i];
                         d[i] = t;
+                        if (!items.IsEmpty) Swap(items, left, i);
                         left++;
                     }
                 }
@@ -79,6 +177,7 @@ namespace System.Collections.Generic
                         float t = f[left];
                         f[left] = f[i];
                         f[i] = t;
+                        if (!items.IsEmpty) Swap(items, left, i);
                         left++;
                     }
                 }

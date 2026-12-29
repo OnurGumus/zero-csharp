@@ -92,18 +92,12 @@ namespace System
             ArraySortHelper.Sort(ArrayTypeCheck.Own(array, 0, array.Length), comparison);
         }
 
-        private readonly struct ByKey<TKey, TValue> : ISortComparer<(TKey, TValue)>
-        {
-            public int Compare((TKey, TValue) x, (TKey, TValue) y) =>
-                Comparer<TKey>.Default.Compare(x.Item1, y.Item1);
-        }
-
         /// <summary>Permutes the corresponding items together with their keys.</summary>
         public static void Sort<TKey, TValue>(TKey[] keys, TValue[]? items)
         {
             if (keys == null)
                 throw new ArgumentNullException(nameof(keys));
-            if (items == null)
+            if (items == null || ReferenceEquals(keys, items))
             {
                 Sort(keys);
                 return;
@@ -111,12 +105,8 @@ namespace System
             if (items.Length < keys.Length)
                 throw new ArgumentException("The items array is shorter than the keys array.");
             if (keys.Length < 2) return;
-            var pairs = new (TKey, TValue)[keys.Length];
-            for (int i = 0; i < pairs.Length; i++)
-                pairs[i] = (keys[i], items[i]);
-            ArraySortHelper.IntrospectiveSort(new Span<(TKey, TValue)>(pairs), new ByKey<TKey, TValue>());
-            for (int i = 0; i < pairs.Length; i++)
-                (keys[i], items[i]) = pairs[i];
+            ArraySortHelper.SortPairs(ArrayTypeCheck.Own(keys, 0, keys.Length),
+                ArrayTypeCheck.Own(items, 0, keys.Length));
         }
 
         /// <summary>Reverses the elements in place.</summary>

@@ -56,8 +56,32 @@ static class Program
         SortedSnapshots(iterations);
         SortedComparers();
         AtomicSnapshots(iterations);
+        for (int i = 0; i < iterations && s_failures < 20; i++)
+        {
+            int size = s_random.Next(256);
+            PairedSort<int>(size, Int);
+            PairedSort<double>(size, Dbl);
+        }
         Console.WriteLine($"{s_checks} checks, {s_failures} failures");
         return s_failures == 0 ? 0 : 1;
+    }
+
+    static void PairedSort<T>(int count, Func<object> next)
+    {
+        var keys = new T[count];
+        var rows = new int[count];
+        for (int i = 0; i < count; i++)
+        {
+            keys[i] = (T)next();
+            rows[i] = i;
+        }
+        var actual = (T[])keys.Clone();
+        var positions = (int[])rows.Clone();
+        Array.Sort(keys, rows);
+        ZeroCollections.ArraySortHelper.SortPairs<T, int>(actual, positions);
+        s_checks++;
+        if (!keys.AsSpan().SequenceEqual(actual) || !rows.AsSpan().SequenceEqual(positions))
+            Fail($"Paired sort of {count} {typeof(T).Name} keys");
     }
 
     static void AtomicSnapshots(int iterations)
