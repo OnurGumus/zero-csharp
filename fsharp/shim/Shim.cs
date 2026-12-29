@@ -45,28 +45,6 @@ namespace System
         public override string ToString() => "(" + Show(Item1) + ")";
         private static string Show(object value) => value == null ? "null" : value.ToString();
     }
-    public class Tuple<T1, T2> : IStructuralEquatable, IStructuralComparable, IComparable
-    {
-        public override bool Equals(object obj) => ((IStructuralEquatable)this).Equals(obj, TupleComparers.Equality);
-        public override int GetHashCode() => ((IStructuralEquatable)this).GetHashCode(TupleComparers.Equality);
-        bool IStructuralEquatable.Equals(object other, IEqualityComparer comparer)
-            => other is Tuple<T1, T2> t && comparer.Equals(Item1, t.Item1) && comparer.Equals(Item2, t.Item2);
-        int IStructuralEquatable.GetHashCode(IEqualityComparer comparer) => TupleComparers.Combine(comparer.GetHashCode(Item1), comparer.GetHashCode(Item2));
-        int IStructuralComparable.CompareTo(object other, IComparer comparer)
-        {
-            if (other == null) return 1;
-            var t = (Tuple<T1, T2>)other;
-            int c;
-            if ((c = comparer.Compare(Item1, t.Item1)) != 0) return c;
-            return comparer.Compare(Item2, t.Item2);
-        }
-        int IComparable.CompareTo(object obj) => ((IStructuralComparable)this).CompareTo(obj, TupleComparers.Comparison);
-        public Tuple(T1 item1, T2 item2) { Item1 = item1; Item2 = item2; }
-        public T1 Item1 { get; }
-        public T2 Item2 { get; }
-        public override string ToString() => "(" + Show(Item1) + ", " + Show(Item2) + ")";
-        private static string Show(object value) => value == null ? "null" : value.ToString();
-    }
     public class Tuple<T1, T2, T3> : IStructuralEquatable, IStructuralComparable, IComparable
     {
         public override bool Equals(object obj) => ((IStructuralEquatable)this).Equals(obj, TupleComparers.Equality);
@@ -245,13 +223,6 @@ namespace System
         }
         private static string Show(object value) => value == null ? "null" : value.ToString();
     }
-}
-
-namespace System.Collections
-{
-    // IComparer and IEqualityComparer are zerocore's (Collections.cs).
-    public interface IStructuralEquatable { bool Equals(object other, IEqualityComparer comparer); int GetHashCode(IEqualityComparer comparer); }
-    public interface IStructuralComparable { int CompareTo(object other, IComparer comparer); }
 }
 
 namespace System.ComponentModel

@@ -1,11 +1,12 @@
 #nullable enable annotations
 using Internal.Runtime;
+using System.Collections;
 using System.Runtime.CompilerServices;
 
 namespace System
 {
     /// <summary>An immutable reference pair.</summary>
-    public class Tuple<T1, T2> : IComparable
+    public class Tuple<T1, T2> : IComparable, IStructuralEquatable, IStructuralComparable
     {
         public T1 Item1 { get; }
         public T2 Item2 { get; }
@@ -49,6 +50,21 @@ namespace System
             if (obj is not Tuple<T1, T2> other) throw new ArgumentException();
             int order = Compare(Item1, other.Item1);
             return order != 0 ? order : Compare(Item2, other.Item2);
+        }
+
+        bool IStructuralEquatable.Equals(object? other, IEqualityComparer comparer) =>
+            other is Tuple<T1, T2> pair && comparer.Equals(Item1, pair.Item1)
+                && comparer.Equals(Item2, pair.Item2);
+
+        int IStructuralEquatable.GetHashCode(IEqualityComparer comparer) =>
+            unchecked((comparer.GetHashCode(Item1!) * 33) ^ comparer.GetHashCode(Item2!));
+
+        int IStructuralComparable.CompareTo(object? other, IComparer comparer)
+        {
+            if (other == null) return 1;
+            if (other is not Tuple<T1, T2> pair) throw new ArgumentException();
+            int order = comparer.Compare(Item1, pair.Item1);
+            return order != 0 ? order : comparer.Compare(Item2, pair.Item2);
         }
 
         public override string ToString() => (Item1, Item2).ToString();

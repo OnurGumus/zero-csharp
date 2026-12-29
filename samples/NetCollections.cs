@@ -123,6 +123,14 @@ public static class Program
         var first = new Tuple<Entry, int>(new Entry(1), 0);
         var second = new Tuple<Entry, int>(new Entry(2), 0);
         Check("object equality and comparison", !first.Equals(second) && ((IComparable)first).CompareTo(second) < 0);
+        var lower = new Tuple<string, string>("one", "two");
+        var upper = new Tuple<string, string>("ONE", "TWO");
+        var ignoreCase = StringComparer.OrdinalIgnoreCase;
+        Check("structural pair comparers",
+            ((IStructuralEquatable)lower).Equals(upper, ignoreCase)
+            && ((IStructuralComparable)lower).CompareTo(upper, ignoreCase) == 0
+            && ((IStructuralEquatable)lower).GetHashCode(ignoreCase)
+                == ((IStructuralEquatable)upper).GetHashCode(ignoreCase));
         Check("binary scaling", Math.ILogB(double.Epsilon) == -1074 && Math.ScaleB(double.Epsilon, 1074) == 1);
         Section("arrays, tuples and scaling");
     }

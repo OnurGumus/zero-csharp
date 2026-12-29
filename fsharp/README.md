@@ -9,7 +9,7 @@ What F# projects (`.fsproj` with `ZeroCSharp.Sdk`) compile against: a small FSha
 | `printf/` | `FSharp.Printf.dll`: `printf`, `printfn`, `eprintf`, `sprintf`, `Arena.Sprintf`, `failwithf`, `ksprintf` and the others |
 | `control/` | `FSharp.Control.dll` (in `ref/`, next to `BflatLib.dll`): `task`, `async`, `MailboxProcessor` (on lib's tasks and fibers), `lock` (on lib's `Monitor`), [`temporary { }`](../docs/memory/temporary/temporary-scopes.md) for synchronous SDK scopes, `arena frame { }` for an explicit arena |
 | `thoth/` | `Thoth.Json.dll` (in `ref/`): Thoth.Json.Core's decoders, encoders and codecs, made from its sources by `thoth/adapt-thoth.py` with the JSON type fixed (no generic virtual methods in zero mode), and `Thoth.Json.System.Text.Json`'s `Decode.fromString` and `Encode.toString` on lib's `JsonDocument` and `Utf8JsonWriter`. No `Uri`, `bigint` or enum decoders |
-| `shim/` | `System.Runtime.Extensions.dll`: `Tuple` (with .NET's `ToString`), `KeyValuePair`, `IStructuralEquatable`, `IList<T>`, `IAsyncResult` and `AsyncCallback` (which delegate types' `BeginInvoke` names) and attributes the F# compiler emits or looks up |
+| `shim/` | `System.Runtime.Extensions.dll` supplies the other tuple arities, `KeyValuePair`, `IList<T>`, `IAsyncResult`, `AsyncCallback` and compiler attributes. Pairs and the structural comparison interfaces live in zerocore so C# and F# share the same types. |
 
 `decimal` itself is zerocore's (`zerocore/System/Decimal.cs`), so C# zero programs have it too.
 
@@ -173,7 +173,7 @@ from moving the data.
 
 ## Why it's done this way
 
-- fsc takes .NET types (`Tuple`, `IStructuralEquatable`) only from assemblies on its list of system assembly names, so the shim is named `System.Runtime.Extensions`.
+- fsc takes framework types only from assemblies on its list of system assembly names. The shim is named `System.Runtime.Extensions` for that reason. The build also compiles a C# caller of an F# function returning a pair with both framework references present.
 - With `--targetprofile:netcore`, fsc finds its primary assembly by the file name `System.Runtime.dll`, and the IL it writes refers to that assembly's own name, `System.Private.CoreLib`, which bflat finds. Without it fsc silently uses the machine's .NET.
 - zerocore's metadata version string is empty. fsc copies it and then writes ECMA-335 1.x metadata tables, which bflat misreads ("Failed to load type ... FSharpList`1<!0>"). `--metadataversion:v4.0.30319` fixes it.
 - `--reflectionfree`: records and unions get no `ToString` through `sprintf`.
