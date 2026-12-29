@@ -9,6 +9,16 @@ public abstract class AppLogger : ILogger, IKeepsNothing
         Console.WriteLine(formatter(state, exception));
 }
 
+/// <summary>Doesn't say that it keeps nothing, so what derives from it is warned about.</summary>
+public abstract class Unmarked : ILogger
+{
+    public bool IsEnabled(LogLevel level) => false;
+    public IDisposable? BeginScope(object state) => null;
+    public virtual void Log(LogLevel level, EventId id, LogValues state, Exception? exception, Func<LogValues, Exception?, string> formatter) { }
+}
+
+public class Finished : Unmarked { }
+
 public static class Work
 {
     public static void Note<T>(ILogger log, T value) => log.LogInformation("note {Value}", value);

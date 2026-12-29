@@ -7,5 +7,8 @@ type Size =
     | Small = 0
     | Large = 1
 
+type Quiet() =
+    inherit Unmarked()
+
 Journal.Note Color.Red
 Journal.Note [| Size.Small; Size.Large |]

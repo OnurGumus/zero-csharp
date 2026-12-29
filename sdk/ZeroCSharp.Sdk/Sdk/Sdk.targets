@@ -2520,13 +2520,20 @@
   -->
   <Target Name="ZeroScopeCheck" AfterTargets="CoreCompile"
           Condition="'$(ZeroDependencyInjection)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroDotnet)' != 'true' and '$(ZeroTarget)' != 'dotnet'"
-          Inputs="@(IntermediateAssembly)" Outputs="$(IntermediateOutputPath)zero-scope-check.stamp">
+          Inputs="@(IntermediateAssembly);@(ReferencePath)" Outputs="$(IntermediateOutputPath)zero-scope-check.stamp">
     <PropertyGroup>
       <_ZeroScopeDotnet>$(DOTNET_HOST_PATH)</_ZeroScopeDotnet>
       <_ZeroScopeDotnet Condition="'$(_ZeroScopeDotnet)' == ''">dotnet</_ZeroScopeDotnet>
+      <_ZeroScopeRsp>$(IntermediateOutputPath)zero-scope-check.rsp</_ZeroScopeRsp>
     </PropertyGroup>
+    <!-- A logger's base may be a library's. -->
+    <ItemGroup>
+      <_ZeroScopeReference Include="$(ZeroSdkRoot)payload/ref/System.Private.CoreLib.dll;$(ZeroSdkRoot)payload/ref/BflatLib.dll" />
+      <_ZeroScopeReference Include="@(ReferencePath->'%(FullPath)')" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_ZeroScopeRsp)" Lines="@(_ZeroScopeReference->'&quot;%(Identity)&quot;')" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <!-- As ZERO028: if the tool fails, the build goes on. -->
-    <Exec Command="&quot;$(_ZeroScopeDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; boxed-scopes $(_ZeroCheckInput)"
+    <Exec Command="&quot;$(_ZeroScopeDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; boxed-scopes $(_ZeroCheckInput) &quot;@$(_ZeroScopeRsp)&quot;"
           EnvironmentVariables="@(IntermediateAssembly->'ZERO_CHECK_INPUT=%(FullPath)')"
           ConsoleToMSBuild="true" StandardOutputImportance="low" StandardErrorImportance="low" IgnoreExitCode="true">
       <Output TaskParameter="ConsoleOutput" ItemName="_ZeroScopeLines" />
@@ -2537,7 +2544,7 @@
     <Touch Files="$(IntermediateOutputPath)zero-scope-check.stamp" AlwaysCreate="true" Condition="'$(_ZeroScopeExit)' == '0' and '@(_ZeroScopeLines)' == ''" />
     <Delete Files="$(IntermediateOutputPath)zero-scope-check.stamp" Condition="'$(_ZeroScopeExit)' != '0' or '@(_ZeroScopeLines)' != ''" />
     <ItemGroup>
-      <FileWrites Include="$(IntermediateOutputPath)zero-scope-check.stamp" />
+      <FileWrites Include="$(IntermediateOutputPath)zero-scope-check.stamp;$(_ZeroScopeRsp)" />
     </ItemGroup>
   </Target>
   <!-- Fail closed. Recheck the intermediate assembly on incremental builds,

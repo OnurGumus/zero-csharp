@@ -1,3 +1,4 @@
+using System;
 using Microsoft.Extensions.Logging;
 
 Work.Send(new Mine(), 7);
@@ -11,3 +12,13 @@ sealed class Mine : AppLogger
     public override bool IsEnabled(LogLevel level) => level >= LogLevel.Debug;
 #endif
 }
+
+sealed class Overrides : Unmarked
+{
+    public override void Log(LogLevel level, EventId id, LogValues state, Exception? exception, Func<LogValues, Exception?, string> formatter) { }
+}
+
+// The library's build has warned of its base.
+sealed class Derived : Finished { }
+
+sealed class Marked : Unmarked, IKeepsNothing { }

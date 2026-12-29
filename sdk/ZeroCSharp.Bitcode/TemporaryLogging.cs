@@ -144,10 +144,15 @@ static partial class TemporaryCheck
 
     // zero-bitcode boxed-scopes, too: a logger that writes to a file, as in any
     // .NET program, would leave a copy of each message on the heap.
-    internal static void WarnOfKeptMessages(string file)
+    internal static void WarnOfKeptMessages(string file, string[] references)
     {
-        using var program = ModuleDefinition.ReadModule(file);
-        if (!program.AssemblyReferences.Any(r => r.Name == LoggingPackage)) return;
+        using var resolver = new DefaultAssemblyResolver();
+        foreach (string dir in references.Select(r => Path.GetDirectoryName(Path.GetFullPath(r))!).Distinct())
+            resolver.AddSearchDirectory(dir);
+        using var program = ModuleDefinition.ReadModule(file, new ReaderParameters { AssemblyResolver = resolver });
+        // A program may know the package only through a library's logger.
+        if (!program.AssemblyReferences.Any(r => r.Name == LoggingPackage) &&
+            !references.Any(r => Path.GetFileNameWithoutExtension(r) == LoggingPackage)) return;
         try { program.ReadSymbols(); }
         catch (SymbolsNotMatchingException) { }
         catch (SymbolsNotFoundException) { }
@@ -158,18 +163,26 @@ static partial class TemporaryCheck
             {
                 foreach (var one in own.Interfaces.Select(i => i.InterfaceType))
                     if (one.Scope.Name == LoggingPackage) interfaces.Add(one.Name);
-                    else if (one.GetElementType() is TypeDefinition inner) Add(inner); // IAppLogger : ILogger
+                    else if (!FromCore(one) && one.Resolve() is { } inner) Add(inner); // IAppLogger : ILogger
             }
             MethodDefinition? log = null;
-            // A base from another library is that library's to say.
-            for (TypeReference? t = type; t?.GetElementType() is TypeDefinition own; t = own.BaseType)
+            try
             {
-                Add(own);
-                log ??= own.Methods.FirstOrDefault(m => m.HasBody && m.Parameters.Count == 5 &&
-                    m.Parameters[2].ParameterType.FullName == Logging + "LogValues");
+                for (TypeReference? t = type; t != null && !FromCore(t) && t.Scope.Name != LoggingPackage; )
+                {
+                    if (t.Resolve() is not { } own) break;
+                    // The build of a library warns of its own loggers, but not
+                    // of an abstract one: that is up to what derives from it.
+                    if (log == null && own.Module != program && !own.IsAbstract) break;
+                    Add(own);
+                    log ??= own.Methods.FirstOrDefault(m => m.HasBody && m.Parameters.Count == 5 &&
+                        m.Parameters[2].ParameterType.FullName == Logging + "LogValues");
+                    t = own.BaseType;
+                }
             }
+            catch (AssemblyResolutionException) { continue; } // only a warning
             if (log == null || !interfaces.Overlaps(["ILogger", "ILogger`1"]) || interfaces.Contains("IKeepsNothing")) continue;
-            string where = log.DebugInformation.SequencePoints.FirstOrDefault(p => !p.IsHidden) is { } point
+            string where = type.Methods.Prepend(log).SelectMany(m => m.DebugInformation.SequencePoints).FirstOrDefault(p => !p.IsHidden) is { } point
                 ? $"{point.Document.Url}({point.StartLine},{point.StartColumn})" : file;
             Console.WriteLine($"{where}: warning ZERO042: {type.Name} gets a copy of each message, because it may keep it, " +
                 "and nothing frees the copies. If it is done with a message when Log returns, add IKeepsNothing to the class.");

@@ -1265,6 +1265,10 @@ EOF
     # A library's scope is checked again with the program's loggers.
     dir=$(fixture loglibrary)
     if ! run_in "$dir/App" loglibrary run || ! grep -q "order 7, asked in the library" "$LOG"; then fail "$name" "loglibrary failed"; return; fi
+    # Each logger that may keep its messages is warned about once, whichever project its base is in.
+    if [ "$(grep -o 'ZERO042: [A-Za-z]*' "$LOG" | sort -u | tr '\n' ' ')" != "ZERO042: Finished ZERO042: Overrides " ]; then
+        fail "$name" "the warnings ZERO042 of loglibrary"; return
+    fi
     if run_in "$dir/App" loglibrary-refused build -p:DefineConstants=KEEPS ||
         ! grep -q 'ZERO036: Work.Send .*may call Mine.IsEnabled' "$LOG"; then
         fail "$name" "a library asked a logger that keeps what it makes"; return
@@ -1274,6 +1278,8 @@ EOF
     if ! run_in "$dir/AppFSharp" loglibraryfs run || ! grep -q "note Red" "$LOG" || ! grep -q "note Small, Large" "$LOG"; then
         fail "$name" "an F# enum that a library logs lost its name"; return
     fi
+    # That program doesn't name the logging package anywhere.
+    if ! grep -q 'ZERO042: Quiet ' "$LOG"; then fail "$name" "no ZERO042 for a logger with a library's base"; return; fi
     pass "$name"
 
     name="Microsoft.Extensions.Logging on WebAssembly"
