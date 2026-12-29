@@ -13,7 +13,7 @@ copy the result out. F# `temporary { ... }` copies a returned string,
 and C# `Temporary.Run` can copy out supported primitive arrays. Repeated
 copies into the ordinary heap still accumulate.
 
-With builds newer than SDK 0.28.0, pass `scope.Arena` to synchronous
+With SDK 0.29.0 or later, pass `scope.Arena` to synchronous
 helpers that need the round's arena. Never retain, reset or destroy the
 borrowed handle. To reuse caller-owned storage, use `Temporary.Open(arena)`
 or `Temporary.Run(arena, body)`. The latter copies out a string or supported

@@ -262,7 +262,7 @@ arguments. `TryParse`, `DivRem` and reading text with a format provider of your 
 
 ## Pass the scope's arena to a helper
 
-**`scope.Arena` and `Temporary.Run(arena, body)` need a build newer than SDK 0.28.0.**
+**`scope.Arena` and `Temporary.Run(arena, body)` need SDK 0.29.0 or later.**
 
 Suppose a helper needs an arena for a string builder. Open one scope in the caller and pass
 `scope.Arena` to the helper. The builder uses the same memory as the rest of the round.

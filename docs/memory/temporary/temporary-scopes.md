@@ -645,7 +645,7 @@ A scope frees only what is made inside it. Whatever you had to move out, because
 stays in memory. So [measure the whole loop](../checks/test-memory-usage.html) after a change like that. [Your first
 port](../../from-dotnet/first-port.html#step-2-free-each-round) does this with a word counter.
 
-If a synchronous helper takes an `Arena`, builds newer than SDK 0.28.0 let you
+If a synchronous helper takes an `Arena`, SDK 0.29.0 and later let you
 [pass it `scope.Arena`](temporary-scopes-newer.html#pass-the-scopes-arena-to-a-helper).
 Use the handle only while the scope is open. If the result needs an arena that lasts longer,
 [create one of your own](../arenas/work-with-an-arena.html).
