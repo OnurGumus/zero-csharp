@@ -110,6 +110,36 @@ public partial struct Arena
     }
 
 #if !ZERO_DOTNET
+    // Temporary.Run only returns strings or flat arrays here. Nothing
+    // reachable from an older result can point into the new tail.
+    internal readonly bool CreatedSince(object? value, Mark mark)
+    {
+        unsafe
+        {
+            // SAFETY: compare the object's address without reading it.
+            return value != null && InTail(_state, (Block*)mark.Block, mark.Ptr,
+                Unsafe.As<object?, nint>(ref value));
+        }
+    }
+
+    static bool InTail(State* state, Block* first, byte* from, nint address)
+    {
+        unsafe
+        {
+            // SAFETY: walk the live chain rather than dereferencing a
+            // potentially expired mark. Only compare addresses.
+            Block* block = state->First;
+            while (block != null && block != first) block = block->Next;
+            for (; block != null; block = block->Next)
+            {
+                byte* start = block == first ? from : block->Start;
+                byte* end = block == state->Current ? state->Ptr : block->End;
+                if ((byte*)address >= start && (byte*)address < end) return true;
+            }
+            return false;
+        }
+    }
+
     internal static bool IsBox(object value)
     {
         unsafe { return value.m_pEEType->IsValueType; } // SAFETY: a live object's type
@@ -320,18 +350,7 @@ public partial struct Arena
                 // rather than dereferencing a potentially expired mark.
 #if ZERO_SDK
                 if (_t->Since != null)
-                {
-                    State* state = _source._state;
-                    Block* block = state->First;
-                    while (block != null && block != _t->Since) block = block->Next;
-                    for (; block != null; block = block->Next)
-                    {
-                        byte* start = block == _t->Since ? _t->Start : block->Start;
-                        byte* end = block == state->Current ? state->Ptr : block->End;
-                        if ((byte*)address >= start && (byte*)address < end) return true;
-                    }
-                    return false;
-                }
+                    return InTail(_source._state, _t->Since, _t->Start, address);
 #endif
                 return _source.IsLive((void*)address);
             }

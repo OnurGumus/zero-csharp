@@ -151,7 +151,9 @@ with them. It finds what the program's run exercises, not everything.
 
 One thing still rests on .NET's behaviour rather than its promises: a string `lib/` builds in
 arena memory (`Str.Concat(arena, ...)`, `StrBuilder`) is an object outside the collector's heap.
-The collector leaves such objects alone, as it does .NET's own frozen ones.
+The collector leaves such objects alone, as it does .NET's own frozen ones. In an arena that an open
+`Temporary` scope will rewind, the program gets a copy in the collector's heap instead: a string can
+leave the scope in an exception, and nothing on .NET checks or copies what leaves.
 
 ## F#
 

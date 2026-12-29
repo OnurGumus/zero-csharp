@@ -779,7 +779,7 @@ public partial struct File
             if (read == count)
             {
                 int used = Utf8.DecodeText(bytes, chars);
-                unsafe { text = Str.MakeString(obj, used); } // SAFETY: obj has room for count >= used chars.
+                unsafe { text = Str.HandOut(arena, Str.MakeString(obj, used)); } // SAFETY: obj has room for count >= used chars.
             }
         }
         unsafe { file.Close(); } // SAFETY: file is local and not used again.

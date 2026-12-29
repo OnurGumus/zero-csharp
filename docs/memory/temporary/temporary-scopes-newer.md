@@ -13,7 +13,7 @@ uses them later. To do that, it must understand the code in the scope. SDK 0.27.
 other. A newer build understands much more: conditions, loops, dictionaries, text that you build in pieces, simple lambdas and
 large numbers. This page has an example for each, and says where the limits are.
 
-In every example, the function returns only a number. All the objects are gone when it returns.
+The examples return a number or a Boolean. The objects they use are gone when the function returns.
 
 <a id="loop-over-one-temporary-array"></a>
 
@@ -260,12 +260,70 @@ refuses it with `ZERO035`. Return a plain number, or work with the large number 
 You can also compare, shift and raise to a power, make a `BigInteger` from decimal text, and call `ToString()` and `ToByteArray()` without
 arguments. `TryParse`, `DivRem` and reading text with a format provider of your own are refused.
 
+## Pass the scope's arena to a helper
+
+**`scope.Arena` and `Temporary.Run(arena, body)` need SDK 0.29.0 or later.**
+
+Suppose a helper needs an arena for a string builder. Open one scope in the caller and pass
+`scope.Arena` to the helper. The builder uses the same memory as the rest of the round.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/ArenaRound.cs helper -->
+```csharp
+static bool WriteNumber(Arena arena, int number)
+{
+    var text = StrBuilder.Create(arena);
+    return text.Append(number);
+}
+
+static bool WriteRow(int number)
+{
+    using var scope = Temporary.Open();
+    return WriteNumber(scope.Arena, number);
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydocs/ArenaRound.fs helper -->
+```fsharp no-check reason="The temporary_arena SDK test runs both helpers"
+let writeNumber (arena: Arena) (number: int) =
+    let mutable text = StrBuilder.Create(arena)
+    text.Append(number)
+
+let writeRow number =
+    use scope = Temporary.Open()
+    writeNumber scope.Arena number
+```
+
+The helper may use the arena until the scope closes. Don't save the handle, return it, reset it
+or destroy it. The native SDK checks the helper too. On .NET the GC still owns managed objects,
+and closing the scope reclaims memory allocated explicitly in the arena. Using a saved
+handle to allocate after disposal throws `ObjectDisposedException` on .NET, even if a new
+scope has already reused the same memory. Allocating with it on another thread or fiber than
+the one that opened the scope throws `InvalidOperationException`.
+
+**A build for .NET doesn't check what you keep from the arena.** A span, a pointer, or a builder or
+collection made with `scope.Arena` compiles there even if you use it after the scope closes. It can
+then read or overwrite memory that something else uses now, without an error. Build shared code for a
+native target too: the SDK's check runs there and refuses such code.
+
 <a id="reuse-an-arena-you-own"></a>
 
 ## Use the memory of an arena that you have
 
 An [arena](../../reference/glossary.html#arena) is a piece of memory that you fill and then empty in one step. If your program has one
 already, a temporary scope can use it, with `Temporary.Open(arena)`. The build checks the same things as before.
+`scope.Arena` then gives you the arena you supplied.
+
+For a callback, pass the arena first. For example, `Temporary.Run(arena, static () => new int[] { 42 })`
+copies the array out before rewinding the arena. The same overloads work for strings and numbers.
+If the callback returns a string or array that existed before the call, you get that same
+object back, even if it lives in the supplied arena.
+On native targets the copy goes to the caller's allocator. If that allocator uses the very arena
+about to be rewound, the copy goes to the heap.
+On .NET, a string that `Str.ToArenaString`, `Regex.Replace` and the like build in an open scope's
+arena is an ordinary GC string. It stays valid after the scope closes, also in the message of an
+exception that leaves the scope.
 
 This function counts how many different byte values a packet has. For `0, 255, 0, 42` the answer is 3:
 
@@ -435,8 +493,8 @@ refuses `Exception.Message` because a subclass can override it.
   formatted strings in the scope. A custom `IFormatProvider` can run arbitrary code,
   so the checker refuses it.
 - **Regular expressions** can [replace text one line at a time](../../guides/text/match-patterns.html#free-the-new-text).
-  Compile the pattern before the loop. Pass the same arena parameter to `Temporary.Open` and
-  `Regex.Replace`, then use the string before the scope closes.
+  Compile the pattern before the loop. Pass `scope.Arena` or the arena parameter you gave
+  `Temporary.Open` to `Regex.Replace`, then use the string before the scope closes.
 - **JSON readers** can [read one message per scope](../../guides/formats/read-and-write-json.html#read).
   Create the `Utf8JsonReader` inside the scope with the default options. You can pass in
   a byte array or make one with `Encoding.UTF8.GetBytes` inside the scope. Use the string

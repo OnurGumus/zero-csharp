@@ -2,6 +2,16 @@ module Program
 open System
 open System.Threading.Tasks
 
+// docs:helper
+let writeNumber (arena: Arena) (number: int) =
+    let mutable text = StrBuilder.Create(arena)
+    text.Append(number)
+
+let writeRow number =
+    use scope = Temporary.Open()
+    writeNumber scope.Arena number
+// docs:end
+
 [<NoEscape>]
 // docs:round
 let countDistinct (arena: Arena) (input: byte[]) =
@@ -118,6 +128,25 @@ let parse (provider: IFormatProvider) =
     use round = Temporary.Open()
     bigint.Parse("42", provider) |> ignore
 #endif
+#if ARENA_HANDLE
+let mutable saved = Unchecked.defaultof<Arena>
+let saveHandle (arena: Arena) = saved <- arena
+let leak () =
+    use scope = Temporary.Open()
+    saveHandle scope.Arena
+#endif
+#if ARENA_RETURN
+let leak () =
+    use scope = Temporary.Open()
+    scope.Arena
+#endif
+#if ARENA_RUN_LEAK
+let mutable saved: int[] = [||]
+let leak (arena: Arena) =
+    Temporary.Run(arena, Func<int>(fun () ->
+        saved <- Array.zeroCreate 2
+        0))
+#endif
 #if ARENA_LEAK
 let mutable saved: int[] = [||]
 let leak (arena: Arena) =
@@ -140,15 +169,17 @@ let mutable saved: int[] = [||]
 #endif
 let acrossYield (arena: Arena) marker =
     use round = Temporary.Open(arena)
+    let handle = round.Arena
     let values: int[] = Array.zeroCreate 1
     values.[0] <- marker
     Fiber.Yield()
+    let written = writeNumber handle marker
 #if ARENA_YIELD_LEAK
     saved <- values
 #endif
-    values.[0]
+    if written then values.[0] else -1
 
-[<Safety "The calls returned only scalars and closed their rounds.">]
+[<Safety "Run copied its results out and all rounds have closed.">]
 let worker marker =
     let arena = Arena.Create(4096un)
     let before = arena.Used
@@ -159,13 +190,18 @@ let worker marker =
 #else
     let used = arena.PeakUsed > before
 #endif
+    let row = Temporary.Run(arena, Func<int[]>(fun () -> [|42|]))
+    let name = Temporary.Run(arena, Func<string>(fun () -> " Ada ".Trim()))
+    let count = Temporary.Run(arena, Func<int>(fun () -> (Array.zeroCreate<int> 256).Length))
+    let ran = arena.Used = before && count = 256 && writeRow 42
     let path = localPathLength arena "file:///a%20b" = 4 && arena.Used = before
     let numbers =
         factorialDigits arena 100 = 158 && arena.Used = before &&
         factorialDigits arena 20 = 19 && arena.Used = before && checkNumbers 3 && checkItems ()
     let resumed = marker = 0 || (acrossYield arena marker = marker && arena.Used = before)
     arena.Destroy()
-    if restored && used && path && numbers && resumed then result else -1
+    if restored && used && path && numbers && resumed &&
+       ran && row.[0] = 42 && name = "Ada" then result else -1
 
 [<EntryPoint>]
 let main _ =

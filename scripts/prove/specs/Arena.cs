@@ -3,6 +3,18 @@
 public partial struct Arena
 {
     [Prove, NoAlloc]
+    static bool ArenaBorrowHandle(ulong sequence, nuint address)
+    {
+        // Aligned states and poisoned headers must never resolve as loans.
+        if (address % 4 == 0 && IsBorrowHandle(address)) return false;
+        if (IsBorrowHandle(unchecked((nuint)0xDDDDDDDDDDDDDDDDUL))) return false;
+        nuint handle = BorrowHandle(sequence);
+        if (sequence > (ulong)MaxSize / 4) return handle == 0;
+        // Recovering the original sequence also rules out collisions.
+        return handle != 0 && IsBorrowHandle(handle) && (ulong)handle / 4 == sequence;
+    }
+
+    [Prove, NoAlloc]
     static bool ArenaAlignment(nuint cursor, nuint align)
     {
         // A power of two is its own lowest set bit.

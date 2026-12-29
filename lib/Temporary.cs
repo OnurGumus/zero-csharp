@@ -10,6 +10,9 @@
 // local to the round. The caller owns the copy.
 #nullable enable annotations
 using System;
+#if ZERO_DOTNET
+using System.Runtime.CompilerServices;
+#endif
 using System.Threading;
 
 /// <summary>Short-lived work with pooled or caller-owned storage.</summary>
@@ -25,7 +28,8 @@ public static partial class Temporary
     /// <summary>
     /// Redirect object allocations until disposal. Use one scope per round.
     /// The caller's allocator is restored before this round is reclaimed.
-    /// On .NET the GC owns the allocations and disposal does nothing.
+    /// On .NET the GC owns objects. Explicit arena allocations still
+    /// belong to the scope.
     /// </summary>
     /// <safety>
     /// As for Arena.OpenObjectScope, no reference, pointer or handle into
@@ -40,15 +44,11 @@ public static partial class Temporary
 #endif
         Scope Open()
     {
-#if ZERO_DOTNET
-        return default;
-#else
-#if ZERO_CHECKED_TEMPORARY
+#if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
         if (!CheckedBuild)
             Environment.FailFast("Temporary.Open requires the Zero SDK lifetime check");
 #endif
         return new Scope(Arena.TemporaryPool.Take());
-#endif
     }
 
     /// <summary>
@@ -73,24 +73,43 @@ public static partial class Temporary
 #endif
         if (!arena.IsCreated)
             throw new ArgumentException("The arena was not created.", nameof(arena));
-#if ZERO_DOTNET
-        return default;
-#else
         return new Scope(arena, arena.Save());
-#endif
     }
 
     /// <summary>One synchronous round. Copies share the same lifetime.</summary>
     public ref struct Scope : IDisposable
     {
-#if !ZERO_DOTNET
         readonly Arena _memory;
+#if !ZERO_DOTNET
         readonly Catch.Ticket _ticket;
+#endif
         Arena.ObjectScope _objects;
+
+        /// <summary>The arena used by this round. Pass it to synchronous helpers.</summary>
+        /// <safety>Borrow only while this scope is open. Do not keep, reset or destroy it.</safety>
+        public readonly Arena Arena
+        {
+            get
+            {
+                // SAFETY: records outlive all copies of the scope. Check
+                // before returning an arena that may already be reused.
+                unsafe
+                {
+                    if (!Arena.ScopeRecords.IsOpen(_objects.Record, _objects.Generation))
+                        throw new ObjectDisposedException(nameof(Scope));
+#if ZERO_DOTNET
+                    return Arena.Borrow(_objects.Record);
+#else
+                    return _memory;
+#endif
+                }
+            }
+        }
 
         internal Scope(Arena memory, Arena.Mark mark = default)
         {
             _memory = memory;
+#if !ZERO_DOTNET
             // Save precedes the cleanup ticket, which lives in the round too.
             // Only a caller-owned arena has a mark. Its ordinary object scope
             // rewinds that mark instead of returning the arena to the pool.
@@ -98,18 +117,22 @@ public static partial class Temporary
             Catch.EnsureScopeTracker();
 #endif
             _ticket = Catch.Tracker.s_instance?.TrackTemporary(memory, mark) ?? default;
+#endif
             unsafe
             {
                 // SAFETY: the SDK checks the body. Raw callers opt into unsafe.
                 _objects = memory.AllocateObjectsHere();
                 _objects.Mark = mark;
                 _objects.FreeOnDispose = mark.Owner != null;
-#if ZERO_SDK
+#if ZERO_DOTNET
+                Arena.OpenTemporary(_objects.Record, _objects.State, mark);
+#elif ZERO_SDK
                 if (_objects.FreeOnDispose) Arena.BeginScopeAt(_objects);
 #endif
             }
         }
 
+#if !ZERO_DOTNET
         internal readonly T CopyResult<T>(T value) where T : class
         {
             // Run and the F# builder call this while the scope is current.
@@ -124,7 +147,14 @@ public static partial class Temporary
                 parent.Allocate = _objects.PreviousAllocate;
                 parent.Context = _objects.PreviousContext;
             }
-            Arena.SetAllocator(parent);
+            // A string or flat array that predates the mark survives
+            // Restore unchanged, even when it lives in the same arena.
+            if (_objects.FreeOnDispose && !_memory.CreatedSince(value, _objects.Mark))
+                return value;
+            // If the caller is allocating in this same arena, a copy there
+            // would be reclaimed by Restore too. Use the heap in that case,
+            // as for an exception leaving a caller-owned round.
+            Arena.SetAllocator(_memory.Allocates(parent) ? default : parent);
             T result = _memory.CopyOut(value);
             Arena.SetAllocator(current);
             return result;
@@ -134,7 +164,6 @@ public static partial class Temporary
         /// <summary>End the round once, even if a copy already ended it.</summary>
         public void Dispose()
         {
-#if !ZERO_DOTNET
             unsafe
             {
                 // SAFETY: records outlive their scopes. Check the generation
@@ -142,13 +171,22 @@ public static partial class Temporary
                 if (!Arena.ScopeRecords.IsOpen(_objects.Record, _objects.Generation))
                     return;
                 if (Arena.CurrentAllocator().Context != _objects.State)
+#if ZERO_DOTNET
+                    // No build check has made sure that a using closes them.
+                    Environment.FailFast("Temporary.Open: close the innermost scope first (open each with using: an exception skips a Dispose call of your own)");
+#else
                     Environment.FailFast("Temporary.Open: close the innermost scope first");
+#endif
+#if ZERO_DOTNET
+                Arena.CloseTemporary(_objects.Record);
+#endif
             }
+#if !ZERO_DOTNET
             Catch.Closing(_ticket);
+#endif
             _objects.Dispose();
             if (!_objects.FreeOnDispose)
                 Arena.TemporaryPool.Return(_memory);
-#endif
         }
     }
 
@@ -185,6 +223,54 @@ public static partial class Temporary
 #endif
         T[] Run<T>(Func<T[]> body) where T : unmanaged => Keep(body);
 
+    /// <summary>Run in the caller's arena and rewind it after the callback.</summary>
+    /// <safety>Open(arena)'s rules apply. Unmanaged results can still contain pointers.</safety>
+    public static
+#if !ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+        unsafe
+#endif
+        T Run<T>(Arena arena, Func<T> body) where T : unmanaged
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        // SAFETY: the SDK or an unsafe caller checks the result and stores.
+        unsafe
+        {
+            using var round = Open(arena);
+            return body();
+        }
+    }
+
+    /// <summary>Copy a string out of the round. Preserve an existing input.</summary>
+    /// <safety>Open(arena)'s rules apply to all other references.</safety>
+    public static
+#if !ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+        unsafe
+#endif
+        string Run(Arena arena, Func<string> body) => Keep(arena, body);
+
+    /// <summary>Copy an array out of the round. Preserve an existing input.</summary>
+    /// <safety>Open(arena)'s rules apply, including to pointers in array elements.</safety>
+    public static
+#if !ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
+        unsafe
+#endif
+        T[] Run<T>(Arena arena, Func<T[]> body) where T : unmanaged => Keep(arena, body);
+
+    static T Keep<T>(Arena arena, Func<T> body) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        // SAFETY: copy the only escaping result before the arena rewinds.
+        unsafe
+        {
+            using var round = Open(arena);
+#if ZERO_DOTNET
+            return body();
+#else
+            return round.CopyResult(body());
+#endif
+        }
+    }
+
     static T Keep<T>(Func<T> body) where T : class
     {
         ArgumentNullException.ThrowIfNull(body);
@@ -201,9 +287,166 @@ public static partial class Temporary
     }
 }
 
-#if !ZERO_DOTNET
 public partial struct Arena
 {
+#if ZERO_DOTNET
+    // .NET doesn't check lifetimes at build time. A borrowed handle names
+    // an open round on this thread, never the potentially recycled state.
+    [ThreadStatic] static ScopeRecord* t_temporary;
+    static long s_lastBorrow;
+
+    internal static void OpenTemporary(ScopeRecord* record, void* state, Mark mark)
+    {
+        unsafe
+        {
+            // SAFETY: the object scope keeps the record until CloseTemporary.
+            record->PreviousTemporary = t_temporary;
+            record->BorrowState = state;
+            record->BorrowMark = mark;
+            t_temporary = record;
+            ((State*)state)->OpenRounds++;
+        }
+    }
+
+    internal static Arena Borrow(ScopeRecord* record)
+    {
+        unsafe
+        {
+            // SAFETY: the getter checked this record's generation.
+            if (record->BorrowId == 0)
+            {
+                nuint id = BorrowHandle((ulong)Interlocked.Increment(ref s_lastBorrow));
+                if (id == 0)
+                    Environment.FailFast("Temporary.Open: no more arena handles");
+                Volatile.Write(ref record->BorrowId, id); // OnAnyThread reads it
+            }
+            return new Arena { _state = (State*)record->BorrowId };
+        }
+    }
+
+    // Whether an open round will rewind this arena. A parallel query's workers
+    // ask too, on threads that can't resolve a borrowed handle: that there is
+    // one is the answer then.
+    internal readonly bool InTemporary
+    {
+        get
+        {
+            Arena self = this;
+            // SAFETY: an Arena is one word; any other than a borrowed handle
+            // is the address of its live state.
+            unsafe { return IsBorrowHandle(Unsafe.As<Arena, nuint>(ref self)) || _state->OpenRounds != 0; }
+        }
+    }
+
+    static State* ResolveBorrow(nuint id)
+    {
+        unsafe
+        {
+            // SAFETY: only open scopes on this thread are linked here.
+            for (var record = t_temporary; record != null; record = record->PreviousTemporary)
+                if (record->BorrowId == id) return (State*)record->BorrowState;
+            if (FindBorrow(id) != null)
+                throw new InvalidOperationException("Temporary.Open: only the thread or fiber that opened the scope can use its arena");
+        }
+        throw new ObjectDisposedException(nameof(Temporary.Scope));
+    }
+
+    internal static void CloseTemporary(ScopeRecord* record)
+    {
+        if (record != t_temporary)
+            Environment.FailFast("Temporary.Open: close the innermost scope first");
+        unsafe
+        {
+            // SAFETY: unlink before the object scope returns its record.
+            t_temporary = record->PreviousTemporary;
+            Forget(record);
+        }
+    }
+
+    static unsafe void Forget(ScopeRecord* record)
+    {
+        unsafe
+        {
+            // SAFETY: the caller's open record, whose arena is still live.
+            ((State*)record->BorrowState)->OpenRounds--;
+            Volatile.Write(ref record->BorrowId, 0);
+            record->BorrowState = null;
+        }
+    }
+
+    // A throw jumped out of a scope that no using closes, and Catch.Run gives
+    // its record back: end the round too, as the native cleanup ticket does.
+    // What the exception carries is the collector's (Str.HandOut).
+    static unsafe void AbandonTemporary(ScopeRecord* record)
+    {
+        unsafe
+        {
+            // SAFETY: the scope is open, so its record is on this thread's list.
+            var memory = new Arena { _state = (State*)record->BorrowState };
+            if (t_temporary == record)
+                t_temporary = record->PreviousTemporary;
+            else
+                for (var inner = t_temporary; inner != null; inner = inner->PreviousTemporary)
+                    if (inner->PreviousTemporary == record)
+                    {
+                        inner->PreviousTemporary = record->PreviousTemporary;
+                        break;
+                    }
+            Forget(record);
+            if (record->BorrowMark.Owner != null)
+                memory.Restore(record->BorrowMark);
+            else
+                TemporaryPool.Return(memory);
+        }
+    }
+
+    static nint s_made; // every ScopeRecord, which are never freed
+
+    static unsafe void ListMade(ScopeRecord* record)
+    {
+        unsafe
+        {
+            // SAFETY: a new record, which no one else has yet.
+            nint head;
+            do
+            {
+                head = Volatile.Read(ref s_made);
+                record->NextMade = (ScopeRecord*)head;
+            }
+            while (Interlocked.CompareExchange(ref s_made, (nint)record, head) != head);
+        }
+    }
+
+    // This arena for the debug checks of a collection in it. They also run on
+    // threads that read the collection but didn't open the round, where a
+    // borrowed handle isn't resolved for anything else.
+    internal readonly Arena OnAnyThread()
+    {
+        unsafe
+        {
+            // SAFETY: an Arena is one word, and records are never freed.
+            Arena self = this;
+            nuint id = Unsafe.As<Arena, nuint>(ref self);
+            if (!IsBorrowHandle(id)) return this;
+            var record = FindBorrow(id);
+            if (record != null) return new Arena { _state = (State*)record->BorrowState };
+        }
+        throw new ObjectDisposedException(nameof(Temporary.Scope));
+    }
+
+    // The open scope a borrowed handle names, whichever thread opened it.
+    static ScopeRecord* FindBorrow(nuint id)
+    {
+        unsafe
+        {
+            // SAFETY: records are never freed.
+            var record = (ScopeRecord*)Volatile.Read(ref s_made);
+            while (record != null && Volatile.Read(ref record->BorrowId) != id) record = record->NextMade;
+            return record;
+        }
+    }
+#endif
+
     // A synchronous program still needs only one idle first block.
     // Async callers can hold a loop iteration, a request and two children
     // at once. Keep up to three more first blocks for those callers.
@@ -312,6 +555,7 @@ public partial struct Arena
     }
 }
 
+#if !ZERO_DOTNET
 public static partial class Catch
 {
     // The native throw skips using. The ticket must survive the stack

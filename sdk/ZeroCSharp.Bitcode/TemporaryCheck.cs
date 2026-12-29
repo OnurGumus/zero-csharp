@@ -356,7 +356,14 @@ static partial class TemporaryCheck
             value.Operand is MethodDefinition constructor)
             body = constructor.DeclaringType.Methods.FirstOrDefault(m => m.Name == "Invoke" && m.Parameters.Count == 1);
         else if (value.OpCode.Code == Code.Newobj && value.Previous.OpCode.Code == Code.Ldftn)
+        {
+            // fsc can bind Func<string>(fun () -> text.Trim()) directly
+            // to Trim. Apply the same contract as for a call in a lambda.
+            if (call.DeclaringType.FullName == "Temporary" && call.ReturnType.MetadataType == MetadataType.String &&
+                value.Previous.Operand is MethodReference { Parameters.Count: 0 } target &&
+                IsString(target) && IsTextTransform(target)) return;
             body = value.Previous.Operand as MethodDefinition;
+        }
         if (body == null || !body.HasBody || body.Body.HasExceptionHandlers)
             throw Unknown(method, at, "an unresolved " + call.DeclaringType.Name + ".Run callback");
         Analyze(body, body.Body.Instructions.ToArray(), [], 0, -1, contracts);
@@ -833,6 +840,13 @@ static partial class TemporaryCheck
                     }
                     Assign(local, Pop());
                     break;
+                // Only borrow from the very scope whose disposal we check.
+                // Its arena can feed builders and synchronous helpers, but
+                // the handle itself must never escape this round.
+                case Code.Ldloca or Code.Ldloca_S when ScopeArena(op, scope, region, targets):
+                    stack.Add(new Value(TemporaryOrigin.Alias, "scope.Arena", TemporaryReceiver.WorkArena));
+                    Follow(op.Next.Next, frame);
+                    continue;
                 case Code.Ldarga: case Code.Ldarga_S:
                 case Code.Ldloca: case Code.Ldloca_S:
                     // printf's unused arena argument.
@@ -1012,8 +1026,8 @@ static partial class TemporaryCheck
                     if (opening != null && contracts != null && op.Operand is ParameterDefinition
                         { ParameterType: { FullName: "Regex", Scope.Name: "BflatLib" } })
                     {
-                        var replace = RegexReplacement(method, opening, op, region, targets, contracts)
-                            ?? throw Unknown(method, op, "a Regex call (use the same arena parameter for Temporary.Open and Regex.Replace with text)");
+                        var replace = RegexReplacement(method, opening, scope, op, region, targets, contracts)
+                            ?? throw Unknown(method, op, "a Regex call (pass scope.Arena or the arena parameter from Temporary.Open to Regex.Replace with text)");
                         if (mayBorrow) frame.EndDictionaryLoans();
                         stack.Add(Fresh().Read());
                         Follow(replace.Next, frame);

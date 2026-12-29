@@ -645,17 +645,19 @@ A scope frees only what is made inside it. Whatever you had to move out, because
 stays in memory. So [measure the whole loop](../checks/test-memory-usage.html) after a change like that. [Your first
 port](../../from-dotnet/first-port.html#step-2-free-each-round) does this with a word counter.
 
-When you call a function that has an `Arena` parameter, you can't pass it a temporary scope, because
-`Temporary.Open()` doesn't give you an arena. Create one that lives as long as the result
-([Work with an arena](../arenas/work-with-an-arena.html)).
+If a synchronous helper takes an `Arena`, SDK 0.29.0 and later let you
+[pass it `scope.Arena`](temporary-scopes-newer.html#pass-the-scopes-arena-to-a-helper).
+Use the handle only while the scope is open. If the result needs an arena that lasts longer,
+[create one of your own](../arenas/work-with-an-arena.html).
 
 <a id="which-build-runs-which-check"></a>
 
 ## Which builds check the scope
 
 - **Every native build with the SDK** checks temporary scopes. You don't have to turn anything on.
-- **A build for .NET** (`ZeroTarget=dotnet`) doesn't check them, and there the scope does nothing, because
-  the garbage collector frees the objects. Make a native build as well to find mistakes.
+- **A build for .NET** (`ZeroTarget=dotnet`) doesn't check them. The garbage collector frees managed
+  objects. Explicit allocations in `scope.Arena` are reclaimed when the scope closes.
+  Make a native build as well to find mistakes.
 
 The [ownership checks](../../errors/prove/check-ownership.html) are something else. They are about which part of a program may
 use or change an object, and you run them yourself with a separate tool.

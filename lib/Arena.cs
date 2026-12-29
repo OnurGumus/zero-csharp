@@ -130,6 +130,7 @@ public partial struct Arena
         public nint* Handles;
         public int HandleCount;
         public int HandleCapacity;
+        public int OpenRounds;     // Temporary scopes that will rewind this arena (InTemporary)
 #endif
         // Set once an object scope has sent objects here: runs before memory
         // is freed (a mark: Restore; null: everything, for Reset or Destroy).
@@ -186,7 +187,17 @@ public partial struct Arena
         }
     }
 
+#if ZERO_DOTNET
+    // Keep Arena one word even in small fixed-size scratch buffers.
+    // A real state is aligned, and the debug poison ends in 01.
+    State* _state
+    {
+        readonly get => IsBorrowHandle((nuint)field) ? ResolveBorrow((nuint)field) : field;
+        set;
+    }
+#else
     State* _state;
+#endif
 
     /// <summary>
     /// Debugging aid, off by default, except in the SDK's Debug builds for
@@ -975,6 +986,9 @@ public partial struct Arena
     {
         if (!DebugChecks)
             return;
+#if ZERO_DOTNET
+        arena = arena.OnAnyThread();
+#endif
         // The collection's own header was freed and filled: its arena field is poison.
         if ((nuint)arena._state == PoisonPointer)
             Environment.FailFast("Arena.DebugChecks: collection used after its arena was reset or restored");
@@ -1403,6 +1417,15 @@ public partial struct Arena
         internal ScopeRecord* Next;  // on the free list
         internal Catch.Ticket Ticket; // its place on a Catch.Run's list, if any
         internal uint Generation;
+#if ZERO_DOTNET
+        // For a Temporary scope: its handle once asked for, the arena it
+        // rewinds (null when closed), where to, and the scope around it.
+        internal nuint BorrowId;
+        internal void* BorrowState;
+        internal Mark BorrowMark;
+        internal ScopeRecord* PreviousTemporary;
+        internal ScopeRecord* NextMade; // every record there is: set once
+#endif
 #if ZERO_SDK
         internal void* State;
         internal AllocatorSetting Parent;
@@ -1549,6 +1572,9 @@ public partial struct Arena
                     record = (ScopeRecord*)calloc(1, (nuint)sizeof(ScopeRecord));
                     if (record == null)
                         Environment.FailFast("Arena.AllocateObjectsHere: out of memory");
+#if ZERO_DOTNET
+                    ListMade(record);
+#endif
                 }
                 record->Next = null;
 #if ZERO_CHECKED_TEMPORARY && !ZERO_DOTNET
@@ -1621,6 +1647,10 @@ public partial struct Arena
             {
                 // SAFETY: value is a record Take listed, still open.
                 ScopeRecord* record = (ScopeRecord*)value;
+#if ZERO_DOTNET
+                if (record->BorrowState != null)
+                    AbandonTemporary(record);
+#endif
                 record->Generation++;
 #if !ZERO_DOTNET
                 if (System.Runtime.LeakReport.Enabled)
@@ -2562,6 +2592,9 @@ public partial struct Arena
     // for what was two threads at once.
     static void CheckLiveOrTwoThreads(Arena arena, void* buffer, nuint size, nint* busy, void** current, string twoThreads)
     {
+#if ZERO_DOTNET
+        arena = arena.OnAnyThread();
+#endif
         if ((nuint)arena._state == PoisonPointer)
             Environment.FailFast("Arena.DebugChecks: collection used after its arena was reset or restored");
         if (arena._state == null || arena.IsLive(buffer, size))
@@ -2613,6 +2646,9 @@ public partial struct Arena
     // Claim for a collection in `arena`: the message names the arena.
     internal static bool ClaimFor(nint* busy, Arena arena, string message)
     {
+#if ZERO_DOTNET
+        arena = arena.OnAnyThread();
+#endif
         unsafe { return Claim(busy, arena._state, message); } // SAFETY: Claim reads the state only to name it
     }
 

@@ -4,6 +4,20 @@ using System.Threading.Tasks;
 
 static class Program
 {
+    // docs:helper
+    static bool WriteNumber(Arena arena, int number)
+    {
+        var text = StrBuilder.Create(arena);
+        return text.Append(number);
+    }
+
+    static bool WriteRow(int number)
+    {
+        using var scope = Temporary.Open();
+        return WriteNumber(scope.Arena, number);
+    }
+    // docs:end
+
     [NoEscape]
     // docs:round
     static int CountDistinct(Arena arena, byte[] input)
@@ -142,6 +156,27 @@ static class Program
         using var round = Temporary.Open();
         _ = BigInteger.Parse("42", provider);
     }
+#elif ARENA_HANDLE
+    static Arena saved;
+    static void SaveHandle(Arena arena) => saved = arena;
+    static void Leak()
+    {
+        using var scope = Temporary.Open();
+        SaveHandle(scope.Arena);
+    }
+#elif ARENA_RETURN
+    static Arena Leak()
+    {
+        using var scope = Temporary.Open();
+        return scope.Arena;
+    }
+#elif ARENA_RUN_LEAK
+    static int[] saved;
+    static int Leak(Arena arena) => Temporary.Run(arena, static () =>
+    {
+        saved = new int[2];
+        return 0;
+    });
 #elif ARENA_LEAK
     static int[] saved;
     static void Leak(Arena arena)
@@ -169,9 +204,11 @@ static class Program
     static int AcrossYield(Arena arena, int marker)
     {
         using var round = Temporary.Open(arena);
+        var handle = round.Arena;
         var values = new int[1];
         values[0] = marker;
         Fiber.Yield();
+        if (!WriteNumber(handle, marker)) return -1;
 #if ARENA_YIELD_LEAK
         saved = values;
 #endif
@@ -187,6 +224,12 @@ static class Program
 #if !ZERO_DOTNET
         if (arena.PeakUsed == before) result = -1;
 #endif
+        var row = Temporary.Run(arena, static () => new int[] { 42 });
+        string name = Temporary.Run(arena, static () => " Ada ".Trim());
+        int count = Temporary.Run(arena, static () => new int[256].Length);
+        if (arena.Used != before || row[0] != 42 || name != "Ada" ||
+            count != 256 || !WriteRow(42))
+            result = -1;
         if (LocalPathLength(arena, "file:///a%20b") != 4 || arena.Used != before)
             result = -1;
         if (FactorialDigits(arena, 100) != 158 || arena.Used != before ||
@@ -194,8 +237,9 @@ static class Program
             result = -1;
         if (marker != 0 && (AcrossYield(arena, marker) != marker || arena.Used != before))
             result = -1;
-        // SAFETY: the calls returned only scalars and closed their rounds.
+        // SAFETY: Run copied its results out and all rounds have closed.
         unsafe { arena.Destroy(); }
+        if (row[0] != 42 || name != "Ada") return -1;
         return result;
     }
 

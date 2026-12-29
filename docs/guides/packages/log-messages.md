@@ -17,7 +17,7 @@ how it looks.
 
 ## Add the package
 
-You need an SDK newer than 0.28.0. Add this to your C# or F# project file, inside `<Project>`:
+You need SDK 0.29.0 or later. Add this to your C# or F# project file, inside `<Project>`:
 
 ```xml
 <ItemGroup Condition="'$(ZeroTarget)' != 'dotnet'">
