@@ -306,6 +306,10 @@ public static class Program
         Check("Null reads nothing", CountBytes(Stream.Null) == 0);
         Stream.Null.Write("gone"u8);
         Check("any stream", CountBytes(new MemoryStream(room)) == 16);
+        using (var writer = new StreamWriter(Name))
+            writer.Write("hé");
+        using (var reader = new StreamReader(Name))
+            Check("path constructors truncate and read UTF-8", reader.ReadToEnd() == "hé");
         File.Delete(Name);
         File.Delete(Log);
         Check("cleaned up", !File.Exists(Name) && !File.Exists(Log));

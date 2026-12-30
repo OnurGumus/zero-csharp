@@ -58,6 +58,13 @@ namespace System
             ? System.Runtime.ExceptionTrace.Format(this) : null;
     }
 
+    public class SystemException : Exception
+    {
+        public SystemException() : base("System error.") { }
+        public SystemException(string? message) : base(message) { }
+        public SystemException(string? message, Exception? innerException) : base(message, innerException) { }
+    }
+
     public class InvalidOperationException : Exception
     {
         public InvalidOperationException() : base("InvalidOperationException") { }

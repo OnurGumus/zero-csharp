@@ -45,6 +45,15 @@ namespace System
         internal abstract void ClearItems();
         internal abstract void CopyItemsTo(Array destination, int index);
 
+        /// <summary>Sorts the array in place with the supplied comparison.</summary>
+        public static void Sort<T>(T[] array, Comparison<T> comparison)
+        {
+            if (array == null) throw new ArgumentNullException(nameof(array));
+            if (comparison == null) throw new ArgumentNullException(nameof(comparison));
+            if (array.Length > 1)
+                ArraySortHelper.Sort(ArrayTypeCheck.Own(array, 0, array.Length), comparison);
+        }
+
         /// <summary>Reverses the elements in place.</summary>
         public static void Reverse<T>(T[] array)
         {

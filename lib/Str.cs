@@ -81,6 +81,14 @@ namespace System
 
         // ---- array -> span -----------------------------------------------
 
+        /// <summary>Copies the array into destination. A null source is empty.</summary>
+        public static void CopyTo<T>(this T[]? source, Span<T> destination)
+        {
+            if (source != null && source.Length > destination.Length)
+                throw new ArgumentException("Destination is too short.", nameof(destination));
+            new ReadOnlySpan<T>(source).CopyTo(destination);
+        }
+
         /// <summary>The array's elements, without copying. Null gives an empty span.</summary>
         public static Span<T> AsSpan<T>(this T[]? array) => new Span<T>(array);
 

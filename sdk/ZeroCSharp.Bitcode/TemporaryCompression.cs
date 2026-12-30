@@ -71,6 +71,7 @@ static partial class TemporaryCheck
             "System.Runtime.CompilerServices.RuntimeHelpers" => call.Name == "CreateSpan",
             "System.Math" => call.Name == "Min",
             "System.IDisposable" => call.Name == "Dispose",
+            "System.IO.InvalidDataException" => call.Name == ".ctor" && Takes(call, "System.String"),
             "System.ArgumentNullException" => call.Name == "ThrowIfNull",
             "System.Object" or "System.Attribute" or "System.Exception" or "System.IO.IOException" or
             "System.ArgumentException" or "System.ArgumentOutOfRangeException" or "System.InvalidOperationException" or

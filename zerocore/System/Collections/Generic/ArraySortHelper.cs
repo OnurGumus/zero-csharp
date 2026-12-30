@@ -2,7 +2,7 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 //
 // The introspective sort of .NET's ArraySortHelper, adapted: List<T>.Sort
-// (and Array.Sort, when it comes) put items that compare equal in the same
+// and Array.Sort put items that compare equal in the same
 // order as .NET does, which only the same algorithm gives (it isn't stable).
 // Comparers are structs here, so sorting with a Comparison<T> allocates
 // nothing. Differences: a comparer that throws isn't wrapped in

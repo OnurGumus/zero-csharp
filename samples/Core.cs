@@ -968,6 +968,21 @@ public static class Program
         long[] threeSevens = [7, 7, 7];
         Check("SequenceEqual<T>", sevens.Slice(0, 3).SequenceEqual(threeSevens)
             && !sevens.Slice(8, 3).SequenceEqual(threeSevens) && !sevens.Slice(0, 2).SequenceEqual(threeSevens));
+        int[] copied = new int[4];
+        int[] input = [1, 3, 2];
+        input.CopyTo(copied.AsSpan(1));
+        Array.Sort(copied, static (a, b) => b.CompareTo(a));
+        Check("copy to span and sort", copied[0] == 3 && copied[1] == 2 && copied[2] == 1 && copied[3] == 0);
+        Check("short destination", Catch.Run(() => input.CopyTo(copied.AsSpan(2))) is ArgumentException);
+        Check("null comparison", Catch.Run(() =>
+            Array.Sort(input, (Comparison<int>)null!)) is ArgumentNullException);
+        Check("round to even", Convert.ToInt32(2.5) == 2 && Convert.ToInt32(-3.5) == -4
+            && Convert.ToInt32(-2147483648.5) == int.MinValue);
+        Check("rounded overflow", Catch.Run(() => Convert.ToInt32(2147483647.5)) is OverflowException
+            && Catch.Run(() => Convert.ToInt32(double.NaN)) is OverflowException);
+        var invalid = new System.IO.InvalidDataException("bad data", new Exception("cause"));
+        Check("invalid data", invalid.Message == "bad data" && invalid.InnerException?.Message == "cause"
+            && new System.IO.InvalidDataException().Message == "Found invalid data while decoding.");
         Section("span copy and fill");
 #pragma warning disable CA1416, CA1857 // The native memory examples deliberately exercise both attributes.
 
