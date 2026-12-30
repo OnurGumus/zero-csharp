@@ -286,22 +286,25 @@ static partial class TemporaryCheck
         return null;
     }
 
-    static int Pushes(Op op) => op.OpCode.StackBehaviourPush switch
+    internal static int Pushes(Op op) => op.OpCode.StackBehaviourPush switch
     {
         StackBehaviour.Push0 => 0,
         StackBehaviour.Push1_push1 => 2,
-        StackBehaviour.Varpush => op.Operand is MethodReference { ReturnType.MetadataType: MetadataType.Void } ? 0 : 1,
+        // An init setter returns void with a modifier.
+        StackBehaviour.Varpush => op.Operand is IMethodSignature { ReturnType: var type } &&
+            (type is IModifierType modified ? modified.ElementType : type).MetadataType == MetadataType.Void ? 0 : 1,
         _ => 1
     };
 
-    static int Pops(Op op) => op.OpCode.StackBehaviourPop switch
+    internal static int Pops(Op op) => op.OpCode.StackBehaviourPop switch
     {
         StackBehaviour.Pop0 => 0,
         StackBehaviour.Pop1 or StackBehaviour.Popi or StackBehaviour.Popref => 1,
         StackBehaviour.Pop1_pop1 or StackBehaviour.Popi_pop1 or StackBehaviour.Popi_popi or StackBehaviour.Popi_popi8 or
             StackBehaviour.Popi_popr4 or StackBehaviour.Popi_popr8 or StackBehaviour.Popref_pop1 or StackBehaviour.Popref_popi => 2,
-        StackBehaviour.Varpop => op.Operand is MethodReference call
-            ? call.Parameters.Count + (call.HasThis && op.OpCode.Code != Code.Newobj ? 1 : 0) : 1000,
+        // A function pointer is on the stack, too.
+        StackBehaviour.Varpop => op.Operand is IMethodSignature call ? call.Parameters.Count +
+            (call.HasThis && op.OpCode.Code != Code.Newobj ? 1 : 0) + (op.OpCode.Code == Code.Calli ? 1 : 0) : 1000,
         _ => 3
     };
 

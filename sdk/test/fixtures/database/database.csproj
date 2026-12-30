@@ -6,5 +6,7 @@
   <ItemGroup>
     <PackageReference Condition="'$(TestPostgres)' != 'true'" Include="ZeroCSharp.Data.Sqlite" Version="@ZERO_SDK_VERSION@" />
     <PackageReference Condition="'$(TestPostgres)' == 'true'" Include="ZeroCSharp.Data.PostgreSql" Version="@ZERO_SDK_VERSION@" />
+    <!-- With the container in the program, the build also checks what the package stores in a try. -->
+    <PackageReference Include="ZeroCSharp.DependencyInjection" Version="@ZERO_SDK_VERSION@" />
   </ItemGroup>
 </Project>

@@ -434,13 +434,17 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             (ServiceScopeInterface(type) || type.FullName is "System.Object" or "System.IDisposable" or "System.ValueType" ||
                 type is GenericParameter p && !AllowsRefStruct(p));
 
+        // Node<string>.Value has the type T in the instruction.
+        static TypeReference FieldType(FieldReference field) =>
+            field.FieldType is GenericParameter p && field.DeclaringType is GenericInstanceType host ?
+                host.GenericArguments[p.Position] : field.FieldType;
+
         static bool AllowsRefStruct(GenericParameter p) =>
             ((System.Reflection.GenericParameterAttributes)p.Attributes &
                 System.Reflection.GenericParameterAttributes.AllowByRefLike) != 0;
 
-        MethodReference RetainMethod(FieldDefinition field)
+        MethodReference RetainMethod(TypeReference type)
         {
-            var type = originalTypes[field];
             if (ObjectScope(type)) return Runtime.retainScope;
             var retain = Runtime.serviceScope?.Methods.SingleOrDefault(m =>
                 m.Name == "RetainForHandler" && m.IsStatic && m.HasGenericParameters);
@@ -459,12 +463,14 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         // the protected method. ServiceScope fits in ordinary structs too.
         // Check nested fields as well as closed type arguments.
         // BflatLib's Temporary.Scope has its own cleanup protocol.
-        bool ContainsScope(TypeReference type, TypeReference? owner = null, IMethodSignature? call = null, bool named = false)
+        // An object may be a scope, too. But storing objects is ordinary code,
+        // so only a type that says that it is one counts.
+        bool ContainsScope(TypeReference type, TypeReference? owner = null, IMethodSignature? call = null)
         {
             HashSet<TypeReference>? seen = null;
-            return Check(type, signature: true, direct: true);
+            return Check(type, signature: true);
 
-            bool Check(TypeReference field, bool signature, bool direct = false)
+            bool Check(TypeReference field, bool signature)
             {
                 if (field is ByReferenceType byref) field = byref.ElementType;
                 if (ObjectScope(field) || AllocatorOverride(field) ||
@@ -477,15 +483,12 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     // When walking definitions we already checked their args.
                     if (!signature) return false;
                     if (p.Type == GenericParameterType.Type && owner is GenericInstanceType host)
-                        return ContainsScope(host.GenericArguments[p.Position], named: named);
+                        return ContainsScope(host.GenericArguments[p.Position]);
                     if (p.Type == GenericParameterType.Method && call is GenericInstanceMethod method)
-                        return ContainsScope(method.GenericArguments[p.Position], named: named);
-                    // Ordinary type parameters can also be ServiceScope.
-                    return !named && (AllowsRefStruct(p) || direct && MayHoldService(p));
+                        return ContainsScope(method.GenericArguments[p.Position]);
+                    // An ordinary one can be ServiceScope too, but nothing says so.
+                    return AllowsRefStruct(p);
                 }
-                // An object argument in e.g. List<object>.Enumerator
-                // does not make the enumerator itself a boxed scope.
-                if (direct && !named && MayHoldService(field)) return true;
                 if (!field.IsValueType || field.IsPrimitive) return false;
                 // A field can name its enclosing type as a generic argument.
                 seen ??= [];
@@ -512,60 +515,402 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             call.Parameters.Any(p => p.ParameterType is ByReferenceType byref &&
                 ContainsScope(byref.ElementType, (call as MethodReference)?.DeclaringType, call));
 
-        // stelem.ref and stind.ref have no type operand. Check the value
-        // being written without treating every reference array as a scope.
-        // A local that is an object may be a scope, but `value ?? "none"` with
-        // one is ordinary code: from a branch or a cast only a type that says
-        // so counts.
-        bool StoresScopeReference(Op store)
+        // Interlocked.Exchange(ref _kept, provider.CreateScope()): an object argument
+        // next to a reference to an object.
+        bool PassesScope(Op op)
         {
-            var value = store.Previous;
-            while (value?.OpCode.Code is Code.Nop or Code.Dup) value = value.Previous;
-            return value?.OpCode.Code is Code.Box or Code.Call or Code.Callvirt or Code.Ldloc or Code.Ldarg or Code.Ldfld or Code.Ldsfld &&
-                IsScopeValue(value) == true || StoredValues(store).Any(v => IsScopeValue(v, named: true) == true);
+            var call = (IMethodSignature)op.Operand;
+            return call.Parameters.Any(p => TakesObject(p, call)) &&
+                call.Parameters.Any(p => HidesScope(ParameterType(p.ParameterType, call)) && AnyScope(Argument(op, p.Index)));
         }
 
-        // fsc fills an object[] with stelem.any, where C# uses stelem.ref.
-        // Only values that are known not to be a scope are let through.
-        bool StoresOtherObject(Op store) => store.OpCode.Code == Code.Stelem_Any &&
-            store.Operand is TypeReference type and not GenericParameter && MayHoldService(type) &&
-            StoredValues(store).All(value => IsScopeValue(value) == false);
+        bool TakesObject(ParameterDefinition p, IMethodSignature call) => Runtime.serviceScope != null &&
+            p.ParameterType is ByReferenceType { ElementType: var type } && MayHoldService(ParameterType(type, call));
 
-        // Null if the instruction that made the value doesn't tell. Named: only
-        // a type that says so is a scope, not an object that may be one.
-        bool? IsScopeValue(Op? value, bool named = false) => value?.OpCode.Code switch
+        // T is the type that this call has for it.
+        static TypeReference ParameterType(TypeReference type, IMethodSignature call) => type is not GenericParameter p ? type :
+            p.Type == GenericParameterType.Method ? call is GenericInstanceMethod method ? method.GenericArguments[p.Position] : p :
+            call is MethodReference { DeclaringType: GenericInstanceType host } ? host.GenericArguments[p.Position] : p;
+
+        // A function pointer comes after its arguments.
+        IReadOnlyCollection<Op> Argument(Op op, int index) =>
+            Makers(op, ((IMethodSignature)op.Operand).Parameters.Count - 1 - index + (op.OpCode.Code == Code.Calli ? 1 : 0));
+
+        // The instructions that made a value on the stack before op: an if expression has
+        // one for each branch. `below` counts from the top.
+        IReadOnlyCollection<Op> Makers(Op op, int below = 0)
         {
-            Code.Box or Code.Ldobj => ContainsScope((TypeReference)value.Operand, named: named),
-            Code.Call or Code.Callvirt when value.Operand is MethodReference call =>
-                ContainsScope(call.ReturnType, call.DeclaringType, call, named),
-            Code.Ldloc or Code.Ldarg => ContainsScope(originalTypes[slots[value.Operand]], named: named),
-            Code.Ldfld or Code.Ldsfld when value.Operand is FieldReference field =>
-                ContainsScope(field.FieldType, field.DeclaringType, named: named),
-            // Copying one object[] to another is fine, as C#'s ldelem.ref is,
-            // but not taking an element of an IServiceScope[].
-            Code.Ldelem_Any => value.Operand is TypeReference element && ContainsScope(element) && !HidesScope(element),
-            // A scope becomes an object by box, so a new object isn't one.
-            Code.Newobj or Code.Newarr or Code.Ldstr or Code.Ldnull => false,
-            // To object or IDisposable: see StoredValues.
-            Code.Castclass or Code.Isinst or Code.Unbox_Any => ContainsScope((TypeReference)value.Operand, named: named),
+            var value = Stacks[op];
+            for (; value != null && below > 0; below--) value = value.Below;
+            return value?.Makers ?? [];
+        }
+
+        sealed record StackValue(IReadOnlyCollection<Op> Makers, StackValue? Below);
+
+        // The stack before each instruction.
+        Dictionary<Op, StackValue?>? stacks;
+        Dictionary<Op, StackValue?> Stacks => stacks ??= FindStacks();
+
+        // One pass is enough: compilers don't jump back with values on the stack.
+        Dictionary<Op, StackValue?> FindStacks()
+        {
+            var found = new Dictionary<Op, StackValue?>();
+            var jumps = new Dictionary<Op, List<StackValue?>>();
+            foreach (var h in source.ExceptionHandlers)
+            {
+                // The exception, which nothing in the method made.
+                if (h.HandlerType is ExceptionHandlerType.Catch or ExceptionHandlerType.Filter) jumps[h.HandlerStart] = [new([], null)];
+                if (h.FilterStart != null) jumps[h.FilterStart] = [new([], null)];
+            }
+            StackValue? stack = null;
+            bool falls = false;
+            foreach (var op in source.Instructions)
+            {
+                if (jumps.TryGetValue(op, out var from)) stack = Merge(falls ? [.. from, stack] : from);
+                else if (!falls) stack = null;
+                found.Add(op, stack);
+                if (op.OpCode == Dup) stack = new(stack?.Makers ?? [], stack);
+                // A cast to object or IDisposable leaves open what it is.
+                // F# boxes a reference, too, which does nothing.
+                else if (op.OpCode.Code is not (Code.Castclass or Code.Isinst or Code.Unbox_Any or Code.Box) ||
+                    !HidesScope((TypeReference)op.Operand))
+                {
+                    for (int i = TemporaryCheck.Pops(op); i > 0 && stack != null; i--) stack = stack.Below;
+                    if (TemporaryCheck.Pushes(op) > 0) stack = new([op], stack);
+                }
+                foreach (var to in op.Operand is Op one ? [one] : op.Operand as Op[] ?? [])
+                {
+                    if (!jumps.TryGetValue(to, out var all)) jumps.Add(to, all = []);
+                    all.Add(op.OpCode.Code is Code.Leave or Code.Leave_S ? null : stack);
+                }
+                falls = op.OpCode.FlowControl is not (FlowControl.Branch or FlowControl.Return or FlowControl.Throw);
+            }
+            return found;
+
+            static StackValue? Merge(List<StackValue?> all) =>
+                all.TrueForAll(one => one == null || ReferenceEquals(one, all[0])) ? all[0] :
+                    new([.. all.SelectMany(one => one?.Makers ?? []).Distinct()], Merge(all.ConvertAll(one => one?.Below)));
+        }
+
+        static bool Linear(Op op) => op.OpCode.FlowControl is FlowControl.Next or FlowControl.Call or FlowControl.Meta;
+
+        // The field, array or reference may be of objects. Then the value tells,
+        // if what made it names a scope: `_kept = provider.CreateScope()`.
+        bool StoresScope(Op store) => Runtime.serviceScope != null &&
+            (store.Operand is not FieldReference target || MayHoldService(FieldType(target))) && AnyScope(Makers(store));
+
+        bool AnyScope(IReadOnlyCollection<Op> values) =>
+            values.Any(value => NamesScope(value) || NamesScope(value, 1) || HoldsScope(value));
+
+        // Sorting an array of scopes that were opened before the try is ordinary code, and
+        // so is `row[0] = value ?? "none"`. An element and an object local count only if
+        // the store itself says what it stores.
+        bool StoresScopeElement(Op store)
+        {
+            if (Runtime.serviceScope == null) return false;
+            var seen = new HashSet<Op>();
+            var pending = new Stack<Op>([store]);
+            while (pending.TryPop(out var at))
+            {
+                if (!seen.Add(at)) continue;
+                foreach (var value in StoredValues(at))
+                {
+                    if (value == null) continue;
+                    // some ? null : scope, as an IDisposable: stored in a local of that type and
+                    // read back. What went into it tells, not its type.
+                    if (value.OpCode == Ldloc && value.Previous is { } kept && kept.OpCode == Stloc &&
+                        kept.Operand == value.Operand && !Jumps[value].Any())
+                    {
+                        pending.Push(kept);
+                        continue;
+                    }
+                    if (value.OpCode.Code is not (Code.Ldelem_Ref or Code.Ldind_Ref or Code.Newobj) &&
+                        !(value.OpCode == Ldelem_Any && value.Operand is GenericParameter) && NamesScope(value)) return true;
+                    if (value == store.Previous && !Jumps[store].Any() && HoldsScope(value)) return true;
+                }
+            }
+            // some ? made : null, if this try opened it.
+            return CatchingTry(store) is { } region && Makers(store).Any(value => ObjectLocal(value) != null &&
+                (Opened(value, region, inside: true) || Opened(value, region, inside: true, arrays: 1)));
+        }
+
+        // Whether the type of this value is a scope, or that of an element of the arrays it is.
+        bool NamesScope(Op value, int arrays = 0)
+        {
+            // C# reads an IServiceScope[] or a ref IServiceScope without naming the type.
+            if (value.OpCode.Code is Code.Ldelem_Ref or Code.Ldind_Ref)
+                return Makers(value, value.OpCode.Code == Code.Ldelem_Ref ? 1 : 0).Any(from => NamesScope(from, arrays + 1));
+            TypeReference? type = null, owner = null;
+            IMethodSignature? call = null;
+            switch (value.OpCode.Code)
+            {
+                case Code.Box or Code.Ldobj or Code.Ldelem_Any or Code.Castclass or Code.Isinst or Code.Unbox_Any:
+                    type = (TypeReference)value.Operand;
+                    break;
+                // new Wrapper(provider.CreateScope()), or with a variable that gets its scope in the same try.
+                case Code.Newobj when arrays == 0:
+                    return CatchingTry(value) is { } region ? Opened(value, region) :
+                        // Without a catch, as in a lock, only what the call itself opens.
+                        ((IMethodSignature)value.Operand).Parameters.Any(p => Argument(value, p.Index)
+                            .SelectMany(from => from.OpCode == Box ? Makers(from) : [from]).Any(from => Calls(from) && !Passes(from) && NamesScope(from)));
+                case Code.Newarr or Code.Ldelema when arrays > 0:
+                    type = (TypeReference)value.Operand;
+                    arrays--;
+                    break;
+                case Code.Ldloca or Code.Ldarga when arrays > 0:
+                    type = originalTypes[slots[value.Operand]];
+                    arrays--;
+                    break;
+                case Code.Ldflda or Code.Ldsflda when arrays > 0:
+                    type = ((FieldReference)value.Operand).FieldType;
+                    owner = ((FieldReference)value.Operand).DeclaringType;
+                    arrays--;
+                    break;
+                case Code.Call or Code.Callvirt or Code.Calli:
+                    call = (IMethodSignature)value.Operand;
+                    type = call.ReturnType;
+                    owner = (call as MethodReference)?.DeclaringType;
+                    break;
+                case Code.Ldloc or Code.Ldarg:
+                    type = originalTypes[slots[value.Operand]];
+                    break;
+                case Code.Ldfld or Code.Ldsfld:
+                    type = ((FieldReference)value.Operand).FieldType;
+                    owner = ((FieldReference)value.Operand).DeclaringType;
+                    break;
+            }
+            for (; type != null && arrays > 0; arrays--)
+            {
+                // T and T[] have the types of this field or call: Holder<IServiceScope[]>.Value, Make<IServiceScope>().
+                if (type is GenericParameter)
+                {
+                    type = Given(type);
+                    owner = null;
+                    call = null;
+                }
+                if (type is IModifierType modified) type = modified.ElementType;
+                type = type is ArrayType or ByReferenceType ? ((TypeSpecification)type).ElementType : null;
+            }
+            return type != null && (ContainsScope(type, owner, call) ||
+                // Of a T, only `where T : IServiceScope` says that it is one.
+                ConstrainedToScope(Given(type)));
+
+            TypeReference Given(TypeReference type) => type is not GenericParameter p ? type :
+                p.Type == GenericParameterType.Method ? call is GenericInstanceMethod method ? method.GenericArguments[p.Position] : p :
+                owner is GenericInstanceType host ? host.GenericArguments[p.Position] : p;
+        }
+
+        // Whether this value is or holds a scope that the try opens. One that a variable had before
+        // the try was open before. `inside` also looks for it in an array and behind a cast.
+        bool Opened(Op value, Region region, bool inside = false, int arrays = 0, HashSet<Op>? seen = null)
+        {
+            if (!(seen ??= []).Add(value)) return false;
+            bool Any(IEnumerable<Op> values, int arrays) => values.Any(from => Opened(from, region, inside, arrays, seen));
+            bool AnyStored() => (ObjectLocal(value) is not { } local || ScopeLocals.Contains(local)) && Any(Reaching(value, region).SelectMany(store => Makers(store)), arrays);
+            switch (value.OpCode.Code)
+            {
+                case Code.Call or Code.Callvirt or Code.Calli:
+                    if (!NamesScope(value, arrays)) return false;
+                    if (!Passes(value)) return true;
+                    var call = (MethodReference)value.Operand;
+                    // F#'s `let scope, clock = openBoth provider` and `Some scope`, and OpenAsync().Result.
+                    if (Getter(value))
+                        return call.DeclaringType.Name is ['T', 'u', 'p', 'l', 'e', '`', ..] or "FSharpOption`1" or "FSharpValueOption`1" or "Task`1" or "ValueTask`1" &&
+                            Makers(value).Any(from => Made(from, region, []));
+                    // Pass(provider.CreateScope())
+                    return call.Parameters.Any(p => Any(Argument(value, p.Index), arrays)) || call.HasThis && Any(Makers(value, call.Parameters.Count), 0);
+                // An IServiceScope is boxed first.
+                case Code.Box:
+                    return Any(Makers(value), arrays);
+                case Code.Castclass or Code.Isinst or Code.Unbox_Any:
+                    return inside && NamesScope(value, arrays) && Makers(value).Any(from => Made(from, region, []));
+                case Code.Newobj:
+                    return ((IMethodSignature)value.Operand).Parameters.Any(p => Argument(value, p.Index).Any(from => Opened(from, region, seen: seen)));
+                case Code.Ldelem_Ref or Code.Ldelem_Any:
+                    return inside && Any(Makers(value, 1), arrays + 1);
+                case Code.Ldloc or Code.Ldarg:
+                    return (NamesScope(value, arrays) || ObjectLocal(value) != null) && AnyStored();
+                // var (scope, clock) = OpenBoth(provider) reads the fields of a struct.
+                case Code.Ldfld:
+                    return (NamesScope(value, arrays) || ObjectLocal(value) != null) && (AnyStored() || Any(Makers(value), 0));
+                case Code.Ldloca or Code.Ldarga or Code.Ldflda or Code.Ldind_Ref:
+                    return AnyStored();
+                default:
+                    return false;
+            }
+        }
+
+        // (IServiceScope)Open(provider), where Open returns an object, also with a variable for it.
+        bool Made(Op value, Region region, HashSet<Op> seen) => seen.Add(value) && (Calls(value) ? !Passes(value) : value.OpCode.Code switch
+        {
+            Code.Castclass or Code.Isinst or Code.Unbox_Any => Makers(value).Any(from => Made(from, region, seen)),
+            Code.Ldloc or Code.Ldarg or Code.Ldfld or Code.Ldloca or Code.Ldarga or Code.Ldflda => Reaching(value, region).SelectMany(store => Makers(store)).Any(from => Made(from, region, seen)),
+            _ => false
+        });
+
+        static bool Calls(Op op) => op.OpCode.Code is Code.Call or Code.Callvirt or Code.Calli;
+
+        // A property returns a scope that was open before, and so does `T First<T>(IEnumerable<T>)`
+        // or `T[] List<T>.ToArray()`. An await or a delegate gets it from a method.
+        static bool Passes(Op call) => Getter(call) ||
+            call.Operand is MethodReference { ReturnType.ContainsGenericParameter: true, Name: not ("GetResult" or "Invoke") };
+
+        static bool Getter(Op call) => call.Operand is MethodReference { Name: ['g', 'e', 't', '_', ..] };
+
+        static bool ConstrainedToScope(TypeReference type) =>
+            type is GenericParameter { HasConstraints: true } own && own.Constraints.Any(c => ServiceScopeInterface(c.ConstraintType));
+
+        // The local that a value comes from, or that a store goes to, if its type hides
+        // a scope. In an async method, locals are fields.
+        object? ObjectLocal(Op op) => op.OpCode.Code switch
+        {
+            Code.Ldloc or Code.Ldarg or Code.Stloc or Code.Starg or Code.Ldfld or Code.Stfld => ObjectVariable(op),
+            // Release reads `ref object other = ref made` at once.
+            Code.Ldind_Ref => Makers(op).Select(from => from.OpCode.Code is Code.Ldloca or Code.Ldarga or Code.Ldflda ? ObjectVariable(from) : null)
+                .FirstOrDefault(variable => variable != null),
             _ => null
         };
+
+        object? ObjectVariable(Op op) =>
+            op.Operand is not FieldReference field ? HidesScope(originalTypes[slots[op.Operand]]) ? op.Operand : null :
+            HidesScope(FieldType(field)) && field.DeclaringType.Resolve() is { } step && IsAsyncMachine(step) ? Variable(field) : null;
+
+        // In a generic class each instruction has a reference of its own to the same field.
+        readonly Dictionary<FieldReference, object> fields = [];
+        object? Variable(object? operand)
+        {
+            if (operand is not FieldReference field) return operand;
+            if (!fields.TryGetValue(field, out var found)) fields.Add(field, found = field.Resolve() ?? field);
+            return found;
+        }
+
+        // The object locals that get a scope anywhere in the method, also from one to another or in
+        // a new object. All others need no search, which is slow for an array literal of thousands.
+        HashSet<object>? scopeLocals;
+        HashSet<object> ScopeLocals => scopeLocals ??= FindScopeLocals();
+
+        HashSet<object> FindScopeLocals()
+        {
+            var found = new HashSet<object>();
+            var copies = new List<(object From, object To)>();
+            foreach (var store in source.Instructions)
+            {
+                if (store.OpCode.Code is not (Code.Stloc or Code.Starg or Code.Stfld) || ObjectLocal(store) is not { } to) continue;
+                var seen = new HashSet<Op>();
+                var values = new Stack<Op>(Makers(store));
+                while (values.TryPop(out var value))
+                    if (!seen.Add(value)) continue;
+                    else if (value.OpCode == Newobj)
+                        foreach (var p in ((IMethodSignature)value.Operand).Parameters)
+                            foreach (var from in Argument(value, p.Index)) values.Push(from);
+                    else if (NamesScope(value) || NamesScope(value, 1)) found.Add(to);
+                    else if (ObjectLocal(value) is { } from) copies.Add((from, to));
+            }
+            var next = copies.ToLookup(copy => copy.From, copy => copy.To);
+            var pending = new Stack<object>(found);
+            while (pending.TryPop(out var local))
+                foreach (var to in next[local])
+                    if (found.Add(to)) pending.Push(to);
+            return found;
+        }
+
+        // Whether an object local can have a scope here, also one from another such local.
+        bool HoldsScope(Op read, HashSet<Op>? seen = null) => ObjectLocal(read) is { } local && ScopeLocals.Contains(local) && (seen ??= []).Add(read) &&
+            Reaching(read).SelectMany(store => Makers(store)).Any(from => NamesScope(from) || NamesScope(from, 1) || HoldsScope(from, seen));
+
+        // The stores whose value a read can get, in the region only. Release has one slot for the
+        // locals of two blocks: `{ object a = scope; } { object b = name; }`.
+        IEnumerable<Op> Reaching(Op read, Region? region = null)
+        {
+            var from = read.OpCode.Code == Code.Ldind_Ref ? ObjectLocal(read) : Variable(read.Operand);
+            if (from == null) return [];
+            var all = Stores[from].Select(Index).Where(Inside).ToList();
+            if (all.Count == 0) return [];
+            int index = Index(read);
+            if (Last(Blocks[index], index) is { } near) return [source.Instructions[near]];
+            // A big array literal reads the same local for thousands of elements.
+            var key = (from, Blocks[index], region?.Begin ?? -1);
+            if (reaching.TryGetValue(key, out var found)) return found;
+            reaching.Add(key, found = []);
+            var seen = new HashSet<int>();
+            var pending = new Stack<int>([Blocks[index]]);
+            while (pending.TryPop(out int block))
+            {
+                if (!seen.Add(block)) continue;
+                var first = source.Instructions[block];
+                if (block > 0 && FallsThrough(first.Previous)) Before(block - 1);
+                foreach (var jump in Jumps[first]) Before(Index(jump));
+                // An exception can come from anywhere in the try.
+                foreach (var h in source.ExceptionHandlers)
+                    if (h.HandlerStart == first || h.FilterStart == first)
+                    {
+                        int start = Index(h.TryStart);
+                        found.UnionWith(all.Where(at => start <= at && at < Index(h.TryEnd)).Select(at => source.Instructions[at]));
+                        if (Inside(start)) pending.Push(start);
+                    }
+            }
+            return found;
+
+            bool Inside(int at) => region == null || region.Begin <= at && at < region.End;
+            int? Last(int start, int end)
+            {
+                int i = all.FindLastIndex(at => at < end);
+                return i >= 0 && all[i] >= start ? all[i] : null;
+            }
+            void Before(int at)
+            {
+                if (!Inside(at)) return;
+                if (Last(Blocks[at], at + 1) is { } store) found.Add(source.Instructions[store]);
+                else pending.Push(Blocks[at]);
+            }
+        }
+
+        readonly Dictionary<(object, int, int), HashSet<Op>> reaching = [];
+
+        static bool FallsThrough(Op op) => op.OpCode.FlowControl is not (FlowControl.Branch or FlowControl.Return or FlowControl.Throw);
+
+        // Where the straight-line code around each instruction starts.
+        int[]? blocks;
+        int[] Blocks => blocks ??= FindBlocks();
+
+        int[] FindBlocks()
+        {
+            var starts = source.ExceptionHandlers.SelectMany(h => new[] { h.TryStart, h.HandlerStart, h.FilterStart }).ToHashSet();
+            var found = new int[source.Instructions.Count];
+            for (int i = 1; i < found.Length; i++)
+            {
+                var op = source.Instructions[i];
+                found[i] = starts.Contains(op) || Jumps[op].Any() || !FallsThrough(op.Previous) ? i : found[i - 1];
+            }
+            return found;
+        }
+
+        ILookup<object, Op>? stores;
+        ILookup<object, Op> Stores => stores ??= source.Instructions
+            .Where(op => op.OpCode.Code is Code.Stloc or Code.Starg or Code.Stfld).ToLookup(op => Variable(op.Operand)!);
+
+        // A using around the try is a region, too. It may begin long before the try.
+        Region? CatchingTry(Op op)
+        {
+            int at = Index(op);
+            return regions.Find(region => region.Begin <= at && at < region.End &&
+                region.Handlers.Any(h => h.HandlerType == ExceptionHandlerType.Catch));
+        }
 
         // A scope can be in it, but nothing says so.
         static bool HidesScope(TypeReference type) => type.FullName is "System.Object" or "System.IDisposable" or "System.ValueType";
 
-        // What may have pushed the value that this stores: an if expression
-        // has one for each branch. Null for one that can't be followed.
+        // Makers for an element, which counts only what the store itself says: a statement
+        // that Release puts between a value and its store ends it. Null for one that can't be followed.
         HashSet<Op?> StoredValues(Op store)
         {
             var found = new HashSet<Op?>();
             var seen = new HashSet<Op>();
-            Before(store);
-            return found;
-
-            void Before(Op at)
+            // A loop, since a big array literal has a statement for each element.
+            var pending = new Stack<Op>([store]);
+            while (pending.TryPop(out var at))
             {
-                if (!seen.Add(at)) return;
+                if (!seen.Add(at)) continue;
                 if (at.Previous is { } value && value.OpCode.FlowControl is not
                     (FlowControl.Branch or FlowControl.Return or FlowControl.Throw))
                 {
@@ -573,21 +918,35 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     // F# boxes a reference, too, which does nothing.
                     if (value.OpCode.Code is Code.Nop or Code.Dup ||
                         value.OpCode.Code is Code.Castclass or Code.Isinst or Code.Unbox_Any or Code.Box &&
-                        HidesScope((TypeReference)value.Operand)) Before(value);
-                    // kept[0] = last = value
-                    else if (value.OpCode.Code is Code.Stloc or Code.Starg or Code.Stsfld && value.Previous?.OpCode.Code == Code.Dup &&
-                        !Jumps[value].Any()) Before(value.Previous);
-                    // some ? null : scope, as an IDisposable: stored in a local of that type and read back.
-                    else if (value.OpCode.Code is Code.Ldloc && value.Previous is { OpCode.Code: Code.Stloc } kept &&
-                        kept.Operand == value.Operand && !Jumps[value].Any()) Before(kept);
+                        HidesScope((TypeReference)value.Operand)) pending.Push(value);
+                    else if (TemporaryCheck.Pushes(value) == 0 && Linear(value))
+                    {
+                        // Only `last = value`, without statements: not a property's setter.
+                        bool last = value.OpCode.Code is Code.Stloc or Code.Starg or Code.Stsfld &&
+                            value.Previous?.OpCode.Code == Code.Dup && !Jumps[value].Any();
+                        if (last && Start(value) is { } first) pending.Push(first);
+                        else found.Add(null);
+                    }
                     else found.Add(value.OpCode.FlowControl == FlowControl.Cond_Branch ? null : value);
                 }
                 foreach (var jump in Jumps[at])
-                    if (jump.OpCode.Code is Code.Br or Code.Br_S) Before(jump);
+                    if (jump.OpCode.Code is Code.Br or Code.Br_S) pending.Push(jump);
                     // value ?? other: dup, brtrue, pop, other
                     else if (jump.OpCode.Code is Code.Brtrue or Code.Brtrue_S or Code.Brfalse or Code.Brfalse_S &&
-                        jump.Previous?.OpCode.Code == Code.Dup && !Jumps[jump].Any()) Before(jump.Previous);
+                        jump.Previous?.OpCode.Code == Code.Dup && !Jumps[jump].Any()) pending.Push(jump.Previous);
                     else found.Add(null);
+            }
+            return found;
+        }
+
+        // The first instruction of a statement that ends with op, or null if it has a branch.
+        Op? Start(Op op)
+        {
+            for (int needs = TemporaryCheck.Pops(op); ; needs += TemporaryCheck.Pops(op) - TemporaryCheck.Pushes(op))
+            {
+                if (needs <= 0) return op;
+                if (Jumps[op].Any() || op.Previous is not { } previous || !Linear(previous)) return null;
+                op = previous;
             }
         }
 
@@ -612,11 +971,14 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 source.Variables.Any(v => v.VariableType is ByReferenceType alias && ContainsScope(alias)))
                 throw Unsupported("aliasing ServiceScope, an allocator override or Arena.ObjectScope by reference " +
                     "while assigning a scope inside a protected block. Use the scope local directly");
+            bool aliased = MayHoldService(type) && Aliased.Contains(v);
+            if (aliased && StoresScope(store))
+                throw Unsupported("aliasing an object that is a ServiceScope by reference inside a protected block. Use the local directly");
             int at = Index(store);
             int levels = 0;
             foreach (var region in regions)
             {
-                if (at < region.Begin || at >= region.End || !LiveAfterExit(store, region)) continue;
+                if (at < region.Begin || at >= region.End || !aliased && !LiveAfterExit(store, region)) continue;
                 // A service scope owns a cleanup ticket but does not
                 // install an allocator that needs reactivation on failure.
                 if (service)
@@ -634,6 +996,25 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 if (!region.Retained.Contains(slots[v])) region.Retained.Add(slots[v]);
             }
             return levels;
+        }
+
+        // The variables that a ref local may refer to: `ref kept`, `some ? ref kept : ref spare`,
+        // or what a method makes of it, `ref Pick(ref kept)`. In an async method they are fields.
+        HashSet<object>? aliased;
+        HashSet<object> Aliased => aliased ??= FindAliased();
+
+        HashSet<object> FindAliased()
+        {
+            var found = new HashSet<object>();
+            var pending = new Stack<Op>(source.Instructions
+                .Where(op => op is { OpCode.Code: Code.Stloc, Operand: VariableDefinition { VariableType: ByReferenceType } }).SelectMany(op => Makers(op)));
+            while (pending.TryPop(out var value))
+                if (value.OpCode.Code is Code.Ldloca or Code.Ldarga or Code.Ldflda) found.Add(Variable(value.Operand)!);
+                else if (value.OpCode.Code is Code.Call or Code.Callvirt or Code.Calli && value.Operand is IMethodSignature call &&
+                    (call.ReturnType is IModifierType modified ? modified.ElementType : call.ReturnType) is ByReferenceType)
+                    foreach (var p in call.Parameters)
+                        foreach (var from in Argument(value, p.Index)) pending.Push(from);
+            return found;
         }
 
         // C# nests a catch inside the try of a trailing finally. Move only
@@ -706,7 +1087,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             // where it does says enough. A closure's may be read by the method
             // around it, after the block.
             if (!ServiceScope(target.FieldType) &&
-                !(MayHoldService(target.FieldType) && type != null && IsAsyncMachine(type))) return false;
+                !(MayHoldService(FieldType(target)) && type != null && IsAsyncMachine(type))) return false;
+            if (MayHoldService(FieldType(target)) && Aliased.Contains(Variable(target)!)) return false;
             if (type == null || !type.CustomAttributes.Any(a =>
                     a.AttributeType.FullName == "System.Runtime.CompilerServices.CompilerGeneratedAttribute"))
                 return false;
@@ -799,6 +1181,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         // is overwritten. A path may even re-enter the same try.
         bool LiveAfterExit(Op store, Region owner)
         {
+            var variable = Variable(store.Operand);
             var seen = new HashSet<(Op, bool)>();
             var pending = new Stack<(Op?, bool)>();
             pending.Push((store.Next, false));
@@ -809,7 +1192,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 int i = Index(op);
                 exited |= i < owner.Begin || i >= owner.End;
                 if (!seen.Add((op, exited))) continue;
-                if (op.Operand == store.Operand)
+                if (op.Operand != null && Variable(op.Operand) == variable)
                 {
                     if (op.OpCode.Code is Code.Stloc or Code.Starg or Code.Stfld) continue;
                     if (op.OpCode.Code is Code.Ldloca or Code.Ldarga or Code.Ldflda && op.Next?.OpCode == Initobj)
@@ -913,7 +1296,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     switch (op.OpCode.Code)
                     {
                         case Code.Stfld or Code.Stsfld when state == null && op.Operand is FieldReference target &&
-                            owner.ContainsScope(target.FieldType, target.DeclaringType) && !owner.HoistedScopeLocal(op, target):
+                            (!ServiceScopeInterface(FieldType(target)) && owner.ContainsScope(target.FieldType, target.DeclaringType) || owner.StoresScope(op)) && !owner.HoistedScopeLocal(op, target):
                             throw owner.Unsupported("storing ServiceScope, Arena.ObjectScope or an allocator override in a field " +
                                 "inside a protected block. Keep the scope in a local variable");
                         // A struct instance call can write through its implicit ref this.
@@ -926,11 +1309,12 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                                 "Arena.ObjectScope, ServiceScope or an allocator override inside a protected block. " +
                                 "Keep the scope in a separate local variable");
                         case Code.Call or Code.Callvirt or Code.Calli or Code.Newobj
-                            when state == null && owner.ScopeByReference((IMethodSignature)op.Operand):
+                            when state == null && (owner.ScopeByReference((IMethodSignature)op.Operand) || owner.PassesScope(op)):
                         case Code.Stelem_Any or Code.Stobj or Code.Cpobj when state == null &&
-                            owner.ContainsScope((TypeReference)op.Operand) && !owner.StoresOtherObject(op):
-                        case Code.Stelem_Ref or Code.Stind_Ref when state == null &&
-                            owner.StoresScopeReference(op):
+                            !(op.OpCode == Stelem_Any && ServiceScopeInterface((TypeReference)op.Operand)) &&
+                            owner.ContainsScope((TypeReference)op.Operand):
+                        case Code.Stelem_Any or Code.Stobj or Code.Stelem_Ref or Code.Stind_Ref when state == null &&
+                            owner.StoresScopeElement(op):
                             throw owner.Unsupported("passing or assigning ServiceScope, an allocator override or Arena.ObjectScope by reference " +
                                 "inside a protected block. Return the scope by value instead");
                         case Code.Localloc when state == null:
@@ -993,7 +1377,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                                 Address();
                                 Emit(Op.Create(Ldflda, owner.Bind(field)));
                                 Emit(Op.Create(Ldc_I4, levels));
-                                Emit(Op.Create(Call, owner.RetainMethod(field)));
+                                Emit(Op.Create(Call, owner.RetainMethod(owner.originalTypes[field])));
                             }
                             break;
                         default:

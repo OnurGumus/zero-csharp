@@ -1457,6 +1457,25 @@ test_injection() {
     done
     pass "$name"
 
+    name="objects stored in a try, next to the container"
+    dir=$(fixture objectsintry)
+    # An array literal is a statement for each element.
+    { echo 'static class Many { public static int Count() { try { string[][] rows = new string[1][]; rows[0] = new[] {'
+      awk 'BEGIN { for (i = 0; i < 12000; i++) printf "\"s%d\",\n", i }'
+      echo '}; return rows[0].Length; } catch { return 0; } } }'; } > "$dir/Many.cs"
+    echo 'if (Many.Count() != 12000) Console.WriteLine("wrong count");' > "$dir/last" &&
+        awk -v last="$(cat "$dir/last")" '/^class Clock/ { print last } { print }' "$dir/Program.cs" > "$dir/new" && mv "$dir/new" "$dir/Program.cs"
+    # Release leaves values on the stack that Debug keeps in locals.
+    for kind in Debug Release; do
+        if ! run_in "$dir" "objectsintry-$kind-build" build -c "$kind"; then fail "$name" "the $kind build failed"; return; fi
+        LOG=$WORK/objectsintry-$kind-run.log
+        if ! run_limited 60 "$LOG" "$(exe "$dir/bin/$kind/$TFM/objectsintry")" ||
+            ! same_output "$LOG" "$dir/expected.txt" "$WORK/objectsintry.diff"; then
+            fail "$name" "the $kind build printed something else"; return
+        fi
+    done
+    pass "$name"
+
     name="dependency injection errors"
     dir=$(fixture injectionguide injection-errors)
     sed -i.bak 's/sealed class ShopClock/abstract class ShopClock/' "$dir/Program.cs"
@@ -1466,8 +1485,15 @@ test_injection() {
     fi
     dir=$(fixture injection injection-lifetime)
     for kind in SCOPE_OUT SCOPE_REF SCOPE_FIELD SCOPE_STATIC SCOPE_ALIAS SCOPE_HOLDER SCOPE_CAPTURE \
-                SCOPE_SAVE SCOPE_IDENTITY SCOPE_FORWARD SCOPE_ARRAY BOX_ARRAY BOX_OUT BOX_FIELD BOX_STEP BOX_CAPTURE; do
-        if run_in "$dir" "injection-$kind" build -p:Case="$kind" ||
+                SCOPE_SAVE SCOPE_IDENTITY SCOPE_FORWARD SCOPE_ARRAY BOX_ARRAY BOX_FIELD BOX_STEP BOX_CAPTURE \
+                BOX_LOCAL BOX_SWITCH BOX_SETTER BOX_EXCHANGE BOX_ALIAS BOX_PARAMETER BOX_ELEMENT \
+                BOX_BRANCH BOX_BEFORE BOX_POINTER BOX_POINTED BOX_CLOSED BOX_MADE \
+                BOX_THROW BOX_BETWEEN BOX_JAGGED BOX_CAST BOX_ALIAS_IF BOX_ALIAS_CALL BOX_STEP_ALIAS \
+                BOX_WRAPPER BOX_WRAPPED BOX_HELD BOX_WHOLE BOX_CONDITION BOX_READ BOX_STEP_GENERIC BOX_CONSTRAINT \
+                BOX_TYPED BOX_ITEM BOX_FIRST BOX_LOCK BOX_PASSED BOX_DELEGATE BOX_RAW BOX_ALL; do
+        # Release keeps the values on the stack.
+        case $kind in BOX_LOCAL|BOX_SETTER|BOX_BRANCH|BOX_BETWEEN|BOX_READ) app=Release ;; *) app=Debug ;; esac
+        if run_in "$dir" "injection-$kind" build -c "$app" -p:Case="$kind" ||
            ! grep -q 'ZERO039.*Indirect.*Recover.*ServiceScope' "$LOG"; then
             fail "$name" "missing service scope lifetime diagnostic ($kind)"; return
         fi
@@ -1515,6 +1541,35 @@ let refused (kept: obj[]) =
     with _ -> Console.WriteLine "handled"
 refused (Array.zeroCreate 1)
 #endif
+#if TUPLE
+let openBoth () = (provider.CreateScope() :> IServiceScope), DateTime.Now.Year
+type Holder(scope: IServiceScope) =
+    member _.Scope = scope
+type Keeper() =
+    let mutable kept: obj = null
+    member _.refused () =
+        try
+            let scope, year = openBoth ()
+            kept <- Holder scope
+            failwith (string year)
+        with _ -> Console.WriteLine(isNull (kept :?> Holder).Scope.ServiceProvider)
+Keeper().refused ()
+#endif
+#if OPTION
+let tryOpen () = if DateTime.Now.Year > 1 then Some (provider.CreateScope() :> IServiceScope) else None
+type Holder(scope: IServiceScope) =
+    member _.Scope = scope
+type Keeper() =
+    let mutable kept: obj = null
+    member _.refused () =
+        try
+            match tryOpen () with
+            | Some scope -> kept <- Holder scope
+            | None -> ()
+            failwith "after"
+        with _ -> Console.WriteLine(isNull (kept :?> Holder).Scope.ServiceProvider)
+Keeper().refused ()
+#endif
 
 type Color = Red = 0 | Blue = 1
 type Point = { X: int }
@@ -1540,9 +1595,21 @@ let allowed (kept: obj[]) (some: bool) (name: string) (stream: IO.Stream) (owned
     with e -> Console.WriteLine(e.Message + " " + string kept[0] + string kept[1] + string kept[2] + string kept[5] + string (isNull kept[6]) + string kept[11])
 
 allowed (Array.zeroCreate 13) true "ann" (new IO.MemoryStream()) (Array.zeroCreate 2)
+
+type Fake() =
+    interface IServiceScope with
+        member _.ServiceProvider = null
+        member _.Dispose() = ()
+let own (kept: IServiceScope[]) =
+    try
+        kept[0] <- null
+        kept[1] <- (new Fake() :> IServiceScope)
+        failwith "own scopes"
+    with e -> Console.WriteLine e.Message
+own (Array.zeroCreate 2)
 EOF
-    if ! run_in "$dir" injection-fsarray run || ! grep -q "after 55annANNTrue5" "$LOG"; then fail "$name" "an F# array of objects in a try failed"; return; fi
-    for kind in BRANCH FLIPPED ELEMENT NAMED; do
+    if ! run_in "$dir" injection-fsarray run || ! grep -q "after 55annANNTrue5" "$LOG" || ! grep -q "own scopes" "$LOG"; then fail "$name" "an F# array of objects in a try failed"; return; fi
+    for kind in BRANCH FLIPPED ELEMENT NAMED TUPLE OPTION; do
         if run_in "$dir" "injection-fsarray-$kind" build -p:DefineConstants="$kind" || ! grep -q 'ZERO039.*refused.*ServiceScope' "$LOG"; then
             fail "$name" "a scope from a branch went into an F# array ($kind)"; return
         fi
