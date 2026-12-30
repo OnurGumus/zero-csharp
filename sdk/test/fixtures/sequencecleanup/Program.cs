@@ -52,6 +52,23 @@ static class Program
         try { outer.Count(x => inner.Count() != 0); return 12; }
         catch (InvalidOperationException) { }
         if (outer.Disposals != 1 || inner.Disposals != 1) return 13;
+        outer = new Rows();
+        inner = new Rows { FailOnDispose = true };
+        try { outer.Zip(inner, (x, y) => x).Count(); return 14; }
+        catch (InvalidOperationException) { }
+        if (outer.Disposals != 1 || inner.Disposals != 1) return 15;
+        outer = new Rows();
+        inner = new Rows { FailOnDispose = true };
+        try { outer.SelectMany(_ => inner).Count(); return 16; }
+        catch (InvalidOperationException) { }
+        if (outer.Disposals != 1 || inner.Disposals != 1) return 17;
+        // Early success also runs the iterator's nested finally blocks.
+        outer = new Rows();
+        var middle = new Rows { FailOnDispose = true };
+        inner = new Rows { FailOnDispose = true };
+        try { outer.Zip(middle, inner).First(); return 18; }
+        catch (InvalidOperationException) { }
+        if (outer.Disposals != 1 || middle.Disposals != 1 || inner.Disposals != 1) return 19;
         Console.WriteLine("PASS");
         return 0;
     }

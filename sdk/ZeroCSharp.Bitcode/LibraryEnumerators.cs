@@ -35,6 +35,35 @@ static class LibraryEnumerators
                 body.SimplifyMacros();
                 foreach (var h in body.ExceptionHandlers)
                 {
+                    // A nested iterator finally can itself throw while the
+                    // consumer is disposing Zip or SelectMany. Re-enter Dispose
+                    // to finish the outer scopes. csc advances the state before
+                    // disposing the current child, so it won't be retried.
+                    if (method.Name == "System.IDisposable.Dispose" &&
+                        method.DeclaringType.DeclaringType?.FullName == "System.Linq.Enumerable" &&
+                        h.HandlerType == ExceptionHandlerType.Finally &&
+                        body.ExceptionHandlers.Any(parent => parent.HandlerType == ExceptionHandlerType.Finally &&
+                            parent.TryStart.Offset <= h.HandlerStart.Offset && h.HandlerStart.Offset < parent.TryEnd.Offset))
+                    {
+                        var call = h.HandlerStart.Next;
+                        if (h.HandlerStart.OpCode != Ldarg || h.HandlerStart.Operand != body.ThisParameter ||
+                            call.OpCode != Call || call.Operand is not MethodReference helper ||
+                            !helper.Name.StartsWith("<>m__Finally", StringComparison.Ordinal) ||
+                            call.Next.OpCode != Endfinally ||
+                            method.DeclaringType.Methods.Single(m => m.Name == helper.Name).Body.Instructions[2]
+                                is not { OpCode.Code: Code.Stfld, Operand: FieldReference { Name: "<>1__state" } })
+                            throw new ToolFailure("library-enumerators", $"Unexpected iterator finally in {method}");
+                        var pending = new VariableDefinition(module.ImportReference(entry));
+                        body.Variables.Add(pending);
+                        var processor = body.GetILProcessor();
+                        processor.InsertBefore(call, processor.Create(Ldloca, pending));
+                        processor.InsertBefore(call, processor.Create(Ldarg, body.ThisParameter));
+                        processor.InsertBefore(call, processor.Create(Call, enter));
+                        var end = call.Next;
+                        processor.InsertBefore(end, processor.Create(Ldloca, pending));
+                        processor.InsertBefore(end, processor.Create(Call, leave));
+                        continue;
+                    }
                     if (h.HandlerType != ExceptionHandlerType.Finally ||
                         h.TryStart.Previous is not { OpCode.Code: Code.Stloc, Operand: VariableDefinition local,
                             Previous.Operand: MethodReference { Name: "GetEnumerator" } } ||
