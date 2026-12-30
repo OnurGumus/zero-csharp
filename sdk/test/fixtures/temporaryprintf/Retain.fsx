@@ -433,7 +433,7 @@ hold "Held" (fun _ -> Instruction.Create(OpCodes.Ldnull))
 
 // A sink constructor runs even for console output, where the program
 // check does not follow the continuation. Give it the format text.
-let invokeInConstructor () =
+let invokeInConstructor indirect =
     use lib = ModuleDefinition.ReadModule(Path.Combine(args.[1], "FSharp.Printf.dll"))
     let sink = lib.GetType("Microsoft.FSharp.Core.PrintfSink`2")
     let ctor = sink.Methods |> Seq.find (fun m -> m.IsConstructor && not m.IsStatic)
@@ -442,9 +442,24 @@ let invokeInConstructor () =
     invoke.Parameters.Add(ParameterDefinition(func.ElementType.GenericParameters.[0]))
     let il = ctor.Body.GetILProcessor()
     let ret = ctor.Body.Instructions |> Seq.last
-    for op in [ il.Create OpCodes.Ldarg_3; il.Create OpCodes.Ldarg_1
-                il.Create(OpCodes.Callvirt, invoke); il.Create OpCodes.Pop ] do
+    let call =
+        if indirect then
+            let helper = MethodDefinition("Forward", MethodAttributes.Private ||| MethodAttributes.Static, func.GenericArguments.[1])
+            helper.Parameters.Add(ParameterDefinition(func))
+            helper.Parameters.Add(ParameterDefinition(ctor.Parameters.[0].ParameterType))
+            // Visit as a normal method first, then through the constructor.
+            sink.Methods.Insert(0, helper)
+            let body = helper.Body.GetILProcessor()
+            body.Emit OpCodes.Ldarg_0
+            body.Emit OpCodes.Ldarg_1
+            body.Emit(OpCodes.Callvirt, invoke)
+            body.Emit OpCodes.Ret
+            il.Create(OpCodes.Call, helper)
+        else il.Create(OpCodes.Callvirt, invoke)
+    for op in [ il.Create OpCodes.Ldarg_3; il.Create OpCodes.Ldarg_1; call; il.Create OpCodes.Pop ] do
         il.InsertBefore(ret, op)
-    lib.Write(Path.Combine(args.[2] + "-Invoke", "FSharp.Printf.dll"))
+    let suffix = if indirect then "-IndirectInvoke" else "-Invoke"
+    lib.Write(Path.Combine(args.[2] + suffix, "FSharp.Printf.dll"))
 
-invokeInConstructor ()
+invokeInConstructor false
+invokeInConstructor true

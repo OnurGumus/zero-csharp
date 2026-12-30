@@ -7367,7 +7367,7 @@ test_temporary_printf() {
     local tools=$payload/tools/zero-bitcode
     for method in Text Values Builder Captures Jump Dispose ToString Instance Held \
         Other Again Cell Output Choice Keep Value Copy Struct Generic Around Open Twice Lost Clear Grow \
-        Raw Echo Skip Local Inside Invoke; do
+        Raw Echo Skip Local Inside Invoke IndirectInvoke; do
         rm -rf "$WORK/printf-$method"
         cp -R "$payload/ref" "$WORK/printf-$method"
     done
@@ -7378,7 +7378,7 @@ test_temporary_printf() {
     fi
     for method in Text Values Builder Captures Jump Dispose ToString Instance Held \
         Other Again Cell Output Choice Keep Value Copy Struct Generic Around Open Twice Lost Clear Grow \
-        Raw Echo Skip Local Inside Invoke; do
+        Raw Echo Skip Local Inside Invoke IndirectInvoke; do
         if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$WORK/printf-$method/BflatLib.dll" \
             "$WORK/printf-$method/new.txt" > "$LOG" 2>&1 || ! grep -qE 'ZERO035: .*(saved|Holder::|stelem.ref|IDisposable|Once::Held|Twice::|set_[Cc]ontents|Deliver<Keeper>|only return what|leaves a format scope open|out of its format scope|must return null|initobj|ldflda|StringBuilder)|through .*IPrintfTarget::Write|PrintfSink.*through .*::Invoke' "$LOG"; then
             fail "$name" "generated a contract for retaining $method"; return

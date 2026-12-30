@@ -29,7 +29,7 @@ static partial class TemporaryCheck
         var lib = assemblies.Read(library);
         var fsharp = assemblies.Read(core);
         var module = assemblies.Read(printf);
-        var seen = new HashSet<MethodDefinition>();
+        var seen = new HashSet<(MethodDefinition, bool)>();
 
         foreach (string name in new[] { "PrintfRun", "PrintfBuilder", "PrintfSink`2",
             "PrintfToOut", "PrintfToOutLine", "PrintfToString" })
@@ -67,9 +67,12 @@ static partial class TemporaryCheck
         static TypeDefinition Type(ModuleDefinition from, string name) => from.GetType(FSharpNamespace + name) ??
             throw new ToolFailure("temporary-contracts", $"Cannot find {name} in {from.Name}");
 
-        void Visit(MethodDefinition m)
+        void Visit(MethodDefinition m, bool fromConstructor = false)
         {
-            if (!seen.Add(m)) return;
+            // Console output does not follow a continuation supplied to
+            // the sink. No constructor or helper it calls may invoke it.
+            fromConstructor |= m.IsConstructor;
+            if (!seen.Add((m, fromConstructor))) return;
             if (!m.HasBody) throw new ToolFailure("temporary-contracts", $"Cannot inspect {m.FullName}");
             bool own = m.Module != lib;
             var targets = JumpTargets(m);
@@ -130,7 +133,7 @@ static partial class TemporaryCheck
                 // three kinds above for the other. That is the type argument
                 // the program gave, so the library may not choose one itself.
                 if (own && op.OpCode.Code == Code.Callvirt && call.HasThis &&
-                    (!m.IsConstructor && call.Name == "Invoke" && IsFunctionType(call.DeclaringType) ||
+                    (!fromConstructor && call.Name == "Invoke" && IsFunctionType(call.DeclaringType) ||
                      call.DeclaringType.FullName == FSharpNamespace + "IPrintfTarget" &&
                      op.Previous is { OpCode.Code: Code.Constrained, Operand: GenericParameter })) continue;
                 if (own && (TypeArguments(call.DeclaringType).Concat(TypeArguments(call)).Any(IsPrintfOutputType) ||
@@ -150,7 +153,7 @@ static partial class TemporaryCheck
                     throw new ToolFailure("temporary-contracts", $"Cannot verify {m.FullName} through {call.FullName}");
                 if (target.IsPInvokeImpl) continue;
                 if (target.IsConstructor) VisitType(target.DeclaringType);
-                Visit(target);
+                Visit(target, fromConstructor);
             }
             if (inside != null && !LeavesFormatScope(m, scope, inside, targets))
                 throw new ToolFailure("temporary-contracts", $"ZERO035: Cannot verify {m.FullName}: it lets something out of its format scope");
