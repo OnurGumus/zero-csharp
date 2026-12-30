@@ -1,9 +1,16 @@
-// dotnet fsi scripts/prove/leetcode/check.fsx [--mistake]
+// dotnet fsi scripts/prove/leetcode/check.fsx [--width 32|64] [--mistake]
 open System
 open System.IO
 open System.Diagnostics
 open System.Text.Json
 open System.Text.RegularExpressions
+
+let widths, options =
+    match fsi.CommandLineArgs |> Array.skip 1 |> Array.toList with
+    | "--width" :: (("32" | "64") as width) :: rest -> [int width], rest
+    | args -> [32; 64], args
+
+let widthList = widths |> List.map string |> String.concat ","
 
 let here = __SOURCE_DIRECTORY__
 let solutions = Path.GetFullPath(Path.Combine(here, "../../../samples/LeetCode75"))
@@ -32,17 +39,17 @@ let expected =
         let fields = line.Split(' ', StringSplitOptions.RemoveEmptyEntries)
         seq {
             for name in fields[1..] do
-                for width in [32; 64] do
+                for width in widths do
                     yield $"LeetCode75Sample.{fields[0]}.Proof::{name}", width
         })
     |> Set.ofSeq
 
-if expected.Count <> 330 || (expected |> Seq.map (fun (key, _) -> key.Split('.')[1]) |> Seq.distinct |> Seq.length) <> 75 then
+if expected.Count <> 165 * widths.Length || (expected |> Seq.map (fun (key, _) -> key.Split('.')[1]) |> Seq.distinct |> Seq.length) <> 75 then
     failwith "Expected 161 public and helper claims plus four contracted methods across 75 problems"
 
 let constructors =
     set [ for name in ["RecentCounter.RecentCounter"; "Trie.Trie"; "StockSpan.StockSpanner"; "SmallestInfiniteSet.SmallestInfiniteSet"] do
-              for width in [32; 64] do yield $"LeetCode75Sample.{name}::.ctor", width ]
+              for width in widths do yield $"LeetCode75Sample.{name}::.ctor", width ]
 
 let check dir source (mutants: string list) =
     let out = Path.Combine(dir, "out")
@@ -53,7 +60,7 @@ let check dir source (mutants: string list) =
         let code, json =
             invoke dir ([Path.Combine(out, "LeetCode75.dll"); "--no-neighbours"
                          "--corelib"; Path.Combine(out, "System.Private.CoreLib.dll")
-                         "--ref"; Path.Combine(out, "BflatLib.dll"); "--widths"; "32,64"
+                         "--ref"; Path.Combine(out, "BflatLib.dll"); "--widths"; widthList
                          "--timeout"; env "PROVE_TIMEOUT" "300"; "--report"; "json"] @ filter)
         use report = JsonDocument.Parse(json)
         let root = report.RootElement
@@ -79,14 +86,14 @@ let check dir source (mutants: string list) =
                 printfn "Unexpected %s (%d) %O" name width item
             seen <- Set.add key seen
         for name, width in Set.difference wanted seen do printfn "Missing %s (%d)" name width
-        printfn "%d/%d checks %s (32 and 64 bits)" passed wanted.Count status
+        printfn "%d/%d checks %s (%s bits)" passed wanted.Count status widthList
         if passed <> wanted.Count || seen <> wanted || (root.GetProperty("error")).ValueKind <> JsonValueKind.Null ||
            (status = "proved" && (code <> 0 || not (root.GetProperty("expectationsMet").GetBoolean()))) then
             failwith "Proof results did not match the requested checks"
     if mutants.IsEmpty then verify [] (Set.union expected constructors) "proved"
     for name in mutants do
         let wanted = expected |> Set.filter (fun (key, _) -> key.EndsWith("::" + name, StringComparison.Ordinal))
-        if wanted.Count <> 2 then failwithf "Missing or ambiguous mutation target %s" name
+        if wanted.Count <> widths.Length then failwithf "Missing or ambiguous mutation target %s" name
         printfn "Checking deliberate mistake for %s" name
         verify ["--only"; name] wanted "refuted"
 
@@ -98,9 +105,9 @@ let main () =
         for file in Directory.GetFiles(solutions, "*.cs") do
             if Regex.IsMatch(File.ReadAllText(file), @"(?m)^\s*#|\b(Prove|LoopProof|PROOF|CONTRACTS_FULL|Contract)\b") then
                 failwithf "Keep proof annotations and conditional compilation out of %s" file
-        match fsi.CommandLineArgs[1..] with
-        | [||] -> check dir solutions []
-        | [|"--mistake"|] ->
+        match options with
+        | [] -> check dir solutions []
+        | ["--mistake"] ->
             let changed = Directory.CreateDirectory(Path.Combine(dir, "mutants")).FullName
             for path in Directory.GetFiles(solutions, "*.cs") do File.Copy(path, Path.Combine(changed, Path.GetFileName(path)))
             let mistakes =
@@ -113,7 +120,7 @@ let main () =
                 if text.Split(before, StringSplitOptions.None).Length <> 2 then failwithf "Expected one match for %s" before
                 File.WriteAllText(file, text.Replace(before, after))
             check dir changed [for _, _, _, claim in mistakes -> claim]
-        | _ -> failwith "Usage: dotnet fsi scripts/prove/leetcode/check.fsx [--mistake]"
+        | _ -> failwith "Usage: dotnet fsi scripts/prove/leetcode/check.fsx [--width 32|64] [--mistake]"
     finally
         work.Delete(true)
 

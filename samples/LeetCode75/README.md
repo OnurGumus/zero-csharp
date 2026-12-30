@@ -85,8 +85,9 @@ the run. `PROVE_TIMEOUT` controls the seconds per solver query.
 The second command changes three comparisons or moves in temporary copies.
 It requires counterexamples at both widths for a tree tie, a missing maze
 direction and an inverted binary search. The normal sample is untouched.
-The `leetcode` CI job runs both commands with the pinned verifier when
-the solutions, proofs, or underlying libraries change.
+CI runs both commands with the pinned verifier in separate jobs for each
+integer width. To reproduce one job's 169 proofs and three counterexamples,
+add `--width 32` or `--width 64` after `check.fsx` in both commands.
 
 The [study plan](https://github.com/OnurGumus/DotNetProve/blob/9bdbabe1fbb014414df19b750a2179f8c9649142/docs/leetcode/study-plan.md)
 documents each input domain and model. The two backtracking proofs enumerate

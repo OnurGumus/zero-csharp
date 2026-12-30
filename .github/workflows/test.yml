@@ -1062,7 +1062,12 @@ jobs:
   leetcode:
     needs: changes
     if: needs.changes.outputs.leetcode == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        width: [32, 64]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -1082,14 +1087,21 @@ jobs:
         working-directory: DotNetProve
         run: |
           scripts/fetch-z3.sh --host
-          dotnet build src/DotNetProve -c Release -o "$RUNNER_TEMP/prover"
+          dotnet build src/DotNetProve -c Release -o "$RUNNER_TEMP/prover" --disable-build-servers
           echo "DOTNET_PROVE_DLL=$RUNNER_TEMP/prover/DotNetProve.dll" >> "$GITHUB_ENV"
           echo "Z3=$RUNNER_TEMP/prover/z3/z3" >> "$GITHUB_ENV"
-      - name: Prove the 75 solutions at both widths and reject deliberate mistakes
+      - name: Reject deliberate mistakes and prove the 75 solutions
         working-directory: zero-csharp
+        env:
+          # DotNetProve defaults to one solver per logical CPU, up to four.
+          DOTNET_PROCESSOR_COUNT: '2'
         run: |
-          dotnet fsi scripts/prove/leetcode/check.fsx
-          dotnet fsi scripts/prove/leetcode/check.fsx --mistake
+          dotnet fsi scripts/prove/leetcode/check.fsx --width ${{ matrix.width }} --mistake
+          # The verifier buffers its JSON until the last proof completes.
+          vmstat -w 60 &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true' EXIT
+          dotnet fsi scripts/prove/leetcode/check.fsx --width ${{ matrix.width }}
 
   # Z3 checks zerocore, the arena, collections, strings, optional libraries and F# contracts.
   # Run scripts/prove/check.sh for each variant because the fallbacks
