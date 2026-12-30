@@ -5,14 +5,11 @@
 namespace System.ComponentModel;
 
 /// <summary>A system call failed: NativeErrorCode says why.</summary>
-public class Win32Exception : Exception
+public class Win32Exception : System.Runtime.InteropServices.ExternalException
 {
     /// <summary>An exception for the error number, with the message given.</summary>
-    public Win32Exception(int error, string message) : base(message) => NativeErrorCode = error;
+    public Win32Exception(int error, string message) : base(message, error) { }
 
     /// <summary>The system's error number.</summary>
-    public int NativeErrorCode { get; }
-
-    /// <summary>The system's error number, as .NET's ExternalException has it.</summary>
-    public int ErrorCode => NativeErrorCode;
+    public int NativeErrorCode => ErrorCode;
 }

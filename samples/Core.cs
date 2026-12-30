@@ -976,6 +976,19 @@ public static class Program
         Check("short destination", Catch.Run(() => input.CopyTo(copied.AsSpan(2))) is ArgumentException);
         Check("null comparison", Catch.Run(() =>
             Array.Sort(input, (Comparison<int>)null!)) is ArgumentNullException);
+        var comparisonError = new FormatException("comparison");
+        Check("comparison exception", Catch.Run(() =>
+            Array.Sort(input, (a, b) => throw comparisonError)) is InvalidOperationException sortError
+            && sortError.InnerException == comparisonError
+            && sortError.Message == "Failed to compare two elements in the array.");
+        Check("inconsistent comparison", Catch.Run(() =>
+            Array.Sort(input, static (a, b) => throw new IndexOutOfRangeException()))
+            is ArgumentException { InnerException: null });
+        Check("system exception hierarchy",
+            Catch.Run(static () => throw new ArgumentException()) is SystemException
+            && Catch.Run(static () => throw new System.IO.IOException()) is SystemException
+            && Catch.Run(static () => throw new FormatException()) is SystemException
+            && Catch.Run(static () => throw new Exception()) is not SystemException);
         Check("round to even", Convert.ToInt32(2.5) == 2 && Convert.ToInt32(-3.5) == -4
             && Convert.ToInt32(-2147483648.5) == int.MinValue);
         Check("rounded overflow", Catch.Run(() => Convert.ToInt32(2147483647.5)) is OverflowException

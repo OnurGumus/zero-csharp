@@ -51,7 +51,30 @@ namespace System
             if (array == null) throw new ArgumentNullException(nameof(array));
             if (comparison == null) throw new ArgumentNullException(nameof(comparison));
             if (array.Length > 1)
-                ArraySortHelper.Sort(ArrayTypeCheck.Own(array, 0, array.Length), comparison);
+                ComparisonSortCall<T>.Run(array, comparison);
+        }
+
+        // Use the same recovery mark as List.Sort. Keep the arguments
+        // on the stack so nested and concurrent comparisons are independent.
+        private sealed unsafe class ComparisonSortCall<T> : ICallUnderMark
+        {
+            private static readonly ComparisonSortCall<T> Instance = new();
+
+            internal static void Run(T[] array, Comparison<T> comparison)
+            {
+                var args = (array, comparison);
+                Exception? error = CollectionMemory.CallUnderMark(Instance, Unsafe.AsPointer(ref args));
+                if (error is IndexOutOfRangeException)
+                    throw new ArgumentException("Unable to sort because the IComparer.Compare() method returns inconsistent results.");
+                if (error != null)
+                    throw new InvalidOperationException("Failed to compare two elements in the array.", error);
+            }
+
+            void ICallUnderMark.Call(void* state)
+            {
+                var (items, compare) = Unsafe.AsRef<(T[], Comparison<T>)>(state);
+                ArraySortHelper.Sort(ArrayTypeCheck.Own(items, 0, items.Length), compare);
+            }
         }
 
         /// <summary>Reverses the elements in place.</summary>

@@ -497,11 +497,6 @@ document. It knows UTF-8, UTF-16 and UCS-4 in both byte orders, and Latin-1.
 - `XmlResolver`, validation, async methods, `ReadValueChunk`, `ReadContentAsBase64`, `ReadSubtree` and
   `DateTime` values don't exist.
 
-**Both**
-
-- `XmlException` derives from `Exception`. In .NET it derives from `SystemException`, which the library
-  doesn't have.
-
 See also: [Read and write JSON piece by piece](read-and-write-json.html).
 
 ## In the zero-csharp repository

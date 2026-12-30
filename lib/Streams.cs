@@ -96,7 +96,7 @@ public enum FileShare
 
 #if ZERO_DOTNET
 /// <summary>An input or output failure. Thrown, it ends the program with its message, unless a Catch.Run is waiting for it.</summary>
-public class IOException : Exception
+public class IOException : SystemException
 {
     /// <summary>An IOException with the default message.</summary>
     public IOException() : base("IOException") { }
