@@ -85,10 +85,34 @@ Two parts of the project file need an explanation:
 - **`$(ZeroSdkVersion)`** is the version of the SDK that your project uses. The packages are released together with the
   SDK, and the versions must match. With this name they always do, also after you update the SDK.
 - **`Condition`** matters only if you also [build the project as a .NET program](../../platforms/build-for-dotnet.html).
-  .NET has its own HTTP and compression classes, so the package must be left out there. For a few of the others, such
-  as the cache, you add the original .NET package instead. The page of each package says which one.
+  .NET has its own HTTP and compression classes, so the package must be left out there. Four packages
+  [need no condition](#one-reference-for-native-and.net).
 
 To add another package, write one more `PackageReference` line in the same `ItemGroup`.
+
+## One reference for native and .NET
+
+These four packages have Microsoft's classes. In a native build they are our own. When you build the project as a .NET
+program, each brings Microsoft's package instead. So write the `PackageReference` once, in an `ItemGroup` without a
+condition:
+
+| Package | What a .NET build gets |
+|---|---|
+| `ZeroCSharp.Configuration` | `Microsoft.Extensions.Configuration.Json`, `.EnvironmentVariables`, `.CommandLine` and `.Binder` |
+| `ZeroCSharp.DependencyInjection` | `Microsoft.Extensions.DependencyInjection` |
+| `ZeroCSharp.Extensions.Logging` | `Microsoft.Extensions.Logging.Console`, and the two above |
+| `ZeroCSharp.MemoryCache` | `Microsoft.Extensions.Caching.Memory` |
+
+This needs an SDK newer than 0.29.0. With an older one, name both packages, each with a condition:
+
+```xml
+<ItemGroup Condition="'$(ZeroTarget)' != 'dotnet'">
+  <PackageReference Include="ZeroCSharp.MemoryCache" Version="$(ZeroSdkVersion)" />
+</ItemGroup>
+<ItemGroup Condition="'$(ZeroTarget)' == 'dotnet'">
+  <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="11.0.0" />
+</ItemGroup>
+```
 
 <a id="http-and-https"></a>
 <a id="keep-cookies-across-requests"></a>

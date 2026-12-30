@@ -19,16 +19,16 @@ look the same.
 You need SDK 0.26.0 or later. Add this to your C# or F# project file, inside `<Project>`:
 
 ```xml
-<ItemGroup Condition="'$(ZeroTarget)' != 'dotnet'">
+<ItemGroup>
   <PackageReference Include="ZeroCSharp.Configuration" Version="$(ZeroSdkVersion)" />
 </ItemGroup>
 ```
 
-`$(ZeroSdkVersion)` is the version of the SDK your project uses. The `Condition` leaves the package
-out when you [build the project as a .NET program](../../platforms/build-for-dotnet.html). There you
-use Microsoft's own packages, which have the same classes:
-`Microsoft.Extensions.Configuration.Json`, `.EnvironmentVariables`, `.CommandLine` and `.Binder`. If
-you never build for .NET, the condition does no harm.
+`$(ZeroSdkVersion)` is the version of the SDK your project uses. The same line works when you
+[build the project as a .NET program](../../platforms/build-for-dotnet.html): there the package
+brings Microsoft's own packages, which have the same classes. `AddJsonStream` needs the property `ZeroDotnetTypes=Net`
+there, so that the program uses .NET's streams.
+[SDK 0.29.0 and older need a condition](optional-libraries.html#one-reference-for-native-and.net).
 
 ## Read a port from four places
 
