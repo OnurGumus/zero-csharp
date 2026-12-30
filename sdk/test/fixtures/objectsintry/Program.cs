@@ -23,6 +23,8 @@ Hidden.AliasedGeneric(() => provider.CreateScope());
 Visible.Around(provider, true);
 Visible.Early(provider, "early", true);
 await Visible.EarlyAsync(provider, "later");
+await Visible.Branches(provider, "branch", false);
+await Visible.Branches(provider, "other", true);
 Visible.CloseAll(new List<ServiceScope> { provider.CreateScope(), provider.CreateScope() });
 await Hidden.Later(provider);
 Hidden.Enumerate(provider);
@@ -335,6 +337,20 @@ static class Visible
             value = provider.CreateScope();
             await Task.Yield();
             ((IDisposable)value).Dispose();
+            throw new Exception();
+        }
+        catch { Console.WriteLine((string)s_kept); }
+    }
+
+    // Only the other branch opens a scope.
+    public static async Task Branches(ServiceProvider provider, object value, bool some)
+    {
+        try
+        {
+            await Task.Yield();
+            if (some) { value = provider.CreateScope(); ((IDisposable)value).Dispose(); }
+            else s_kept = value;
+            await Task.Yield();
             throw new Exception();
         }
         catch { Console.WriteLine((string)s_kept); }

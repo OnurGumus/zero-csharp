@@ -827,8 +827,6 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             var all = Stores[from].Select(Index).Where(Inside).ToList();
             if (all.Count == 0) return [];
             int index = Index(read);
-            // An iterator's variables are fields, and nothing here leads from a yield to what follows it.
-            if (all.Count == 1 && from is FieldReference && all[0] < index) return [source.Instructions[all[0]]];
             if (Last(Blocks[index], index) is { } near) return [source.Instructions[near]];
             // A big array literal reads the same local for thousands of elements.
             var key = (from, Blocks[index], region?.Begin ?? -1);
