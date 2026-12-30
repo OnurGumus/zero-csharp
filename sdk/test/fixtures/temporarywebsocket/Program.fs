@@ -29,9 +29,10 @@ let badSocket (url: string) =
 let main (args: string[]) =
     let url = args.[0]
     let mutable before = 0L
-    for i = 0 to 14 do
-        ask url "hello" (if i % 7 = 6 then 1000 else 5000)
-        if i = 6 then before <- GC.GetTotalAllocatedBytes()
+    // Six replies, a reply timeout and an upgrade timeout, then repeat and recover.
+    for i = 0 to 16 do
+        ask url "hello" (if i % 8 >= 6 then 1000 else 5000)
+        if i = 7 then before <- GC.GetTotalAllocatedBytes()
     if GC.GetTotalAllocatedBytes() <> before then
         failwith "Kept a WebSocket conversation."
     0
