@@ -484,7 +484,9 @@ namespace Microsoft.Extensions.Logging
     /// <summary>
     /// The memory of one call, freed when it returns. Disposed without a
     /// finally: a throw then leaves it to the Catch.Run or try it goes to,
-    /// which copies the exception out of the round first.
+    /// which copies the exception out of the round first. That is for native
+    /// targets only: on .NET a skipped Dispose stops the program later, and
+    /// there the package is Microsoft's logger, without this code.
     /// </summary>
     static class Round
     {

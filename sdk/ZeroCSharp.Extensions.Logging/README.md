@@ -1,8 +1,8 @@
 # ZeroCSharp.Extensions.Logging
 
 `Microsoft.Extensions.Logging` and its console for native zero03 programs, in
-C# and F#. Reference this package at the SDK version. For .NET 11 use
-Microsoft's own package: code that logs is the same with both.
+C# and F#. Reference this package at the SDK version. In a .NET 11 build the
+same reference brings Microsoft's own package: code that logs is the same.
 
 ```csharp
 var services = new ServiceCollection();

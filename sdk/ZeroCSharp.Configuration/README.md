@@ -2,8 +2,7 @@
 
 Read startup settings from C# or F# in a zero03 program. Reference this
 package at the SDK version and import `Microsoft.Extensions.Configuration`.
-For .NET 11 use Microsoft's Configuration.Json, Configuration.EnvironmentVariables,
-Configuration.CommandLine and Configuration.Binder packages in that namespace.
+In a .NET 11 build the same reference brings Microsoft's own packages.
 
 ```csharp
 var config = new ConfigurationBuilder()

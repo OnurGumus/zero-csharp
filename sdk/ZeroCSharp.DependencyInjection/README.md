@@ -1,8 +1,8 @@
 # ZeroCSharp.DependencyInjection
 
 `Microsoft.Extensions.DependencyInjection` for native zero03 programs, in C#
-and F#. Reference this package at the SDK version. For .NET 11 use
-Microsoft's own package: the same source works with both.
+and F#. Reference this package at the SDK version. In a .NET 11 build the
+same reference brings Microsoft's own package: the same source works with both.
 
 ```csharp
 var services = new ServiceCollection();

@@ -5,10 +5,7 @@
   <ItemGroup>
     <Compile Include="Program.fs" />
   </ItemGroup>
-  <ItemGroup Condition="'$(ZeroTarget)' != 'dotnet'">
+  <ItemGroup>
     <PackageReference Include="ZeroCSharp.DependencyInjection" Version="$(ZeroSdkVersion)" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(ZeroTarget)' == 'dotnet'">
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.0" />
   </ItemGroup>
 </Project>

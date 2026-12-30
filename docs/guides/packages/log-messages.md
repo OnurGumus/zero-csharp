@@ -20,17 +20,14 @@ how it looks.
 You need SDK 0.29.0 or later. Add this to your C# or F# project file, inside `<Project>`:
 
 ```xml
-<ItemGroup Condition="'$(ZeroTarget)' != 'dotnet'">
+<ItemGroup>
   <PackageReference Include="ZeroCSharp.Extensions.Logging" Version="$(ZeroSdkVersion)" />
-</ItemGroup>
-<ItemGroup Condition="'$(ZeroTarget)' == 'dotnet'">
-  <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="11.0.0" />
 </ItemGroup>
 ```
 
-`$(ZeroSdkVersion)` is the version of the SDK your project uses. The second group is for when you
-[build the project as a .NET program](../../platforms/build-for-dotnet.html): there you use Microsoft's own logger. If
-you never build for .NET, you can leave out the second group and both conditions.
+`$(ZeroSdkVersion)` is the version of the SDK your project uses. The same line works when you
+[build the project as a .NET program](../../platforms/build-for-dotnet.html): there the package brings Microsoft's own
+logger. [SDK 0.29.0 and older need a condition](optional-libraries.html#one-reference-for-native-and.net).
 
 The package brings the [container](dependency-injection.html) and the [configuration](configuration.html) with it.
 
@@ -363,7 +360,8 @@ may keep its text. The same goes for a formatter of your own, if your logger pas
 there until the scope is disposed, but not longer. So create a list of the open scopes in the constructor, not when the
 first scope opens.
 
-.NET has no `IKeepsNothing`: put it in `#if !ZERO_DOTNET` in code that is also built for .NET.
+On .NET, `IKeepsNothing` does nothing, so the line with the class name can stay as it is there. (With SDK 0.29.0 and older
+.NET doesn't have it.) Only `Log` and `BeginScope` need .NET's form in an `#if ZERO_DOTNET`.
 
 ## What differs from .NET
 

@@ -1151,6 +1151,46 @@ dotnet_log_text() {
     LC_ALL=C tr -d '\200-\377' | LC_ALL=C sed -e 's/\\r\\n/\\n/g' -e "s/$(printf '\033')\[[0-9;]*m//g"
 }
 
+# One reference, without conditions, works for a native build and on .NET,
+# where the package brings Microsoft's own.
+test_one_reference() {
+    local name="one package reference for native and .NET" dir app brought build
+    can_build "$name" || return
+    for app in onereference:Logging cachereference:Caching.Memory; do
+        brought=Microsoft.Extensions.${app#*:}.dll
+        app=${app%%:*}
+        dir=$(fixture "$app")
+        if ! run_in "$dir" "$app-build" build; then fail "$name" "$app failed to build"; return; fi
+        LOG=$WORK/$app-run.log
+        if ! run_limited 60 "$LOG" "$(exe "$dir/bin/Debug/$TFM/$app")" ||
+            ! same_output "$LOG" "$dir/expected.txt" "$WORK/$app.diff"; then
+            fail "$name" "$app printed something else natively"; return
+        fi
+        dotnet_target_usable || continue
+
+        # Both at once, and .NET's own Task with ZeroDotnetTypes=Net.
+        for build in both net; do
+            dir=$(fixture "$app" "$app-$build")
+            if [ "$build" = both ]; then
+                sed "s|<OutputType>|<ZeroTargets>$HOST_RID;dotnet</ZeroTargets><OutputType>|" "$dir/$app.csproj" > "$dir/new" &&
+                    mv "$dir/new" "$dir/$app.csproj"
+                set -- build
+            else
+                set -- build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net
+            fi
+            if ! run_in "$dir" "$app-$build" "$@"; then fail "$name" "$app: the build of $build failed"; return; fi
+            if [ ! -f "$dir/bin/Debug/net11.0/$brought" ]; then fail "$name" "$app: $build has no $brought"; return; fi
+            LOG=$WORK/$app-$build-run.log
+            if ! run_limited 60 "$LOG" dotnet "$dir/bin/Debug/net11.0/$app.dll" ||
+                ! same_output "$LOG" "$dir/expected.txt" "$WORK/$app-$build.diff"; then
+                fail "$name" "$app: $build printed something else on .NET"; return
+            fi
+        done
+    done
+    pass "$name"
+    dotnet_target_usable || skip "$name, on .NET" "$DOTNET_TARGET_NEEDS"
+}
+
 # ILogger<T> and its console: what they print is .NET 11's output.
 test_log_extensions() {
     local name="Microsoft.Extensions.Logging in C# and F#" dir app
@@ -1336,7 +1376,7 @@ EOF
 }
 
 test_configuration() {
-    local dir name="configuration on .NET 11"
+    local dir app name="configuration on .NET 11"
     local -x ZERO_CONFIG_TEST_Server__Port=3000 ZERO_CONFIG_TEST_Nested__Value=a=b
     test_package_apps "Configuration package" configuration configurationfs
 
@@ -1359,6 +1399,19 @@ EOF
         fi
         pass "$name"
     fi
+
+    # The package itself, which brings those providers on .NET. They read
+    # .NET's own streams, so the program must use those too.
+    name="configuration with ZeroTarget=dotnet"
+    if ! dotnet_target_usable; then skip "$name" "$DOTNET_TARGET_NEEDS"; return; fi
+    for app in configuration configurationfs; do
+        dir=$(fixture "$app" "$app-dotnet")
+        if ! run_in "$dir" "$app-dotnet" run -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net ||
+            ! grep -q "passed" "$LOG"; then
+            fail "$name" "$app failed"; return
+        fi
+    done
+    pass "$name"
 }
 
 # The dependency injection container: its output is Microsoft's container's on
@@ -8743,7 +8796,7 @@ test_fsharp_native_library_errors() {
 
 ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_script temporary_compression temporary_database temporary_arrays temporary_tensors temporary_processes temporary_network temporary_tls temporary_certificates temporary_crypto temporary_file_operations temporary_console temporary_printf temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
-    pipelines http_server authentication script logging log_extensions
+    pipelines http_server authentication script logging log_extensions one_reference
     database
     fsharp_wasm
     generic_witness

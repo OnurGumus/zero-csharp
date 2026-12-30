@@ -97,6 +97,24 @@ cat > "$stage/nuget.config" <<EOF
 EOF
 rm -rf "$stage-packages"
 NUGET_PACKAGES=$PWD/$stage-packages dotnet pack "$stage/ZeroCSharp.Stories260K.csproj" -o sdk/feed -v:q -nologo
+# On .NET these packages bring Microsoft's own (dotnet-side.py), so a project
+# needs one reference for both. It takes the .NET SDK 11, as above.
+dotnet_side() {
+    dotnet --list-sdks | grep '^11\.' > /dev/null || return 0
+    local package=sdk/feed/ZeroCSharp.$1.$version.nupkg net=sdk/ZeroCSharp.$1/dotnet
+    case "$1" in
+        Configuration)
+            sdk/dotnet-side.py "$package" Microsoft.Extensions.Configuration.{Binder,CommandLine,EnvironmentVariables,Json}=11.0.0 ;;
+        DependencyInjection)
+            sdk/dotnet-side.py "$package" Microsoft.Extensions.DependencyInjection=11.0.0 ;;
+        MemoryCache)
+            sdk/dotnet-side.py "$package" Microsoft.Extensions.Caching.Memory=11.0.0 ;;
+        Extensions.Logging)
+            dotnet build -c Release -v:q -nologo "$net/ZeroCSharp.$1.csproj" -p:ZeroSdkVersion="$version"
+            sdk/dotnet-side.py "$package" --dll "$net/bin/Release/net11.0/ZeroCSharp.$1.dll" \
+                Microsoft.Extensions.Logging.Console=11.0.0 ZeroCSharp.{Configuration,DependencyInjection}="$version" ;;
+    esac
+}
 # Pack Pipelines, Http, HttpServer and Authentication in dependency order.
 for library in Configuration Compression DependencyInjection Logging Extensions.Logging MemoryCache Pipelines Http HttpServer Authentication Data Data.Sqlite Data.PostgreSql; do
     id=ZeroCSharp.$library
@@ -108,6 +126,7 @@ for library in Configuration Compression DependencyInjection Logging Extensions.
         cp "sdk/$id/zero-http.js" "sdk/$id/$id.targets" "$dest/"
     fi
     NUGET_PACKAGES=$PWD/$stage-packages dotnet pack "$dest/$id.csproj" -o sdk/feed -v:q -nologo
+    dotnet_side "$library"
 done
 # The optional packages need the SDK to compile. Repack it with the
 # fingerprints of the assemblies that will actually ship alongside it.
