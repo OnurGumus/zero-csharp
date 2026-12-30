@@ -3,12 +3,16 @@
 Run these commands from the repository root. The regular proof job uses the
 version in `scripts/prove/.config/dotnet-tools.json`. The host job also runs
 `MustThrow` and `ConcurrentProve` specs by name and requires a proof at both widths.
-These checks, mutation tests and ownership checks use the global
-DotNetProve 0.1.8 executable. Set `DOTNET_PROVE` to select a different executable.
+CI uses DotNetProve 0.1.29 for these additional proofs. The ArenaList setter
+checks need support for retry loops and native-sized atomic operations.
+Mutation and ownership tests still use 0.1.8 in CI. Locally the scripts
+use the global tool unless you set `DOTNET_PROVE` to another executable.
 
 ```sh
 scripts/prove/check.sh InboxFairness
 PROVE_VARIANTS=host scripts/prove/check.sh ReverseTypedRejectsNull
+PROVE_VARIANTS=host scripts/prove/check.sh ParallelSetClaims
+PROVE_VARIANTS=host scripts/prove/check.sh SetExcludesGrowth
 PROVE_VARIANTS=host scripts/prove/check.sh ImmutableInitializeOnce
 PROVE_VARIANTS=host scripts/prove/check.sh ImmutableUpdateRetry
 python3 scripts/prove/mutate.py InboxState::CanSpin

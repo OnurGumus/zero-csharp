@@ -13,7 +13,7 @@
 #         PROVE_TIMEOUT   seconds Z3 gets per question (default 300; out of
 #                        time counts as a failure)
 #         DOTNET_PROVE_DLL  use a local build instead of the NuGet tool
-#         DOTNET_PROVE      DotNetProve 0.1.8 executable for MustThrow and ConcurrentProve
+#         DOTNET_PROVE      DotNetProve 0.1.29 executable for MustThrow and ConcurrentProve
 #         Z3                override the bundled solver
 # Needs:  .NET SDK with C# 15 and F# support (CI uses .NET 11).
 set -euo pipefail
