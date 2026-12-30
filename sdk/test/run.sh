@@ -8246,6 +8246,10 @@ test_handlers_that_allocate() {
             fail "$name" "${fixture%%:*}: a ZERO027 warning without a line: $(grep -m1 'warning ZERO027' "$LOG" | grep -v "$file(")"; return
         fi
     done
+    if grep -q 'warning ZERO027: Handlers.LockOnce .*Monitor.Exit' "$WORK/cshandlers.log" ||
+       ! grep -q 'warning ZERO027: Handlers.CatchesAllocation .*allocates: .*Make' "$WORK/cshandlers.log"; then
+        fail "$name" "incorrect lock or Catch.Run diagnostic"; return
+    fi
     if ! grep -q 'warning ZERO027: Handlers.Prints runs in an interrupt and allocates: Int32.ToString: System.Number::FormatInt64' "$WORK/cshandlers.log"; then
         fail "$name" "a call into lib/ isn't followed through the summary"; return
     fi

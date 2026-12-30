@@ -15,6 +15,8 @@ unsafe
     Board.StartTicks(1000, &Handlers.Says);
     Board.StartTicks(1000, &Handlers.MakesArray);
     Board.StartTicks(1000, &Handlers.Prints);
+    Board.StartTicks(1000, &Handlers.Catches);
+    Board.StartTicks(1000, &Handlers.CatchesAllocation);
     Board.StartTicks(1000, &Handlers.Locks);
     Board.StartTicks(1000, &Handlers.CallsHelper);
     Board.StartTicks(1000, &Handlers.CallsDelegate);
@@ -74,6 +76,13 @@ static class Handlers
 
     static int s_ticks;
     static int[] s_last;
+    static readonly Action s_count = () => Count();
+    static readonly Action s_make = new Action(Make);
+    static void Count() => Interlocked.Increment(ref s_ticks);
+    static void Make() => Console.WriteLine(new int[1].Length);
+    [UnmanagedCallersOnly] public static void Catches() => Catch.Run(s_count);
+    [UnmanagedCallersOnly] public static void CatchesAllocation() => Catch.Run(s_make); // warns
+    [NoLock] public static void LockOnce() { lock (s_gate) s_ticks++; } // warns
     static readonly object s_gate = new object();
     static Func<int> s_work = () => 1;
 
