@@ -21,6 +21,8 @@ Hidden.ByReference(provider);
 Hidden.Aliased(provider);
 Hidden.AliasedGeneric(() => provider.CreateScope());
 Visible.Around(provider, true);
+Visible.Early(provider, "early", true);
+await Visible.EarlyAsync(provider, "later");
 Visible.CloseAll(new List<ServiceScope> { provider.CreateScope(), provider.CreateScope() });
 await Hidden.Later(provider);
 Hidden.Enumerate(provider);
@@ -306,6 +308,36 @@ static class Visible
             throw new Exception();
         }
         catch { Console.WriteLine($"{(string)s_kept} {(string)((Label)found).Text} {(string)row[0]}"); }
+    }
+
+    // The variable gets a scope only after it was stored.
+    public static void Early(ServiceProvider provider, object value, bool some)
+    {
+        var row = new object[1];
+        try
+        {
+            s_kept = value;
+            row[0] = some ? value : null;
+            value = provider.CreateScope();
+            Console.WriteLine(value is IDisposable);
+            ((IDisposable)value).Dispose();
+            throw new Exception();
+        }
+        catch { Console.WriteLine($"{(string)s_kept} {(string)row[0]}"); }
+    }
+
+    public static async Task EarlyAsync(ServiceProvider provider, object value)
+    {
+        try
+        {
+            s_kept = value;
+            await Task.Yield();
+            value = provider.CreateScope();
+            await Task.Yield();
+            ((IDisposable)value).Dispose();
+            throw new Exception();
+        }
+        catch { Console.WriteLine((string)s_kept); }
     }
 
     // T is a scope here, but going through a list of them stores none.
