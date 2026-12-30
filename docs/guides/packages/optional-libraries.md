@@ -106,7 +106,7 @@ condition:
 Two methods of these packages take .NET's own `Stream` or `Task`: `AddJsonStream` and `GetOrCreateAsync`. A .NET build
 that calls one of them needs the property [`ZeroDotnetTypes=Net`](../../reference/glossary.html#zerodotnettypes).
 
-One reference for both needs an SDK newer than 0.29.0. With an older one, name both packages, each with a condition:
+One reference for both needs SDK 0.29.1 or later. With an older one, name both packages, each with a condition:
 
 ```xml
 <ItemGroup Condition="'$(ZeroTarget)' != 'dotnet'">

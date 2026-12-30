@@ -358,7 +358,7 @@ In the project file, `ZeroLinkLibrary` names the library, without `lib` and the 
 `ZeroLibraryPath` says which folder it is in:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.29.0">
+<Project Sdk="ZeroCSharp.Sdk/0.29.1">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroLibraryPath>native</ZeroLibraryPath>
@@ -726,7 +726,7 @@ that .NET would convert them to. For the size that your program really uses, cal
 The binding is a library project, with a `ZeroLinkLibrary` item for the C library:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.29.0">
+<Project Sdk="ZeroCSharp.Sdk/0.29.1">
   <PropertyGroup>
     <OutputType>Library</OutputType>
   </PropertyGroup>

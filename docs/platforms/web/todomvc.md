@@ -42,7 +42,7 @@ Install these first:
 Then create the application and start it:
 
 ```sh
-dotnet new install ZeroCSharp.Templates::0.29.0
+dotnet new install ZeroCSharp.Templates::0.29.1
 dotnet new zerotodo -o Shopping
 dotnet run --project Shopping
 ```
@@ -50,7 +50,7 @@ dotnet run --project Shopping
 <div class="fs-alt" data-format="sh"></div>
 
 ```sh
-dotnet new install ZeroCSharp.Templates::0.29.0
+dotnet new install ZeroCSharp.Templates::0.29.1
 dotnet new zerotodo -lang 'F#' -o Errands
 dotnet run --project Errands
 ```
