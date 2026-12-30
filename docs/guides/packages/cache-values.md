@@ -22,7 +22,9 @@ You need SDK 0.23.0 or later. Add this to your project file, inside `<Project>`:
 
 `$(ZeroSdkVersion)` is the version of the SDK your project uses. The same line works when you
 [build the project as a .NET program](../../platforms/build-for-dotnet.html): there the package brings the original,
-`Microsoft.Extensions.Caching.Memory`. [SDK 0.29.0 and older need a condition](optional-libraries.html#one-reference-for-native-and.net).
+`Microsoft.Extensions.Caching.Memory`. There `GetOrCreateAsync` needs the property
+[`ZeroDotnetTypes=Net`](../../reference/glossary.html#zerodotnettypes), because it takes .NET's own `Task`.
+[SDK 0.29.0 and older need a condition](optional-libraries.html#one-reference-for-native-and.net).
 
 ## Compute a value only once
 
