@@ -32,6 +32,9 @@ concurrency:
 # The fork's branch whose bflat the packages carry. master for a release.
 env:
   BFLAT_REF: master
+  # Keep pack.sh and test/run.sh on the same set of hosts. An empty value
+  # uses their full default, including macOS, for releases and master.
+  ZERO_HOSTS: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'skip-macos-tests') && 'linux-x64 linux-arm64 win-x64' || '' }}
 
 permissions:
   contents: read
@@ -236,6 +239,7 @@ jobs:
   # Mac runner.
   bflat-macos:
     needs: [bflat, trim]
+    if: github.event_name != 'pull_request' || !contains(github.event.pull_request.labels.*.name, 'skip-macos-tests')
     runs-on: macos-latest
     outputs:
       key: ${{ steps.key.outputs.key }}
@@ -305,6 +309,13 @@ jobs:
 
   pack:
     needs: [trim, trim-windows, bflat-macos]
+    # A labeled PR can still test every Linux and Windows package. Never
+    # accept a failed or abandoned build as a deliberate skip.
+    if: >-
+      !cancelled() && needs.trim.result == 'success' && needs.trim-windows.result == 'success' &&
+      (needs.bflat-macos.result == 'success' ||
+       (needs.bflat-macos.result == 'skipped' && github.event_name == 'pull_request' &&
+        contains(github.event.pull_request.labels.*.name, 'skip-macos-tests')))
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -326,13 +337,15 @@ jobs:
           pattern: trimmed-*
           path: sdk/trimmed
       - uses: actions/download-artifact@v4
+        if: needs.bflat-macos.result == 'success'
         with:
           name: zerocompat-osx
           path: sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx
+      - name: Check the macOS native library for ZeroTarget=dotnet
+        if: needs.bflat-macos.result == 'success'
+        run: test -f sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib
       - name: Pack
         run: |
-          # Without it, ZeroTarget=dotnet refuses to build on macOS (ZERO016).
-          test -f sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib
           for d in sdk/trimmed/trimmed-*; do mv "$d" "sdk/trimmed/${d#sdk/trimmed/trimmed-}"; done
           ZERO_PAYLOAD_PREBUILT=1 sdk/pack.sh
           # F# projects on ZeroTarget=dotnet need it (pack.sh leaves it out without the .NET SDK 11).
@@ -531,7 +544,7 @@ jobs:
       - name: Call the native library built on Windows
         run: sdk/test/call-native-lib.sh built/${{ matrix.rid }}/nativelib.so
 
-  # The skip-macos-tests PR label leaves bflat-macos enabled for pack.
+  # The skip-macos-tests PR label also omits the macOS host from the test feed.
   # macos-built depends on the artifacts from macos and skips with it.
   # The macOS programs and native library built on Linux and Windows
   # (sdk/test/run.sh, mac_target*, native_library_cross), run on a Mac: signed
@@ -646,8 +659,13 @@ jobs:
     steps:
       - env:
           NEEDS: ${{ toJSON(needs) }}
+          CHECK_PACKAGES: ${{ github.event_name == 'pull_request' && needs.changes.outputs.sdk == 'true' }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.value.result)\t\(.key)"'
+          # Skipping the Mac host must never skip packaging or the other hosts.
+          if [ "$CHECK_PACKAGES" = true ]; then
+            echo "$NEEDS" | jq -e '[.pack, .test, .windows, .["windows-arm64-dotnet"]] | all(.result == "success")' > /dev/null
+          fi
           echo "$NEEDS" | jq -e '.changes.result == "success"
               and all(.[]; .result == "success" or .result == "skipped")' > /dev/null
 
