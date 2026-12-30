@@ -32,7 +32,7 @@ an ordinary project has `Microsoft.NET.Sdk`, and this is what makes the build pr
 program:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.29.0">
+<Project Sdk="ZeroCSharp.Sdk/0.29.1">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
