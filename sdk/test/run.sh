@@ -598,6 +598,18 @@ test_exception_handling() {
             fi
         done
     done
+    for project in csexceptions fsexceptions; do
+        dir=$(fixture "$project" "cleanup-$project")
+        cp "sdk/test/fixtures/sequencecleanup/Program.${project:0:2}" "$dir/"
+        if ! run_in "$dir" "$project-cleanup" run -c Release || ! grep -q '^PASS' "$LOG"; then
+            fail "$name" "$project library enumerator disposal"; return
+        fi
+        if dotnet_target_usable; then
+            if ! run_in "$dir" "$project-cleanup-net" run -p:ZeroTarget=dotnet -c Release || ! grep -q '^PASS' "$LOG"; then
+                fail "$name" "$project .NET enumerator disposal"; return
+            fi
+        fi
+    done
     dir=$(fixture csexceptions exceptions-filter)
     if run_in "$dir" exceptions-filter build -p:DefineConstants=FILTER ||
         ! grep -q 'ZERO039.*Filter.*exception filters' "$LOG"; then
@@ -4089,6 +4101,7 @@ test_zero_targets() {
     dir=$(fixture zerotargets zerotargets-app)
     sed -i.bak "s|@ZERO_TARGETS@|$targets|" "$dir/zerotargets.csproj" && rm -f "$dir/zerotargets.csproj.bak"
     if ! run_in "$dir" zerotargets build -v:d; then fail "$name" "dotnet build failed ($targets)"; return; fi
+    if grep -q 'warning ZERO025' "$LOG"; then fail "$name" "static check ran on SDK sources"; return; fi
     compiles=$(grep -c 'Building target "CoreCompile" completely' "$LOG")
     if [ "$compiles" != "$want" ]; then fail "$name" "the IL was compiled $compiles times, not $want ($targets)"; return; fi
     out=$("$(exe "$dir/bin/Debug/$TFM/$HOST_RID/zerotargets")" 2>/dev/null)
@@ -4102,6 +4115,12 @@ test_zero_targets() {
         fi ;;
     esac
     case "$targets" in *dotnet*)
+        if run_in "$dir" zerotargets-multi-run run || ! grep -Eiq 'multiple frameworks|--framework|ZERO018' "$LOG"; then
+            fail "$name" "missing target on run"; return
+        fi
+        if run_in "$dir" zerotargets-multi-publish publish || ! grep -Eq 'NETSDK1129|ZERO018' "$LOG"; then
+            fail "$name" "missing target on publish"; return
+        fi
         out=$(cd "$dir" && dotnet bin/Debug/net11.0/zerotargets.dll 2>&1 | tr -d '\r')
         if [ "$out" != "on .NET" ]; then fail "$name" "the .NET program printed '$out'"; return; fi ;;
     esac
@@ -7365,7 +7384,7 @@ test_temporary_printf() {
     done
     cp "$fixtures/Handlers.fs" "$dir/Program.fs"
     echo "  Ada " > "$dir/input"
-    printf '%s\n' 'cell 5' 'done 0' 2 'no cell 7' 'done 7' -1 '<6>' nothing caught 'read Ada' 6 'a 5' 'b 7' > "$dir/expected"
+    printf '%s\n' 'cell 5' 'done 0' 2 'no cell 7' 'done 7' -1 '<6>' nothing caught 'read Ada' 6 'a 5' 'b 7' 'again 42' 'again 42' > "$dir/expected"
     for opt in true false; do
         if ! run_in "$dir" "printf-$opt-handlers" build --no-incremental -p:Optimize="$opt" \
             -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
@@ -7401,7 +7420,7 @@ test_temporary_printf() {
     local tools=$payload/tools/zero-bitcode
     for method in Text Values Builder Captures Jump Dispose ToString Instance Held \
         Other Again Cell Output Choice Keep Value Copy Struct Generic Around Open Twice Lost Clear Grow \
-        Raw Echo Skip Local Inside; do
+        Raw Echo Skip Local Inside Invoke IndirectInvoke; do
         rm -rf "$WORK/printf-$method"
         cp -R "$payload/ref" "$WORK/printf-$method"
     done
@@ -7412,9 +7431,9 @@ test_temporary_printf() {
     fi
     for method in Text Values Builder Captures Jump Dispose ToString Instance Held \
         Other Again Cell Output Choice Keep Value Copy Struct Generic Around Open Twice Lost Clear Grow \
-        Raw Echo Skip Local Inside; do
+        Raw Echo Skip Local Inside Invoke IndirectInvoke; do
         if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$WORK/printf-$method/BflatLib.dll" \
-            "$WORK/printf-$method/new.txt" > "$LOG" 2>&1 || ! grep -qE 'ZERO035: .*(saved|Holder::|stelem.ref|IDisposable|Once::Held|Twice::|set_[Cc]ontents|Deliver<Keeper>|only return what|leaves a format scope open|out of its format scope|must return null|initobj|ldflda|StringBuilder)|through .*IPrintfTarget::Write' "$LOG"; then
+            "$WORK/printf-$method/new.txt" > "$LOG" 2>&1 || ! grep -qE 'ZERO035: .*(saved|Holder::|stelem.ref|IDisposable|Once::Held|Twice::|set_[Cc]ontents|Deliver<Keeper>|only return what|leaves a format scope open|out of its format scope|must return null|initobj|ldflda|StringBuilder)|through .*IPrintfTarget::Write|PrintfSink.*through .*::Invoke' "$LOG"; then
             fail "$name" "generated a contract for retaining $method"; return
         fi
     done
@@ -7478,7 +7497,7 @@ test_temporary_finally() {
         dir=$(fixture "$project" "finally-$lang")
         cp "sdk/test/fixtures/temporaryfinally/Program.$lang" "$dir/Program.$lang"
         cases='Store Round PutBack Reset Before Maybe'
-        [ "$lang" = fs ] || cases='Store Round Inner Caught PutBack Reset Lookup Before Out NullKey KeyRound Second Filter Clear Again Sometimes AfterNull Unset StoreNull NullList CatchStore CatchAfter CatchRound CatchFilter CatchFinally Later Null Boxed Maybe'
+        [ "$lang" = fs ] || cases='Action Cached BeforeClear Store Round Inner Caught PutBack Reset Lookup Before Out NullKey KeyRound Second Filter Clear Again Sometimes AfterNull Unset StoreNull NullList CatchStore CatchAfter CatchRound CatchFilter CatchFinally Later Null Boxed Maybe'
         for opt in true false; do
             if ! run_in "$dir" "finally-$lang-$opt" build --no-incremental -p:Optimize="$opt" \
                 -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
@@ -7498,6 +7517,9 @@ test_temporary_finally() {
                     fail "$name" "$lang expected ZERO035 for bad$guard with Optimize=$opt"; return
                 fi
             done
+            if [ "$lang" = cs ] && ! grep -q 'ZERO036: .*BadAddress .*value' "$LOG"; then
+                fail "$name" "expected parameter name for BadAddress with Optimize=$opt"; return
+            fi
             if [ "$lang" = cs ] && ! grep -q 'ZERO036: .*BadGrow .*stale value reference' "$LOG"; then
                 fail "$name" "$lang expected ZERO036 for BadGrow with Optimize=$opt"; return
             fi
@@ -8299,6 +8321,10 @@ test_handlers_that_allocate() {
             fail "$name" "${fixture%%:*}: a ZERO027 warning without a line: $(grep -m1 'warning ZERO027' "$LOG" | grep -v "$file(")"; return
         fi
     done
+    if grep -q 'warning ZERO027: Handlers.LockOnce .*Monitor.Exit' "$WORK/cshandlers.log" ||
+       ! grep -q 'warning ZERO027: Handlers.CatchesAllocation .*allocates: .*Make' "$WORK/cshandlers.log"; then
+        fail "$name" "incorrect lock or Catch.Run diagnostic"; return
+    fi
     if ! grep -q 'warning ZERO027: Handlers.Prints runs in an interrupt and allocates: Int32.ToString: System.Number::FormatInt64' "$WORK/cshandlers.log"; then
         fail "$name" "a call into lib/ isn't followed through the summary"; return
     fi

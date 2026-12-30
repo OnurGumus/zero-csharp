@@ -196,6 +196,19 @@ namespace System
         public static byte ToByte(decimal value) => (byte)decimal.Round(value, 0);
         public static short ToInt16(decimal value) => (short)decimal.Round(value, 0);
         public static ushort ToUInt16(decimal value) => (ushort)decimal.Round(value, 0);
+        // Keep integer calls unambiguous between decimal and double.
+        public static int ToInt32(int value) => value;
+        public static int ToInt32(uint value) => checked((int)value);
+        public static int ToInt32(long value) => checked((int)value);
+        public static int ToInt32(ulong value) => checked((int)value);
+        public static int ToInt32(double value)
+        {
+            double rounded = Math.Round(value);
+            if (rounded >= int.MinValue && rounded <= int.MaxValue)
+                return (int)rounded;
+            throw new OverflowException("Value was either too large or too small for an Int32.");
+        }
+
         public static int ToInt32(decimal value) => (int)decimal.Round(value, 0);
         public static uint ToUInt32(decimal value) => (uint)decimal.Round(value, 0);
         public static long ToInt64(decimal value) => (long)decimal.Round(value, 0);

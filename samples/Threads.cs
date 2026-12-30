@@ -436,6 +436,18 @@ public static class Program
         s_data = Arena.Create(4096, "thread test data", throwOnOutOfMemory: true);
         Check("at least one processor", Parallel.ProcessorCount >= 1);
 
+        bool debug = Arena.DebugChecks;
+        Arena.DebugChecks = true;
+        var storage = Arena.Create(16384);
+        var items = ArenaList<int>.Create(storage, 2000);
+        for (int i = 0; i < 2000; i++) items.Add(0);
+        Parallel.For(0, 2000, i => items.Set(i, i + 1));
+        bool complete = true;
+        for (int i = 0; i < 2000; i++) complete &= items.Get(i) == i + 1;
+        Check("parallel stores to separate list items", complete);
+        unsafe { storage.Destroy(); } // SAFETY: all setters have joined.
+        Arena.DebugChecks = debug;
+
         // docs:parallel-for
         // Each iteration writes its own element, so no two threads touch the
         // same memory. The lambda is static: what it needs comes as state.

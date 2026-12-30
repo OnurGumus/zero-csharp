@@ -25,7 +25,7 @@ using System.Threading.Tasks;
 namespace System
 {
     /// <summary>What .NET throws when an operation is canceled. Here, `throw` ends the program with its message.</summary>
-    public class OperationCanceledException : Exception
+    public class OperationCanceledException : SystemException
     {
         public OperationCanceledException() : this("The operation was canceled.") { }
         public OperationCanceledException(string message) : base(message) { }

@@ -1317,6 +1317,12 @@ namespace System.Xml
             }
 
             // .NET catches the FormatException of XmlConvert.ToBoolean; an OverflowException goes through
+            if (this is XmlTextReaderImpl reader && reader.SingleText(out var text) &&
+                XmlConvert.TryToBoolean(text, out var parsed))
+            {
+                Read();
+                return parsed;
+            }
             if (!XmlConvert.TryToBoolean(InternalReadContentAsString(), out var value))
             {
                 throw new XmlException(SR.Xml_ReadContentAsFormatException, "Boolean", (Exception?)null, this as IXmlLineInfo);
@@ -1336,6 +1342,12 @@ namespace System.Xml
             }
 
             // .NET catches the FormatException of XmlConvert.ToDouble; an OverflowException goes through
+            if (this is XmlTextReaderImpl reader && reader.SingleText(out var text) &&
+                XmlConvert.TryToDouble(text, out var parsed))
+            {
+                Read();
+                return parsed;
+            }
             if (!XmlConvert.TryToDouble(InternalReadContentAsString(), out var value))
             {
                 throw new XmlException(SR.Xml_ReadContentAsFormatException, "Double", (Exception?)null, this as IXmlLineInfo);
@@ -1353,6 +1365,12 @@ namespace System.Xml
             }
 
             // .NET catches the FormatException of XmlConvert.ToSingle; an OverflowException goes through
+            if (this is XmlTextReaderImpl reader && reader.SingleText(out var text) &&
+                XmlConvert.TryToSingle(text, out var parsed))
+            {
+                Read();
+                return parsed;
+            }
             if (!XmlConvert.TryToSingle(InternalReadContentAsString(), out var value))
             {
                 throw new XmlException(SR.Xml_ReadContentAsFormatException, "Float", (Exception?)null, this as IXmlLineInfo);
@@ -1370,6 +1388,12 @@ namespace System.Xml
             }
 
             // .NET catches the FormatException of XmlConvert.ToDecimal; an OverflowException goes through
+            if (this is XmlTextReaderImpl reader && reader.SingleText(out var text) &&
+                XmlConvert.TryToDecimal(text, out var parsed, checkOverflow: false))
+            {
+                Read();
+                return parsed;
+            }
             if (!XmlConvert.TryToDecimal(InternalReadContentAsString(), out var value))
             {
                 throw new XmlException(SR.Xml_ReadContentAsFormatException, "Decimal", (Exception?)null, this as IXmlLineInfo);
@@ -1387,6 +1411,12 @@ namespace System.Xml
             }
 
             // .NET catches the FormatException of XmlConvert.ToInt32; an OverflowException goes through
+            if (this is XmlTextReaderImpl reader && reader.SingleText(out var text) &&
+                XmlConvert.TryToInt32(text, out var parsed, checkOverflow: false))
+            {
+                Read();
+                return parsed;
+            }
             if (!XmlConvert.TryToInt32(InternalReadContentAsString(), out var value))
             {
                 throw new XmlException(SR.Xml_ReadContentAsFormatException, "Int", (Exception?)null, this as IXmlLineInfo);
@@ -1404,6 +1434,12 @@ namespace System.Xml
             }
 
             // .NET catches the FormatException of XmlConvert.ToInt64; an OverflowException goes through
+            if (this is XmlTextReaderImpl reader && reader.SingleText(out var text) &&
+                XmlConvert.TryToInt64(text, out var parsed, checkOverflow: false))
+            {
+                Read();
+                return parsed;
+            }
             if (!XmlConvert.TryToInt64(InternalReadContentAsString(), out var value))
             {
                 throw new XmlException(SR.Xml_ReadContentAsFormatException, "Long", (Exception?)null, this as IXmlLineInfo);

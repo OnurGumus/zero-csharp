@@ -1,10 +1,5 @@
 using System;
 
-namespace System.IO
-{
-    public sealed class InvalidDataException(string message) : Exception(message);
-}
-
 namespace System.IO.Compression
 {
     public enum CompressionMode { Decompress, Compress }

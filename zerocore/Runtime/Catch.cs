@@ -52,6 +52,7 @@ namespace System.Runtime
         public System.Collections.Generic.CollectionHome Home; // an inner mark's: where objects went when it was made
 #if ZERO_SDK
         internal ObjectAllocator.Snapshot Allocator;
+        internal Enumeration* Enumerations;
 #endif
         internal CatchKind Kind;
         public bool Inner => Kind != CatchKind.Public;
@@ -62,6 +63,54 @@ namespace System.Runtime
         public int LocksBefore;      // locks already held when a repair mark borrowed the list
         public int Claims;           // lib/Arena.cs's DebugChecks claims this thread held when the mark was made
     }
+
+#if ZERO_SDK
+    // The SDK instruments synchronous library loops. Their stack frames
+    // are still live immediately before ZeroCatchJump. No heap registration
+    // or recovery call per loop, and no registration outside a recovery mark.
+    internal unsafe struct Enumeration
+    {
+        private Enumeration* _outer;
+        // Only Enter takes the address of DisposeAll. A program that
+        // catches errors but never enumerates can then omit IDisposable
+        // dispatch (over 4 KB on the C64).
+        private delegate*<CatchFrame*, void> _disposeAll;
+        private IDisposable? _iterator;
+
+        internal static void Enter(ref Enumeration entry, IDisposable iterator)
+        {
+            entry._iterator = null;
+            if (CatchFrames.s_throw == null || iterator == null) return;
+            CatchFrame* frame = CatchFrames.Innermost;
+            if (frame == null) return;
+            entry._disposeAll = &DisposeAll;
+            entry._outer = frame->Enumerations;
+            entry._iterator = iterator;
+            frame->Enumerations = (Enumeration*)Unsafe.AsPointer(ref entry);
+        }
+
+        internal static void Leave(ref Enumeration entry)
+        {
+            if (entry._iterator != null)
+                CatchFrames.Innermost->Enumerations = entry._outer;
+        }
+
+        internal static void Unwind(CatchFrame* frame) =>
+            frame->Enumerations->_disposeAll(frame);
+
+        private static void DisposeAll(CatchFrame* frame)
+        {
+            while (frame->Enumerations != null)
+            {
+                Enumeration* entry = frame->Enumerations;
+                // Pop first. A throwing Dispose replaces the original error
+                // and continues with the remaining outer enumerators.
+                frame->Enumerations = entry->_outer;
+                entry->_iterator!.Dispose();
+            }
+        }
+    }
+#endif
 
     internal static unsafe class CatchFrames
     {
@@ -216,6 +265,9 @@ namespace System.Runtime
         internal static void RunInner(CatchFrame* frame, delegate*<void*, void> body, void* argument)
         {
             frame->Exception = null;
+#if ZERO_SDK
+            frame->Enumerations = null;
+#endif
             frame->Natives = null;
             frame->Leaving = null;
             frame->Around = null;
@@ -359,6 +411,10 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void Jump(CatchFrame* frame)
         {
+#if ZERO_SDK
+            if (frame->Enumerations != null)
+                Enumeration.Unwind(frame);
+#endif
             // Before the jump, while the frames it leaves are still there:
             // an arena in a stackalloc'd buffer keeps its busy word in them.
             if (sizeof(nuint) == 8)

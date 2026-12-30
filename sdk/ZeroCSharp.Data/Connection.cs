@@ -20,7 +20,7 @@ namespace System.Data
 
 namespace System.Data.Common
 {
-    public class DbException : Exception
+    public class DbException : System.Runtime.InteropServices.ExternalException
     {
         public DbException(string message) : base(message) { }
     }

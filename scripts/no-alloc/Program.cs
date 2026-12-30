@@ -507,6 +507,13 @@ sealed partial class NoAlloc
             bool throwPath = throws;
             List<MethodRef> callees = throwPath ? d.ThrowCallees : d.Callees;
             string name = callee.Name;
+            // An exception only disposes enumerators registered by the
+            // surrounding loops. Their ordinary finally blocks already
+            // account for those same Dispose calls. Attributing them to
+            // Jump would charge every possible throw for an unknown call.
+            if (m.MethodName(h) == "System.Runtime.CatchFrames::Jump" &&
+                name == "Enumeration::Unwind")
+                continue;
             if (Waits.Contains(name))
                 d.Wait ??= name;
             if (i.Op is 0x28 or 0x6F && IsSpinLock(m, il, n, name))

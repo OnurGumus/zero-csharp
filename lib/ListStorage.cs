@@ -1,9 +1,41 @@
 using System;
+using System.Threading;
 using System.Runtime.CompilerServices;
 
 // Shared by ArenaList<T> and scripts/prove/specs/List.cs.
 internal static class ListStorage
 {
+    // Busy is zero, an even thread identity, or 2 * setters - 1.
+    // Only the plain element store holds this claim: it cannot call
+    // user code or throw, so there is no claim to unwind on a throw.
+    internal static nint NextSetter(nint seen) =>
+        seen == 0 ? 1 : (seen & 1) != 0 ? seen + 2 : 0;
+
+    internal static bool TryClaimElement(ref nint busy)
+    {
+        nint seen = Volatile.Read(ref busy);
+        while (true)
+        {
+            nint next = NextSetter(seen);
+            if (next == 0) return false;
+            nint old = Interlocked.CompareExchange(ref busy, next, seen);
+            if (old == seen) return true;
+            seen = old;
+        }
+    }
+
+    internal static void ReleaseElement(ref nint busy)
+    {
+        nint seen = Volatile.Read(ref busy);
+        while (true)
+        {
+            nint next = seen == 1 ? 0 : seen - 2;
+            nint old = Interlocked.CompareExchange(ref busy, next, seen);
+            if (old == seen) return;
+            seen = old;
+        }
+    }
+
     // Check after all chunks finish. For queues the second value is the
     // head offset, for lists it is the capacity of the backing buffer.
     internal static void CheckUnchanged(int count, int position, int newCount, int newPosition)

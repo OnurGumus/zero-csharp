@@ -48,7 +48,7 @@ using System.Threading.Tasks;
 namespace System.Security.Authentication
 {
     /// <summary>A TLS handshake that failed: the server, its certificate or the connection.</summary>
-    public class AuthenticationException : Exception
+    public class AuthenticationException : SystemException
     {
         public AuthenticationException() : base("Authentication failed.") { }
         public AuthenticationException(string message) : base(message) { }

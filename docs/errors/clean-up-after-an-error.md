@@ -128,7 +128,7 @@ It leaves these to you:
 | The throw left behind | What to do |
 |---|---|
 | a file or socket opened without `using` | it stays open. Use `using`, or [`Catch.Run`](#what-catch.run-closes), which closes it |
-| `use` or `finally` inside an F# `seq { }` | it runs if a `for` loop in your code reads the sequence. In a function such as `Seq.iter` or `Seq.toList` [it doesn't](recover-from-errors.html#sequence-cleanup) |
+| `use` or `finally` inside an F# `seq { }` | it runs if a `for` loop in your code reads the sequence. SDK builds also run it in [library loops](recover-from-errors.html#sequence-cleanup) such as `Seq.iter` and `Seq.toList` |
 | a `SemaphoreSlim` slot | release it in a `finally`, as above |
 | memory taken from an arena of yours | [free it in a `finally`](#memory-you-take-from-an-arena-yourself) |
 | an arena created inside, or `NativeMemory` | destroy or free it in a `finally` |

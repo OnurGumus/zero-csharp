@@ -132,6 +132,23 @@ public static class Program
         }
         // docs:end
 
+        using (var numbers = XmlReader.Create(new StringReader(
+            "<r><n>1</n><n> 123 </n><n>-456</n><n>7<!-- split -->8</n><n>9<![CDATA[0]]></n></r>")))
+        {
+            numbers.ReadToDescendant("n");
+            numbers.ReadElementContentAsInt(); // warm up the numeric parser
+            long before = GC.GetTotalAllocatedBytes();
+            int first = numbers.ReadElementContentAsInt();
+            int second = numbers.ReadElementContentAsInt();
+#if !ZERO_DOTNET
+            if (GC.GetTotalAllocatedBytes() != before)
+                Environment.FailFast("Reading a simple XML number allocated");
+#endif
+            if (first != 123 || second != -456 || numbers.ReadElementContentAsLong() != 78 ||
+                numbers.ReadElementContentAsDouble() != 90 || numbers.NodeType != XmlNodeType.EndElement)
+                Environment.FailFast("Reading XML numbers");
+        }
+
         // Inner and outer XML, and the siblings after a node.
         using (XmlReader reader = XmlReader.Create(new StringReader("<r><a x='1'>one<b/></a><a>two</a><c>three</c></r>")))
         {

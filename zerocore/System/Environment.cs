@@ -4,6 +4,9 @@ using System.Runtime;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
+#if ZERO_SDK
+[assembly: InternalsVisibleTo("FSharp.Core")]
+#endif
 [assembly: InternalsVisibleTo("BflatLib")]
 // Optional packages use CollectionHome for retained data and for
 // allocator changes reported by Arena.CopyOut.

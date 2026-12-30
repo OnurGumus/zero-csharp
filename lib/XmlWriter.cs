@@ -445,8 +445,7 @@ namespace System.Xml
     }
 
     /// <summary>An error in XML: text that isn't well formed, or a document that would not be.</summary>
-    // (On .NET it derives from SystemException, which zerocore doesn't have.)
-    public class XmlException : Exception
+    public class XmlException : SystemException
     {
         public XmlException() : base("An XML error has occurred.") { }
         public XmlException(string message) : base(message ?? "An XML error has occurred.") { }
