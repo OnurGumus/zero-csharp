@@ -4,7 +4,7 @@
 #if BOX_PARAMETER || BOX_ELEMENT || BOX_LOCAL || BOX_SWITCH || BOX_SETTER || BOX_EXCHANGE || BOX_ALIAS || BOX_FIELD || SCOPE_ARRAY || BOX_ARRAY
 #define INDIRECT
 #endif
-#if BOX_BRANCH || BOX_BEFORE || BOX_POINTER || BOX_POINTED || BOX_CLOSED || BOX_MADE || BOX_THROW || BOX_BETWEEN || BOX_JAGGED || BOX_CAST || BOX_WRAPPER || BOX_WRAPPED || BOX_HELD || BOX_WHOLE
+#if BOX_BRANCH || BOX_BEFORE || BOX_POINTER || BOX_POINTED || BOX_CLOSED || BOX_MADE || BOX_THROW || BOX_BETWEEN || BOX_JAGGED || BOX_CAST || BOX_WRAPPER || BOX_WRAPPED || BOX_HELD || BOX_WHOLE || BOX_LOCK || BOX_PASSED || BOX_DELEGATE
 #define INDIRECT
 #define KEPT
 #endif
@@ -12,7 +12,7 @@
 #define INDIRECT
 #define ALIAS
 #endif
-#if BOX_CONDITION || BOX_READ
+#if BOX_CONDITION || BOX_READ || BOX_TYPED || BOX_ITEM || BOX_FIRST || BOX_RAW || BOX_ALL
 #define INDIRECT
 #endif
 #if SCOPE_OUT || SCOPE_REF || SCOPE_FIELD || SCOPE_STATIC || SCOPE_ALIAS || SCOPE_HOLDER || CALLBACK || INDIRECT
@@ -57,6 +57,9 @@ sealed class Indirect
     static void Put(ref object kept, object value) => kept = value;
     static IServiceScope Made(ServiceProvider provider) => provider.CreateScope();
 
+    static T Pass<T>(T value) => value;
+    static object Hidden(ServiceProvider provider) => provider.CreateScope();
+    static (IServiceScope, int) Both(ServiceProvider provider) => (provider.CreateScope(), 1);
     static IServiceScope[] Several(ServiceProvider provider) => new IServiceScope[] { provider.CreateScope() };
 
     public void Recover(ServiceProvider provider, IDisposable given = null)
@@ -79,7 +82,7 @@ sealed class Indirect
 #endif
 #elif SCOPE_ARRAY
         var scopes = new ServiceScope[1];
-#elif BOX_ARRAY || BOX_CONDITION
+#elif BOX_ARRAY || BOX_CONDITION || BOX_TYPED || BOX_ITEM || BOX_FIRST || BOX_RAW || BOX_ALL
         var scopes = new object[1];
 #elif BOX_READ
         object read = null;
@@ -124,6 +127,34 @@ sealed class Indirect
             object opened = provider.CreateScope();
             Console.WriteLine("opened");
             scopes[0] = given == null ? opened : null;
+#elif BOX_TYPED
+            object typed = (IServiceScope)Hidden(provider);
+            scopes[0] = given == null ? typed : null;
+#elif BOX_ITEM
+            var (item, count) = Both(provider);
+            object first = item;
+            scopes[0] = count == 1 ? first : null;
+#elif BOX_FIRST
+            object first = Several(provider)[0];
+            scopes[0] = given == null ? first : null;
+#elif BOX_RAW
+            object raw = Hidden(provider);
+            Console.WriteLine("opened");
+            if (raw is IServiceScope typed) scopes[0] = given == null ? typed : null;
+            object again = (IServiceScope)raw;
+            scopes[0] = given == null ? again : null;
+#elif BOX_ALL
+            object several = Several(provider);
+            scopes[0] = given == null ? several : null;
+#elif BOX_LOCK
+            Keep(provider);
+            _boxed = s_boxed;
+            static void Keep(ServiceProvider provider) { lock (s_name) s_boxed = new Taker(provider.CreateScope()); }
+#elif BOX_DELEGATE
+            Func<IServiceScope> make = () => provider.CreateScope();
+            _boxed = new Taker(make());
+#elif BOX_PASSED
+            _boxed = new Taker(Pass<IServiceScope>(provider.CreateScope()));
 #elif BOX_READ
             read = provider.CreateScope();
             ref object same = ref read;
@@ -196,7 +227,7 @@ sealed class Indirect
             _ = ((IServiceScope)_boxed).ServiceProvider;
 #elif SCOPE_ARRAY
             _ = scopes[0].ServiceProvider;
-#elif BOX_ARRAY || BOX_CONDITION
+#elif BOX_ARRAY || BOX_CONDITION || BOX_TYPED || BOX_ITEM || BOX_FIRST || BOX_RAW || BOX_ALL
             _ = ((IServiceScope)scopes[0]).ServiceProvider;
 #elif SCOPE_STATIC
             _ = s_field.ServiceProvider;

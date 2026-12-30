@@ -229,7 +229,8 @@ static class Visible
         Console.WriteLine($"{scopes[1] is Fake} {scopes[2] is Fake} {owned[0] is Fake} {row[0] is Fake} {node.Value.Name} {pair.Session.Name}");
     }
 
-    class Wrapper(ServiceScope scope) { public string Name => scope.ServiceProvider.GetRequiredService<Clock>().Name; }
+    class Wrapper(ServiceScope scope) { public ServiceScope Scope => scope; public string Name => scope.ServiceProvider.GetRequiredService<Clock>().Name; }
+    class Label(object text) { public object Text => text; }
     static bool Look(object key, ref object found) { found = key; return true; }
 
     // Scopes that were opened before the try, in a using and a lock.
@@ -255,6 +256,56 @@ static class Visible
                     $"{((Wrapper)s_kept).Name} {((Wrapper)found).Name}");
             }
         ((IDisposable)single).Dispose();
+        try
+        {
+            object copy = scope;
+            row[0] = some ? copy : null;
+            throw new Exception();
+        }
+        catch { Console.WriteLine(((IServiceScope)row[0]).ServiceProvider.GetRequiredService<Clock>().Name); }
+        var holder = new Wrapper(scope);
+        try
+        {
+            var held = holder.Scope;
+            object copy = held;
+            object wrapper = new Wrapper(held);
+            row[0] = some ? copy : null;
+            found = some ? wrapper : null;
+            throw new Exception();
+        }
+        catch
+        {
+            Console.WriteLine($"{((IServiceScope)row[0]).ServiceProvider.GetRequiredService<Clock>().Name} {((Wrapper)found).Name}");
+        }
+        var all = new List<ServiceScope> { scope };
+        var table = new Dictionary<string, object> { ["open"] = scope };
+        try
+        {
+            foreach (var one in all.ToArray()) s_kept = new Wrapper(one);
+            found = new Wrapper((ServiceScope)table.GetValueOrDefault("open"));
+            object first = all.ToArray()[0];
+            row[0] = some ? first : null;
+            throw new Exception();
+        }
+        catch
+        {
+            Console.WriteLine($"{((Wrapper)s_kept).Name} {((Wrapper)found).Name} " +
+                ((IServiceScope)row[0]).ServiceProvider.GetRequiredService<Clock>().Name);
+        }
+        // Release does the same with the variables of two blocks.
+        try
+        {
+            object value = provider.CreateScope();
+            Console.WriteLine(value is IDisposable);
+            ((IDisposable)value).Dispose();
+            value = s_name;
+            Look(value, ref found);
+            s_kept = value;
+            found = new Label(value);
+            row[0] = some ? value : null;
+            throw new Exception();
+        }
+        catch { Console.WriteLine($"{(string)s_kept} {(string)((Label)found).Text} {(string)row[0]}"); }
     }
 
     // T is a scope here, but going through a list of them stores none.

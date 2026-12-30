@@ -1424,7 +1424,8 @@ test_injection() {
                 BOX_LOCAL BOX_SWITCH BOX_SETTER BOX_EXCHANGE BOX_ALIAS BOX_PARAMETER BOX_ELEMENT \
                 BOX_BRANCH BOX_BEFORE BOX_POINTER BOX_POINTED BOX_CLOSED BOX_MADE \
                 BOX_THROW BOX_BETWEEN BOX_JAGGED BOX_CAST BOX_ALIAS_IF BOX_ALIAS_CALL BOX_STEP_ALIAS \
-                BOX_WRAPPER BOX_WRAPPED BOX_HELD BOX_WHOLE BOX_CONDITION BOX_READ BOX_STEP_GENERIC BOX_CONSTRAINT; do
+                BOX_WRAPPER BOX_WRAPPED BOX_HELD BOX_WHOLE BOX_CONDITION BOX_READ BOX_STEP_GENERIC BOX_CONSTRAINT \
+                BOX_TYPED BOX_ITEM BOX_FIRST BOX_LOCK BOX_PASSED BOX_DELEGATE BOX_RAW BOX_ALL; do
         # Release keeps the values on the stack.
         case $kind in BOX_LOCAL|BOX_SETTER|BOX_BRANCH|BOX_BETWEEN|BOX_READ) app=Release ;; *) app=Debug ;; esac
         if run_in "$dir" "injection-$kind" build -c "$app" -p:Case="$kind" ||
@@ -1475,6 +1476,35 @@ let refused (kept: obj[]) =
     with _ -> Console.WriteLine "handled"
 refused (Array.zeroCreate 1)
 #endif
+#if TUPLE
+let openBoth () = (provider.CreateScope() :> IServiceScope), DateTime.Now.Year
+type Holder(scope: IServiceScope) =
+    member _.Scope = scope
+type Keeper() =
+    let mutable kept: obj = null
+    member _.refused () =
+        try
+            let scope, year = openBoth ()
+            kept <- Holder scope
+            failwith (string year)
+        with _ -> Console.WriteLine(isNull (kept :?> Holder).Scope.ServiceProvider)
+Keeper().refused ()
+#endif
+#if OPTION
+let tryOpen () = if DateTime.Now.Year > 1 then Some (provider.CreateScope() :> IServiceScope) else None
+type Holder(scope: IServiceScope) =
+    member _.Scope = scope
+type Keeper() =
+    let mutable kept: obj = null
+    member _.refused () =
+        try
+            match tryOpen () with
+            | Some scope -> kept <- Holder scope
+            | None -> ()
+            failwith "after"
+        with _ -> Console.WriteLine(isNull (kept :?> Holder).Scope.ServiceProvider)
+Keeper().refused ()
+#endif
 
 type Color = Red = 0 | Blue = 1
 type Point = { X: int }
@@ -1514,7 +1544,7 @@ let own (kept: IServiceScope[]) =
 own (Array.zeroCreate 2)
 EOF
     if ! run_in "$dir" injection-fsarray run || ! grep -q "after 55annANNTrue5" "$LOG" || ! grep -q "own scopes" "$LOG"; then fail "$name" "an F# array of objects in a try failed"; return; fi
-    for kind in BRANCH FLIPPED ELEMENT NAMED; do
+    for kind in BRANCH FLIPPED ELEMENT NAMED TUPLE OPTION; do
         if run_in "$dir" "injection-fsarray-$kind" build -p:DefineConstants="$kind" || ! grep -q 'ZERO039.*refused.*ServiceScope' "$LOG"; then
             fail "$name" "a scope from a branch went into an F# array ($kind)"; return
         fi

@@ -600,7 +600,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             (store.Operand is not FieldReference target || MayHoldService(FieldType(target))) && AnyScope(Makers(store));
 
         bool AnyScope(IReadOnlyCollection<Op> values) =>
-            values.Any(value => NamesScope(value) || NamesScope(value, 1) || ObjectLocal(value) is { } local && ScopeLocals.Contains(local));
+            values.Any(value => NamesScope(value) || NamesScope(value, 1) || HoldsScope(value));
 
         // Sorting an array of scopes that were opened before the try is ordinary code, and
         // so is `row[0] = value ?? "none"`. An element and an object local count only if
@@ -626,12 +626,12 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     }
                     if (value.OpCode.Code is not (Code.Ldelem_Ref or Code.Ldind_Ref or Code.Newobj) &&
                         !(value.OpCode == Ldelem_Any && value.Operand is GenericParameter) && NamesScope(value)) return true;
-                    if (value == store.Previous && !Jumps[store].Any() &&
-                        ObjectLocal(value) is { } local && ScopeLocals.Contains(local)) return true;
+                    if (value == store.Previous && !Jumps[store].Any() && HoldsScope(value)) return true;
                 }
             }
             // some ? made : null, if this try opened it.
-            return Makers(store).Any(value => ObjectLocal(value) is { } local && LocalsOpenedInTry(store).Contains(local));
+            return CatchingTry(store) is { } region && Makers(store).Any(value => ObjectLocal(value) != null &&
+                (Opened(value, region, inside: true) || Opened(value, region, inside: true, arrays: 1)));
         }
 
         // Whether the type of this value is a scope, or that of an element of the arrays it is.
@@ -649,12 +649,10 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     break;
                 // new Wrapper(provider.CreateScope()), or with a variable that gets its scope in the same try.
                 case Code.Newobj when arrays == 0:
-                    call = (IMethodSignature)value.Operand;
-                    owner = ((MethodReference)value.Operand).DeclaringType;
-                    // As an IServiceScope it is boxed first.
-                    return call.Parameters.Any(p => Argument(value, p.Index)
-                        .SelectMany(from => from.OpCode == Box ? Makers(from) : [from])
-                        .Any(from => Calls(from) && NamesScope(from) || OpenedInTry(from)));
+                    return CatchingTry(value) is { } region ? Opened(value, region) :
+                        // Without a catch, as in a lock, only what the call itself opens.
+                        ((IMethodSignature)value.Operand).Parameters.Any(p => Argument(value, p.Index)
+                            .SelectMany(from => from.OpCode == Box ? Makers(from) : [from]).Any(from => Calls(from) && !Passes(from) && NamesScope(from)));
                 case Code.Newarr or Code.Ldelema when arrays > 0:
                     type = (TypeReference)value.Operand;
                     arrays--;
@@ -695,27 +693,72 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             }
             return type != null && (ContainsScope(type, owner, call) ||
                 // Of a T, only `where T : IServiceScope` says that it is one.
-                Given(type) is GenericParameter { HasConstraints: true } own && own.Constraints.Any(c => ServiceScopeInterface(c.ConstraintType)));
+                ConstrainedToScope(Given(type)));
 
             TypeReference Given(TypeReference type) => type is not GenericParameter p ? type :
                 p.Type == GenericParameterType.Method ? call is GenericInstanceMethod method ? method.GenericArguments[p.Position] : p :
                 owner is GenericInstanceType host ? host.GenericArguments[p.Position] : p;
         }
 
+        // Whether this value is or holds a scope that the try opens. One that a variable had before
+        // the try was open before. `inside` also looks for it in an array and behind a cast.
+        bool Opened(Op value, Region region, bool inside = false, int arrays = 0, HashSet<Op>? seen = null)
+        {
+            if (!(seen ??= []).Add(value)) return false;
+            bool Any(IEnumerable<Op> values, int arrays) => values.Any(from => Opened(from, region, inside, arrays, seen));
+            bool AnyStored() => (ObjectLocal(value) is not { } local || ScopeLocals.Contains(local)) && Any(Reaching(value, region).SelectMany(store => Makers(store)), arrays);
+            switch (value.OpCode.Code)
+            {
+                case Code.Call or Code.Callvirt or Code.Calli:
+                    if (!NamesScope(value, arrays)) return false;
+                    if (!Passes(value)) return true;
+                    var call = (MethodReference)value.Operand;
+                    // F#'s `let scope, clock = openBoth provider` and `Some scope`, and OpenAsync().Result.
+                    if (Getter(value))
+                        return call.DeclaringType.Name is ['T', 'u', 'p', 'l', 'e', '`', ..] or "FSharpOption`1" or "FSharpValueOption`1" or "Task`1" or "ValueTask`1" &&
+                            Makers(value).Any(from => Made(from, region, []));
+                    // Pass(provider.CreateScope())
+                    return call.Parameters.Any(p => Any(Argument(value, p.Index), arrays)) || call.HasThis && Any(Makers(value, call.Parameters.Count), 0);
+                // An IServiceScope is boxed first.
+                case Code.Box:
+                    return Any(Makers(value), arrays);
+                case Code.Castclass or Code.Isinst or Code.Unbox_Any:
+                    return inside && NamesScope(value, arrays) && Makers(value).Any(from => Made(from, region, []));
+                case Code.Newobj:
+                    return ((IMethodSignature)value.Operand).Parameters.Any(p => Argument(value, p.Index).Any(from => Opened(from, region, seen: seen)));
+                case Code.Ldelem_Ref or Code.Ldelem_Any:
+                    return inside && Any(Makers(value, 1), arrays + 1);
+                case Code.Ldloc or Code.Ldarg:
+                    return (NamesScope(value, arrays) || ObjectLocal(value) != null) && AnyStored();
+                // var (scope, clock) = OpenBoth(provider) reads the fields of a struct.
+                case Code.Ldfld:
+                    return (NamesScope(value, arrays) || ObjectLocal(value) != null) && (AnyStored() || Any(Makers(value), 0));
+                case Code.Ldloca or Code.Ldarga or Code.Ldflda or Code.Ldind_Ref:
+                    return AnyStored();
+                default:
+                    return false;
+            }
+        }
+
+        // (IServiceScope)Open(provider), where Open returns an object, also with a variable for it.
+        bool Made(Op value, Region region, HashSet<Op> seen) => seen.Add(value) && (Calls(value) ? !Passes(value) : value.OpCode.Code switch
+        {
+            Code.Castclass or Code.Isinst or Code.Unbox_Any => Makers(value).Any(from => Made(from, region, seen)),
+            Code.Ldloc or Code.Ldarg or Code.Ldfld or Code.Ldloca or Code.Ldarga or Code.Ldflda => Reaching(value, region).SelectMany(store => Makers(store)).Any(from => Made(from, region, seen)),
+            _ => false
+        });
+
         static bool Calls(Op op) => op.OpCode.Code is Code.Call or Code.Callvirt or Code.Calli;
 
-        // A read of a scope's variable that a call sets in the same try. Debug has one where Release has only the call.
-        bool OpenedInTry(Op read)
-        {
-            if (read.OpCode.Code is not (Code.Ldloc or Code.Ldarg or Code.Ldfld) || CatchingTry(read) is not { } region ||
-                read.OpCode == Ldfld && !IsAsyncMachine(((FieldReference)read.Operand).DeclaringType.Resolve()) ||
-                !NamesScope(read) && ObjectLocal(read) == null) return false;
-            var variable = Variable(read.Operand);
-            for (int i = region.Begin; i < region.End; i++)
-                if (source.Instructions[i] is { OpCode.Code: Code.Stloc or Code.Starg or Code.Stfld } store && Variable(store.Operand) == variable &&
-                    Makers(store).SelectMany(from => from.OpCode == Box ? Makers(from) : [from]).Any(from => Calls(from) && NamesScope(from))) return true;
-            return false;
-        }
+        // A property returns a scope that was open before, and so does `T First<T>(IEnumerable<T>)`
+        // or `T[] List<T>.ToArray()`. An await or a delegate gets it from a method.
+        static bool Passes(Op call) => Getter(call) ||
+            call.Operand is MethodReference { ReturnType.ContainsGenericParameter: true, Name: not ("GetResult" or "Invoke") };
+
+        static bool Getter(Op call) => call.Operand is MethodReference { Name: ['g', 'e', 't', '_', ..] };
+
+        static bool ConstrainedToScope(TypeReference type) =>
+            type is GenericParameter { HasConstraints: true } own && own.Constraints.Any(c => ServiceScopeInterface(c.ConstraintType));
 
         // The local that a value comes from, or that a store goes to, if its type hides
         // a scope. In an async method, locals are fields.
@@ -741,37 +784,26 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             return found;
         }
 
-        // The object locals that the method stores a scope in, also from one to another.
+        // The object locals that get a scope anywhere in the method, also from one to another or in
+        // a new object. All others need no search, which is slow for an array literal of thousands.
         HashSet<object>? scopeLocals;
-        HashSet<object> ScopeLocals => scopeLocals ??= FindScopeLocals(null);
+        HashSet<object> ScopeLocals => scopeLocals ??= FindScopeLocals();
 
-        // Only those that get their scope in the same try as this store.
-        readonly Dictionary<int, HashSet<object>> openedInTry = [];
-        HashSet<object> LocalsOpenedInTry(Op store)
-        {
-            if (CatchingTry(store) is not { } outermost) return [];
-            if (!openedInTry.TryGetValue(outermost.Begin, out var found)) openedInTry.Add(outermost.Begin, found = FindScopeLocals(outermost));
-            return found;
-        }
-
-        // A using around the try is a region, too. It may begin long before the try.
-        Region? CatchingTry(Op op)
-        {
-            int at = Index(op);
-            return regions.Find(region => region.Begin <= at && at < region.End &&
-                region.Handlers.Any(h => h.HandlerType == ExceptionHandlerType.Catch));
-        }
-
-        HashSet<object> FindScopeLocals(Region? within)
+        HashSet<object> FindScopeLocals()
         {
             var found = new HashSet<object>();
             var copies = new List<(object From, object To)>();
             foreach (var store in source.Instructions)
             {
                 if (store.OpCode.Code is not (Code.Stloc or Code.Starg or Code.Stfld) || ObjectLocal(store) is not { } to) continue;
-                bool counts = within == null || within.Begin <= Index(store) && Index(store) < within.End;
-                foreach (var value in Makers(store))
-                    if (counts && (NamesScope(value) || NamesScope(value, 1))) found.Add(to);
+                var seen = new HashSet<Op>();
+                var values = new Stack<Op>(Makers(store));
+                while (values.TryPop(out var value))
+                    if (!seen.Add(value)) continue;
+                    else if (value.OpCode == Newobj)
+                        foreach (var p in ((IMethodSignature)value.Operand).Parameters)
+                            foreach (var from in Argument(value, p.Index)) values.Push(from);
+                    else if (NamesScope(value) || NamesScope(value, 1)) found.Add(to);
                     else if (ObjectLocal(value) is { } from) copies.Add((from, to));
             }
             var next = copies.ToLookup(copy => copy.From, copy => copy.To);
@@ -780,6 +812,89 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 foreach (var to in next[local])
                     if (found.Add(to)) pending.Push(to);
             return found;
+        }
+
+        // Whether an object local can have a scope here, also one from another such local.
+        bool HoldsScope(Op read, HashSet<Op>? seen = null) => ObjectLocal(read) is { } local && ScopeLocals.Contains(local) && (seen ??= []).Add(read) &&
+            Reaching(read).SelectMany(store => Makers(store)).Any(from => NamesScope(from) || NamesScope(from, 1) || HoldsScope(from, seen));
+
+        // The stores whose value a read can get, in the region only. Release has one slot for the
+        // locals of two blocks: `{ object a = scope; } { object b = name; }`.
+        IEnumerable<Op> Reaching(Op read, Region? region = null)
+        {
+            var from = read.OpCode.Code == Code.Ldind_Ref ? ObjectLocal(read) : Variable(read.Operand);
+            if (from == null) return [];
+            var all = Stores[from].Select(Index).Where(Inside).ToList();
+            if (all.Count < 2) return all.Select(at => source.Instructions[at]);
+            int index = Index(read);
+            if (Last(Blocks[index], index) is { } near) return [source.Instructions[near]];
+            // A big array literal reads the same local for thousands of elements.
+            var key = (from, Blocks[index], region?.Begin ?? -1);
+            if (reaching.TryGetValue(key, out var found)) return found;
+            reaching.Add(key, found = []);
+            var seen = new HashSet<int>();
+            var pending = new Stack<int>([Blocks[index]]);
+            while (pending.TryPop(out int block))
+            {
+                if (!seen.Add(block)) continue;
+                var first = source.Instructions[block];
+                if (block > 0 && FallsThrough(first.Previous)) Before(block - 1);
+                foreach (var jump in Jumps[first]) Before(Index(jump));
+                // An exception can come from anywhere in the try.
+                foreach (var h in source.ExceptionHandlers)
+                    if (h.HandlerStart == first || h.FilterStart == first)
+                    {
+                        int start = Index(h.TryStart);
+                        found.UnionWith(all.Where(at => start <= at && at < Index(h.TryEnd)).Select(at => source.Instructions[at]));
+                        if (Inside(start)) pending.Push(start);
+                    }
+            }
+            return found;
+
+            bool Inside(int at) => region == null || region.Begin <= at && at < region.End;
+            int? Last(int start, int end)
+            {
+                int i = all.FindLastIndex(at => at < end);
+                return i >= 0 && all[i] >= start ? all[i] : null;
+            }
+            void Before(int at)
+            {
+                if (!Inside(at)) return;
+                if (Last(Blocks[at], at + 1) is { } store) found.Add(source.Instructions[store]);
+                else pending.Push(Blocks[at]);
+            }
+        }
+
+        readonly Dictionary<(object, int, int), HashSet<Op>> reaching = [];
+
+        static bool FallsThrough(Op op) => op.OpCode.FlowControl is not (FlowControl.Branch or FlowControl.Return or FlowControl.Throw);
+
+        // Where the straight-line code around each instruction starts.
+        int[]? blocks;
+        int[] Blocks => blocks ??= FindBlocks();
+
+        int[] FindBlocks()
+        {
+            var starts = source.ExceptionHandlers.SelectMany(h => new[] { h.TryStart, h.HandlerStart, h.FilterStart }).ToHashSet();
+            var found = new int[source.Instructions.Count];
+            for (int i = 1; i < found.Length; i++)
+            {
+                var op = source.Instructions[i];
+                found[i] = starts.Contains(op) || Jumps[op].Any() || !FallsThrough(op.Previous) ? i : found[i - 1];
+            }
+            return found;
+        }
+
+        ILookup<object, Op>? stores;
+        ILookup<object, Op> Stores => stores ??= source.Instructions
+            .Where(op => op.OpCode.Code is Code.Stloc or Code.Starg or Code.Stfld).ToLookup(op => Variable(op.Operand)!);
+
+        // A using around the try is a region, too. It may begin long before the try.
+        Region? CatchingTry(Op op)
+        {
+            int at = Index(op);
+            return regions.Find(region => region.Begin <= at && at < region.End &&
+                region.Handlers.Any(h => h.HandlerType == ExceptionHandlerType.Catch));
         }
 
         // A scope can be in it, but nothing says so.
