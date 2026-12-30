@@ -808,8 +808,24 @@ static class Program
         return line.Length;
     }
 
+    static void Show(int n)
+    {
+        using var scope = Temporary.Open();
+        Console.WriteLine(n.ToString());
+    }
+
+#if REJECT
+    struct Custom { public override string ToString() => "custom"; }
+    static void BadAddress(Custom value)
+    {
+        using var scope = Temporary.Open();
+        Console.WriteLine(value.ToString());
+    }
+#endif
+
     static int Main()
     {
+        Show(42);
         int[] numbers = { 10, 20 };
         long before = 0;
         var kept = new Box();

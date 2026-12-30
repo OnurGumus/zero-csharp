@@ -7452,6 +7452,9 @@ test_temporary_finally() {
                     fail "$name" "$lang expected ZERO035 for bad$guard with Optimize=$opt"; return
                 fi
             done
+            if [ "$lang" = cs ] && ! grep -q 'ZERO036: .*BadAddress .*value' "$LOG"; then
+                fail "$name" "expected parameter name for BadAddress with Optimize=$opt"; return
+            fi
             if [ "$lang" = cs ] && ! grep -q 'ZERO036: .*BadGrow .*stale value reference' "$LOG"; then
                 fail "$name" "$lang expected ZERO036 for BadGrow with Optimize=$opt"; return
             fi

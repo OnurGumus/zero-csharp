@@ -1097,6 +1097,12 @@ static partial class TemporaryCheck
                         Follow(read.Next, frame);
                         continue;
                     }
+                    if (op.Operand is ParameterDefinition addressedParameter)
+                    {
+                        string expression = op.Next?.Operand is MethodReference member
+                            ? $"{addressedParameter.Name}.{member.Name}(...)" : $"a reference to parameter '{addressedParameter.Name}'";
+                        throw Unknown(method, op, expression);
+                    }
                     if (local < 0) throw Unknown(method, op, "an argument address");
                     // Consume the out address and call together. No other
                     // instruction may receive the address of the bool.
