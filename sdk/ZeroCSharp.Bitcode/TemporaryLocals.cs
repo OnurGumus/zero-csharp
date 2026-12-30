@@ -6,6 +6,8 @@ namespace ZeroBitcode;
 
 static partial class TemporaryCheck
 {
+    sealed record LocalExit(Op From, Op? Target, int Started, LocalExit? Outer);
+
     // A read outside the scope of a local that holds a temporary value: the
     // first one that can still see the value. An optimized build gives two
     // foreach loops one local, so a loop before or after the scope reads the
@@ -28,35 +30,44 @@ static partial class TemporaryCheck
         // runs it, so what it stores counts at the place where that leave goes.
         var handlers = method.Body.ExceptionHandlers;
         var finals = handlers.Where(h => h.HandlerType == ExceptionHandlerType.Finally).ToList();
-        var seen = new HashSet<(Op, Exit?)>();
-        var work = new Stack<(Op, Exit?)>();
+        var seen = new HashSet<(Op, LocalExit?)>();
+        var work = new Stack<(Op, LocalExit?)>();
         var reads = new List<Op>();
-        void Go(Op? op, Exit? exit)
+        void Go(Op? op, LocalExit? exit)
         {
             if (op != null && seen.Add((op, exit))) work.Push((op, exit));
         }
-        void Leave(Exit way)
+        void Leave(LocalExit way)
         {
-            var run = Finals(finals, way.Leave);
+            var run = Unwind(way);
             if (way.Started < run.Length)
                 Go(run[way.Started].HandlerStart, way with { Started = way.Started + 1 });
-            else Go((Op)way.Leave.Operand, way.Outer);
+            else Go(way.Target, way.Outer);
         }
-        // An exception can leave any instruction before it stores. A catch in
-        // a finally block goes on with that block's way out, one around it
-        // doesn't. A finally that an exception runs has no way out of its own:
-        // the handlers around it are followed from here as well.
-        void Throws(Op op, Exit? exit)
+        ExceptionHandler[] Unwind(LocalExit way) => finals.Where(h =>
+            Within(way.From, h.TryStart, h.TryEnd) &&
+            (way.Target == null || !Within(way.Target, h.TryStart, h.TryEnd)))
+            .OrderBy(h => h.TryEnd.Offset - h.TryStart.Offset).ToArray();
+
+        // Filters run before unwind. Each possible handler sees the stores
+        // of the intervening finally blocks. A throw inside one starts a
+        // fresh search from that instruction, before any later stores.
+        void Throws(Op op, LocalExit? exit)
         {
+            if (!MayThrow(op)) return;
+            // An uncaught exception also runs the finally blocks, in
+            // order. Jumping directly to an outer one would skip stores.
+            Leave(new LocalExit(op, null, 0, null));
             foreach (var h in handlers)
             {
                 if (!Within(op, h.TryStart, h.TryEnd)) continue;
                 var way = exit;
-                while (way != null && !InHandler(h.HandlerStart, Finals(finals, way.Leave)[way.Started - 1]))
+                while (way != null && !InHandler(h.HandlerStart, Unwind(way)[way.Started - 1]))
                     way = way.Outer;
-                if (h.HandlerType is ExceptionHandlerType.Finally or ExceptionHandlerType.Fault) way = null;
-                Go(h.HandlerStart, way);
                 Go(h.FilterStart, way);
+                if (h.HandlerType == ExceptionHandlerType.Fault) Go(h.HandlerStart, null);
+                else if (h.HandlerType != ExceptionHandlerType.Finally)
+                    Leave(new LocalExit(op, h.HandlerStart, 0, way));
             }
         }
         // From where the scope puts a value there. A handler in the scope can
@@ -71,7 +82,7 @@ static partial class TemporaryCheck
             {
                 Throws(op, null);
                 if (op.OpCode.Code is Code.Leave or Code.Leave_S && !region.Contains((Op)op.Operand))
-                    Leave(new Exit(op, 0, null));
+                    Leave(new LocalExit(op, (Op)op.Operand, 0, null));
             }
         foreach (var op in stores ?? []) Go(op.Next, null);
         while (work.TryPop(out var next))
@@ -89,7 +100,7 @@ static partial class TemporaryCheck
             }
             if (op.OpCode.Code is Code.Leave or Code.Leave_S)
             {
-                Leave(new Exit(op, 0, exit));
+                Leave(new LocalExit(op, (Op)op.Operand, 0, exit));
                 continue;
             }
             if (op.OpCode.Code == Code.Endfinally)

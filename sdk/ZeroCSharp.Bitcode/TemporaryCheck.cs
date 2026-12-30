@@ -475,7 +475,7 @@ static partial class TemporaryCheck
     // in a join of values returned to the caller.
     static Value? Analyze(MethodDefinition method, Op[] body, Value[] args, int depth, int scope,
         Lazy<HashSet<string>>? contracts, List<ExceptionHandler>? nested = null, bool codec = false,
-        Op? opening = null, bool catchAction = false, bool scopedHelper = false)
+        Op? opening = null, bool scopedHelper = false)
     {
         bool library = contracts == null;
         // Innermost first, preserving the order of catches of the same try.
@@ -794,6 +794,11 @@ static partial class TemporaryCheck
                         ? new Value(TemporaryOrigin.Outside, null, TemporaryReceiver.WorkArena)
                         : loadedArg);
                     break;
+                case Code.Ldsfld when !library && CachedAction(method, op, region, targets) is { } action:
+                    stack.Add(new Value(TemporaryOrigin.Outside, null,
+                        Function: new Callback(action, TemporaryOrigin.Outside)));
+                    Follow((Op)op.Next.Next.Operand, frame);
+                    continue;
                 case Code.Ldsfld when FunctionConstructor(op) is { } singleton &&
                     FSharpInvoke(singleton) is { } invoke:
                     stack.Add(new Value(TemporaryOrigin.Outside, null,
@@ -1246,8 +1251,7 @@ static partial class TemporaryCheck
                 // On unwind, a scope's cleanup ticket copies the escaping
                 // error before disposal. Only accept a direct core throw.
                 case Code.Newobj when op.Operand is MethodReference exception &&
-                    (catchAction && exception.FullName == "System.Void System.IO.IOException::.ctor(System.String)" ||
-                     (scope >= 0 || scopedHelper) && SimpleException(exception)) &&
+                    (scope >= 0 || scopedHelper) && SimpleException(exception) &&
                     exception.DeclaringType.Scope is AssemblyNameReference { Name: "System.Private.CoreLib" } &&
                     op.Next is { OpCode.Code: Code.Throw } raise && region.Contains(raise) && !targets.Contains(raise):
                     if (exception.HasParameters) Pop();

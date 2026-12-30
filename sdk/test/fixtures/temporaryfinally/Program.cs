@@ -808,13 +808,63 @@ static class Program
         return line.Length;
     }
 
+    static void Negative(int n)
+    {
+        if (n < 0) throw new InvalidOperationException(n.ToString());
+    }
+
     static void Show(int n)
     {
         using var scope = Temporary.Open();
         Console.WriteLine(n.ToString());
     }
 
+    static bool Actions(int n)
+    {
+        using var scope = Temporary.Open();
+        var direct = Catch.Run(() => { if (n < 0) throw new InvalidOperationException(); });
+        var helper = Catch.Run(() => Negative(n));
+        var cached = Catch.Run(() => throw new InvalidOperationException());
+        return direct != null && helper != null && cached != null;
+    }
+
+    static void ClearBeforeCatch(string text, int divisor)
+    {
+        string? x = null;
+        try
+        {
+            using var scope = Temporary.Open();
+            try { x = text.Trim(); Console.WriteLine(x.Length / divisor); }
+            finally { x = null; }
+        }
+        catch { Console.WriteLine(x); }
+    }
+
 #if REJECT
+    static Exception? BadAction(int n)
+    {
+        using var scope = Temporary.Open();
+        return Catch.Run(() => Negative(n));
+    }
+
+    static Exception? BadCached()
+    {
+        using var scope = Temporary.Open();
+        return Catch.Run(() => throw new InvalidOperationException());
+    }
+
+    static void BadBeforeClear(string text, int[] values)
+    {
+        string? x = null;
+        try
+        {
+            using var scope = Temporary.Open();
+            try { x = text.Trim(); Console.WriteLine(x.Length); }
+            finally { Console.WriteLine(values[0]); x = null; }
+        }
+        catch { Console.WriteLine(x); }
+    }
+
     struct Custom { public override string ToString() => "custom"; }
     static void BadAddress(Custom value)
     {
@@ -826,6 +876,8 @@ static class Program
     static int Main()
     {
         Show(42);
+        if (!Actions(-1) || !Actions(-2)) return 90;
+        ClearBeforeCatch(" tea ", 0);
         int[] numbers = { 10, 20 };
         long before = 0;
         var kept = new Box();
