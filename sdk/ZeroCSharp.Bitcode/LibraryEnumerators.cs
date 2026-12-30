@@ -35,6 +35,32 @@ static class LibraryEnumerators
                 body.SimplifyMacros();
                 foreach (var h in body.ExceptionHandlers)
                 {
+                    // Seq.map2 owns two enumerators in its cleanup closure.
+                    // Its try disposes the first and its finally the second.
+                    // Register the captured second enumerator for the duration
+                    // of the first Dispose, just like a local in a use block.
+                    if (method.DeclaringType.DeclaringType?.FullName == "Microsoft.FSharp.Collections.SeqModule" &&
+                        h.HandlerType == ExceptionHandlerType.Finally &&
+                        h.HandlerStart.OpCode == Ldarg && h.HandlerStart.Operand == body.ThisParameter &&
+                        h.HandlerStart.Next is { OpCode.Code: Code.Ldfld, Operand: FieldReference captured } &&
+                        captured.FieldType.GetElementType().FullName == "System.Collections.Generic.IEnumerator`1" &&
+                        h.HandlerStart.Next.Next.Operand is MethodReference { FullName: "System.Void System.IDisposable::Dispose()" } &&
+                        h.HandlerStart.Next.Next.Next.OpCode == Endfinally)
+                    {
+                        var pending = new VariableDefinition(module.ImportReference(entry));
+                        body.Variables.Add(pending);
+                        var processor = body.GetILProcessor();
+                        processor.InsertBefore(h.TryStart, processor.Create(Ldloca, pending));
+                        processor.InsertBefore(h.TryStart, processor.Create(Ldarg, body.ThisParameter));
+                        processor.InsertBefore(h.TryStart, processor.Create(Ldfld, captured));
+                        processor.InsertBefore(h.TryStart, processor.Create(Call, enter));
+                        var handler = h.HandlerStart;
+                        handler.OpCode = Ldloca;
+                        handler.Operand = pending;
+                        processor.InsertAfter(handler, processor.Create(Ldarg, body.ThisParameter));
+                        processor.InsertAfter(handler, processor.Create(Call, leave));
+                        continue;
+                    }
                     // A nested iterator finally can itself throw while the
                     // consumer is disposing Zip or SelectMany. Re-enter Dispose
                     // to finish the outer scopes. csc advances the state before
