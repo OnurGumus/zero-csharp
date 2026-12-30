@@ -357,8 +357,11 @@ jobs:
           name: feed
           path: sdk/feed
 
+  # The default success() follows the skipped Mac job through pack. Check
+  # each non-Mac job's direct prerequisite instead, including Windows outputs.
   database:
     needs: pack
+    if: ${{ !cancelled() && needs.pack.result == 'success' }}
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -388,6 +391,7 @@ jobs:
   # only the .NET SDK (dotnet-install.sh) and what the test script itself uses.
   test:
     needs: pack
+    if: ${{ !cancelled() && needs.pack.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -450,6 +454,7 @@ jobs:
   # for real, and build Linux ones.
   windows:
     needs: pack
+    if: ${{ !cancelled() && needs.pack.result == 'success' }}
     runs-on: windows-latest
     defaults:
       run:
@@ -495,6 +500,7 @@ jobs:
   # host, so nothing native is built: C# and F# for .NET only.
   windows-arm64-dotnet:
     needs: pack
+    if: ${{ !cancelled() && needs.pack.result == 'success' }}
     runs-on: windows-11-arm
     defaults:
       run:
@@ -520,6 +526,7 @@ jobs:
   # The Linux programs and native library the Windows job built, run on Linux.
   windows-built-linux:
     needs: windows
+    if: ${{ !cancelled() && needs.windows.result == 'success' }}
     strategy:
       matrix:
         include:
@@ -664,7 +671,8 @@ jobs:
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.value.result)\t\(.key)"'
           # Skipping the Mac host must never skip packaging or the other hosts.
           if [ "$CHECK_PACKAGES" = true ]; then
-            echo "$NEEDS" | jq -e '[.pack, .test, .windows, .["windows-arm64-dotnet"]] | all(.result == "success")' > /dev/null
+            echo "$NEEDS" | jq -e '[.pack, .database, .test, .windows, .["windows-arm64-dotnet"], .["windows-built-linux"]]
+                | all(.result == "success")' > /dev/null
           fi
           echo "$NEEDS" | jq -e '.changes.result == "success"
               and all(.[]; .result == "success" or .result == "skipped")' > /dev/null
