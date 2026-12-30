@@ -161,6 +161,9 @@ sealed class FlowState : IFlowState<FlowState>
 {
     public V[] Locals;
     public List<V> Stack;
+    // A provider built in an object scope may be backed by an arena.
+    // Track only paths reaching the hand-off, including loop back edges.
+    public bool SawObjectScope, MayHaveScopedProvider;
     public int Held;               // locks held (Monitor, Lock, SpinLock)
     // For each pending hand-off, the slots known to wait for that thread.
     public Dictionary<Hand, ImmutableHashSet<TaskSlot>> Handed;
@@ -176,12 +179,17 @@ sealed class FlowState : IFlowState<FlowState>
     public FlowState Copy() => new()
     {
         Locals = (V[])Locals.Clone(), Stack = new List<V>(Stack), Held = Held,
+        SawObjectScope = SawObjectScope, MayHaveScopedProvider = MayHaveScopedProvider,
         Handed = new(Handed), Fields = Fields, Actions = Actions is null ? null : new(Actions)
     };
 
     public FlowState EmptyStack(bool withException)
     {
-        var s = new FlowState { Locals = Locals, Stack = new List<V>(), Held = Held, Handed = Handed, Fields = Fields, Actions = Actions };
+        var s = new FlowState
+        {
+            Locals = Locals, Stack = new List<V>(), Held = Held, Handed = Handed, Fields = Fields, Actions = Actions,
+            SawObjectScope = SawObjectScope, MayHaveScopedProvider = MayHaveScopedProvider
+        };
         if (withException)
             s.Stack.Add(V.Plain);
         return s;
@@ -203,7 +211,10 @@ sealed class FlowState : IFlowState<FlowState>
             return V.Join(a, b);
         }
 
-        bool changed = false;
+        bool changed = (other.SawObjectScope && !SawObjectScope) ||
+            (other.MayHaveScopedProvider && !MayHaveScopedProvider);
+        SawObjectScope |= other.SawObjectScope;
+        MayHaveScopedProvider |= other.MayHaveScopedProvider;
         for (int l = 0; l < Locals.Length; l++)
         {
             V v = JoinValue(Locals[l], other.Locals[l]);
@@ -509,12 +520,6 @@ sealed class Capture
                 if (hand.Target == src && !(s.Held > 0 && hand.Locked))
                     Report($"uses {hand.What} after giving it to a thread (Task.RunOnThread), before waiting for that thread");
         }
-
-        // A provider built in an object scope may use its caller's arena
-        // for transients. Keep the warning if we can see such a scope.
-        bool? _opensScope;
-        bool OpensScope => _opensScope ??= _il.Any(i => i.Op is 0x28 or 0x6F &&
-            _m.ResolveCallee(i.Token).Name is "Arena::AllocateObjectsHere" or "Arena::OpenObjectScope" or "Temporary::Open");
 
         void UsedField(FlowState s, V obj, string field, int load = -1)
         {
@@ -887,6 +892,10 @@ sealed class Capture
 
             if (HandOffRun)
             {
+                if (name is "Arena::AllocateObjectsHere" or "Arena::OpenObjectScope" or "Temporary::Open")
+                    s.SawObjectScope = true;
+                if (s.SawObjectScope && name is "ServiceCollectionContainerBuilderExtensions::BuildServiceProvider" or "ServiceProvider::.ctor")
+                    s.MayHaveScopedProvider = true;
                 HandOff(n, s, callee, args, newobj);
                 if (name is not ("Task::WaitAll" or "Task::WhenAll" or "Task::WhenAny") && !(newobj && IsDelegateCtor(callee)))
                     foreach (V arg in args)
@@ -1001,7 +1010,7 @@ sealed class Capture
                         targets.Add(src);
                     foreach (string target in targets)
                     {
-                        bool resolves = _c._resolutions.Contains((body, field)) && !OpensScope;
+                        bool resolves = _c._resolutions.Contains((body, field)) && !s.MayHaveScopedProvider;
                         if (s.Handed.Keys.Any(hand => hand.Target == target && !(resolves && hand.ResolvesOnly)))
                             Report($"gives {field} to a second thread (Task.RunOnThread) while the first may still use it");
                         s.Handed[new Hand(target, field, _il[n].Offset, _c.TakesLock(body), resolves)] = ImmutableHashSet<TaskSlot>.Empty;
@@ -1198,14 +1207,20 @@ sealed class Capture
     static bool Resolves(Module m, Instruction[] il, int n)
     {
         const string di = "Microsoft.Extensions.DependencyInjection.";
-        if (il[n].Op != 0x7B || n + 1 >= il.Length || il[n + 1].Op is not (0x28 or 0x6F) ||
-            FieldOf(m, il[n].Token) is not { } field) return false;
+        if (il[n].Op != 0x7B || FieldOf(m, il[n].Token) is not { } field) return false;
         var signature = m.Reader.GetBlobReader(field.Signature);
         signature.ReadByte();
         if (signature.ReadSignatureTypeCode() != SignatureTypeCode.TypeHandle ||
             m.TypeName(signature.ReadTypeHandle()) != di + "ServiceProvider") return false;
-        var call = m.ResolveCallee(il[n + 1].Token);
+        // The non-generic overloads put typeof(T) above the receiver.
+        int next = n + 1;
+        if (next + 1 < il.Length && il[next].Op == 0xD0 && il[next + 1].Op == 0x28 &&
+            m.ResolveCallee(il[next + 1].Token).Name == "Type::GetTypeFromHandle")
+            next += 2;
+        if (next >= il.Length || il[next].Op is not (0x28 or 0x6F)) return false;
+        var call = m.ResolveCallee(il[next].Token);
         return call.Targets.Count != 0 && call.Targets.All(t => t.Module.MethodName(t.Handle) is
+            di + "ServiceProvider::GetService" or
             di + "ServiceProviderServiceExtensions::GetRequiredService" or
             di + "ServiceProviderServiceExtensions::GetService" or
             di + "ServiceProviderServiceExtensions::GetServices" or

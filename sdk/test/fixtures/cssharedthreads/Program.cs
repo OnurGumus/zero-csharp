@@ -31,6 +31,21 @@ static class Program
         work.Wait();
     }
 
+    static void ResolveByType(ServiceProvider provider)
+    {
+        var work = Task.RunOnThread(() => { provider.GetService(typeof(Clock)); });
+        provider.GetRequiredService(typeof(Clock));
+        work.Wait();
+        using var scratch = Temporary.Open();
+    }
+
+    static void CloseWhileResolvingByType(ServiceProvider provider)
+    {
+        var work = Task.RunOnThread(() => { provider.GetRequiredService(typeof(Clock)); });
+        provider.Dispose(); // warns
+        work.Wait();
+    }
+
     static void TwoWorkers(ServiceProvider provider)
     {
         var first = Task.RunOnThread(() => { provider.GetRequiredService<Clock>(); });
