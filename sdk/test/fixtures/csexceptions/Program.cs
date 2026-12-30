@@ -1,5 +1,10 @@
 using System;
 
+sealed class NativeFailure() : System.ComponentModel.Win32Exception(2, "missing")
+{
+    public override int ErrorCode => -1;
+}
+
 sealed class Program
 {
     static int order;
@@ -190,6 +195,10 @@ sealed class Program
         if (Catch.Run(Siblings) is not FormatException || order != 13) return 11;
         order = 0;
         if (Catch.Run(Rethrow) != original || order != 1) return 12;
+#endif
+#if !HANDLERS_ONLY && !CATCH_API_ONLY
+        var failure = new NativeFailure();
+        if (failure.NativeErrorCode != 2 || failure.ErrorCode != -1) return 15;
 #endif
         Console.WriteLine("PASS");
         return 0;

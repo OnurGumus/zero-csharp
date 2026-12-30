@@ -11,5 +11,5 @@ public class Win32Exception : System.Runtime.InteropServices.ExternalException
     public Win32Exception(int error, string message) : base(message, error) { }
 
     /// <summary>The system's error number.</summary>
-    public int NativeErrorCode => ErrorCode;
+    public int NativeErrorCode => base.ErrorCode;
 }
