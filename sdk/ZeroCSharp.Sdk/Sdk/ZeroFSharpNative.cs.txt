@@ -2424,6 +2424,8 @@ public class ZeroFSharpNative : Task
         // cannot call anything. 1 is never a field or method token.
         const int nullPointer = 1;
         var attachments = new List<int[]>(); // method, IL offset, handler token (0 if unresolved)
+        var catchActions = new List<int[]>();
+        bool interruptRuntime = Path.GetFileName(HandlerSummary) == "arm.txt" && !HandlerSummary.Contains(";");
         var fieldTargets = new Dictionary<int, int>();
         var returnedTargets = new Dictionary<int, int>();
         for (int m = 1; m <= methods; m++)
@@ -2594,6 +2596,18 @@ public class ZeroFSharpNative : Task
                     if (op == 0x73) Direct(0, "new " + display);
                     continue;
                 }
+                // An interrupt uses reserved exceptions and preinstalled
+                // recovery. Lock and handle cleanup only runs for resources
+                // the action acquired. Follow that action like a local call.
+                if (interruptRuntime && assembly == "System.Private.CoreLib" &&
+                    key == "System.Action::.ctor(01,1c,18)" && op == 0x73 &&
+                    n > 0 && ops[n - 1][1] == 0xFE06 && !starts.Contains(offset))
+                    source = argument;
+                if (interruptRuntime && assembly == "BflatLib" && key == ".Catch::Run(System.Exception,System.Action)")
+                {
+                    catchActions.Add(new[] { m, offset, argument });
+                    continue;
+                }
                 // #480 emits a type token behind IntPtr.Size == 0. Skip
                 // only the unreachable GetTypeFromHandle, never a real
                 // typeof or an instruction another branch can enter.
@@ -2625,7 +2639,11 @@ public class ZeroFSharpNative : Task
                     if (line.Flags.Contains("W")) Direct(1, display + ": " + line.Waits);
                     // A call known to both allocate and wait already violates
                     // either mark. Keep the unknown slot for other calls.
-                    if (!accept && !ordinal && line.Flags.Contains("I") && !(repeated && line.Flags.Contains("W")))
+                    // The runtime owns the lock tracker. Enter already accounts
+                    // for the wait. Exit's tracker cannot dispatch to user code.
+                    bool untrack = assembly == "BflatLib" && key == "System.Threading.Monitor::Exit(01,1c)" &&
+                        line.Indirect.Contains("Catch/Tracker::LeaveLock");
+                    if (!accept && !ordinal && !untrack && line.Flags.Contains("I") && !(repeated && line.Flags.Contains("W")))
                         Direct(2, display + ": " + line.Indirect);
                     if (!accept && (op == 0x6F || constrained) && line.Flags.Contains("U"))
                         Direct(2, display + (constrained ? " on a type parameter" : ", whose code depends on the object"));
@@ -2697,6 +2715,20 @@ public class ZeroFSharpNative : Task
                 line = column = 0;
             }
             Log.LogWarning(null, "ZERO027", null, file, line, column, 0, 0, message);
+        }
+        foreach (int[] site in catchActions)
+        {
+            int target = site[2];
+            if (target < 0 && (-target >> 24) == Field)
+                fieldTargets.TryGetValue(-target, out target);
+            var owner = info[site[0]];
+            if ((target >> 24) == MethodDef)
+                owner.Callees.Add(new[] { target & 0xFFFFFF, site[1] });
+            else if (owner.Direct[2] == null)
+            {
+                owner.Direct[2] = "Catch.Run with an unresolved callback";
+                owner.Offset[2] = site[1];
+            }
         }
         foreach (int[] site in attachments)
         {

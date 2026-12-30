@@ -1,0 +1,10 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <!-- No conditions: on .NET these bring Microsoft's packages. -->
+  <ItemGroup>
+    <PackageReference Include="ZeroCSharp.Extensions.Logging" Version="$(ZeroSdkVersion)" />
+  </ItemGroup>
+</Project>

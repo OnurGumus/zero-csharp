@@ -28,7 +28,7 @@ static void Check(Stream reader, byte[] expected)
 static void Reject(Action test)
 {
     try { test(); }
-    catch (zero::System.IO.InvalidDataException) { return; }
+    catch (InvalidDataException) { return; }
     throw new Exception("Accepted corrupt input.");
 }
 

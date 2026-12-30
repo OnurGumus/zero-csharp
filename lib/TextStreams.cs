@@ -113,6 +113,10 @@ public class StreamReader : TextReader
     bool _ended;
     bool _disposed;
 
+    /// <summary>Reads a file and closes it on disposal.</summary>
+    public StreamReader(string path)
+        : this(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) { }
+
     /// <summary>A reader of the stream, which it closes when it's disposed.</summary>
     public StreamReader(Stream stream) : this(stream, leaveOpen: false) { }
 
@@ -516,6 +520,10 @@ public class StreamWriter : TextWriter
     int _count;
     char _highSurrogate;        // the first half of a pair, waiting for its second
     bool _disposed;
+
+    /// <summary>Creates or truncates a file and closes it on disposal.</summary>
+    public StreamWriter(string path)
+        : this(new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read)) { }
 
     /// <summary>A writer to the stream, which it flushes and closes when it's disposed.</summary>
     public StreamWriter(Stream stream) : this(stream, null, -1, false) { }

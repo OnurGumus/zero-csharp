@@ -2,4 +2,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ZeroCSharp.DependencyInjection" Version="$(ZeroSdkVersion)" />
+  </ItemGroup>
 </Project>

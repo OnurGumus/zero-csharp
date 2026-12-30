@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The package's side for .NET, which sdk/pack.sh adds with dotnet-side.py: what Microsoft's logger doesn't have. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <Nullable>enable</Nullable>
+    <Version>$(ZeroSdkVersion)</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../IKeepsNothing.cs" />
+  </ItemGroup>
+</Project>

@@ -104,6 +104,35 @@ static partial class TemporaryCheck
         call.DeclaringType.FullName == "Microsoft.FSharp.Collections.ArrayModule" &&
         call.Name is "Initialize" or "Map" or "Filter" or "Where" or "Iterate" or "Exists" or "ForAll";
 
+    // Roslyn caches a noncapturing Action. Both paths pass the same
+    // callback. Require the complete initialization and a single writer.
+    static MethodDefinition? CachedAction(MethodDefinition method, Op load, HashSet<Op> region, HashSet<Op> targets)
+    {
+        if (load.Operand is not FieldDefinition { IsStatic: true, FieldType.FullName: "System.Action" } field ||
+            !field.DeclaringType.CustomAttributes.Any(a => a.AttributeType.FullName ==
+                "System.Runtime.CompilerServices.CompilerGeneratedAttribute") ||
+            load.Next is not { OpCode.Code: Code.Dup, Next: { OpCode.Code: Code.Brtrue or Code.Brtrue_S,
+                Operand: Op call } } || call.Offset <= load.Next.Next.Offset || !region.Contains(call) ||
+            call.OpCode.Code != Code.Call || call.Operand is not MethodReference { FullName: CatchAction })
+            return null;
+
+        var initialize = Range(load.Next.Next.Next, call).ToArray();
+        if (initialize is not [
+                { OpCode.Code: Code.Pop },
+                { OpCode.Code: Code.Ldsfld or Code.Ldnull },
+                { OpCode.Code: Code.Ldftn, Operand: MethodDefinition target },
+                { OpCode.Code: Code.Newobj, Operand: MethodReference ctor },
+                { OpCode.Code: Code.Dup },
+                { OpCode.Code: Code.Stsfld } store] ||
+            store.Operand != field || !BindsDelegate(ctor, target) || ctor.DeclaringType.FullName != "System.Action" ||
+            Range(load.Next, call).Any(i => !region.Contains(i) || targets.Contains(i)) ||
+            method.Module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody)
+                .Any(m => m.Body.Instructions.Any(i => i != store && i.Operand == field &&
+                    i.OpCode.Code is Code.Stsfld or Code.Ldsflda)))
+            return null;
+        return target;
+    }
+
     static Value Apply(MethodDefinition method, Op op, Value function, Value[] arguments, int depth,
         Lazy<HashSet<string>>? contracts, bool catchAction = false)
     {
@@ -131,6 +160,6 @@ static partial class TemporaryCheck
         Value[] inputs = target.HasThis ? [receiver, .. arguments] : arguments;
         // Catch.Run handles a throw-only Action and ignores its void result.
         return Analyze(target, target.Body.Instructions.ToArray(), inputs, depth + 1, -1, contracts, nested,
-            catchAction: catchAction) ?? default;
+            scopedHelper: catchAction) ?? default;
     }
 }

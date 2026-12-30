@@ -2,7 +2,7 @@
 
 Cache values in a zero03 program using the common
 `Microsoft.Extensions.Caching.Memory` APIs. Use the package version matching
-ZeroCSharp.Sdk. For a .NET build reference Microsoft.Extensions.Caching.Memory.
+ZeroCSharp.Sdk. In a .NET 11 build the same reference brings Microsoft's own.
 
     using var cache = new MemoryCache(new MemoryCacheOptions());
     string title = cache.GetOrCreate("title", entry =>

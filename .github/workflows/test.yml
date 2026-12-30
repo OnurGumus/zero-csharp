@@ -1123,12 +1123,14 @@ jobs:
           dotnet-version: |
             10.0.x
             11.0.x
-      # The manifest CLI predates MustThrow.
+      # The manifest CLI predates MustThrow. The setter proofs also need
+      # native-sized atomic operations and retry loops in ConcurrentProve.
       - name: Install DotNetProve for the additional host checks
         if: matrix.variant == 'host'
         run: |
           dotnet tool install DotNetProve --version 0.1.8 --tool-path "$RUNNER_TEMP/mutations"
-          echo "DOTNET_PROVE=$RUNNER_TEMP/mutations/dotnet-prove" >> "$GITHUB_ENV"
+          dotnet tool install DotNetProve --version 0.1.29 --tool-path "$RUNNER_TEMP/host-proofs"
+          echo "DOTNET_PROVE=$RUNNER_TEMP/host-proofs/dotnet-prove" >> "$GITHUB_ENV"
       - name: Prove (${{ matrix.variant }})
         env:
           PROVE_VARIANTS: ${{ matrix.variant }}

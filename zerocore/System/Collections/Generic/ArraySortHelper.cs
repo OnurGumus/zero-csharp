@@ -5,10 +5,9 @@
 // and Array.Sort put items that compare equal in the same
 // order as .NET does, which only the same algorithm gives (it isn't stable).
 // Comparers are structs here, so sorting with a Comparison<T> allocates
-// nothing. Differences: a comparer that throws isn't wrapped in
-// InvalidOperationException ("Failed to compare two elements in the array."),
-// since zerocore has no try/catch; a comparer whose answers contradict
-// themselves gives some order instead of an exception.
+// nothing. Array.Sort wraps comparison failures at its recovery mark.
+// List<T>.Sort still propagates the original exception. A comparer whose
+// answers contradict themselves can give some order instead of an exception.
 
 #nullable enable annotations
 namespace System.Collections.Generic

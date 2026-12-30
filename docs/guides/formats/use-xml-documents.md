@@ -596,8 +596,6 @@ The 'b' start tag on line 1 position 5 does not match the end tag of 'a'. Line 1
 - A document with a `DOCTYPE` line at the start doesn't load. The program gets a `NotSupportedException`
   with the message `DtdProcessing.Parse is not supported.` For an `XDocument`, you can create an
   `XmlReader` with `DtdProcessing.Ignore`, which skips that line, and pass it to `Load`.
-- `XmlException` derives from `Exception`. In .NET it derives from `SystemException`, which the library
-  doesn't have.
 - You can put an element, attribute, text node or name into an interpolated string (`$"{element}"`), and get its
   `ToString()`.
 

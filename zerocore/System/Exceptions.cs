@@ -58,21 +58,28 @@ namespace System
             ? System.Runtime.ExceptionTrace.Format(this) : null;
     }
 
-    public class InvalidOperationException : Exception
+    public class SystemException : Exception
+    {
+        public SystemException() : base("System error.") { }
+        public SystemException(string? message) : base(message) { }
+        public SystemException(string? message, Exception? innerException) : base(message, innerException) { }
+    }
+
+    public class InvalidOperationException : SystemException
     {
         public InvalidOperationException() : base("InvalidOperationException") { }
         public InvalidOperationException(string? message) : base(message) { }
         public InvalidOperationException(string? message, Exception? innerException) : base(message, innerException) { }
     }
 
-    public class NotSupportedException : Exception
+    public class NotSupportedException : SystemException
     {
         public NotSupportedException() : base("NotSupportedException") { }
         public NotSupportedException(string? message) : base(message) { }
     }
 
     // An atomic operation on a variable whose alignment the target cannot support.
-    public class DataMisalignedException : Exception
+    public class DataMisalignedException : SystemException
     {
         internal const string DefaultMessage = "A datatype misalignment was detected in a load or store instruction.";
         public DataMisalignedException() : base(DefaultMessage) { }
@@ -87,7 +94,7 @@ namespace System
 
     // A file or directory the program may not use (File.ReadAllText on a
     // directory, or without permission).
-    public class UnauthorizedAccessException : Exception
+    public class UnauthorizedAccessException : SystemException
     {
         public UnauthorizedAccessException() : base("Attempted to perform an unauthorized operation.") { }
         public UnauthorizedAccessException(string? message) : base(message) { }
@@ -95,7 +102,7 @@ namespace System
 
     // Thrown into a Catch.Run when memory runs out (Runtime/Catch.cs). With
     // no Catch.Run waiting, running out ends the program, as it always did.
-    public class OutOfMemoryException : Exception
+    public class OutOfMemoryException : SystemException
     {
         internal const string DefaultMessage = "Insufficient memory to continue the execution of the program.";
 
@@ -103,13 +110,13 @@ namespace System
         public OutOfMemoryException(string? message) : base(message) { }
     }
 
-    public class TimeoutException : Exception
+    public class TimeoutException : SystemException
     {
         public TimeoutException() : base("The operation has timed out.") { }
         public TimeoutException(string? message) : base(message) { }
     }
 
-    public class NotImplementedException : Exception
+    public class NotImplementedException : SystemException
     {
         public NotImplementedException() : base("NotImplementedException") { }
         public NotImplementedException(string? message) : base(message) { }
@@ -124,7 +131,7 @@ namespace System
         public ObjectDisposedException(string? objectName, string message) : base(message) { }
     }
 
-    public class ArgumentException : Exception
+    public class ArgumentException : SystemException
     {
         public ArgumentException() : base("Value does not fall within the expected range.") { }
         public ArgumentException(string? message) : base(message) { }
@@ -376,19 +383,19 @@ namespace System
     // What `throw null` throws, and a call through a null reference the
     // compiler checks. A null dereference it leaves to the processor is
     // still a crash.
-    public class NullReferenceException : Exception
+    public class NullReferenceException : SystemException
     {
         public NullReferenceException() : base("Object reference not set to an instance of an object.") { }
         public NullReferenceException(string? message) : base(message) { }
     }
 
-    public class IndexOutOfRangeException : Exception
+    public class IndexOutOfRangeException : SystemException
     {
         public IndexOutOfRangeException() : base("Index was outside the bounds of the array.") { }
         public IndexOutOfRangeException(string? message) : base(message) { }
     }
 
-    public class ArrayTypeMismatchException : Exception
+    public class ArrayTypeMismatchException : SystemException
     {
         public ArrayTypeMismatchException() : base("Attempted to access an element as a type incompatible with the array.") { }
         public ArrayTypeMismatchException(string? message) : base(message) { }
@@ -396,14 +403,14 @@ namespace System
 
     // A failed cast (Runtime/TypeCast.cs), and Convert's, for a conversion
     // that never works (Convert.ToChar(1.5m)).
-    public class InvalidCastException : Exception
+    public class InvalidCastException : SystemException
     {
         public InvalidCastException() : base("Specified cast is not valid.") { }
         public InvalidCastException(string? message) : base(message) { }
     }
 
     // decimal's (Decimal.cs).
-    public class ArithmeticException : Exception
+    public class ArithmeticException : SystemException
     {
         public ArithmeticException() : base("Overflow or underflow in the arithmetic operation.") { }
         public ArithmeticException(string? message) : base(message) { }
@@ -421,16 +428,29 @@ namespace System
         public DivideByZeroException(string? message) : base(message) { }
     }
 
-    public class FormatException : Exception
+    public class FormatException : SystemException
     {
         public FormatException() : base("One of the identified items was in an invalid format.") { }
         public FormatException(string? message) : base(message) { }
     }
 }
 
+namespace System.Runtime.InteropServices
+{
+    public class ExternalException : SystemException
+    {
+        const int Failure = unchecked((int)0x80004005); // E_FAIL
+        public ExternalException() : this("External component has thrown an exception.") { }
+        public ExternalException(string? message) : this(message, Failure) { }
+        public ExternalException(string? message, int errorCode) : base(message) => ErrorCode = errorCode;
+        public ExternalException(string? message, Exception? inner) : base(message, inner) => ErrorCode = Failure;
+        public virtual int ErrorCode { get; }
+    }
+}
+
 namespace System.Collections.Generic
 {
-    public class KeyNotFoundException : Exception
+    public class KeyNotFoundException : SystemException
     {
         public KeyNotFoundException() : base("The given key was not present in the dictionary.") { }
         public KeyNotFoundException(string? message) : base(message) { }
@@ -441,7 +461,7 @@ namespace System.Security.Cryptography
 {
     // In .NET's CoreLib too: Guid.NewGuid throws it when the system has no
     // random bytes to give. ../lib's cryptography throws it as well.
-    public class CryptographicException : Exception
+    public class CryptographicException : SystemException
     {
         public CryptographicException() : base("Error occurred during a cryptographic operation.") { }
         public CryptographicException(string? message) : base(message) { }

@@ -21,7 +21,7 @@ public struct ArenaList<T> where T : unmanaged
         public T* Data;
         public int Count;
         public int Capacity;
-        public nint Busy; // under Arena.DebugChecks: the thread adding or changing (Arena.Claim)
+        public nint Busy; // under Arena.DebugChecks: an exclusive thread or shared setters
     }
 
     Header* _header;
@@ -154,15 +154,18 @@ public struct ArenaList<T> where T : unmanaged
         }
     }
 
+    /// <summary>Different threads may set different items while the list stays the same size and order.</summary>
     public void Set(int index, T value)
     {
         unsafe
         {
             CheckIndex(index);
-            bool mine = Claim();
+            bool check = Arena.ThreadsChecked && Arena.DebugChecks;
+            if (check)
+                Arena.ClaimElement(&_header->Busy, _header->Arena, TwoThreads);
             _header->Data[index] = value; // SAFETY: CheckIndex validated header and index.
-            if (mine)
-                Unclaim();
+            if (check)
+                ListStorage.ReleaseElement(ref _header->Busy);
         }
     }
 

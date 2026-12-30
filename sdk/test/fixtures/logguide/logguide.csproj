@@ -3,10 +3,7 @@
     <OutputType>Exe</OutputType>
     <Nullable>enable</Nullable>
   </PropertyGroup>
-  <ItemGroup Condition="'$(ZeroTarget)' != 'dotnet'">
+  <ItemGroup>
     <PackageReference Include="ZeroCSharp.Extensions.Logging" Version="$(ZeroSdkVersion)" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(ZeroTarget)' == 'dotnet'">
-    <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="11.0.0" />
   </ItemGroup>
 </Project>

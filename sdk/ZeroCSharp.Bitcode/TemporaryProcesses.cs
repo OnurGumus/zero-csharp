@@ -195,6 +195,9 @@ static partial class TemporaryCheck
                 "System.Object" => call.Name is ".ctor" or "ToString",
                 "System.String" => call.Name is "Concat" or "Substring" or "get_Length" or "Equals" or "get_Chars" or "IsNullOrEmpty",
                 "System.Array" => call.Name == "Empty",
+                "System.Runtime.Enumeration" => call.FullName is
+                    "System.Void System.Runtime.Enumeration::Enter(System.Runtime.Enumeration&,System.IDisposable)" or
+                    "System.Void System.Runtime.Enumeration::Leave(System.Runtime.Enumeration&)",
                 ProcessArgs => call.Name == "GetEnumerator",
                 "System.Collections.Generic.IEnumerator`1<System.String>" => call.Name == "get_Current",
                 "System.Collections.IEnumerator" => call.Name == "MoveNext",

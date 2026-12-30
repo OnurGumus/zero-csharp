@@ -1,8 +1,17 @@
 // Environment.CurrentDirectory also needs these without lib/.
+#nullable enable annotations
 namespace System.IO;
 
+/// <summary>The data in a stream has an invalid format.</summary>
+public sealed class InvalidDataException : SystemException
+{
+    public InvalidDataException() : base("Found invalid data while decoding.") { }
+    public InvalidDataException(string? message) : base(message) { }
+    public InvalidDataException(string? message, Exception? innerException) : base(message, innerException) { }
+}
+
 /// <summary>An input or output failure. Thrown, it ends the program with its message, unless a Catch.Run is waiting for it.</summary>
-public class IOException : Exception
+public class IOException : SystemException
 {
     /// <summary>An IOException with the default message.</summary>
     public IOException() : base("IOException") { }

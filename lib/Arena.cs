@@ -2652,6 +2652,19 @@ public partial struct Arena
         unsafe { return Claim(busy, arena._state, message); } // SAFETY: Claim reads the state only to name it
     }
 
+    internal static void ClaimElement(nint* busy, Arena arena, string message)
+    {
+        unsafe
+        {
+            // SAFETY: the list has checked that its header is live.
+            if (ListStorage.TryClaimElement(ref *busy)) return;
+#if ZERO_DOTNET
+            arena = arena.OnAnyThread();
+#endif
+            StopTwoThreads(arena._state, message);
+        }
+    }
+
     internal static void Unclaim(nint* busy)
     {
         unsafe
@@ -2841,7 +2854,9 @@ public partial struct Arena
     static nint ThreadIdentity()
     {
 #if ZERO_DOTNET
-        return Environment.CurrentManagedThreadId;
+        // List.Set reserves odd values for the number of concurrent
+        // setters. Native thread records are already pointer-aligned.
+        return (nint)Environment.CurrentManagedThreadId << 1;
 #else
         unsafe { return (nint)System.Runtime.ObjectAllocator.CurrentThreadRecord(); } // SAFETY: only its address is kept
 #endif

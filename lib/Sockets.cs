@@ -108,17 +108,14 @@ public enum SocketShutdown
 }
 
 /// <summary>A socket failure. Thrown, it ends the program with its message, unless a Catch.Run is waiting for it.</summary>
-public class SocketException : Exception
+public class SocketException : System.ComponentModel.Win32Exception
 {
     /// <summary>The failure for this SocketError number.</summary>
-    public SocketException(int errorCode) : base(string.Concat("SocketException: ", Describe((SocketError)errorCode)))
+    public SocketException(int errorCode) : base(errorCode, string.Concat("SocketException: ", Describe((SocketError)errorCode)))
         => SocketErrorCode = (SocketError)errorCode;
 
     /// <summary>Why it failed.</summary>
     public SocketError SocketErrorCode { get; }
-
-    /// <summary>Why it failed, as a number.</summary>
-    public int ErrorCode => (int)SocketErrorCode;
 
     internal static string Describe(SocketError error) => error switch
     {

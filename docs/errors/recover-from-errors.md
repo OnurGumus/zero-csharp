@@ -446,11 +446,10 @@ In these cases it matters where you put the handler:
   handler outside the C function, the jump skips the rest of that C function. It never finishes what it was
   doing. Put the `try` inside your method instead.
 
-- <a id="sequence-cleanup"></a>**A library function that loops over your sequence.** The SDK rewrites the `try` blocks of your program, not those inside
-  its own core libraries. When something throws while `Seq.iter`, `Seq.toList`, `String.Join`, `new List<T>(...)` or a LINQ
-  method walks a sequence, the sequence isn't disposed. A `finally` or `use` inside an F# `seq { }` then never runs, and a
-  file that it opened stays open. Loop over it with `for` or `foreach` in your own code, or open the file outside the
-  sequence with `use`.
+- <a id="sequence-cleanup"></a>**Sequence cleanup.** In SDK builds, synchronous loops over generic enumerators in the
+  core libraries dispose them when the sequence or a callback throws. This includes `Seq.iter`, `Seq.toList`,
+  `String.Join`, `new List<T>(...)` and LINQ's `Count` and `ToArray`. An F# sequence's `finally` runs on disposal.
+  A direct bflat build skips this SDK step.
 
 <a id="what-the-build-refuses"></a>
 

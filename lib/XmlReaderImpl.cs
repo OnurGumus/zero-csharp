@@ -295,6 +295,22 @@ namespace System.Xml
             }
         }
 
+        // Read can refill or compact the input. Only lend a span when
+        // the closing tag is already visible and the value is complete.
+        // The caller must finish parsing before advancing the reader.
+        internal bool SingleText(out ReadOnlySpan<char> text)
+        {
+            int pos = _ps.charPos;
+            if (NodeType == XmlNodeType.Text && _parsingFunction < ParsingFunction.PartialTextValue &&
+                pos + 1 < _ps.charsUsed && _ps.chars[pos] == '<' && _ps.chars[pos + 1] == '/')
+            {
+                text = _curNode.TextSpan;
+                return true;
+            }
+            text = default;
+            return false;
+        }
+
         // Returns the text value of the current node.
         public override string Value
         {
@@ -6395,6 +6411,9 @@ namespace System.Xml
                     return _value == null;
                 }
             }
+
+            internal ReadOnlySpan<char> TextSpan => _value != null ? _value.AsSpan()
+                : new ReadOnlySpan<char>(_chars, _valueStartPos, _valueLength);
 
             internal string StringValue
             {
@@ -14173,6 +14192,14 @@ namespace System.Xml
         private const NumberStyles SingleStyles = NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent;
         private const NumberStyles DoubleStyles = SingleStyles | NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite;
 
+        private static ReadOnlySpan<char> TrimValue(ReadOnlySpan<char> value)
+        {
+            int start = 0, end = value.Length;
+            while (start < end && XmlChars.IsWhiteSpace(value[start])) start++;
+            while (end > start && XmlChars.IsWhiteSpace(value[end - 1])) end--;
+            return value.Slice(start, end - start);
+        }
+
         internal static string TrimString(string value) => XmlChars.Trim(value);
 
         public static bool ToBoolean(string s)
@@ -14184,9 +14211,9 @@ namespace System.Xml
             return result;
         }
 
-        internal static bool TryToBoolean(string s, out bool result)
+        internal static bool TryToBoolean(ReadOnlySpan<char> s, out bool result)
         {
-            switch (TrimString(s))
+            switch (TrimValue(s))
             {
                 case "1":
                 case "true":
@@ -14204,13 +14231,13 @@ namespace System.Xml
 
         public static int ToInt32(string s) => int.Parse(s, IntegerStyles, NumberFormatInfo.InvariantInfo);
 
-        internal static bool TryToInt32(string s, out int result)
+        internal static bool TryToInt32(ReadOnlySpan<char> s, out int result, bool checkOverflow = true)
         {
             if (int.TryParse(s, IntegerStyles, NumberFormatInfo.InvariantInfo, out result))
             {
                 return true;
             }
-            if (IsTooLarge(s, IntegerStyles))
+            if (checkOverflow && IsTooLarge(s, IntegerStyles))
             {
                 throw new OverflowException("Value was either too large or too small for an Int32.");
             }
@@ -14219,13 +14246,13 @@ namespace System.Xml
 
         public static long ToInt64(string s) => long.Parse(s, IntegerStyles, NumberFormatInfo.InvariantInfo);
 
-        internal static bool TryToInt64(string s, out long result)
+        internal static bool TryToInt64(ReadOnlySpan<char> s, out long result, bool checkOverflow = true)
         {
             if (long.TryParse(s, IntegerStyles, NumberFormatInfo.InvariantInfo, out result))
             {
                 return true;
             }
-            if (IsTooLarge(s, IntegerStyles))
+            if (checkOverflow && IsTooLarge(s, IntegerStyles))
             {
                 throw new OverflowException("Value was either too large or too small for an Int64.");
             }
@@ -14236,13 +14263,13 @@ namespace System.Xml
         public static decimal ToDecimal(string s) =>
             TryToDecimal(s, out decimal result) ? result : throw new FormatException("The input string '" + s + "' was not in a correct format.");
 
-        internal static bool TryToDecimal(string s, out decimal result)
+        internal static bool TryToDecimal(ReadOnlySpan<char> s, out decimal result, bool checkOverflow = true)
         {
             if (decimal.TryParse(s, DecimalStyles, NumberFormatInfo.InvariantInfo, out result))
             {
                 return true;
             }
-            if (IsTooLarge(s, DecimalStyles))
+            if (checkOverflow && IsTooLarge(s, DecimalStyles))
             {
                 throw new OverflowException("Value was either too large or too small for a Decimal.");
             }
@@ -14251,7 +14278,7 @@ namespace System.Xml
 
         // Whether s has the form of a number in these styles: then a failed parse
         // was an overflow. (double takes NaN and Infinity too, which aren't.)
-        private static bool IsTooLarge(string s, NumberStyles styles)
+        private static bool IsTooLarge(ReadOnlySpan<char> s, NumberStyles styles)
         {
             if (!double.TryParse(s, styles, NumberFormatInfo.InvariantInfo, out double value) || double.IsNaN(value))
                 return false;
@@ -14270,9 +14297,9 @@ namespace System.Xml
             return double.Parse(TrimString(s), DoubleStyles, NumberFormatInfo.InvariantInfo);
         }
 
-        internal static bool TryToDouble(string s, out double result)
+        internal static bool TryToDouble(ReadOnlySpan<char> s, out double result)
         {
-            string value = TrimString(s);
+            ReadOnlySpan<char> value = TrimValue(s);
             switch (value)
             {
                 case "-INF":
@@ -14303,9 +14330,9 @@ namespace System.Xml
             return float.Parse(TrimString(s), SingleStyles, NumberFormatInfo.InvariantInfo);
         }
 
-        internal static bool TryToSingle(string s, out float result)
+        internal static bool TryToSingle(ReadOnlySpan<char> s, out float result)
         {
-            string value = TrimString(s);
+            ReadOnlySpan<char> value = TrimValue(s);
             switch (value)
             {
                 case "-INF":

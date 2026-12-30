@@ -70,7 +70,8 @@ static partial class TemporaryCheck
         foreach (var m in stream.Methods.Where(m => m.FullName is CopyStream or CopyChunks or ReadMinimum))
             Verify(m);
         Visit(writer.Methods.Single(m => m.FullName == "System.Void System.IO.StreamWriter::set_AutoFlush(System.Boolean)"));
-        foreach (var m in writer.Methods.Where(m => m.IsConstructor && m.IsPublic ||
+        foreach (var m in writer.Methods.Where(m => m.IsConstructor && m.IsPublic &&
+            (Takes(m, StreamType) || Takes(m, StreamType, "System.Text.Encoding", "System.Int32", "System.Boolean")) ||
             m.FullName is "System.Void System.IO.StreamWriter::Write(System.String)" or
                 "System.Void System.IO.StreamWriter::Flush()"))
             Verify(m);

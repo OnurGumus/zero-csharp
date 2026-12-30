@@ -81,7 +81,7 @@
     .nav-links a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
 
     /* Hero */
-    .hero { display: grid; grid-template-columns: 1.05fr 1fr; gap: 56px; align-items: center; padding: 72px 0 64px; }
+    .hero { display: grid; grid-template-columns: 1.05fr 1fr; gap: 14px 56px; align-items: center; padding: 72px 0 64px; }
     h1 {
       margin: 0 0 20px;
       color: var(--ink);
@@ -92,8 +92,8 @@
     }
     /* Grid items shrink below their content's width; wide code scrolls inside its block. */
     .hero > div, .screen { min-width: 0; }
-    .lede { margin: 0 0 14px; font-size: 1.1875rem; max-width: 34em; }
-    .lede + p { margin: 0 0 30px; max-width: 34em; }
+    .lede { margin: 0; font-size: 1.1875rem; max-width: 34em; }
+    .hero-details p { margin: 0 0 30px; max-width: 34em; }
     .actions { display: flex; gap: 12px; flex-wrap: wrap; }
     .button {
       display: inline-block; padding: 12px 20px; border-radius: 8px; font-weight: 650; text-decoration: none;
@@ -102,6 +102,18 @@
     .button.primary { background: var(--navy); color: #fff; border-color: var(--navy); }
     @media (prefers-color-scheme: dark) { .button.primary { background: var(--amber); color: #16213a; border-color: var(--amber); } }
     .button:hover { transform: translateY(-1px); }
+
+    .beacon {
+      position: relative; display: flex; align-items: center; gap: 18px;
+      padding: 12px; border: 1px solid var(--line);
+      border-radius: 12px; background: var(--surface); font-size: .9375rem;
+    }
+    .beacon:hover { border-color: var(--amber); }
+    .beacon img { width: 38%; max-width: 200px; height: auto; border-radius: 6px; }
+    .beacon p { margin: 4px 0; }
+    .beacon-play { color: var(--ink); font-size: 1.25rem; font-weight: 750; text-decoration: none; }
+    .beacon-play::after { content: ""; position: absolute; inset: 0; }
+    .beacon-source { position: relative; color: var(--amber-ink); font-weight: 600; }
 
     .code {
       margin: 0; padding: 22px 24px; border-radius: 12px; background: var(--code-bg); color: var(--code-ink);
@@ -215,7 +227,7 @@
     footer a { color: var(--amber-ink); }
 
     @media (max-width: 900px) {
-      .hero { grid-template-columns: 1fr; gap: 36px; padding-top: 48px; }
+      .hero { grid-template-columns: 1fr; gap: 24px; padding-top: 48px; }
       .screens { grid-template-columns: 1fr; gap: 32px; }
       .screen:not(.desktop) .screen-body { height: auto; }
       .screen, .screen.desktop, .desktops { grid-column: auto; }
@@ -226,6 +238,8 @@
       .nav-links { gap: 16px; }
     }
     @media (max-width: 560px) {
+      .beacon { flex-direction: column; align-items: start; gap: 10px; }
+      .beacon img { width: 100%; max-width: none; }
       .nav { flex-wrap: wrap; padding: 12px 0; gap: 10px; }
       .nav-links { margin-left: 0; flex-wrap: wrap; }
       .path { grid-template-columns: 1fr; }
@@ -253,6 +267,16 @@
       <div>
         <h1>C# and F# with nothing underneath</h1>
         <p class="lede">A fork of bflat compiles C# and F# straight to a small native program: no .NET runtime, no garbage collector, nothing to install where it runs.</p>
+      </div>
+      <aside class="beacon" aria-label="WebAssembly demo">
+        <img src="img/beacon.png" width="640" height="480" alt="A first-person maze at sunset">
+        <div>
+          <a class="beacon-play" href="https://onurgumus.github.io/zero-csharp/beacon/">Play Beacon <span aria-hidden="true">▶</span></a>
+          <p>A Zero C# maze in <strong>1,579 bytes of WebAssembly</strong>. Just 3,331 bytes uncompressed with JS and HTML.</p>
+          <a class="beacon-source" href="https://github.com/OnurGumus/zero-csharp/blob/master/web/Beacon/Beacon.cs">Read the C# source</a>
+        </div>
+      </aside>
+      <div class="hero-details">
         <p>You keep the language's syntax, type checking and generics: C#'s records and pattern matching, or F#'s unions, active patterns and units of measure (<a href="fsharp/write-fsharp.html">write F#</a>). Ordinary code works as it is: <code>new</code>, lists, dictionaries and strings, with memory freed when the program ends. When memory matters, put the busy part in a scope, and everything it made is freed at once. The same source runs on Linux, macOS and Windows, on Android and iOS, on WebAssembly, on DOS on a 386, on a bare PC with no operating system, started by its UEFI firmware, on Pico 2 and Uno R4 microcontrollers, and on a Commodore 64. Kernels run on the GPU, and the same program also builds for .NET.</p>
         <div class="actions">
           <a class="button primary" href="get-started/index.html">Get started</a>
@@ -261,7 +285,7 @@
         </div>
       </div>
       <div>
-<div class="lang-tabbar" role="tablist" aria-label="Example language" hidden>
+        <div class="lang-tabbar" role="tablist" aria-label="Example language" hidden>
           <button class="lang-tab" role="tab" data-lang="csharp" aria-selected="true">C#</button>
           <button class="lang-tab" role="tab" data-lang="fsharp" aria-selected="false">F#</button>
         </div>

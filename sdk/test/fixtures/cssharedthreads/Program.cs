@@ -1,5 +1,6 @@
 // ZERO028: an arena, ArenaList or Dict shared between threads. Each line
 // marked "warns" must get the warning, and no other line.
+using Microsoft.Extensions.DependencyInjection;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -18,6 +19,72 @@ static class Program
         AddsThroughHelper();
         AddsThroughStrDict();
         AddsToStatic();
+    }
+
+    sealed class Clock { }
+
+    static void Resolve(ServiceProvider provider)
+    {
+        var work = Task.RunOnThread(() => { provider.GetRequiredService<Clock>(); });
+        provider.GetRequiredService<Clock>();
+        provider.CreateScope().Dispose();
+        work.Wait();
+    }
+
+    static void ResolveByType(ServiceProvider provider)
+    {
+        var work = Task.RunOnThread(() => { provider.GetService(typeof(Clock)); });
+        provider.GetRequiredService(typeof(Clock));
+        work.Wait();
+        using var scratch = Temporary.Open();
+    }
+
+    static void CloseWhileResolvingByType(ServiceProvider provider)
+    {
+        var work = Task.RunOnThread(() => { provider.GetRequiredService(typeof(Clock)); });
+        provider.Dispose(); // warns
+        work.Wait();
+    }
+
+    static void TwoWorkers(ServiceProvider provider)
+    {
+        var first = Task.RunOnThread(() => { provider.GetRequiredService<Clock>(); });
+        var second = Task.RunOnThread(() => { provider.GetService<Clock>(); });
+        first.Wait();
+        second.Wait();
+    }
+
+    static void WorkerCloses(ServiceProvider provider)
+    {
+        var work = Task.RunOnThread(() => provider.Dispose());
+        provider.GetRequiredService<Clock>(); // warns
+        work.Wait();
+    }
+
+    static void Close(ServiceProvider provider)
+    {
+        var work = Task.RunOnThread(() => { provider.GetRequiredService<Clock>(); });
+        provider.Dispose(); // warns
+        work.Wait();
+    }
+
+    static void CloseScope(ServiceScope scope)
+    {
+        var work = Task.RunOnThread(() => { scope.ServiceProvider.GetRequiredService<Clock>(); });
+        scope.Dispose(); // warns
+        work.Wait();
+    }
+
+    static void InArena(Arena arena)
+    {
+        Arena.ObjectScope objects;
+        unsafe { objects = arena.AllocateObjectsHere(); }
+        using var lifetime = objects;
+        var provider = new ServiceCollection().BuildServiceProvider();
+        var work = Task.RunOnThread(() => { provider.GetRequiredService<Clock>(); });
+        provider.GetRequiredService<Clock>(); // warns
+        work.Wait();
+        provider.Dispose();
     }
 
     static void UsedBeforeWait()

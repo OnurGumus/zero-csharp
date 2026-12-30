@@ -56,5 +56,7 @@ sdk/trimmed/
 # copied in by their build scripts; see check_sample in build.sh)
 web/*/
 # except the pages in this repository.
+!web/Beacon/
 !web/Kanban/
+!web/PixelPost/
 !web/TodoMvc/

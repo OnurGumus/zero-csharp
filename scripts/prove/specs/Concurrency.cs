@@ -3,6 +3,45 @@ using System.Threading;
 
 static class ConcurrencySpecs
 {
+    // The list's exclusive claim is a CAS from zero to an even thread
+    // identity. Keep both claims held until we can inspect the outcome.
+    sealed class ListClaims
+    {
+        public nint Busy;
+        // The checker cannot pass a shared field by ref to a worker
+        // helper. Inline the CAS loop, using the same state transition.
+        public int Set()
+        {
+            nint seen = Volatile.Read(ref Busy);
+            while (true)
+            {
+                nint next = ListStorage.NextSetter(seen);
+                if (next == 0) return 0;
+                nint old = Interlocked.CompareExchange(ref Busy, next, seen);
+                if (old == seen) return 1;
+                seen = old;
+            }
+        }
+        public int Add() => Interlocked.CompareExchange(ref Busy, 2, 0) == 0 ? 1 : 0;
+    }
+
+    [ConcurrentProve]
+    static bool ParallelSetClaims()
+    {
+        var list = new ListClaims();
+        var (a, b) = Prove.Concurrent(list.Set, list.Set);
+        return a == 1 && b == 1 && list.Busy == 3;
+    }
+
+    [ConcurrentProve]
+    static bool SetExcludesGrowth()
+    {
+        var list = new ListClaims();
+        var (set, add) = Prove.Concurrent(list.Set, list.Add);
+        return set == 1 && add == 0 && list.Busy == 1 ||
+               set == 0 && add == 1 && list.Busy == 2;
+    }
+
     // Model reference identity with integer snapshot IDs. Zero means no
     // snapshot yet. The concurrency checker models Interlocked on int fields.
     sealed class Publication

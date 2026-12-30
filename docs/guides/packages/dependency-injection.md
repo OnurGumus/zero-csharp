@@ -22,17 +22,14 @@ an `Orders`, it looks at what the constructor of `Orders` needs, creates those o
 You need SDK 0.28.0 or later. Add this to your C# or F# project file, inside `<Project>`:
 
 ```xml
-<ItemGroup Condition="'$(ZeroTarget)' != 'dotnet'">
+<ItemGroup>
   <PackageReference Include="ZeroCSharp.DependencyInjection" Version="$(ZeroSdkVersion)" />
-</ItemGroup>
-<ItemGroup Condition="'$(ZeroTarget)' == 'dotnet'">
-  <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.0" />
 </ItemGroup>
 ```
 
-`$(ZeroSdkVersion)` is the version of the SDK your project uses. The second group is for when you
-[build the project as a .NET program](../../platforms/build-for-dotnet.html): there you use Microsoft's own
-container. If you never build for .NET, you can leave out the second group and both conditions.
+`$(ZeroSdkVersion)` is the version of the SDK your project uses. The same line works when you
+[build the project as a .NET program](../../platforms/build-for-dotnet.html): there the package brings Microsoft's own
+container. [SDK 0.29.0 and older need a condition](optional-libraries.html#one-reference-for-native-and.net).
 
 ## Write the classes
 
