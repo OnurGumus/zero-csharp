@@ -71,6 +71,10 @@ namespace System.Runtime
     internal unsafe struct Enumeration
     {
         private Enumeration* _outer;
+        // Only Enter takes the address of DisposeAll. A program that
+        // catches errors but never enumerates can then omit IDisposable
+        // dispatch (over 4 KB on the C64).
+        private delegate*<CatchFrame*, void> _disposeAll;
         private IDisposable? _iterator;
 
         internal static void Enter(ref Enumeration entry, IDisposable iterator)
@@ -79,6 +83,7 @@ namespace System.Runtime
             if (CatchFrames.s_throw == null || iterator == null) return;
             CatchFrame* frame = CatchFrames.Innermost;
             if (frame == null) return;
+            entry._disposeAll = &DisposeAll;
             entry._outer = frame->Enumerations;
             entry._iterator = iterator;
             frame->Enumerations = (Enumeration*)Unsafe.AsPointer(ref entry);
@@ -90,7 +95,10 @@ namespace System.Runtime
                 CatchFrames.Innermost->Enumerations = entry._outer;
         }
 
-        internal static void Unwind(CatchFrame* frame)
+        internal static void Unwind(CatchFrame* frame) =>
+            frame->Enumerations->_disposeAll(frame);
+
+        private static void DisposeAll(CatchFrame* frame)
         {
             while (frame->Enumerations != null)
             {
