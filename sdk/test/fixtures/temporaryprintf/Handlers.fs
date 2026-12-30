@@ -98,6 +98,23 @@ let badLine (outer: Box) =
         box.Text <- Console.ReadLine()
 #endif
 
+let invalid () =
+    printfn (PrintfFormat<int -> unit, unit, unit, unit, int>("%q")) 42
+
+let scopedInvalid () =
+    use scope = Temporary.Open()
+    invalid ()
+
+let checkError (run: unit -> unit) =
+    try
+        run ()
+        failwith "bad format succeeded"
+    with :? NotSupportedException as error ->
+        printfn "again %d" 42
+        let next = sprintf "another %d" 17
+        if next <> "another 17" || error.Message <> "%q isn't supported in zero mode (no reflection)" then
+            failwith "lost the format exception"
+
 [<EntryPoint>]
 let main _ =
     let cells = [| 5; 6 |]
@@ -108,4 +125,6 @@ let main _ =
     goodLine ()
     goodShow cells 0
     goodShow cells 7
+    checkError invalid
+    checkError scopedInvalid
     0

@@ -430,3 +430,21 @@ let hold label (load: FieldDefinition -> Instruction) =
 
 hold "Instance" (fun instance -> Instruction.Create(OpCodes.Ldsfld, instance))
 hold "Held" (fun _ -> Instruction.Create(OpCodes.Ldnull))
+
+// A sink constructor runs even for console output, where the program
+// check does not follow the continuation. Give it the format text.
+let invokeInConstructor () =
+    use lib = ModuleDefinition.ReadModule(Path.Combine(args.[1], "FSharp.Printf.dll"))
+    let sink = lib.GetType("Microsoft.FSharp.Core.PrintfSink`2")
+    let ctor = sink.Methods |> Seq.find (fun m -> m.IsConstructor && not m.IsStatic)
+    let func = ctor.Parameters.[2].ParameterType :?> GenericInstanceType
+    let invoke = MethodReference("Invoke", func.ElementType.GenericParameters.[1], func, HasThis = true)
+    invoke.Parameters.Add(ParameterDefinition(func.ElementType.GenericParameters.[0]))
+    let il = ctor.Body.GetILProcessor()
+    let ret = ctor.Body.Instructions |> Seq.last
+    for op in [ il.Create OpCodes.Ldarg_3; il.Create OpCodes.Ldarg_1
+                il.Create(OpCodes.Callvirt, invoke); il.Create OpCodes.Pop ] do
+        il.InsertBefore(ret, op)
+    lib.Write(Path.Combine(args.[2] + "-Invoke", "FSharp.Printf.dll"))
+
+invokeInConstructor ()

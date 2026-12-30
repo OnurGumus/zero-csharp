@@ -7331,7 +7331,7 @@ test_temporary_printf() {
     done
     cp "$fixtures/Handlers.fs" "$dir/Program.fs"
     echo "  Ada " > "$dir/input"
-    printf '%s\n' 'cell 5' 'done 0' 2 'no cell 7' 'done 7' -1 '<6>' nothing caught 'read Ada' 6 'a 5' 'b 7' > "$dir/expected"
+    printf '%s\n' 'cell 5' 'done 0' 2 'no cell 7' 'done 7' -1 '<6>' nothing caught 'read Ada' 6 'a 5' 'b 7' 'again 42' 'again 42' > "$dir/expected"
     for opt in true false; do
         if ! run_in "$dir" "printf-$opt-handlers" build --no-incremental -p:Optimize="$opt" \
             -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then
@@ -7367,7 +7367,7 @@ test_temporary_printf() {
     local tools=$payload/tools/zero-bitcode
     for method in Text Values Builder Captures Jump Dispose ToString Instance Held \
         Other Again Cell Output Choice Keep Value Copy Struct Generic Around Open Twice Lost Clear Grow \
-        Raw Echo Skip Local Inside; do
+        Raw Echo Skip Local Inside Invoke; do
         rm -rf "$WORK/printf-$method"
         cp -R "$payload/ref" "$WORK/printf-$method"
     done
@@ -7378,9 +7378,9 @@ test_temporary_printf() {
     fi
     for method in Text Values Builder Captures Jump Dispose ToString Instance Held \
         Other Again Cell Output Choice Keep Value Copy Struct Generic Around Open Twice Lost Clear Grow \
-        Raw Echo Skip Local Inside; do
+        Raw Echo Skip Local Inside Invoke; do
         if dotnet "$tools/zero-bitcode.dll" temporary-contracts "$WORK/printf-$method/BflatLib.dll" \
-            "$WORK/printf-$method/new.txt" > "$LOG" 2>&1 || ! grep -qE 'ZERO035: .*(saved|Holder::|stelem.ref|IDisposable|Once::Held|Twice::|set_[Cc]ontents|Deliver<Keeper>|only return what|leaves a format scope open|out of its format scope|must return null|initobj|ldflda|StringBuilder)|through .*IPrintfTarget::Write' "$LOG"; then
+            "$WORK/printf-$method/new.txt" > "$LOG" 2>&1 || ! grep -qE 'ZERO035: .*(saved|Holder::|stelem.ref|IDisposable|Once::Held|Twice::|set_[Cc]ontents|Deliver<Keeper>|only return what|leaves a format scope open|out of its format scope|must return null|initobj|ldflda|StringBuilder)|through .*IPrintfTarget::Write|PrintfSink.*through .*::Invoke' "$LOG"; then
             fail "$name" "generated a contract for retaining $method"; return
         fi
     done

@@ -130,7 +130,7 @@ static partial class TemporaryCheck
                 // three kinds above for the other. That is the type argument
                 // the program gave, so the library may not choose one itself.
                 if (own && op.OpCode.Code == Code.Callvirt && call.HasThis &&
-                    (call.Name == "Invoke" && IsFunctionType(call.DeclaringType) ||
+                    (!m.IsConstructor && call.Name == "Invoke" && IsFunctionType(call.DeclaringType) ||
                      call.DeclaringType.FullName == FSharpNamespace + "IPrintfTarget" &&
                      op.Previous is { OpCode.Code: Code.Constrained, Operand: GenericParameter })) continue;
                 if (own && (TypeArguments(call.DeclaringType).Concat(TypeArguments(call)).Any(IsPrintfOutputType) ||
