@@ -80,7 +80,7 @@ readonly record struct V(VKind Kind, string Key = null, int Local = -1, int Toke
 // or argument ("loc:2"), what to call it, and the RunOnThread (Id).
 // Locked: the thread's lambda takes a lock (so a use under a lock here is
 // taken to be under the same one).
-readonly record struct Hand(string Target, string What, int Id, bool Locked = false);
+readonly record struct Hand(string Target, string What, int Id, bool Locked = false, bool ResolvesOnly = false);
 
 // A known array index identifies a slot even across branches. For an
 // unknown index, distinguish stores by IL offset.
@@ -510,13 +510,20 @@ sealed class Capture
                     Report($"uses {hand.What} after giving it to a thread (Task.RunOnThread), before waiting for that thread");
         }
 
-        void UsedField(FlowState s, V obj, string field)
+        // A provider built in an object scope may use its caller's arena
+        // for transients. Keep the warning if we can see such a scope.
+        bool? _opensScope;
+        bool OpensScope => _opensScope ??= _il.Any(i => i.Op is 0x28 or 0x6F &&
+            _m.ResolveCallee(i.Token).Name is "Arena::AllocateObjectsHere" or "Arena::OpenObjectScope" or "Temporary::Open");
+
+        void UsedField(FlowState s, V obj, string field, int load = -1)
         {
             if (obj.Kind != VKind.Obj)
                 return;
             string target = "obj:" + obj.Key + "." + field;
             foreach (Hand hand in s.Handed.Keys)
-                if (hand.Target == target && !(s.Held > 0 && hand.Locked))
+                if (hand.Target == target && !(s.Held > 0 && hand.Locked) &&
+                    !(hand.ResolvesOnly && load >= 0 && Resolves(_m, _il, load)))
                     Report($"uses {hand.What} after giving it to a thread (Task.RunOnThread), before waiting for that thread");
         }
 
@@ -612,7 +619,7 @@ sealed class Capture
                 {
                     V obj = Seen(s, Pop(s));
                     string field = FieldName(i.Token);
-                    UsedField(s, obj, field);
+                    UsedField(s, obj, field, n);
                     if (HandOffRun && FieldType(_m, i.Token) == SignatureTypeCode.SZArray)
                     {
                         // A merged receiver can denote several fields. A
@@ -994,9 +1001,10 @@ sealed class Capture
                         targets.Add(src);
                     foreach (string target in targets)
                     {
-                        if (s.Handed.Keys.Any(hand => hand.Target == target))
+                        bool resolves = _c._resolutions.Contains((body, field)) && !OpensScope;
+                        if (s.Handed.Keys.Any(hand => hand.Target == target && !(resolves && hand.ResolvesOnly)))
                             Report($"gives {field} to a second thread (Task.RunOnThread) while the first may still use it");
-                        s.Handed[new Hand(target, field, _il[n].Offset, _c.TakesLock(body))] = ImmutableHashSet<TaskSlot>.Empty;
+                        s.Handed[new Hand(target, field, _il[n].Offset, _c.TakesLock(body), resolves)] = ImmutableHashSet<TaskSlot>.Empty;
                     }
                 }
                 return;
@@ -1183,11 +1191,34 @@ sealed class Capture
         return _takesLock[body] = takes;
     }
 
+    readonly HashSet<(MethodRef, string)> _resolutions = new();
+
+    // Only a direct call on the actual provider. A ServiceScope contains
+    // one too, but sharing or disposing the scope is a different operation.
+    static bool Resolves(Module m, Instruction[] il, int n)
+    {
+        const string di = "Microsoft.Extensions.DependencyInjection.";
+        if (il[n].Op != 0x7B || n + 1 >= il.Length || il[n + 1].Op is not (0x28 or 0x6F) ||
+            FieldOf(m, il[n].Token) is not { } field) return false;
+        var signature = m.Reader.GetBlobReader(field.Signature);
+        signature.ReadByte();
+        if (signature.ReadSignatureTypeCode() != SignatureTypeCode.TypeHandle ||
+            m.TypeName(signature.ReadTypeHandle()) != di + "ServiceProvider") return false;
+        var call = m.ResolveCallee(il[n + 1].Token);
+        return call.Targets.Count != 0 && call.Targets.All(t => t.Module.MethodName(t.Handle) is
+            di + "ServiceProviderServiceExtensions::GetRequiredService" or
+            di + "ServiceProviderServiceExtensions::GetService" or
+            di + "ServiceProviderServiceExtensions::GetServices" or
+            di + "ServiceProviderServiceExtensions::CreateScope" or
+            di + "ServiceProvider::CreateScope");
+    }
+
     public List<string[]> GuardedFieldsUsed(MethodRef body)
     {
         if (_fieldsUsed.TryGetValue(body, out var known))
             return known;
         var paths = new List<string[]>();
+        var resolveOnly = new Dictionary<string, bool>();
         Module m = body.Module;
         Instruction[] il = m.Body(body.Handle);
         if (il is not null)
@@ -1195,6 +1226,12 @@ sealed class Capture
             {
                 if (il[n].Op is not (0x7B or 0x7C or 0x7D))
                     continue;
+                if (FieldOf(m, il[n].Token) is { } access)
+                {
+                    string field = m.Reader.GetString(access.Name);
+                    if (!resolveOnly.TryGetValue(field, out bool previous) || previous)
+                        resolveOnly[field] = Resolves(m, il, n);
+                }
                 // A store into the closure's own field (list = ... in the
                 // lambda): the value comes between, so by the field's owner.
                 if (il[n].Op == 0x7D)
@@ -1235,6 +1272,8 @@ sealed class Capture
                 if (whole && !paths.Any(p => p.SequenceEqual(path)))
                     paths.Add(path.ToArray());
             }
+        foreach (var (field, only) in resolveOnly)
+            if (only) _resolutions.Add((body, field));
         _fieldsUsed[body] = paths;
         return paths;
     }
