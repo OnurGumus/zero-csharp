@@ -478,6 +478,9 @@ such a scope open until the handler has finished. For this it must be able to fo
 - **Keep the scope in a local variable.** Storing it in a field, an array or a struct inside the `try` gives
   ZERO039, and so does passing it with `ref` or `out`, or using it through a `ref` variable. To open a scope in a
   helper method, return it as the method's result.
+- **Don't hide a `ServiceScope` in an `object`.** The build doesn't refuse a field, a list, an `out object` argument
+  or an async method's variable that gets one from another method, because it can't tell. A `catch` closes that scope.
+  Using it then throws an `ObjectDisposedException`, and services that you took from it are gone.
 - **Don't let a lambda carry a `ServiceScope` out of the `try`.** The build refuses a helper that saves or returns
   such a lambda.
 - **Open `ObjectAllocator.Lasting()` and heap guards before the `try`** if the handler needs them.

@@ -1,0 +1,30 @@
+after text text changed text text text True
+True
+True
+True
+42
+closed
+ccc
+out: closed
+ccc
+async: closed
+ccc
+async: closed
+False True
+ccc
+True False
+False True
+False True
+ccccccTrue
+text
+key name
+ccccccTrue
+text
+key name
+ccc ccc ccc True True
+False False False False ccc ccc
+True True True True ccc ccc
+slot slot
+300
+300
+tea

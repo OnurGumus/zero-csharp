@@ -283,15 +283,17 @@ static partial class TemporaryCheck
         return null;
     }
 
-    static int Pushes(Op op) => op.OpCode.StackBehaviourPush switch
+    internal static int Pushes(Op op) => op.OpCode.StackBehaviourPush switch
     {
         StackBehaviour.Push0 => 0,
         StackBehaviour.Push1_push1 => 2,
-        StackBehaviour.Varpush => op.Operand is MethodReference { ReturnType.MetadataType: MetadataType.Void } ? 0 : 1,
+        // An init setter returns void with a modifier.
+        StackBehaviour.Varpush => op.Operand is IMethodSignature { ReturnType: var type } &&
+            (type is IModifierType modified ? modified.ElementType : type).MetadataType == MetadataType.Void ? 0 : 1,
         _ => 1
     };
 
-    static int Pops(Op op) => op.OpCode.StackBehaviourPop switch
+    internal static int Pops(Op op) => op.OpCode.StackBehaviourPop switch
     {
         StackBehaviour.Pop0 => 0,
         StackBehaviour.Pop1 or StackBehaviour.Popi or StackBehaviour.Popref => 1,
