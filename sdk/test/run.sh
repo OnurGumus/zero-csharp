@@ -4036,6 +4036,7 @@ test_zero_targets() {
     dir=$(fixture zerotargets zerotargets-app)
     sed -i.bak "s|@ZERO_TARGETS@|$targets|" "$dir/zerotargets.csproj" && rm -f "$dir/zerotargets.csproj.bak"
     if ! run_in "$dir" zerotargets build -v:d; then fail "$name" "dotnet build failed ($targets)"; return; fi
+    if grep -q 'warning ZERO025' "$LOG"; then fail "$name" "static check ran on SDK sources"; return; fi
     compiles=$(grep -c 'Building target "CoreCompile" completely' "$LOG")
     if [ "$compiles" != "$want" ]; then fail "$name" "the IL was compiled $compiles times, not $want ($targets)"; return; fi
     out=$("$(exe "$dir/bin/Debug/$TFM/$HOST_RID/zerotargets")" 2>/dev/null)
@@ -4049,6 +4050,12 @@ test_zero_targets() {
         fi ;;
     esac
     case "$targets" in *dotnet*)
+        if run_in "$dir" zerotargets-multi-run run || ! grep -Eiq 'multiple frameworks|--framework|ZERO018' "$LOG"; then
+            fail "$name" "missing target on run"; return
+        fi
+        if run_in "$dir" zerotargets-multi-publish publish || ! grep -Eq 'NETSDK1129|ZERO018' "$LOG"; then
+            fail "$name" "missing target on publish"; return
+        fi
         out=$(cd "$dir" && dotnet bin/Debug/net11.0/zerotargets.dll 2>&1 | tr -d '\r')
         if [ "$out" != "on .NET" ]; then fail "$name" "the .NET program printed '$out'"; return; fi ;;
     esac

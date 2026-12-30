@@ -2363,7 +2363,7 @@
     which has no object scopes. ZeroStaticsCheck=false turns it off.
   -->
   <Target Name="ZeroStaticsCheck" AfterTargets="CoreCompile"
-          Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(ZeroTarget)' != 'dotnet' and '$(ZeroStaticsCheck)' != 'false'"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(_ZeroDotnet)' != 'true' and '$(ZeroStaticsCheck)' != 'false'"
           Inputs="@(IntermediateAssembly)" Outputs="$(IntermediateOutputPath)zero-statics-check.stamp">
     <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" CheckStatics="true">
       <Output TaskParameter="Clean" PropertyName="_ZeroStaticsCheckClean" />
