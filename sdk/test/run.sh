@@ -598,6 +598,18 @@ test_exception_handling() {
             fi
         done
     done
+    for project in csexceptions fsexceptions; do
+        dir=$(fixture "$project" "cleanup-$project")
+        cp "sdk/test/fixtures/sequencecleanup/Program.${project:0:2}" "$dir/"
+        if ! run_in "$dir" "$project-cleanup" run -c Release || ! grep -q '^PASS' "$LOG"; then
+            fail "$name" "$project library enumerator disposal"; return
+        fi
+        if dotnet_target_usable; then
+            if ! run_in "$dir" "$project-cleanup-net" run -p:ZeroTarget=dotnet -c Release || ! grep -q '^PASS' "$LOG"; then
+                fail "$name" "$project .NET enumerator disposal"; return
+            fi
+        fi
+    done
     dir=$(fixture csexceptions exceptions-filter)
     if run_in "$dir" exceptions-filter build -p:DefineConstants=FILTER ||
         ! grep -q 'ZERO039.*Filter.*exception filters' "$LOG"; then

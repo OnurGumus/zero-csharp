@@ -3029,6 +3029,7 @@ case "$TARGET" in
         echo "[dotnet] sdk/ZeroCSharp.Bitcode -> $PAYLOAD_DIR/tools/zero-bitcode"
         dotnet publish sdk/ZeroCSharp.Bitcode -c Release -o "$PAYLOAD_DIR/tools/zero-bitcode" -v q -nologo
         rm -f "$PAYLOAD_DIR/tools/zero-bitcode/"*.pdb
+        dotnet "$PAYLOAD_DIR/tools/zero-bitcode/zero-bitcode.dll" library-enumerators "$PAYLOAD_DIR"
         dotnet "$PAYLOAD_DIR/tools/zero-bitcode/zero-bitcode.dll" temporary-contracts \
             "$PAYLOAD_DIR/ref/BflatLib.dll" "$PAYLOAD_DIR/tools/zero-bitcode/temporary-contracts.txt"
         # The same reflection API on ZeroTarget=dotnet uses .NET's metadata.

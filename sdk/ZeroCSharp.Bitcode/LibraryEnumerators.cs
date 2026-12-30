@@ -1,0 +1,83 @@
+// During SDK packaging, register the local held by a synchronous
+// foreach/use with the active recovery mark. Keep the original finally
+// for normal exits. Iterator state machines instead own their enumerators
+// across calls and are disposed by the consuming loop.
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using Mono.Cecil.Rocks;
+using static Mono.Cecil.Cil.OpCodes;
+
+namespace ZeroBitcode;
+
+static class LibraryEnumerators
+{
+    public static void Rewrite(string payload)
+    {
+        string refs = Path.Combine(payload, "ref");
+        string core = Path.Combine(refs, "System.Private.CoreLib.dll");
+        string fs = Path.Combine(refs, "fsharp");
+        using var resolver = new DefaultAssemblyResolver();
+        resolver.AddSearchDirectory(refs);
+        resolver.AddSearchDirectory(fs);
+        foreach (var path in Directory.GetFiles(payload, "System.Private.CoreLib.dll", SearchOption.AllDirectories)
+            .Concat([Path.Combine(refs, "BflatLib.dll"), Path.Combine(fs, "FSharp.Core.dll")]))
+        {
+            using var module = CompilerCaches.ReadWithSymbols(path, resolver);
+            using var dependency = module.Name == "System.Private.CoreLib.dll" ? null : ModuleDefinition.ReadModule(core);
+            var entry = (dependency ?? module).GetType("System.Runtime.Enumeration");
+            var enter = module.ImportReference(entry.Methods.Single(m => m.Name == "Enter"));
+            var leave = module.ImportReference(entry.Methods.Single(m => m.Name == "Leave"));
+            int count = 0;
+            foreach (var method in module.GetTypes().SelectMany(t => t.Methods))
+            {
+                if (!method.HasBody || !method.Body.HasExceptionHandlers) continue;
+                var body = method.Body;
+                body.SimplifyMacros();
+                foreach (var h in body.ExceptionHandlers)
+                {
+                    if (h.HandlerType != ExceptionHandlerType.Finally ||
+                        h.TryStart.Previous is not { OpCode.Code: Code.Stloc, Operand: VariableDefinition local,
+                            Previous.Operand: MethodReference { Name: "GetEnumerator" } } ||
+                        local.VariableType.GetElementType().FullName != "System.Collections.Generic.IEnumerator`1" ||
+                        h.HandlerStart.OpCode != Ldloc || h.HandlerStart.Operand != local ||
+                        h.TryEnd != h.HandlerStart) continue;
+                    // csc uses a null check. fsc first casts to IDisposable
+                    // and tests a second local. Neither writes the iterator.
+                    var test = h.HandlerStart.Next;
+                    object receiver = local;
+                    if (test.OpCode == Isinst && test.Operand is TypeReference { FullName: "System.IDisposable" } &&
+                        test.Next.OpCode == Stloc && test.Next.Next.OpCode == Ldloc && test.Next.Operand == test.Next.Next.Operand)
+                    {
+                        receiver = test.Next.Operand;
+                        test = test.Next.Next.Next;
+                    }
+                    if (test.OpCode != Brfalse || test.Next.OpCode != Ldloc || test.Next.Operand != receiver ||
+                        test.Next.Next.Operand is not MethodReference { FullName: "System.Void System.IDisposable::Dispose()" } ||
+                        test.Next.Next.Next.OpCode != Endfinally) continue;
+
+                    var il = body.GetILProcessor();
+                    var slot = new VariableDefinition(module.ImportReference(entry));
+                    body.Variables.Add(slot);
+                    il.InsertBefore(h.TryStart, il.Create(Ldloca, slot));
+                    il.InsertBefore(h.TryStart, il.Create(Ldloc, local));
+                    il.InsertBefore(h.TryStart, il.Create(Call, enter));
+                    // The normal path must unregister before Dispose: it
+                    // may itself throw. Leave the old handler boundaries.
+                    var start = h.HandlerStart;
+                    start.OpCode = Ldloca;
+                    start.Operand = slot;
+                    il.InsertAfter(start, il.Create(Ldloc, local));
+                    il.InsertAfter(start, il.Create(Call, leave));
+                    count++;
+                }
+                body.OptimizeMacros();
+            }
+            if (count == 0) throw new ToolFailure("library-enumerators", $"No enumerator cleanups found in {path}");
+            Console.WriteLine($"[enumerators] {path}: {count} loops");
+            CompilerCaches.WriteWithSymbols(module, path + ".new");
+            File.Move(path + ".new", path, true);
+        }
+        File.Copy(core, Path.Combine(fs, "System.Runtime.dll"), true);
+        File.Copy(Path.Combine(fs, "FSharp.Core.dll"), Path.Combine(refs, "FSharp.Core.dll"), true);
+    }
+}
