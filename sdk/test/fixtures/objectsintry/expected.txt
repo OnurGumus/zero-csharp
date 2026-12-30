@@ -6,6 +6,10 @@ True
 closed
 ccc
 out: closed
+alias: ccc
+generic alias: ccc
+ccc ccc ccc
+2 True
 ccc
 async: closed
 ccc
@@ -24,6 +28,8 @@ key name
 ccc ccc ccc True True
 False False False False ccc ccc
 True True True True ccc ccc
+name first second second name!
+no made - first second
 slot slot
 300
 300

@@ -4,6 +4,17 @@
 #if BOX_PARAMETER || BOX_ELEMENT || BOX_LOCAL || BOX_SWITCH || BOX_SETTER || BOX_EXCHANGE || BOX_ALIAS || BOX_FIELD || SCOPE_ARRAY || BOX_ARRAY
 #define INDIRECT
 #endif
+#if BOX_BRANCH || BOX_BEFORE || BOX_POINTER || BOX_POINTED || BOX_CLOSED || BOX_MADE || BOX_THROW || BOX_BETWEEN || BOX_JAGGED || BOX_CAST || BOX_WRAPPER || BOX_WRAPPED || BOX_HELD || BOX_WHOLE
+#define INDIRECT
+#define KEPT
+#endif
+#if BOX_ALIAS || BOX_ALIAS_IF || BOX_ALIAS_CALL
+#define INDIRECT
+#define ALIAS
+#endif
+#if BOX_CONDITION || BOX_READ
+#define INDIRECT
+#endif
 #if SCOPE_OUT || SCOPE_REF || SCOPE_FIELD || SCOPE_STATIC || SCOPE_ALIAS || SCOPE_HOLDER || CALLBACK || INDIRECT
 using System;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,6 +24,7 @@ sealed class Indirect
 {
     ServiceScope _field;
     object _boxed;
+    static object s_boxed;
     static ServiceScope s_field;
     static object Property { get; set; }
     static Func<IServiceProvider> s_read;
@@ -27,6 +39,24 @@ sealed class Indirect
     static void Replace(ServiceProvider provider, ref ServiceScope result)
         => result = provider.CreateScope();
 
+    static string s_name = "name";
+    class Typed<T> { public T Value; }
+    static ref object Pick(ref object value) => ref value;
+    class Wrapper(ServiceScope scope) : IServiceScope
+    {
+        public IServiceProvider ServiceProvider => scope.ServiceProvider;
+        public void Dispose() => scope.Dispose();
+    }
+    class Taker(IServiceScope scope) : IServiceScope
+    {
+        public IServiceProvider ServiceProvider => scope.ServiceProvider;
+        public void Dispose() => scope.Dispose();
+    }
+    static T[] Make<T>(T value) => new[] { value };
+    static void Put(object value, string name, ref object kept) => kept = value;
+    static void Put(ref object kept, object value) => kept = value;
+    static IServiceScope Made(ServiceProvider provider) => provider.CreateScope();
+
     static IServiceScope[] Several(ServiceProvider provider) => new IServiceScope[] { provider.CreateScope() };
 
     public void Recover(ServiceProvider provider, IDisposable given = null)
@@ -38,13 +68,21 @@ sealed class Indirect
         Holder holder = default;
 #elif SCOPE_CAPTURE || SCOPE_IDENTITY
         Func<IServiceProvider> read = null;
-#elif BOX_ALIAS
-        object kept = null;
+#elif ALIAS
+        object kept = null, spare = null;
+#if BOX_ALIAS
         ref object other = ref kept;
+#elif BOX_ALIAS_IF
+        ref object other = ref given != null ? ref spare : ref kept;
+#else
+        ref object other = ref Pick(ref kept);
+#endif
 #elif SCOPE_ARRAY
         var scopes = new ServiceScope[1];
-#elif BOX_ARRAY
+#elif BOX_ARRAY || BOX_CONDITION
         var scopes = new object[1];
+#elif BOX_READ
+        object read = null;
 #elif SCOPE_OUT || SCOPE_REF
         ServiceScope local = default;
 #endif
@@ -64,13 +102,58 @@ sealed class Indirect
             _boxed = Property = provider.CreateScope();
 #elif BOX_EXCHANGE
             System.Threading.Interlocked.Exchange(ref _boxed, provider.CreateScope());
+#elif BOX_BRANCH
+            System.Threading.Interlocked.Exchange(ref _boxed, given == null ? provider.CreateScope() : null);
+#elif BOX_THROW
+            IServiceScope maybe = given == null ? provider.CreateScope() : null;
+            System.Threading.Interlocked.Exchange(ref _boxed, maybe ?? throw new Exception("none"));
+#elif BOX_BETWEEN
+            object made = provider.CreateScope();
+            Console.WriteLine(given == null ? "yes" : "no");
+            s_boxed = made;
+#elif BOX_WRAPPER
+            _boxed = new Wrapper(provider.CreateScope());
+#elif BOX_WRAPPED
+            _boxed = new Taker(provider.CreateScope());
+#elif BOX_HELD
+            var held = provider.CreateScope();
+            _boxed = new Taker(held);
+#elif BOX_WHOLE
+            _boxed = Several(provider);
+#elif BOX_CONDITION
+            object opened = provider.CreateScope();
+            Console.WriteLine("opened");
+            scopes[0] = given == null ? opened : null;
+#elif BOX_READ
+            read = provider.CreateScope();
+            ref object same = ref read;
+            s_boxed = same;
+#elif BOX_JAGGED
+            IServiceScope[][] rows = { Several(provider) };
+            _boxed = rows[0][0];
+#elif BOX_CAST
+            object row = Several(provider);
+            _boxed = ((IServiceScope[])row)[0];
+#elif BOX_BEFORE
+            Put(provider.CreateScope(), s_name, ref _boxed);
+#elif BOX_POINTER
+            delegate*<ref object, object, void> put = &Put;
+            unsafe { put(ref _boxed, provider.CreateScope()); }
+#elif BOX_POINTED
+            delegate*<ServiceProvider, IServiceScope> open = &Made;
+            unsafe { _boxed = open(provider); }
+#elif BOX_CLOSED
+            var typed = new Typed<IServiceScope[]> { Value = Several(provider) };
+            _boxed = typed.Value[0];
+#elif BOX_MADE
+            _boxed = Make<IServiceScope>(provider.CreateScope())[0];
 #elif BOX_PARAMETER
             given ??= provider.CreateScope();
             _boxed = given;
 #elif BOX_ELEMENT
             IServiceScope[] all = Several(provider);
             _boxed = all[0];
-#elif BOX_ALIAS
+#elif ALIAS
             kept = provider.CreateScope();
 #elif SCOPE_ARRAY || BOX_ARRAY
             scopes[0] = provider.CreateScope();
@@ -103,13 +186,17 @@ sealed class Indirect
         {
 #if SCOPE_FIELD
             _ = _field.ServiceProvider;
-#elif BOX_ALIAS
+#elif ALIAS
             _ = ((IServiceScope)other).ServiceProvider;
-#elif BOX_PARAMETER || BOX_ELEMENT || BOX_LOCAL || BOX_SWITCH || BOX_SETTER || BOX_EXCHANGE || BOX_FIELD
+#elif BOX_WHOLE
+            _ = ((IServiceScope[])_boxed)[0].ServiceProvider;
+#elif BOX_BETWEEN || BOX_READ
+            _ = ((IServiceScope)s_boxed).ServiceProvider;
+#elif KEPT || BOX_PARAMETER || BOX_ELEMENT || BOX_LOCAL || BOX_SWITCH || BOX_SETTER || BOX_EXCHANGE || BOX_FIELD
             _ = ((IServiceScope)_boxed).ServiceProvider;
 #elif SCOPE_ARRAY
             _ = scopes[0].ServiceProvider;
-#elif BOX_ARRAY
+#elif BOX_ARRAY || BOX_CONDITION
             _ = ((IServiceScope)scopes[0]).ServiceProvider;
 #elif SCOPE_STATIC
             _ = s_field.ServiceProvider;
@@ -128,7 +215,7 @@ sealed class Indirect
     }
 }
 #endif
-#if BOX_STEP
+#if BOX_STEP || BOX_STEP_ALIAS
 using System;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -139,6 +226,20 @@ sealed class Indirect
     public static async Task Recover(ServiceProvider provider)
     {
         IDisposable kept = null;
+#if BOX_STEP_ALIAS
+        await Task.Yield();
+        kept?.Dispose();
+        ref IDisposable other = ref kept;
+        try
+        {
+            kept = provider.CreateScope();
+            throw new InvalidOperationException();
+        }
+        catch
+        {
+            _ = ((IServiceScope)other).ServiceProvider;
+        }
+#else
         try
         {
             kept = provider.CreateScope();
@@ -148,6 +249,53 @@ sealed class Indirect
         catch
         {
             _ = ((IServiceScope)kept).ServiceProvider;
+        }
+#endif
+    }
+}
+#endif
+#if BOX_CONSTRAINT
+using System;
+using Microsoft.Extensions.DependencyInjection;
+
+// The constraint says what T is.
+sealed class Indirect
+{
+    static IServiceScope s_kept;
+    static void Recover<T>(Func<T> open) where T : IServiceScope
+    {
+        try { s_kept = open(); throw new InvalidOperationException(); }
+        catch { _ = s_kept.ServiceProvider; }
+    }
+    public void Recover(ServiceProvider provider) => Recover(() => provider.CreateScope());
+}
+#endif
+#if BOX_STEP_GENERIC
+using System;
+using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+
+// In a generic class, too.
+sealed class Indirect
+{
+    public static Task Recover(ServiceProvider provider) => new Generic<string>().Recover(provider);
+
+    sealed class Generic<T>
+    {
+        object _boxed;
+        public async Task Recover(ServiceProvider provider)
+        {
+            try
+            {
+                object made = provider.CreateScope();
+                await Task.Yield();
+                _boxed = made;
+                throw new InvalidOperationException();
+            }
+            catch
+            {
+                _ = ((IServiceScope)_boxed).ServiceProvider;
+            }
         }
     }
 }

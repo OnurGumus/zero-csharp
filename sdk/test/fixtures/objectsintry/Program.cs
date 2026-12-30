@@ -18,6 +18,10 @@ using (var scope = provider.CreateScope())
 Console.WriteLine(Clock.Closed ? "closed" : "still open");
 
 Hidden.ByReference(provider);
+Hidden.Aliased(provider);
+Hidden.AliasedGeneric(() => provider.CreateScope());
+Visible.Around(provider, true);
+Visible.CloseAll(new List<ServiceScope> { provider.CreateScope(), provider.CreateScope() });
 await Hidden.Later(provider);
 Hidden.Enumerate(provider);
 Hidden.Old(provider);
@@ -25,6 +29,8 @@ Visible.Calls(provider);
 Visible.Elements(provider);
 Visible.Own(provider, true);
 Visible.Own(provider, false);
+Visible.Arguments(provider, true);
+Visible.Arguments(provider, false);
 Visible.References(provider, new[] { "" }, new object[1], "slot");
 
 using var cache = new MemoryCache(new MemoryCacheOptions());
@@ -60,6 +66,23 @@ static class Hidden
         object kept = null;
         try { Open(provider, out kept); Console.WriteLine(Get(kept).Name); throw new Exception(); }
         catch { Check("out", kept); }
+    }
+
+    // The handler reads it with another name.
+    public static void Aliased(ServiceProvider provider)
+    {
+        object kept = null;
+        ref object other = ref kept;
+        try { kept = Open(provider); throw new Exception(); }
+        catch { Check("alias", other); ((IDisposable)other).Dispose(); }
+    }
+
+    public static void AliasedGeneric<T>(Func<T> open)
+    {
+        T kept = default;
+        ref T other = ref kept;
+        try { kept = open(); throw new Exception(); }
+        catch { Check("generic alias", other); ((IDisposable)other).Dispose(); }
     }
 
     static bool TryNext(int i, ref object current) => i == 0;
@@ -204,6 +227,84 @@ static class Visible
         }
         catch { }
         Console.WriteLine($"{scopes[1] is Fake} {scopes[2] is Fake} {owned[0] is Fake} {row[0] is Fake} {node.Value.Name} {pair.Session.Name}");
+    }
+
+    class Wrapper(ServiceScope scope) { public string Name => scope.ServiceProvider.GetRequiredService<Clock>().Name; }
+    static bool Look(object key, ref object found) { found = key; return true; }
+
+    // Scopes that were opened before the try, in a using and a lock.
+    public static void Around(ServiceProvider provider, bool some)
+    {
+        using var stream = new System.IO.MemoryStream();
+        object single = provider.CreateScope();
+        using var scope = provider.CreateScope();
+        var row = new object[1];
+        object found = null;
+        lock (row)
+            try
+            {
+                row[0] = some ? single : "none";
+                s_kept = new Wrapper(scope);
+                object key = new Wrapper(scope);
+                Look(key, ref found);
+                throw new Exception();
+            }
+            catch
+            {
+                Console.WriteLine($"{((IServiceScope)row[0]).ServiceProvider.GetRequiredService<Clock>().Name} " +
+                    $"{((Wrapper)s_kept).Name} {((Wrapper)found).Name}");
+            }
+        ((IDisposable)single).Dispose();
+    }
+
+    // T is a scope here, but going through a list of them stores none.
+    public static void CloseAll<T>(List<T> all) where T : struct, IServiceScope
+    {
+        var array = all.ToArray();
+        try
+        {
+            array[0] = array[1];
+            T? last = null;
+            foreach (var scope in all) { last = scope; scope.Dispose(); }
+            Console.WriteLine($"{all.Count} {last.HasValue}");
+        }
+        catch { Console.WriteLine("WRONG"); }
+    }
+
+    static object s_kept;
+    static string s_name = "name";
+    static void Put(object value, string name, ref object kept) => kept = value ?? name;
+    static void Put(ref object kept, object value) => kept = value;
+    static ref object Same(ref object value) => ref value;
+    static object Pick(string name) => name + "!";
+    static T[] Make<T>(T value) => new[] { value };
+
+    // Branches in the arguments, function pointers and arrays of a type argument.
+    public static void Arguments(ServiceProvider provider, bool some)
+    {
+        var names = new Node<string[]> { Value = new[] { "first", "second" } };
+        try
+        {
+            using var scope = provider.CreateScope();
+            Put(some ? s_name : null, some ? "yes" : "no", ref s_kept);
+            Console.Write(s_kept + " ");
+            Interlocked.Exchange(ref s_kept, some ? names.Value[0] : Make("made")[0]);
+            Console.Write(s_kept + " ");
+            delegate*<ref object, object, void> put = &Put;
+            delegate*<string, object> pick = &Pick;
+            string[][] rows = { names.Value };
+            object value = names.Value[1];
+            Interlocked.Exchange(ref s_kept, value ?? throw new Exception("none"));
+            object made = rows[0][0];
+            Console.Write(some ? s_kept + " " : "- ");
+            s_kept = made;
+            ref object other = ref some ? ref s_kept : ref Same(ref value);
+            other = ((string[])(object)rows[0])[1];
+            Console.Write(s_kept + " ");
+            unsafe { put(ref s_kept, some ? pick(s_name) : names.Value[1]); }
+            throw new Exception();
+        }
+        catch { Console.WriteLine(s_kept); }
     }
 
     public static void References<T>(ServiceProvider provider, T[] all, object[] row, T value)

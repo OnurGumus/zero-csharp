@@ -1421,9 +1421,12 @@ test_injection() {
     dir=$(fixture injection injection-lifetime)
     for kind in SCOPE_OUT SCOPE_REF SCOPE_FIELD SCOPE_STATIC SCOPE_ALIAS SCOPE_HOLDER SCOPE_CAPTURE \
                 SCOPE_SAVE SCOPE_IDENTITY SCOPE_FORWARD SCOPE_ARRAY BOX_ARRAY BOX_FIELD BOX_STEP BOX_CAPTURE \
-                BOX_LOCAL BOX_SWITCH BOX_SETTER BOX_EXCHANGE BOX_ALIAS BOX_PARAMETER BOX_ELEMENT; do
+                BOX_LOCAL BOX_SWITCH BOX_SETTER BOX_EXCHANGE BOX_ALIAS BOX_PARAMETER BOX_ELEMENT \
+                BOX_BRANCH BOX_BEFORE BOX_POINTER BOX_POINTED BOX_CLOSED BOX_MADE \
+                BOX_THROW BOX_BETWEEN BOX_JAGGED BOX_CAST BOX_ALIAS_IF BOX_ALIAS_CALL BOX_STEP_ALIAS \
+                BOX_WRAPPER BOX_WRAPPED BOX_HELD BOX_WHOLE BOX_CONDITION BOX_READ BOX_STEP_GENERIC BOX_CONSTRAINT; do
         # Release keeps the values on the stack.
-        case $kind in BOX_LOCAL|BOX_SETTER) app=Release ;; *) app=Debug ;; esac
+        case $kind in BOX_LOCAL|BOX_SETTER|BOX_BRANCH|BOX_BETWEEN|BOX_READ) app=Release ;; *) app=Debug ;; esac
         if run_in "$dir" "injection-$kind" build -c "$app" -p:Case="$kind" ||
            ! grep -q 'ZERO039.*Indirect.*Recover.*ServiceScope' "$LOG"; then
             fail "$name" "missing service scope lifetime diagnostic ($kind)"; return
