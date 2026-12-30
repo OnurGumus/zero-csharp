@@ -310,12 +310,14 @@ def finish(pages):
             shutil.copytree(source, OUTPUT / name, dirs_exist_ok=True)
         else:
             shutil.copyfile(source, OUTPUT / name)
-    # Beacon is a standalone page with its own canvas host, outside the WASI runner.
-    beacon = ROOT / 'bin/wasm/Beacon'
-    if (beacon / 'Beacon.wasm').is_file():
-        (OUTPUT / 'beacon').mkdir(exist_ok=True)
-        for name in ['index.html', 'game.js', 'Beacon.wasm']:
-            shutil.copyfile(beacon / name, OUTPUT / 'beacon' / name)
+    # Both Beacon pages have their own canvas host, outside the WASI runner.
+    for variant in ['', 'fsharp']:
+        beacon = ROOT / 'bin/wasm/Beacon' / variant
+        page = OUTPUT / 'beacon' / variant
+        if (beacon / 'Beacon.wasm').is_file():
+            page.mkdir(parents=True, exist_ok=True)
+            for name in ['index.html', 'game.js', 'Beacon.wasm']:
+                shutil.copyfile(beacon / name, page / name)
     # The search rewrite, from SYNONYMS: each spelling a search may use becomes the indexed words.
     spellings = {typed: indexed for _, indexed, typed_list in SYNONYMS for typed in typed_list}
     (OUTPUT / 'content/search.js').write_text(

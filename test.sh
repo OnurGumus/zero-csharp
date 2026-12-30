@@ -13,7 +13,7 @@
 #
 # Usage:  ./test.sh            native, for this machine (or BFLAT_ARCH)
 #         ./test.sh --wasm     WebAssembly (needs ./setup.sh --wasm)
-#         ./test.sh --wasm Beacon   standalone canvas game (needs Node)
+#         ./test.sh --wasm Beacon   compare the C# and F# canvas games (needs Node)
 #         ./test.sh --wasm TodoMvc  C# and F# pages with both SQLite hosts
 #                              (.NET 11, Node 24, npm, SQLite 3.37+, optional CHROMIUM)
 #         ./test.sh --wasm PixelPost  standalone canvas and browser storage

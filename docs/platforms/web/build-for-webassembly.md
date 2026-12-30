@@ -222,24 +222,42 @@ serve the folder `bin/Debug/zero03/wasm/` from a web server and to open the page
 
 ### A canvas game under 2 KB of WebAssembly
 
-[Play Beacon](https://onurgumus.github.io/zero-csharp/beacon/). Use the arrow keys or
+Play Beacon in [C#](https://onurgumus.github.io/zero-csharp/beacon/) or
+[F#](https://onurgumus.github.io/zero-csharp/beacon/fsharp/). Use the arrow keys or
 hold the edges of the canvas to reach the amber gate. Reload for a different maze.
 
-The [C# game](https://github.com/OnurGumus/zero-csharp/blob/master/web/Beacon/Beacon.cs)
-draws all 640 × 480 pixels, including the map. JavaScript reserves 19 pages of memory,
-passes the keys, elapsed time, buffer address and maze seed to `render`, and displays the
+Both versions draw all 640 × 480 pixels, including the map. Compare the
+[C# source](https://github.com/OnurGumus/zero-csharp/blob/master/web/Beacon/Beacon.cs)
+with the [F# source](https://github.com/OnurGumus/zero-csharp/blob/master/web/Beacon/Beacon.fs).
+In F#, the `MapTile` active pattern matches a coordinate inside the map and
+returns its tile number. Matching both the column and row gives the renderer
+the maze cell to draw.
+
+Both pages use the same JavaScript. It reserves 19 pages of memory, passes the
+keys, elapsed time, buffer address and maze seed to `render`, and displays the
 pixels. The camera stays in the spare bytes after the image.
 
-This example has a special link step in the repository. It exports only `render` and
-memory, skips startup and uses link-time optimization to drop unused runtime code.
-It has no imports. To measure all three files before compression, follow the
-[repository setup](#in-the-zero-csharp-repository) and run
+The repository's link step exports only `render` and memory, skips startup and
+uses link-time optimization to drop unused runtime code. Neither module has
+imports. Follow the [repository setup](#in-the-zero-csharp-repository) and run
+these commands to compare the two games frame by frame and measure their sizes
+before compression.
 
 ```bash
 ./test.sh --wasm Beacon
-wc -c bin/wasm/Beacon/*
+wc -c bin/wasm/Beacon/*.{wasm,js,html}
+wc -c bin/wasm/Beacon/fsharp/*
 python3 -m http.server -d bin/wasm/Beacon
 ```
+
+Open [C#](http://localhost:8000/) or [F#](http://localhost:8000/fsharp/) on the local server.
+
+The [F# proofs](https://github.com/OnurGumus/zero-csharp/blob/master/scripts/prove/beacon/Proofs.fs)
+compare the two versions' walls, collision checks and colours. They also check
+that every open tile except the start has a neighbour to the north or west.
+Each such step brings you closer to the start, so every maze has a way out.
+With the .NET 11 SDK and DotNetProve 0.1.30 installed as a global tool, run
+`scripts/prove/beacon/check.sh` from the repository root.
 
 <a id="whats-different"></a>
 

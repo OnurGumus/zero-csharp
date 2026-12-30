@@ -1,31 +1,59 @@
-// Test the shipped module through its public interface. Read the route from
+// Test both shipped modules through their public interface. Read the route from
 // the rendered map so the test needn't know the maze generator or camera layout.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const read = name => readFileSync(process.argv[2] + "/" + name);
-const wasm = read("Beacon.wasm");
-const js = read("game.js").length;
-const html = read("index.html");
-assert(html.includes("https://github.com/OnurGumus/zero-csharp/blob/master/web/Beacon/Beacon.cs"));
-const total = wasm.length + js + html.length;
-const bytes = n => n.toLocaleString("en-US");
-assert(html.includes(`${bytes(wasm.length)} bytes of WASM`));
-assert(html.includes(`+ ${bytes(js)} JS + ${bytes(html.length)} HTML`));
-assert(html.includes(`${bytes(total)} bytes</b> uncompressed`));
-const game = new WebAssembly.Module(wasm);
-assert.deepEqual(WebAssembly.Module.imports(game), []);
-assert(wasm.length < 2000, "Beacon should fit in 2 KB of uncompressed WASM");
+function load(folder, ext, language, other) {
+    const read = name => readFileSync(process.argv[2] + folder + "/" + name);
+    const wasm = read("Beacon.wasm");
+    const js = read("game.js").length;
+    const html = read("index.html");
+    assert(html.includes(`https://github.com/OnurGumus/zero-csharp/blob/master/web/Beacon/Beacon.${ext}>View ${language} source`));
+    assert(html.includes(`href="${other}">Play in `));
+    const total = wasm.length + js + html.length;
+    const bytes = n => n.toLocaleString("en-US");
+    assert(html.includes(`${bytes(wasm.length)} bytes of WASM`));
+    assert(html.includes(`+ ${bytes(js)} JS + ${bytes(html.length)} HTML`));
+    assert(html.includes(`${bytes(total)} bytes</b> uncompressed`));
+    const game = new WebAssembly.Module(wasm);
+    assert.deepEqual(WebAssembly.Module.imports(game), []);
+    assert(wasm.length < 2000, `Beacon (${language}) should fit in 2 KB of uncompressed WASM`);
 
-const { render, memory } = new WebAssembly.Instance(game).exports;
-const address = memory.grow(19) * 65536;
-const pixels = new Uint32Array(memory.buffer, address, 640 * 480);
+    const { render, memory } = new WebAssembly.Instance(game).exports;
+    const address = memory.grow(19) * 65536;
+    assert.equal(render(0, 0, 0, 0), 0);
+    assert.equal(render(0, 0, 0xffffffff, 0), 0);
+    return {
+        frame: (ms, keys, seed) => render(ms, keys, address, seed),
+        reset: () => new Uint8Array(memory.buffer, address).fill(0),
+        image: Buffer.from(memory.buffer, address, 640 * 480 * 4),
+        size: `${language}: ${wasm.length} bytes WASM, ${total} bytes including HTML and JS`
+    };
+}
+
+const cs = load("", "cs", "C#", "fsharp/");
+const fs = load("/fsharp", "fs", "F#", "../");
+
+function reset() {
+    cs.reset();
+    fs.reset();
+}
+
+// Compare every frame, including turns, collisions and the winning step.
+function render(ms, keys, seed) {
+    const won = cs.frame(ms, keys, seed);
+    assert.equal(fs.frame(ms, keys, seed), won);
+    assert(fs.image.equals(cs.image), `different frames at seed ${seed}, keys ${keys}, ms ${ms}`);
+    return won;
+}
+
+const pixels = new Uint32Array(cs.image.buffer, cs.image.byteOffset, 640 * 480);
 const tile = (x, y) => pixels[(19 + y * 6) * 640 + 19 + x * 6];
 const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 
 function solve(seed) {
-    new Uint8Array(memory.buffer, address).fill(0);
-    const frame = (ms, keys) => render(ms, keys, address, seed);
+    reset();
+    const frame = (ms, keys) => render(ms, keys, seed);
     assert.equal(frame(0, 0), 0);
     assert(pixels.every(pixel => pixel >>> 24 === 255));
     assert.equal(tile(1, 1), 0xffedff57);
@@ -57,7 +85,7 @@ function solve(seed) {
     frame(50, 2);
     assert(pixels.some((pixel, i) => pixel !== stopped[i]));
 
-    new Uint8Array(memory.buffer, address).fill(0);
+    reset();
     let heading = 0, won = 0;
     for (const dir of route) {
         if (dir !== heading) {
@@ -83,13 +111,13 @@ function checkSeams(approach) {
     assert(dark > 0 && dark < 20, `${approach}: ${dark} seam pixels`);
 }
 
-const step = (ms, keys) => render(ms, keys, address, 0);
-new Uint8Array(memory.buffer, address).fill(0);
+const step = (ms, keys) => render(ms, keys, 0);
+reset();
 for (let i = 0; i < 69; i++) step(50, 2);
 step(49.6, 2);
 checkSeams("straight wall");
 
-new Uint8Array(memory.buffer, address).fill(0);
+reset();
 for (let i = 0; i < 7; i++) step(400 * Math.tan(Math.PI / 28), 4);
 for (let i = 0; i < 4; i++) step(50, 2);
 step(35.3, 2);
@@ -97,4 +125,4 @@ checkSeams("diagonal corner");
 for (let i = 0; i < 10; i++) step(50, 2);
 assert.equal(tile(3, 1), 0xffedff57, "slide along the wall");
 
-console.log(`ok   Beacon (${wasm.length} bytes WASM, ${total} bytes including HTML and JS)`);
+console.log(`ok   Beacon (${cs.size}, ${fs.size})`);
