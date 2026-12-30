@@ -11,16 +11,21 @@ a web server, a game for a Commodore 64 or firmware for a Raspberry Pi Pico 2.
 [Port a .NET app](https://onurgumus.github.io/zero-csharp/from-dotnet/index.html) ·
 [Documentation](https://onurgumus.github.io/zero-csharp/)
 
-## Beacon in 1,579 bytes of WebAssembly
+## Beacon in under 2 KB of WebAssembly
 
 <a href="https://onurgumus.github.io/zero-csharp/beacon/"><img align="right" width="27%" src="docs/img/beacon.png" alt="Play Beacon, a first-person maze at sunset"></a>
 
-**[Play Beacon](https://onurgumus.github.io/zero-csharp/beacon/)** · [Read the C# source](web/Beacon/Beacon.cs)
+Both versions generate the maze, check for collisions and draw every pixel of the
+640 × 480 view. Use the arrow keys or hold an edge of the view to reach the amber gate.
 
-Zero C# generates the maze, checks for collisions and draws every pixel of the
-640 × 480 view. With JavaScript and HTML, the whole game is **3,331 bytes
-uncompressed**. Use the arrow keys or hold an edge of the game view to reach
-the amber gate.
+| Play | Source | WebAssembly | With JS and HTML, uncompressed |
+|---|---|---:|---:|
+| [C#](https://onurgumus.github.io/zero-csharp/beacon/) | [Beacon.cs](web/Beacon/Beacon.cs) | 1,579 bytes | 3,366 bytes |
+| [F#](https://onurgumus.github.io/zero-csharp/beacon/fsharp/) | [Beacon.fs](web/Beacon/Beacon.fs) | 1,758 bytes | 3,544 bytes |
+
+Measured with the .NET 10.0.402 SDK. Each page shows its own build size.
+The [F# proofs](scripts/prove/beacon/Proofs.fs) compare the two versions'
+maze walls, collision checks and colours.
 
 <br clear="right">
 

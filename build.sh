@@ -53,7 +53,7 @@
 # ./run.sh --android runs them on a phone or emulator, through adb.
 #
 # Usage:  ./build.sh [--wasm | --dos | --c64 | --cx16 | --pico2 | --r4 | --riscv | --win | --win-arm64 | --mac | --ios | --android | --gpu | --uefi] [Sample ...]
-#         ./build.sh --wasm Beacon           standalone canvas game
+#         ./build.sh --wasm Beacon           standalone canvas game (C# and F#)
 #         ./build.sh --wasm TodoMvc          SDK page (.NET 11, Node 24 and npm)
 #         ./build.sh --wasm PixelPost        standalone canvas with browser storage
 #         ./build.sh --gpu-air [Sample ...]  the GPU build up to AIR, without a Mac (no program)     default: all samples
@@ -1211,6 +1211,13 @@ compile_bitcode() {
     # BITCODE_SOURCES: a program's files instead of the sample's.
     "$BFLAT_DIR/bflat" build-il ${BITCODE_SOURCES:-$(sample_sources "$name")} "${LIB_REFS[@]}" -r "$CORE" -O --stdlib:none "${CSHARP_FLAGS[@]}" "${defines[@]}" -o "$obj/$name.dll"
 
+    compile_il_bitcode "$name" "$obj" "$core" "$optimize" "$@"
+}
+
+# Both bflat and fsc produce an entry assembly for NativeAOT-LLVM.
+compile_il_bitcode() {
+    local name=$1 obj=$2 core=$3 optimize=$4
+    shift 4
     # NativeAOT-LLVM compiles copies in which the objects that C# keeps in
     # hidden static fields stay out of arenas (CompilerCaches.cs). bflat does
     # that itself for native programs.
@@ -1292,23 +1299,51 @@ build_wasm_ir() {
     done
 }
 
+# Run fsc on the host once wasm-ir has built zerocore. Like the SDK's page
+# build, give ILC the F# entry assembly itself so it sees the render export.
+build_beacon_fsharp() {
+    local obj=bin/wasm/obj/BeaconFS sdk=${ZERO_FSHARP_SDK:-}
+    if [ -z "$sdk" ]; then
+        sdk=$(dotnet --list-sdks | awk '{v=$1; d=$2} END {gsub(/[][]/, "", d); print d "/" v}')
+    fi
+    rm -rf "$obj"
+    mkdir -p "$obj"
+    cp "$LIB" "$obj/"
+    ZERO_FSHARP_SDK="$sdk" fsharp/build-core.sh "$CORE" "$obj/BflatLib.dll" "$obj/ref"
+    dotnet "$sdk/FSharp/fsc.dll" --nologo --noframework --targetprofile:netcore \
+        --reflectionfree --optimize+ --deterministic+ --nowarn:75,202 \
+        --metadataversion:v4.0.30319 --target:exe -r:"$obj/ref/System.Runtime.dll" \
+        -r:"$obj/ref/System.Runtime.Extensions.dll" -r:"$obj/ref/FSharp.Core.dll" \
+        --out:"$obj/BeaconFS.dll" web/Beacon/Beacon.fs
+}
+
+# Beacon has one export, no Main startup, managed data or WASI imports.
+# Omit ILC's data and import objects so a dependency fails at link time.
+link_beacon() {
+    local name=$1 page=$2 ext=$3 obj=bin/wasm/obj/$1
+    if [ "$ext" = fs ]; then
+        local LIB_REFS=(-r "$obj/ref/FSharp.Core.dll" -r "$obj/ref/System.Runtime.Extensions.dll")
+        compile_il_bitcode "$name" "$obj" "$WASM_CORE" -O \
+            "--generateunmanagedentrypoints:$name" "--exportsfile:$obj/exports.txt" --export-unmanaged-entrypoints
+    fi
+    "$WASI_SDK/bin/clang" -target wasm32-wasip1 -Wno-override-module -Oz -flto \
+        "$obj/$name".*.bc wasm/runtime.c -nostdlib -Wl,--no-entry,--export=render \
+        -Wl,--strip-all,--compress-relocations,--fatal-warnings -o "bin/wasm/$name.wasm"
+    mkdir -p "$page"
+    cp "bin/wasm/$name.wasm" "$page/Beacon.wasm"
+    cp web/Beacon/wwwroot/game.js "$page/"
+    LC_ALL=C awk -v ext="$ext" -v wasm="$(wc -c < "$page/Beacon.wasm")" \
+        -v js="$(wc -c < "$page/game.js")" -f web/Beacon/sizes.awk \
+        web/Beacon/wwwroot/index.html > "$page/index.html"
+}
+
 build_wasm_link() {
     local name obj bc
     for name in "$@"; do
         obj=bin/wasm/obj/$name
-        # Beacon has one export, no Main startup, managed data or WASI imports.
-        # LTO can drop the unused runtime helpers. Omit ILC's data and import
-        # objects entirely so a new dependency on either fails at link time.
         if [ "$name" = Beacon ]; then
-            "$WASI_SDK/bin/clang" -target wasm32-wasip1 -Wno-override-module -Oz -flto \
-                "$obj/$name".*.bc wasm/runtime.c -nostdlib -Wl,--no-entry,--export=render \
-                -Wl,--strip-all,--compress-relocations,--fatal-warnings -o "bin/wasm/$name.wasm"
-            local page=bin/wasm/$name
-            mkdir -p "$page"
-            cp "bin/wasm/$name.wasm" "web/$name/wwwroot/game.js" "$page/"
-            LC_ALL=C awk -v wasm="$(wc -c < "$page/$name.wasm")" \
-                -v js="$(wc -c < "$page/game.js")" -f "web/$name/sizes.awk" \
-                "web/$name/wwwroot/index.html" > "$page/index.html"
+            link_beacon Beacon bin/wasm/Beacon cs
+            link_beacon BeaconFS bin/wasm/Beacon/fsharp fs
             continue
         fi
         local web=()
@@ -3104,6 +3139,7 @@ case "$TARGET" in
         # between those steps with the same host tool as the SDK.
         build_bitcode_tool
         run wasm-ir "$@"
+        if [[ " $* " == *" Beacon "* ]]; then build_beacon_fsharp; fi
         loops=()
         for name in "$@"; do
             if compgen -G "bin/wasm/obj/$name/*.loops.ll" > /dev/null; then

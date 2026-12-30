@@ -7,6 +7,12 @@ function bytes(n) {
 { template = template $0 "\n" }
 
 END {
+    fs = ext == "fs"
+    sub(/@ROOT@/, fs ? "../../" : "../", template)
+    sub(/@EXT@/, ext, template)
+    sub(/@LANG@/, fs ? "F#" : "C#", template)
+    sub(/@OTHER@/, fs ? "../" : "fsharp/", template)
+    sub(/@ALT@/, fs ? "C#" : "F#", template)
     sub(/@WASM@/, bytes(wasm), template)
     sub(/@JS@/, bytes(js), template)
     page = template
