@@ -2,6 +2,7 @@
 // line marked "warns" must get the warning, and no other line.
 module Program
 
+open Microsoft.Extensions.DependencyInjection
 open System.Threading.Tasks
 
 let arena = Arena.Create 4096un
@@ -27,6 +28,30 @@ let readsInParallel () =
     list.Add 7 |> ignore
     let sums = Array.zeroCreate<int> 100
     Parallel.For(0, 100, sums, fun s i -> s.[i] <- list.Get 0 + i)
+
+type Clock() = class end
+
+let resolve (provider: ServiceProvider) =
+    let work = Task.RunOnThread(fun () -> provider.GetRequiredService<Clock>() |> ignore)
+    provider.GetRequiredService<Clock>() |> ignore
+    work.Wait()
+
+let resolveLocal () =
+    let provider = ServiceCollection().BuildServiceProvider()
+    let work = Task.RunOnThread(fun () -> provider.GetRequiredService<Clock>() |> ignore)
+    provider.GetService<Clock>() |> ignore
+    work.Wait()
+    provider.Dispose()
+
+let close (provider: ServiceProvider) =
+    let work = Task.RunOnThread(fun () -> provider.GetRequiredService<Clock>() |> ignore)
+    provider.Dispose() // warns
+    work.Wait()
+
+let workerCloses (provider: ServiceProvider) =
+    let work = Task.RunOnThread(fun () -> provider.Dispose())
+    provider.GetRequiredService<Clock>() |> ignore // warns
+    work.Wait()
 
 [<EntryPoint>]
 let main _ =

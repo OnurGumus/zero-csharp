@@ -514,10 +514,11 @@ sealed class Capture
         // A load of a local or argument a thread was given a copy of.
         // Not under a lock when the thread's lambda takes one too: it's
         // taken to be the same lock. (Which lock isn't followed.)
-        void Used(FlowState s, string src)
+        void Used(FlowState s, string src, int load = -1)
         {
             foreach (Hand hand in s.Handed.Keys)
-                if (hand.Target == src && !(s.Held > 0 && hand.Locked))
+                if (hand.Target == src && !(s.Held > 0 && hand.Locked) &&
+                    !(hand.ResolvesOnly && load >= 0 && IsResolutionCall(_m, _il, load)))
                     Report($"uses {hand.What} after giving it to a thread (Task.RunOnThread), before waiting for that thread");
         }
 
@@ -541,8 +542,8 @@ sealed class Capture
             int op = i.Op;
             switch (op)
             {
-                case >= 0x02 and <= 0x05: Used(s, "arg:" + (op - 0x02)); s.Stack.Add(LoadArg(s, op - 0x02)); return true; // ldarg.0-3
-                case 0x0E or 0xFE09: Used(s, "arg:" + i.Operand); s.Stack.Add(LoadArg(s, i.Operand)); return true;    // ldarg
+                case >= 0x02 and <= 0x05: Used(s, "arg:" + (op - 0x02), n); s.Stack.Add(LoadArg(s, op - 0x02)); return true; // ldarg.0-3
+                case 0x0E or 0xFE09: Used(s, "arg:" + i.Operand, n); s.Stack.Add(LoadArg(s, i.Operand)); return true;    // ldarg
                 case 0x0F or 0xFE0A: // ldarga
                     Used(s, "arg:" + i.Operand);
                     s.Stack.Add(HandOffRun && i.Operand < _parameters.Length && _parameters[i.Operand] == SignatureTypeCode.SZArray
@@ -582,8 +583,8 @@ sealed class Capture
                     s.Stack.Add(array.Kind == VKind.Shared && !data ? new V(VKind.Shared, Key: Path(array.Key, "[]")) : V.Plain);
                     return true;
                 }
-                case >= 0x06 and <= 0x09: Used(s, "loc:" + (op - 0x06)); s.Stack.Add(LoadLocal(s, op - 0x06)); return true; // ldloc.0-3
-                case 0x11 or 0xFE0C: Used(s, "loc:" + i.Operand); s.Stack.Add(LoadLocal(s, i.Operand)); return true;  // ldloc
+                case >= 0x06 and <= 0x09: Used(s, "loc:" + (op - 0x06), n); s.Stack.Add(LoadLocal(s, op - 0x06)); return true; // ldloc.0-3
+                case 0x11 or 0xFE0C: Used(s, "loc:" + i.Operand, n); s.Stack.Add(LoadLocal(s, i.Operand)); return true;  // ldloc
                 case 0x12 or 0xFE0D: Used(s, "loc:" + i.Operand); s.Stack.Add(new V(VKind.LocalAddress, Local: i.Operand)); return true; // ldloca
                 case >= 0x0A and <= 0x0D: Store(s, op - 0x0A, Pop(s)); return true;                                     // stloc.0-3
                 case 0x13 or 0xFE0E: Store(s, i.Operand, Pop(s)); return true;                                          // stloc
@@ -915,7 +916,8 @@ sealed class Capture
             if (newobj)
             {
                 if (HandOffRun && IsDelegateCtor(callee) && args.Length == 2 && args[1].Kind == VKind.Fn)
-                    result = new V(VKind.Delegate, Key: args[0].Kind == VKind.Obj ? args[0].Key : null, Token: args[1].Token);
+                    result = new V(VKind.Delegate, Key: args[0].Kind == VKind.Obj ? args[0].Key : args[0].Src,
+                        Token: args[1].Token);
                 else if (HandOffRun && result.Kind == VKind.Plain)
                 {
                     result = new V(VKind.Obj, Key: "new@" + i.Offset);
@@ -999,6 +1001,13 @@ sealed class Capture
                 V d = args[0];
                 if (d.Kind != VKind.Delegate || d.Key is null || _m.ResolveCallee(d.Token).Targets is not [var body])
                     return;
+                // F# can compile (fun () -> provider.Dispose()) directly
+                // to a bound delegate, without a closure field to follow.
+                if (body.Module.MethodName(body.Handle) == "Microsoft.Extensions.DependencyInjection.ServiceProvider::Dispose")
+                {
+                    s.Handed[new Hand(d.Key, "provider", _il[n].Offset)] = ImmutableHashSet<TaskSlot>.Empty;
+                    return;
+                }
                 foreach (string[] path in _c.GuardedFieldsUsed(body))
                 {
                     string key = d.Key;
@@ -1212,6 +1221,14 @@ sealed class Capture
         signature.ReadByte();
         if (signature.ReadSignatureTypeCode() != SignatureTypeCode.TypeHandle ||
             m.TypeName(signature.ReadTypeHandle()) != di + "ServiceProvider") return false;
+        return IsResolutionCall(m, il, n);
+    }
+
+    // For a closure copy, the field in the worker has already established
+    // the provider type. Its original argument or local can resolve too.
+    static bool IsResolutionCall(Module m, Instruction[] il, int n)
+    {
+        const string di = "Microsoft.Extensions.DependencyInjection.";
         // The non-generic overloads put typeof(T) above the receiver.
         int next = n + 1;
         if (next + 1 < il.Length && il[next].Op == 0xD0 && il[next + 1].Op == 0x28 &&
