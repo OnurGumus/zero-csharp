@@ -79,7 +79,7 @@ prove() {
 # The manifest tool omits MustThrow and ConcurrentProve. Require a positive verdict
 # for each requested width even if the newer tool exits successfully.
 extra_specs="ClearRejectsNull ReverseRejectsNull ReverseTypedRejectsNull ParallelRejectsChange CountRejectsOverflow"
-extra_specs+=" ImmutableInitializeOnce ImmutableUpdateRetry"
+extra_specs+=" ImmutableInitializeOnce ImmutableUpdateRetry ParallelSetClaims SetExcludesGrowth"
 prove_extra() {
     local name=$1 width
     "${DOTNET_PROVE:-$HOME/.dotnet/tools/dotnet-prove}" "$out/Specs.dll" --no-neighbours \
