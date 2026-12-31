@@ -93,7 +93,11 @@ public class Collection<T> : IList<T>, IReadOnlyList<T>
         ArgumentOutOfRangeException.ThrowIfNegative(index);
         if (array.Length - index < _count)
             throw new ArgumentException("Destination array was not long enough. Check the destination index, length, and the array's lower bounds.", "destinationArray");
-        new ReadOnlySpan<T>(_items, 0, _count).CopyTo(new Span<T>(array, index, _count));
+#if ZERO_DOTNET
+        Array.Copy(_items, 0, array, index, _count);
+#else
+        ArrayTypeCheck.CopyInto(new ReadOnlySpan<T>(_items, 0, _count), array, index);
+#endif
     }
 
     bool ICollection<T>.IsReadOnly => false;

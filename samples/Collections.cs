@@ -220,6 +220,11 @@ public static class Program
 
     public static int Main()
     {
+        // The destination can have a more specific element type.
+        object[] strings = new string[2];
+        new System.Collections.ObjectModel.Collection<object> { "copied" }.CopyTo(strings, 1);
+        if (strings[0] != null || (string)strings[1] != "copied") return 99;
+
         Arena arena = Arena.Create(64 * 1024);
         if (!arena.IsCreated)
             return 1;
