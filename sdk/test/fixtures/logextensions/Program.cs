@@ -207,6 +207,18 @@ using (var factory = new LoggerFactory())
 }
 foreach (string line in own.Lines) Console.WriteLine(line);
 
+var failure = new InvalidOperationException("cannot save",
+    new System.IO.IOException("bad file", new FormatException("not a date")));
+Part("nested exceptions", b => b.AddConsole(), f =>
+{
+    var log = f.CreateLogger("Orders");
+    log.LogError(failure, "save");
+    log.LogError(new ArgumentException(""), "empty");
+});
+Part("nested JSON", b => b.AddJsonConsole(), f => f.CreateLogger("Orders").LogError(failure, "save"));
+Part("nested single line", b => b.AddSimpleConsole(o => o.SingleLine = true),
+    f => f.CreateLogger("Orders").LogError(failure, "save"));
+
 // A logger can pass messages on with a text of its own.
 Part("another text", b => b.AddJsonConsole(o => o.IncludeScopes = true), f =>
 {
@@ -352,7 +364,7 @@ static async Task Inner(ILogger log)
 }
 
 // Each is only ever logged: its names must still be there.
-// Zero mode writes an exception's message, .NET its ToString().
+// A custom exception without a built-in type name falls back to Message.
 sealed class Failed() : Exception("failed") { public override string ToString() => Message; }
 
 enum Stage { New, Sent }

@@ -6,7 +6,7 @@ info: both[0]
       1 7 1.5 1 (null)
 warn: both[0]
       Failed order 1
-      from before the scope
+      System.InvalidOperationException: from before the scope
 fail: both[7]
       Paid order 1
 info: both[1]
@@ -23,7 +23,7 @@ info: both[0]
       2 7 1.5 2 (null)
 warn: both[0]
       Failed order 2
-      from before the scope
+      System.InvalidOperationException: from before the scope
 fail: both[7]
       Paid order 2
 info: both[2]
@@ -40,7 +40,7 @@ info: both[0]
       3 7 1.5 3 (null)
 warn: both[0]
       Failed order 3
-      from before the scope
+      System.InvalidOperationException: from before the scope
 fail: both[7]
       Paid order 3
 info: both[3]
@@ -55,7 +55,7 @@ info: both[0]
       Reading 4x2
 fail: both[0]
       Too short
-      string.Substring: out of range
+      System.ArgumentOutOfRangeException: string.Substring: out of range
 Information 0/ Sent order 1 
   Name=order 1
   {OriginalFormat}=Sent {Name}
@@ -216,7 +216,7 @@ Information 8/text 1 made in the scope no values
 Asking 20
 fail: own[0]
       With an allocator of its own
-      from before the scope
+      System.InvalidOperationException: from before the scope
 Information 0/ Sent order 9 
   Name=order 9
   {OriginalFormat}=Sent {Name}

@@ -365,8 +365,11 @@ On .NET, `IKeepsNothing` does nothing, so the line with the class name can stay 
 
 ## What differs from .NET
 
-- **Type names are missing.** An exception is written as its message, without `System.InvalidOperationException:`
-  before it, and with offsets instead of a stack trace of method names.
+- **Exception names.** From SDK 0.30.0 the console prints the type and message of built-in exceptions
+  from zerocore and BflatLib, including each inner exception. For example, a failed save might show
+  `System.InvalidOperationException: cannot save` followed by `---> System.FormatException: bad day`.
+  Exceptions defined by the application or other packages show their message alone. The native console
+  uses offsets for stack traces and does not call custom `ToString()` overrides.
 - **The console writes at once.** .NET writes from a thread of its own, a little later. Here the line is out when the
   call returns.
 - **`NaN` and infinity in JSON** are written as text: `"NaN"`. .NET 11.0 throws an exception for them; its next

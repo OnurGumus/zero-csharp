@@ -282,6 +282,21 @@ disposed
 N Trace shown
   {OriginalFormat}=shown
 disposed
+== nested exceptions
+fail: Orders[0]
+      save
+      System.InvalidOperationException: cannot save
+       ---> System.IO.IOException: bad file
+       ---> System.FormatException: not a date
+         --- End of inner exception stack trace ---
+         --- End of inner exception stack trace ---
+fail: Orders[0]
+      empty
+      System.ArgumentException
+== nested JSON
+{"EventId":0,"LogLevel":"Error","Category":"Orders","Message":"save","Exception":"System.InvalidOperationException: cannot save\n ---\u003E System.IO.IOException: bad file\n ---\u003E System.FormatException: not a date\n   --- End of inner exception stack trace ---\n   --- End of inner exception stack trace ---","State":{"{OriginalFormat}":"save"}}
+== nested single line
+fail: Orders[0] save System.InvalidOperationException: cannot save  ---> System.IO.IOException: bad file  ---> System.FormatException: not a date    --- End of inner exception stack trace ---    --- End of inner exception stack trace ---
 == another text
 {"EventId":0,"LogLevel":"Information","Category":"T","Message":"mine: number 1 b","State":{"Message":"number 1 b","A":1,"B":"b","{OriginalFormat}":"number {A} {B}"},"Scopes":[]}
 {"EventId":0,"LogLevel":"Information","Category":"T","Message":"mine: plain","State":{"Message":"plain","{OriginalFormat}":"plain"},"Scopes":[]}
