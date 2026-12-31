@@ -15,7 +15,7 @@ The project needs three things: `wasm` as the [target](../../reference/glossary.
 a page, and the HTTP package. You need SDK 0.23.0 or later. This is the whole file `Page.csproj`:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.29.1">
+<Project Sdk="ZeroCSharp.Sdk/0.30.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>

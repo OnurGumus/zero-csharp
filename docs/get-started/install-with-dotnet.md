@@ -261,7 +261,7 @@ You don't have to change this file for the tutorial. This is `Hello.csproj` with
 project's file also lists `Program.fs`:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.29.1">
+<Project Sdk="ZeroCSharp.Sdk/0.30.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
