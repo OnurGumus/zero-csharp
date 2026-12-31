@@ -226,10 +226,11 @@ namespace Microsoft.Extensions.Logging.Console
 
         static bool IsHarmful(char c) => char.IsControl(c) && c is not ('\t' or '\n' or '\r');
 
-        // .NET starts with the class's name, which isn't in the program here.
         static string Describe(Exception exception, Caller caller)
         {
             string text = caller.Message(exception), line = Environment.NewLine;
+            if (ExceptionNames.Of(exception.GetType()) is { } name)
+                text = string.IsNullOrEmpty(text) ? name : name + ": " + text;
             if (exception.InnerException is { } inner)
                 text += line + " ---> " + Describe(inner, caller) + line + "   --- End of inner exception stack trace ---";
             return exception.StackTrace is { } trace ? text + line + "   " + trace : text;

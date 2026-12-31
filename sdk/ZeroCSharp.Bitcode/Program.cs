@@ -20,6 +20,7 @@
 //   zero-bitcode cuda-kernels, cuda-clang       the same for NVIDIA GPUs (Cuda.cs)
 //   zero-bitcode native-objects, native-clang   a project's own C and assembly for
 //                                               the targets bflat links (Desktop.cs)
+//   zero-bitcode exception-names REFDIR OUT.cs  names for the console logger
 //   zero-bitcode feature-switches OUT DLL...    the [FeatureSwitchDefinition] names in
 //                                               assemblies (FeatureSwitches.cs)
 //   zero-bitcode macho-platform OBJ PLATFORM MINOS  a macOS object marked as built
@@ -239,6 +240,9 @@ static class Program
                     return 0;
                 case "debug-statics":
                     DebugStatics.Run(args[1..]);
+                    return 0;
+                case "exception-names" when args.Length == 3:
+                    ExceptionNames.Write(args[1], args[2]);
                     return 0;
                 case "feature-switches" when args.Length >= 2:
                     FeatureSwitches.Run(args[1..]);

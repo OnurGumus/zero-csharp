@@ -122,6 +122,9 @@ for library in Configuration Compression DependencyInjection Logging Extensions.
     rm -rf "$dest" && mkdir -p "$dest"
     sed "s/@ZERO_SDK_VERSION@/$version/g" "sdk/$id/$id.csproj" > "$dest/$id.csproj"
     cp sdk/"$id"/*.cs "sdk/$id/README.md" "$stage/nuget.config" "$dest/"
+    if [ "$library" = Extensions.Logging ]; then
+        dotnet "$payload/tools/zero-bitcode/zero-bitcode.dll" exception-names "$payload/ref" "$dest/ExceptionNames.cs"
+    fi
     if [ "$library" = Http ]; then
         cp "sdk/$id/zero-http.js" "sdk/$id/$id.targets" "$dest/"
     fi
