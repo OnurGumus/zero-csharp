@@ -263,7 +263,8 @@ These formats are accepted:
 - Dates with numbers only, in the order of month and day that the culture uses. Write the year with
   four digits.
 - Dates such as `1 Dec 2026`.
-- For a `TimeOnly`: `09:30`, `09:30:15.5` or `9:30 PM`.
+- For a `TimeOnly`: `09:30`, `09:30:15.5` or `9:30 PM`. A format provider can also
+  supply its own time separator and AM and PM designators.
 - For a `TimeSpan`: a number of days (`90`), `hh:mm`, or `[d.]hh:mm:ss[.fffffff]`.
 
 .NET accepts more than this. `ParseExact`, the style flags and the full set of
@@ -581,7 +582,7 @@ On all larger machines use `DateTime`. It can do everything `CalendarTime` does,
 
 ## What's different from .NET
 
-- **No `ParseExact` and no `TimeOnly.Parse`.** `Parse` and `TryParse` read the
+- **No `ParseExact`.** `Parse` and `TryParse` read the
   [formats listed above](#read-a-date-from-text).
 - **No time zone database.** `FindSystemTimeZoneById` knows `"UTC"` and the local zone's `Id`.
   `CreateCustomTimeZone` makes zones with a fixed offset.

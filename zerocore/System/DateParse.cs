@@ -154,20 +154,20 @@ namespace System
         }
 
         // iso: after a T, which wants 09:30 and not 9:30, 9 PM or 09:30 AM.
-        bool Clock(bool iso, out long ticks)
+        bool Clock(bool iso, out long ticks, DateTimeFormatInfo? format = null)
         {
             ticks = 0;
             int digits = iso ? 2 : 1, h = ReadDigits(digits);
             if (h < 0 || h > 24) return false;
             int m = 0, s = 0;
-            bool minutes = Colon();
+            bool minutes = Colon(format);
             if (iso && !minutes) return false;
             if (minutes)
             {
                 m = ReadDigits(digits);
                 if (m < 0 || m >= 60) return false;
             }
-            if (minutes && Colon())
+            if (minutes && Colon(format))
             {
                 s = ReadDigits(digits);
                 if (s < 0 || s >= 60) return false;
@@ -187,8 +187,8 @@ namespace System
                 }
             }
             Spaces();
-            bool pm = Word("PM");
-            if (pm || Word("AM"))
+            bool pm = format != null && Word(format.PMDesignator) || Word("PM");
+            if (pm || format != null && Word(format.AMDesignator) || Word("AM"))
             {
                 if (iso) return false;
                 // 13:00 PM is one o'clock, but there's no 13:00 AM.
@@ -202,11 +202,11 @@ namespace System
         }
 
         // White space may be on both sides of it.
-        bool Colon()
+        bool Colon(DateTimeFormatInfo? format)
         {
             int start = _at;
             Spaces();
-            if (Take(':'))
+            if (format != null && Word(format.TimeSeparator) || Take(':'))
             {
                 Spaces();
                 return true;
@@ -216,9 +216,9 @@ namespace System
         }
 
         // A time alone: 24:00 is midnight.
-        internal bool ReadTime(out long ticks)
+        internal bool ReadTime(IFormatProvider? provider, out long ticks)
         {
-            if (!Digit(Peek) || !Clock(false, out ticks) || !End())
+            if (!Digit(Peek) || !Clock(false, out ticks, DateTimeFormatInfo.GetInstance(provider)) || !End())
             {
                 ticks = 0;
                 return false;
@@ -371,10 +371,9 @@ namespace System
         public static bool TryParse(ReadOnlySpan<char> s, out TimeOnly result) =>
             TryParse(s, null, out result);
 
-        // The provider changes nothing: every time is read with colons, AM and PM.
         public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider? provider, out TimeOnly result)
         {
-            bool ok = new DateReader(s).ReadTime(out long ticks);
+            bool ok = new DateReader(s).ReadTime(provider, out long ticks);
             result = new TimeOnly(ticks);
             return ok;
         }

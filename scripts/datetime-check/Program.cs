@@ -346,6 +346,12 @@ static class Program
             Same("TimeOnly.TryParse", text, () => Z.TimeOnly.TryParse(text, out var t) + t.ToString("O"),
                 () => S.TimeOnly.TryParse(text, out var t) + t.ToString("O"));
         }
+        var zclock = new Z.DateTimeFormatInfo { AMDesignator = "morning", PMDesignator = "evening", TimeSeparator = "~" };
+        var sclock = new S.Globalization.DateTimeFormatInfo { AMDesignator = "morning", PMDesignator = "evening", TimeSeparator = "~" };
+        foreach (string text in new[] { "9:30 evening", "9~30 evening", "9~30:00 morning", "9:30 PM", "9:30 AM", "9 PM", "9 morning",
+            "9~30~45 EvENing", "9:30 ev", "9:30pm" })
+            Same("TimeOnly.TryParse with a provider", text, () => Z.TimeOnly.TryParse(text, zclock, out var t) + t.ToString("O"),
+                () => S.TimeOnly.TryParse(text, sclock, out var t) + t.ToString("O"));
         foreach (string text in new[] { null, "", "bad", "0", "-1", "12:34", "24:00", "24:00:00",
             "1:2:3:4", "1.02:03:04.5", "-00:00:00.0000001", "00:00:00.12345678",
             "1 :02", "00:00:00.0268435455", "00:00:00.0268435456", "00:00:00.0500000000",
