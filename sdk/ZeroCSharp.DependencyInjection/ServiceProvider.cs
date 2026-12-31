@@ -26,6 +26,8 @@ using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ZeroCSharp.Extensions.Options")]
+
 namespace Microsoft.Extensions.DependencyInjection
 {
     public class ServiceProviderOptions
@@ -341,14 +343,58 @@ namespace Microsoft.Extensions.DependencyInjection
         static readonly CatchAction<Making> s_make = static (ref Making m) =>
         {
             m.Made = m.Scope.Make(m.Service);
+            KeepOpened(m.Service.Name, m.Keep);
+        };
+
+        static void KeepOpened(string service, bool keep)
+        {
             // It would run when the caller's Catch.Run fails, perhaps after
             // this scope's memory, which the callback is in, is gone.
             if (Catch.Tracker.s_instance!.HasCallbacks())
                 throw new InvalidOperationException(
-                    "The constructor or factory of '" + m.Service.Name
+                    "The constructor or factory of '" + service
                     + "' left a Catch.Defer callback. Clean up in the service's Dispose, or cancel the callback.");
-            if (m.Keep) Catch.Tracker.s_instance!.KeepOpened();
-        };
+            if (keep) Catch.Tracker.s_instance!.KeepOpened();
+        }
+
+        // For a service that makes objects later than in its constructor, and
+        // keeps them (IOptions<T>): they need the same memory, and an arena's
+        // one lock, not another beside it. own is for a provider on the heap.
+        internal Lock LockFor(Lock own) => _serial ? _gate : own;
+
+        struct Later<T>
+        {
+            internal T State;
+            internal CatchAction<T> Make;
+            internal string Name;
+        }
+
+        // Under that lock. As for a constructor, the exception is returned: in
+        // this memory, for the service to keep. Leave gives what to throw.
+        internal Exception? MakeLater<T>(ref T state, CatchAction<T> make, string name)
+        {
+            Arena.AllocatorSetting outer = Arena.CurrentAllocator();
+            bool away = !Same(outer, _home);
+            if (away) Arena.SetAllocator(_home);
+            Exception? error = null;
+            if (!HasRecovery()) make(ref state);
+            else
+            {
+                var later = new Later<T> { State = state, Make = make, Name = name };
+                error = Catch.Run(ref later, static (ref Later<T> l) =>
+                {
+                    l.Make(ref l.State);
+                    KeepOpened(l.Name, true);
+                });
+                state = later.State;
+            }
+            if (away) Arena.SetAllocator(outer);
+            return error;
+        }
+
+        // Under the lock, too. Whoever catches it may close the scope first.
+        internal Exception Leave(Exception error) =>
+            _isRoot || Same(Arena.CurrentAllocator(), _home) ? error : Catch.PromoteFromScope(_memory, error);
 
         // Under the lock. A constructor's exception is returned, so that the lock
         // is left before it is thrown on: this memory may be gone when an

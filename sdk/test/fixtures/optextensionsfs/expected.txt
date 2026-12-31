@@ -1,0 +1,14 @@
+smtp.shop 2525 High 7
+default,first 10 Shop
+s 3 a,b
+t 4
+half a record: Cannot create instance of type 'Program+Fixed' because parameter 'count' has no matching config. Each parameter in the constructor that does not have a default value must have a corresponding config entry.
+1 2
+2526
+Shop
+bad number: Failed to convert configuration value 'many' at 'Port' to type 'System.Int32'.
+smtp.shop! 2526
+at 9
+validation: Size is too small
+send by smtp.shop! from by code
+F# options passed

@@ -28,6 +28,9 @@ public static class Program
             return 4;
         if (DateOnly.Parse("29 Feb 2024".AsSpan(), CultureInfo.InvariantCulture) != day)
             return 5;
+        if (TimeOnly.Parse("9:30 PM") != new TimeOnly(21, 30) || TimeOnly.Parse(" 09:30:15.5 ").Millisecond != 500 ||
+            TimeOnly.Parse("24:00") != TimeOnly.MinValue || TimeOnly.TryParse("2024-02-29 09:30", out _) || TimeOnly.TryParse("9", out _))
+            return 6;
         return 0;
     }
 }

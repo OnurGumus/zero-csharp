@@ -1,0 +1,10 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ZeroDotnetTypes>Net</ZeroDotnetTypes>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ZeroCSharp.Extensions.Options" Version="$(ZeroSdkVersion)" />
+  </ItemGroup>
+</Project>

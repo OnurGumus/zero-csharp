@@ -1,21 +1,47 @@
 #nullable enable annotations
 using System;
-using System.Globalization;
+using Microsoft.Extensions.Configuration.Binding;
 
 namespace Microsoft.Extensions.Configuration;
 
-// The compiler specializes value types. An application reading only ints
-// doesn't need the decimal or floating-point parsers.
+/// <summary>Settings as values and as classes of the program. The rules are in SettingsType.cs.</summary>
 public static class ConfigurationBinder
 {
-    // bool.Parse ignores whitespace and NULs interleaved at either edge.
-    // Other scalar converters have their own rules for NULs.
-    static string TrimBoolean(string value)
+    /// <summary>The section as a T: null, or 0 for an int, if there is nothing in it.</summary>
+    public static T? Get<T>(this IConfiguration configuration) => Get<T>(configuration, null);
+
+    public static T? Get<T>(this IConfiguration configuration, Action<BinderOptions>? configureOptions)
     {
-        int start = 0, end = value.Length;
-        while (start < end && (value[start] == '\0' || char.IsWhiteSpace(value[start]))) start++;
-        while (end > start && (value[end - 1] == '\0' || char.IsWhiteSpace(value[end - 1]))) end--;
-        return value.Substring(start, end - start);
+        ArgumentNullException.ThrowIfNull(configuration);
+        var place = new Place<T>();
+        SettingsType<T>.Get().Bind(ref place, configuration, Options(configureOptions), false);
+        return place.Has ? place.Value : default;
+    }
+
+    // .NET's takes an object and asks it for its class.
+    /// <summary>Fills the properties of an object that is there.</summary>
+    public static void Bind<T>(this IConfiguration configuration, T? instance) where T : class =>
+        Bind(configuration, instance, null);
+
+    public static void Bind<T>(this IConfiguration configuration, string key, T? instance) where T : class =>
+        Bind(configuration.GetSection(key), instance, null);
+
+    public static void Bind<T>(this IConfiguration configuration, T? instance, Action<BinderOptions>? configureOptions)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        if (instance == null) return;
+        if (instance.GetType() != typeof(T) &&
+            SettingsType.BindObject(instance, SettingsType<T>.Get().FillsGiven, configuration, Options(configureOptions))) return;
+        var place = Place<T>.Holding(instance, true);
+        SettingsType<T>.Get().Bind(ref place, configuration, Options(configureOptions), false);
+    }
+
+    static BinderOptions Options(Action<BinderOptions>? configure)
+    {
+        var options = new BinderOptions();
+        configure?.Invoke(options);
+        return options;
     }
 
     public static T? GetValue<T>(this IConfiguration configuration, string key) =>
@@ -23,88 +49,17 @@ public static class ConfigurationBinder
 
     public static T GetValue<T>(this IConfiguration configuration, string key, T defaultValue)
     {
+        ArgumentNullException.ThrowIfNull(configuration);
+        // Without the section, an object that each call would leave behind.
         string? value = configuration[key];
         if (value == null) return defaultValue;
         if (typeof(T) == typeof(string)) return (T)(object)value;
-        var culture = CultureInfo.InvariantCulture;
-        string text = typeof(T) == typeof(bool) ? TrimBoolean(value) : value.Trim();
-        if (typeof(T) == typeof(bool))
-        {
-            if (text.Equals("true", StringComparison.OrdinalIgnoreCase)) return (T)(object)true;
-            if (text.Equals("false", StringComparison.OrdinalIgnoreCase)) return (T)(object)false;
-        }
-        else if (typeof(T) == typeof(double))
-        {
-            if (double.TryParse(text, NumberStyles.Float, culture, out var n)) return (T)(object)n;
-        }
-        else if (typeof(T) == typeof(float))
-        {
-            if (float.TryParse(text, NumberStyles.Float, culture, out var n)) return (T)(object)n;
-        }
-        else if (typeof(T) == typeof(decimal))
-        {
-            if (decimal.TryParse(text, NumberStyles.Float, culture, out var n)) return (T)(object)n;
-        }
-        else if (typeof(T) == typeof(TimeSpan))
-        {
-            if (TimeSpan.TryParse(text, culture, out var n)) return (T)(object)n;
-        }
-        else if (typeof(T) == typeof(Guid))
-        {
-            if (Guid.TryParse(text, out var n)) return (T)(object)n;
-        }
-        else
-        {
-            NumberStyles style = NumberStyles.Integer;
-            if (text.StartsWith('#') || text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
-                || text.StartsWith("&h", StringComparison.OrdinalIgnoreCase))
-            {
-                // The binder strips its prefix, then Convert.ToInt32(..., 16)
-                // accepts an optional '+' and 0x, with no intervening spaces.
-                int start = text[0] == '#' ? 1 : 2;
-                if (start < text.Length && text[start] == '+') start++;
-                if (text.Length - start >= 2 && text[start] == '0' &&
-                    (text[start + 1] == 'x' || text[start + 1] == 'X')) start += 2;
-                style = NumberStyles.AllowHexSpecifier;
-                text = text.Substring(start);
-                // TryParse tolerates trailing NULs, unlike base-16 conversion.
-                if (text.IndexOf('\0') >= 0) text = "";
-            }
-            if (typeof(T) == typeof(int))
-            {
-                if (int.TryParse(text, style, culture, out var n)) return (T)(object)n;
-            }
-            else if (typeof(T) == typeof(long))
-            {
-                if (long.TryParse(text, style, culture, out var n)) return (T)(object)n;
-            }
-            else if (typeof(T) == typeof(short))
-            {
-                if (short.TryParse(text, style, culture, out var n)) return (T)(object)n;
-            }
-            else if (typeof(T) == typeof(sbyte))
-            {
-                if (sbyte.TryParse(text, style, culture, out var n)) return (T)(object)n;
-            }
-            else if (typeof(T) == typeof(uint))
-            {
-                if (uint.TryParse(text, style, culture, out var n)) return (T)(object)n;
-            }
-            else if (typeof(T) == typeof(ulong))
-            {
-                if (ulong.TryParse(text, style, culture, out var n)) return (T)(object)n;
-            }
-            else if (typeof(T) == typeof(ushort))
-            {
-                if (ushort.TryParse(text, style, culture, out var n)) return (T)(object)n;
-            }
-            else if (typeof(T) == typeof(byte))
-            {
-                if (byte.TryParse(text, style, culture, out var n)) return (T)(object)n;
-            }
-            else throw new NotSupportedException("Unsupported configuration type for '" + key + "'.");
-        }
-        throw new InvalidOperationException("Failed to convert configuration value at '" +
-            configuration.GetSection(key).Path + "'.");
+        if (Scalars.NameOf<T>() is { } name)
+            return Scalars.TryRead(value, out T? result) ? result! : throw new InvalidOperationException(
+                "Failed to convert configuration value '" + value + "' at '" + configuration.GetSection(key).Path + "' to type '" + name + "'.",
+                Scalars.NotValid(value, name));
+        // An enum, an int? or a Uri, which the build writes down as for Get<T>.
+        var place = new Place<T>();
+        return SettingsType<T>.Get().Convert(ref place, value, new SettingPath(configuration, key)) && place.Has ? place.Value! : default!;
     }
 }

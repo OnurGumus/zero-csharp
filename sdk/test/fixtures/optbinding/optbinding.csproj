@@ -1,0 +1,12 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ZeroDotnetTypes>Net</ZeroDotnetTypes>
+    <!-- For the program built for .NET: it reads a culture by name. -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ZeroCSharp.Configuration" Version="$(ZeroSdkVersion)" />
+  </ItemGroup>
+</Project>

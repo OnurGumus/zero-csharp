@@ -13,6 +13,7 @@
 #   ZeroCSharp.Data, ZeroCSharp.Data.Sqlite and ZeroCSharp.Data.PostgreSql
 #   ZeroCSharp.Logging           JSON Lines for zero03 and, with SDK 11, .NET 11
 #   ZeroCSharp.Extensions.Logging  Microsoft.Extensions.Logging's API: ILogger<T>, levels, the console
+#   ZeroCSharp.Extensions.Options  Microsoft.Extensions.Options' API: IOptions<T>, Configure, Validate
 #   ZeroCSharp.Script            ZeroScript for zero03 and, with SDK 11, .NET 11
 #   ZeroCSharp.Templates         dotnet new zero, zerolib, zerollama, zerosdl, zeropico, zerotodo and zerogpu
 #
@@ -109,6 +110,9 @@ dotnet_side() {
             sdk/dotnet-side.py "$package" Microsoft.Extensions.DependencyInjection=11.0.0 ;;
         MemoryCache)
             sdk/dotnet-side.py "$package" Microsoft.Extensions.Caching.Memory=11.0.0 ;;
+        Extensions.Options)
+            sdk/dotnet-side.py "$package" Microsoft.Extensions.Options.ConfigurationExtensions=11.0.0 \
+                ZeroCSharp.{Configuration,DependencyInjection}="$version" ;;
         Extensions.Logging)
             dotnet build -c Release -v:q -nologo "$net/ZeroCSharp.$1.csproj" -p:ZeroSdkVersion="$version"
             sdk/dotnet-side.py "$package" --dll "$net/bin/Release/net11.0/ZeroCSharp.$1.dll" \
@@ -116,7 +120,7 @@ dotnet_side() {
     esac
 }
 # Pack Pipelines, Http, HttpServer and Authentication in dependency order.
-for library in Configuration Compression DependencyInjection Logging Extensions.Logging MemoryCache Pipelines Http HttpServer Authentication Data Data.Sqlite Data.PostgreSql; do
+for library in Configuration Compression DependencyInjection Logging Extensions.Logging Extensions.Options MemoryCache Pipelines Http HttpServer Authentication Data Data.Sqlite Data.PostgreSql; do
     id=ZeroCSharp.$library
     dest=sdk/$id/obj/stage
     rm -rf "$dest" && mkdir -p "$dest"

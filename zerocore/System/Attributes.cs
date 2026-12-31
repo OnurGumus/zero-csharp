@@ -42,6 +42,9 @@ namespace System
         public ObsoleteAttribute() { }
         public ObsoleteAttribute(string message) { }
         public ObsoleteAttribute(string message, bool error) { }
+        /// <summary>The warning's own number, for the compiler: CS0618 without it.</summary>
+        public string? DiagnosticId { get; set; }
+        public string? UrlFormat { get; set; }
     }
 
     public sealed class ParamArrayAttribute : Attribute { }

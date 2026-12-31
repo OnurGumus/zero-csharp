@@ -1,6 +1,6 @@
 ---
 title: Log messages with ILogger
-index: 5
+index: 6
 ---
 
 # Log what your program does

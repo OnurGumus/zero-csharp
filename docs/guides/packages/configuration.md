@@ -145,7 +145,7 @@ let retries = settings.GetValue<int>("Server:Retries", 3) // 3: not set
 
 - **Square brackets** return the setting as text, or `null` if there is no such setting.
 - **`GetValue<T>`** converts the text. `T` can be a string, a boolean, an integer, a floating-point
-  number, a `decimal`, a `Guid` or a `TimeSpan`. The second argument is what you get when the setting
+  number, a `decimal`, a `Guid`, a `TimeSpan`, a date or an enum. The second argument is what you get when the setting
   is missing or null.
 - **`GetSection`** returns one part of the settings, so that you can leave out its name afterwards.
 - **`GetChildren()`** lists what is directly inside a section. The items of a JSON array have the
@@ -153,12 +153,76 @@ let retries = settings.GetValue<int>("Server:Retries", 3) // 3: not set
 
 Upper and lower case don't matter in the name of a setting.
 
+## Fill a class with settings
+
+Settings that belong together are easier to use as a class of your own. You need SDK 0.30.0 or later. Write a
+property for each setting:
+
+<!-- sample: sdk/test/fixtures/optguide/Program.cs class -->
+```csharp no-check reason="Built by the options SDK test with the NuGet package"
+class Mail
+{
+    public string Host { get; set; } = "localhost";
+    public int Port { get; set; } = 25;
+    public List<string> To { get; } = new();
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/optguidefs/Program.fs class -->
+```fsharp no-check reason="Built by the options SDK test with the NuGet package"
+type Mail() =
+    member val Host = "localhost" with get, set
+    member val Port = 25 with get, set
+    member val To = List<string>() with get
+```
+
+`Get` makes one and fills it from a part of the settings:
+
+<!-- sample: sdk/test/fixtures/optguide/Program.cs get -->
+```csharp no-check reason="Built by the options SDK test with the NuGet package"
+Mail mail = settings.GetSection("Mail").Get<Mail>() ?? new Mail();
+Console.WriteLine($"{mail.Host}:{mail.Port}, {mail.To.Count} addresses");
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/optguidefs/Program.fs get -->
+```fsharp no-check reason="Built by the options SDK test with the NuGet package"
+let mail = settings.GetSection("Mail").Get<Mail>()
+printfn "%s:%d, %d addresses" mail.Host mail.Port mail.To.Count
+```
+
+With a host, a port and two addresses in the settings, it prints `smtp.shop:2525, 2 addresses`. If the section doesn't
+exist, `Get` returns `null`. To fill an object that you already have, call `settings.GetSection("Mail").Bind(mail)`.
+
+- **A property** can have any type that `GetValue` converts to, a date, an enum, a `Uri`, a `CultureInfo`, or a class of
+  your own, which is filled the same way. A property that the settings don't mention keeps its value.
+- **Lists, sets, arrays and dictionaries** get an item for each setting inside them. The items are added to those that
+  are there already, as in .NET.
+- **Records** work too. A parameter of the constructor gets the setting with its name.
+- **`[ConfigurationKeyName("smtp-host")]`** on a property gives it another name in the settings.
+- **A value that can't be converted** is an error, as with `GetValue`. In a list or a dictionary, such an item is left out.
+  Pass `options => options.ErrorOnUnknownConfiguration = true` to get an error for those too, and for settings that no
+  property has.
+
+The build looks for the classes that your code names in `Get`, `Bind` and `GetValue`, and writes down their properties.
+So name each class at least once. `Bind` on a variable of type `object` fills what is in it if your code names that class
+somewhere, and stops with an error if not.
+This doesn't work in two kinds of projects: those with GPU kernels, where `Get` stops the program with a message, and C#
+projects with exports of their own (`[UnmanagedCallersOnly(EntryPoint = "...")]`), which don't build. `GetValue` works in both
+for numbers, dates and texts.
+
+To hand such a class to the parts of your program that need it, see
+[Give settings to your classes](options.html).
+
 ## What goes wrong, and the message you see
 
 | Mistake | What happens |
 |---|---|
 | A file that isn't optional is missing | `Build()` throws `FileNotFoundException`: `Configuration file not found: ` and the full path. Check the folder in the message against `SetBasePath`. |
-| A value can't be converted, such as `eight` for a port | `GetValue` throws `InvalidOperationException`: `Failed to convert configuration value at 'Server:Port'.` You don't get the second argument, because the setting is there and wrong. |
+| A value can't be converted, such as `eight` for a port | `GetValue` throws `InvalidOperationException`: `Failed to convert configuration value 'eight' at 'Server:Port' to type 'System.Int32'.` You don't get the second argument, because the setting is there and wrong. |
 | A section doesn't exist | `GetSection` returns an empty section, with a null value and no children. If the section must be there, call `GetRequiredSection`. It throws `Section 'Nope' not found in configuration.` |
 | The JSON in a file is broken | `Build()` fails, also for an optional file. Optional means only that the file may be missing. |
 
@@ -211,8 +275,9 @@ copied next to the settings too.
 
 - **Changes to a file are not noticed.** The files are read once, in `Build()`. There is no automatic
   reload.
-- **You can't fill a class of your own with the settings**, as `Get<T>()` or `Bind` do in .NET. Read
-  the values one by one with `GetValue`.
+- **An object of a derived class** in a property of its base class is filled only if your code also names the derived
+  class, in `Get` for example. If not, it is an error.
+- **`Version`** properties can't be filled: zero mode doesn't have that type.
 - **Environment variables** are read on Linux, macOS, Android and Windows. On other targets that line
   adds nothing.
 - **On DOS and UEFI**, the program can't tell a missing file from a file that failed to open for

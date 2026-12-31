@@ -1,6 +1,6 @@
 ---
 title: Compress data
-index: 8
+index: 9
 ---
 
 # Compress data

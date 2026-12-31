@@ -1,0 +1,14 @@
+<!-- A signed library that reads single settings: the build has nothing to add to it, and couldn't. -->
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <NativeLib>Shared</NativeLib>
+    <SignAssembly>true</SignAssembly>
+    <PublicSign>true</PublicSign>
+    <AssemblyOriginatorKeyFile>public.snk</AssemblyOriginatorKeyFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Exports.fs" />
+    <PackageReference Include="ZeroCSharp.Configuration" Version="$(ZeroSdkVersion)" />
+  </ItemGroup>
+</Project>

@@ -98,6 +98,7 @@ condition:
 
 | Package | What a .NET build gets |
 |---|---|
+| `ZeroCSharp.Extensions.Options` (from 0.30.0) | `Microsoft.Extensions.Options.ConfigurationExtensions`, plus the configuration and dependency injection packages below |
 | `ZeroCSharp.Configuration` | `Microsoft.Extensions.Configuration.Json`, `.EnvironmentVariables`, `.CommandLine` and `.Binder` |
 | `ZeroCSharp.DependencyInjection` | `Microsoft.Extensions.DependencyInjection` |
 | `ZeroCSharp.Extensions.Logging` | `Microsoft.Extensions.Logging.Console`, and the two above |
@@ -141,6 +142,7 @@ One reference for both needs SDK 0.29.1 or later. With an older one, name both p
 | Store records in PostgreSQL | `ZeroCSharp.Data.PostgreSql` | 0.25.0 | [Use SQLite or PostgreSQL](databases.html) |
 | Read settings from a file, the environment and the command line | `ZeroCSharp.Configuration` | 0.26.0 | [Read settings](configuration.html) |
 | Let a container create your objects and close them | `ZeroCSharp.DependencyInjection` | 0.28.0 | [Use dependency injection](dependency-injection.html) |
+| Give settings to the classes that need them, with `IOptions` | `ZeroCSharp.Extensions.Options` | 0.30.0 | [Give settings to your classes](options.html) |
 | Log what each class does, with `ILogger` | `ZeroCSharp.Extensions.Logging` | 0.29.0 | [Log messages](log-messages.html) |
 | Write a log that you can search by field | `ZeroCSharp.Logging` | 0.26.0 | [Write structured logs](structured-logging.html) |
 | Run a rule that is stored as text | `ZeroCSharp.Script` | 0.25.0 | [Let a script change your program's rules](../zeroscript/run-zeroscript.html) |

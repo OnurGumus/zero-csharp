@@ -114,6 +114,7 @@ are made for zero programs. You add them to the project file, like any NuGet pac
 | Store records in a database and read them back | [Use SQLite or PostgreSQL](packages/databases.html) |
 | Let a container create your objects and close them | [Use dependency injection](packages/dependency-injection.html) |
 | Read settings from a file, the environment and the command line | [Read settings](packages/configuration.html) |
+| Give settings to the classes that need them, with `IOptions` | [Give settings to your classes](packages/options.html) |
 | Log what each class does, with `ILogger` | [Log messages](packages/log-messages.html) |
 | Write a log that you can search by field | [Write structured logs](packages/structured-logging.html) |
 | Keep a result for some time, so that you don't compute it again | [Cache values](packages/cache-values.html) |

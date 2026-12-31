@@ -1,5 +1,5 @@
 // Collection<T>, the growable list .NET's ProcessStartInfo.ArgumentList is:
-// enough of it for that (Add, an indexer, Count, Remove, foreach), on the heap.
+// enough of it for that, and to be used as an IList<T>, on the heap.
 
 using System.Collections;
 using System.Collections.Generic;
@@ -7,7 +7,7 @@ using System.Collections.Generic;
 namespace System.Collections.ObjectModel;
 
 /// <summary>A growable list of items, in the order added.</summary>
-public class Collection<T> : IEnumerable<T>
+public class Collection<T> : IList<T>, IReadOnlyList<T>
 {
     T[] _items = new T[4];
     int _count;
@@ -85,6 +85,18 @@ public class Collection<T> : IEnumerable<T>
         new Span<T>(_items, 0, _count).Clear();
         _count = 0;
     }
+
+    /// <summary>Copies the items into array, the first to index.</summary>
+    public void CopyTo(T[] array, int index)
+    {
+        ArgumentNullException.ThrowIfNull(array);
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        if (array.Length - index < _count)
+            throw new ArgumentException("Destination array was not long enough. Check the destination index, length, and the array's lower bounds.", "destinationArray");
+        new ReadOnlySpan<T>(_items, 0, _count).CopyTo(new Span<T>(array, index, _count));
+    }
+
+    bool ICollection<T>.IsReadOnly => false;
 
     /// <summary>The items, in order.</summary>
     public IEnumerator<T> GetEnumerator()

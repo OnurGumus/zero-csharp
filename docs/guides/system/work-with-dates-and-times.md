@@ -263,9 +263,10 @@ These formats are accepted:
 - Dates with numbers only, in the order of month and day that the culture uses. Write the year with
   four digits.
 - Dates such as `1 Dec 2026`.
+- For a `TimeOnly`: `09:30`, `09:30:15.5` or `9:30 PM`.
 - For a `TimeSpan`: a number of days (`90`), `hh:mm`, or `[d.]hh:mm:ss[.fffffff]`.
 
-.NET accepts more than this. `ParseExact`, `TimeOnly.Parse`, the style flags and the full set of
+.NET accepts more than this. `ParseExact`, the style flags and the full set of
 culture patterns aren't available.
 
 **What happens to the time zone in the text?** If the text has none, `DateTime.Parse` gives a date

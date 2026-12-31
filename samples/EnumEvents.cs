@@ -330,6 +330,19 @@ public static class Program
         return log == "a-ab-bc-cd-de-e";
     }
 
+    // As many as .NET has.
+    static bool ManyParameters()
+    {
+        int sum = 0;
+        Action<int, long, string> three = (a, b, c) => sum = a + (int)b + c.Length;
+        three += (a, b, c) => sum *= 2;
+        three(1, 2, "abc");
+        Func<int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, ReadOnlySpan<char>, int> most =
+            (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p) =>
+                a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + p.Length;
+        return sum == 12 && most(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, "sixteen's characters".AsSpan(0, 16)) == 136;
+    }
+
     public static int Main()
     {
         if (!Text()) return 9;
@@ -341,6 +354,7 @@ public static class Program
         if (!ParseErrors()) return 10;
         if (!Cultures()) return 17;
         if (!GenericCombine()) return 11;
+        if (!ManyParameters()) return 20;
         Console.WriteLine($"{Printed.Value}");
         var mask = Enum.Parse<Access>("read, Write", true);
         if (!mask.HasFlag(Access.Read) || mask.ToString() != "Read, Write" ||

@@ -1203,6 +1203,74 @@ test_one_reference() {
     dotnet_target_usable || skip "$name, on .NET" "$DOTNET_TARGET_NEEDS"
 }
 
+# IOptions<T>, Get<T> and Bind: what they print is .NET 11's output.
+test_options() {
+    local name="Microsoft.Extensions.Options in C# and F#" dir app warning
+    can_build "$name" || return
+    for app in optbinding optextensions optextensionsfs optguide optguidefs; do
+        dir=$(fixture "$app")
+        if ! run_in "$dir" "$app-build" build; then fail "$name" "$app failed to build"; return; fi
+        # OnChange never runs what it is given. F# has one number for all such warnings.
+        case "$app" in
+            optextensions)   warning='Program.cs([0-9]*,.*warning ZERO043: .*Settings are read once' ;;
+            optextensionsfs) warning='Program.fs([0-9]*,.*warning FS0044: .*Settings are read once' ;;
+            *)               warning= ;;
+        esac
+        if [ -n "$warning" ] && ! grep -q "$warning" "$LOG"; then fail "$name" "$app: no warning about OnChange"; return; fi
+        if [ -z "$warning" ] && grep -q 'Settings are read once' "$LOG"; then fail "$name" "$app doesn't call OnChange"; return; fi
+        LOG=$WORK/$app-run.log
+        if ! run_limited 60 "$LOG" "$(exe "$dir/bin/Debug/$TFM/$app")"; then fail "$name" "$app failed to run"; return; fi
+        if ! same_output "$LOG" "$dir/expected.txt" "$WORK/$app.diff"; then
+            LOG=$WORK/$app.diff; fail "$name" "$app printed something else than on .NET"; return
+        fi
+    done
+    pass "$name"
+
+    # A program that binds nothing is compiled from its source; the next build must see that this has changed.
+    name="settings in a class without exception handling"
+    dir=$(fixture optplain optplain-steps)
+    local step
+    for step in Value Options Class Value; do
+        if ! run_in "$dir" "optplain-$step" build -p:Step=$step; then fail "$name" "$step failed to build"; return; fi
+        LOG=$WORK/optplain-$step-run.log
+        if [ $step = Value ]; then echo "port 2525"; else cat "$dir/expected.txt"; fi > "$WORK/optplain-$step.txt"
+        if ! run_limited 60 "$LOG" "$(exe "$dir/bin/Debug/$TFM/optplain")" || ! same_output "$LOG" "$WORK/optplain-$step.txt" "$WORK/optplain.diff"; then
+            fail "$name" "$step went wrong"; return
+        fi
+    done
+    pass "$name"
+
+    # The build adds nothing to a program that only reads single settings, so a signed one is fine.
+    name="single settings in a signed F# library"
+    dir=$(fixture optsigned)
+    if ! run_in "$dir" optsigned build; then fail "$name" "failed to build"; return; fi
+    if [ ! -f "$dir/bin/Debug/$TFM/native/optsigned$HOST_LIB_EXT" ]; then fail "$name" "no library"; return; fi
+    pass "$name"
+
+    name="Microsoft.Extensions.Options leaves nothing behind"
+    dir=$(fixture optleaks)
+    if ! run_in "$dir" optleaks-build build; then fail "$name" "optleaks failed to build"; return; fi
+    LOG=$WORK/optleaks-run.log
+    if ! run_limited 60 "$LOG" "$(exe "$dir/bin/Debug/$TFM/optleaks")" || ! grep -q '^options leave nothing behind' "$LOG"; then
+        fail "$name" "memory grew, or a value was lost"; return
+    fi
+    pass "$name"
+
+    # The same programs with Microsoft's packages.
+    name="Microsoft.Extensions.Options on .NET 11"
+    if ! dotnet_target_usable; then skip "$name" "$DOTNET_TARGET_NEEDS"; return; fi
+    for app in optbinding optextensions optextensionsfs optguide optguidefs; do
+        dir=$(fixture "$app" "$app-net")
+        if ! run_in "$dir" "$app-net-build" build -p:ZeroTarget=dotnet; then fail "$name" "$app failed to build for .NET"; return; fi
+        LOG=$WORK/$app-net-run.log
+        if ! (cd "$dir" && run_limited 60 "$LOG" dotnet run --no-build -p:ZeroTarget=dotnet) ||
+            ! same_output "$LOG" "$dir/expected.txt" "$WORK/$app-net.diff"; then
+            fail "$name" "$app: expected.txt isn't what .NET prints"; return
+        fi
+    done
+    pass "$name"
+}
+
 # ILogger<T> and its console: what they print is .NET 11's output.
 test_log_extensions() {
     local name="Microsoft.Extensions.Logging in C# and F#" dir app
@@ -1852,7 +1920,7 @@ EOF
     fi
     # C#'s exports would be lost, which the build says. F# keeps them.
     dir=$(fixture injectionlib)
-    if run_in "$dir" injectionlib build || ! grep -q "error ZERO034: .*DependencyInjection need a C# program .*no native exports" "$LOG"; then
+    if run_in "$dir" injectionlib build || ! grep -q "error ZERO034: .*DependencyInjection.* need a C# program .*no native exports" "$LOG"; then
         fail "$name" "a C# native library wasn't refused"; return
     fi
     dir=$(fixture injectionlibfs)
@@ -8889,7 +8957,7 @@ test_fsharp_native_library_errors() {
 
 ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async temporary_requests temporary_rounds temporary_reflection temporary_channels temporary_waits temporary_threads temporary_cache temporary_script temporary_compression temporary_database temporary_arrays temporary_tensors temporary_processes temporary_network temporary_tls temporary_certificates temporary_crypto temporary_file_operations temporary_console temporary_printf temporary_recovery temporary_streams temporary_json temporary_json_reader temporary_regex temporary_builders temporary_dates temporary_culture temporary_sorting temporary_json_views temporary_json_node temporary_json_writer temporary_json_serializer temporary_xml temporary_xml_serializer temporary_xdocument temporary_dom temporary_files temporary_http temporary_http_docs temporary_sse temporary_websocket temporary_vector temporary_friend temporary_dotnet host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     optional_libraries optional_wasm configuration injection
-    pipelines http_server authentication script logging log_extensions one_reference
+    pipelines http_server authentication script logging log_extensions one_reference options
     database
     fsharp_wasm
     generic_witness

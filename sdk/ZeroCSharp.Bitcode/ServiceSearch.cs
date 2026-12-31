@@ -387,7 +387,7 @@ sealed partial class Reflection
         internal bool Mentions(MemberReference member) => Mentioned(member).SelectMany(Generics).Any(IsOpenService);
 
         // The type with a generic method's and its class's arguments filled in.
-        static TypeReference Fill(TypeReference type, TypeReference[] types, TypeReference[] methods)
+        internal static TypeReference Fill(TypeReference type, TypeReference[] types, TypeReference[] methods)
         {
             if (type is GenericParameter parameter)
             {

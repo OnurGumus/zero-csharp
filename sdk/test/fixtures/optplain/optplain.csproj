@@ -1,0 +1,14 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ZeroExceptionHandling>false</ZeroExceptionHandling>
+    <!-- The test builds it three times in one folder: Step is Value, Class or Options. -->
+    <Step Condition="'$(Step)' == ''">Class</Step>
+    <DefineConstants>$(DefineConstants);$(Step.ToUpperInvariant())</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ZeroCSharp.Configuration" Version="$(ZeroSdkVersion)" />
+    <PackageReference Include="ZeroCSharp.Extensions.Options" Version="$(ZeroSdkVersion)" Condition="'$(Step)' == 'Options'" />
+  </ItemGroup>
+</Project>
