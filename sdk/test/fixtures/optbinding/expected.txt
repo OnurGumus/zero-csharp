@@ -67,3 +67,5 @@ a list that is a struct: 2 0 0 2 1 2
 a class the build can't know: 1uk
 the same in a dictionary: 1u
 in an object: 5 2 7 2
+binding through an interface: 2 7 8
+attributes on overrides: Ada ready

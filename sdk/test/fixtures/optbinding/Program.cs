@@ -81,7 +81,33 @@ T("the same in a dictionary", () => { try { var made = S("a:Url", "u", "a:Auth:K
 T("in an object", () => { object known = new Known(), list = new List<int> { 1 }; var c = S("X", "5"); c.Bind(known); S("0", "2").Bind(list); c.Bind(new object()); S().Bind((object)new Limit());
   var holder = S("Extra:X", "7", "Items:0", "8").Get<Holder>()!; return ((Known)known).X + " " + ((List<int>)list).Count + " " + ((Known)holder.Extra).X + " " + ((List<int>)holder.Items).Count; });
 _ = S("X", "1").Get<Known>()!.X + S("0", "1").Get<List<int>>()!.Count;
+T("binding through an interface", () =>
+{
+    var config = S("0", "7");
+    int calls = 0;
+    IList<short> list = new List<short>();
+    IList<short> array = new short[] { 8 };
+    config.Bind(list, o => { calls++; o.ErrorOnUnknownConfiguration = true; });
+    config.Bind(array, o => { calls++; o.ErrorOnUnknownConfiguration = true; });
+    return calls + " " + list[0] + " " + array[0];
+});
+// .NET 11 takes the attributes from the base property for virtual setters.
+T("attributes on overrides", () =>
+{
+    var value = S("Name", "Ada", "alias", "wrong", "base-key", "ready").Get<OverrideKeys>()!;
+    return value.Name + " " + value.State;
+});
 static T Load<T>(IConfiguration from) => from.Get<T>()!;
+class Keys
+{
+    public virtual string Name { get; set; } = "";
+    [ConfigurationKeyName("base-key")] public virtual string State { get; set; } = "";
+}
+class OverrideKeys : Keys
+{
+    [ConfigurationIgnore] public override string Name { get; set; } = "";
+    [ConfigurationKeyName("alias")] public override string State { get; set; } = "";
+}
 class Loud { [ConfigurationIgnore] public virtual List<string> To { get; } = new(); [ConfigurationIgnore] public virtual string Name { get; set; } = "l"; }
 class Quiet : Loud { public override List<string> To { get; } = new(); public override string Name { get; set; } = "q"; }
 struct Tags : ICollection<string>

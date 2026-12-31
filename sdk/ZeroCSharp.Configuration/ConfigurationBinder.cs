@@ -31,10 +31,11 @@ public static class ConfigurationBinder
     {
         ArgumentNullException.ThrowIfNull(configuration);
         if (instance == null) return;
+        var options = Options(configureOptions);
         if (instance.GetType() != typeof(T) &&
-            SettingsType.BindObject(instance, SettingsType<T>.Get().FillsGiven, configuration, Options(configureOptions))) return;
+            SettingsType.BindObject(instance, SettingsType<T>.Get().FillsGiven, configuration, options)) return;
         var place = Place<T>.Holding(instance, true);
-        SettingsType<T>.Get().Bind(ref place, configuration, Options(configureOptions), false);
+        SettingsType<T>.Get().Bind(ref place, configuration, options, false);
     }
 
     static BinderOptions Options(Action<BinderOptions>? configure)

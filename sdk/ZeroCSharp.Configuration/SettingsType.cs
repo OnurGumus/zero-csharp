@@ -117,9 +117,10 @@ namespace Microsoft.Extensions.Configuration.Binding
         internal static bool BindObject(object value, bool fillsGiven, IConfiguration config, BinderOptions options)
         {
             if (Find(value.GetType()) is { } type) type.BindValue(value, config, options);
+            // An array seen as an IList is still fixed in size.
+            else if (value is Array) return true;
             else if (fillsGiven) return false;
-            // .NET can't add to an array, either.
-            else if (value is not Array && value.GetType() != typeof(object) && HasChildren(config)) throw NotKnown();
+            else if (value.GetType() != typeof(object) && HasChildren(config)) throw NotKnown();
             return true;
         }
 
