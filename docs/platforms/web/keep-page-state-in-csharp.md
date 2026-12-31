@@ -35,7 +35,7 @@ The code here is C#. An F# project can export functions to the page in the same 
 Make a folder `Kanban` with this project file, `Kanban.csproj`:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.29.1">
+<Project Sdk="ZeroCSharp.Sdk/0.30.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ZeroTarget>wasm</ZeroTarget>
@@ -493,7 +493,7 @@ board is the board that the module starts with.
 page. It has no `ZeroTarget`, so the program is made for the computer that you build on:
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.29.1">
+<Project Sdk="ZeroCSharp.Sdk/0.30.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>

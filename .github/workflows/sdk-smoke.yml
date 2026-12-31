@@ -89,6 +89,8 @@ jobs:
             sdk/test/fixtures/configurationfs
             sdk/test/fixtures/logging
             sdk/test/fixtures/loggingfs
+            sdk/test/fixtures/optextensions
+            sdk/test/fixtures/optextensionsfs
             sdk/test/fixtures/injection
             sdk/test/fixtures/injectionfs
             sdk/test/fixtures/sse
@@ -109,19 +111,21 @@ jobs:
             if [ -d "$fixtures/script" ]; then apps+=(script); fi
             if [ -d "$fixtures/pipelines" ]; then apps+=(pipelines); fi
             if [ -d "$fixtures/httpserver" ]; then apps+=(httpserver httpserverfs); fi
-            for app in csexceptions fsexceptions injection injectionfs configuration configurationfs logging loggingfs authentication authenticationfs sse websocket websocketclient; do
+            for app in csexceptions fsexceptions injection injectionfs configuration configurationfs logging loggingfs optextensions optextensionsfs authentication authenticationfs sse websocket websocketclient; do
               if [ -d "$fixtures/$app" ]; then apps+=("$app"); fi
             done
             for app in "${apps[@]}"; do
               cp -R "$fixtures/$app" "$app"
               sed -i.bak "s|@ZERO_SDK_VERSION@|$VERSION|g" "$app/$app".*proj
-              (cd "$app" && dotnet run)
+              # Some fixtures print results for comparison with .NET.
+              if [ -f "$app/expected.txt" ]; then
+                (cd "$app" && dotnet build)
+                (cd "$app" && "bin/Debug/$(ls bin/Debug)/$app$EXE") | tr -d '\r' > "$app.out"
+                tr -d '\r' < "$app/expected.txt" | diff - "$app.out"
+              else
+                (cd "$app" && dotnet run)
+              fi
             done
-            # This one prints its results instead of checking them.
-            if [ -f injection/expected.txt ]; then
-              (cd injection && "bin/Debug/$(ls bin/Debug)/injection$EXE") | tr -d '\r' > injection.out
-              tr -d '\r' < injection/expected.txt | diff - injection.out
-            fi
           fi
       # The storyteller: ZeroCSharp.Stories260K from nuget.org, and the story
       # the repository's Llama sample tells.
