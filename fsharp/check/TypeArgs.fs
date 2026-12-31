@@ -10,6 +10,8 @@ open Microsoft.FSharp.NativeInterop
 
 type E = A = 0 | B = 1
 
+let pair () = 1, "one"
+
 let t01 () = Array.zeroCreate<int> 3
 let t02 () = Array.empty<int>
 let t03 () = Array.create<int> 3 0

@@ -45,6 +45,61 @@ namespace System
         internal abstract void ClearItems();
         internal abstract void CopyItemsTo(Array destination, int index);
 
+        /// <summary>A shallow copy with the same runtime element type.</summary>
+        public unsafe object Clone()
+        {
+            var copy = Unsafe.As<Array>(Runtime.RuntimeExports.RhpNewArray(m_pEEType, Length));
+            SpanHelpers.Memmove(ref copy.Data, ref Data, (nuint)Length * m_pEEType->ComponentSize);
+            return copy;
+        }
+
+        public static int IndexOf<T>(T[] array, T value)
+        {
+            if (array == null)
+                throw new ArgumentNullException(nameof(array));
+            var comparer = EqualityComparer<T>.Default;
+            for (int i = 0; i < array.Length; i++)
+                if (comparer.Equals(array[i], value)) return i;
+            return -1;
+        }
+
+        public static TOutput[] ConvertAll<TInput, TOutput>(TInput[] array, Converter<TInput, TOutput> converter)
+        {
+            if (array == null)
+                throw new ArgumentNullException(nameof(array));
+            if (converter == null)
+                throw new ArgumentNullException(nameof(converter));
+            var result = new TOutput[array.Length];
+            for (int i = 0; i < array.Length; i++)
+                result[i] = converter(array[i]);
+            return result;
+        }
+
+        // Sorting only permutes existing elements, even for a covariant array.
+        public static void Sort<T>(T[] array)
+        {
+            if (array == null)
+                throw new ArgumentNullException(nameof(array));
+            ArraySortHelper.Sort(ArrayTypeCheck.Own(array, 0, array.Length), Comparer<T>.Default);
+        }
+
+        /// <summary>Permutes the corresponding items together with their keys.</summary>
+        public static void Sort<TKey, TValue>(TKey[] keys, TValue[]? items)
+        {
+            if (keys == null)
+                throw new ArgumentNullException(nameof(keys));
+            if (items == null || ReferenceEquals(keys, items))
+            {
+                Sort(keys);
+                return;
+            }
+            if (items.Length < keys.Length)
+                throw new ArgumentException("The items array is shorter than the keys array.");
+            if (keys.Length < 2) return;
+            ArraySortHelper.SortPairs(ArrayTypeCheck.Own(keys, 0, keys.Length),
+                ArrayTypeCheck.Own(items, 0, keys.Length));
+        }
+
         /// <summary>Sorts the array in place with the supplied comparison.</summary>
         public static void Sort<T>(T[] array, Comparison<T> comparison)
         {

@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
+using System.Numerics;
 
 // 841. Keys and rooms
 namespace LeetCode75Sample.KeysAndRooms
@@ -16,6 +16,10 @@ namespace LeetCode75Sample.KeysAndRooms
             return true;
         }
 
+        /// <summary>Return the remaining count. A change signals that the key must be scheduled.</summary>
+        internal static int Unlock(bool[] seen, int key, int left) =>
+            Discover(seen, key) ? left - 1 : left;
+
         /// <summary>Start with room zero unlocked and inspect each reachable key ring once.</summary>
         public bool CanVisitAllRooms(IList<IList<int>> rooms)
         {
@@ -26,11 +30,11 @@ namespace LeetCode75Sample.KeysAndRooms
             int left = rooms.Count - 1;
             while (work.TryPop(out int room))
                 foreach (int key in rooms[room])
-                    if (Discover(seen, key))
-                    {
-                        work.Push(key);
-                        left--;
-                    }
+                {
+                    int remaining = Unlock(seen, key, left);
+                    if (remaining != left) work.Push(key);
+                    left = remaining;
+                }
             return left == 0;
         }
     }
@@ -42,6 +46,10 @@ namespace LeetCode75Sample.Provinces
     /// <summary>Start one traversal for each city still outside all earlier components.</summary>
     public class Solution
     {
+        /// <summary>An unmarked seed represents one new component.</summary>
+        internal static int CountSeed(int groups, bool marked) =>
+            groups + (marked ? 0 : 1);
+
         /// <summary>Only an edge to an unseen city extends the current province.</summary>
         internal static bool Expand(int edge, bool visited) => edge == 1 && !visited;
 
@@ -53,8 +61,8 @@ namespace LeetCode75Sample.Provinces
             var work = new Stack<int>();
             for (int start = 0; start < n; start++)
             {
+                groups = CountSeed(groups, seen[start]);
                 if (seen[start]) continue;
-                groups++;
                 seen[start] = true;
                 work.Push(start);
                 while (work.TryPop(out int city))
@@ -76,6 +84,10 @@ namespace LeetCode75Sample.ReorderRoutes
     /// <summary>Root the underlying undirected tree at zero and charge outward edges.</summary>
     public class Solution
     {
+        /// <summary>The edge back to the parent was already accounted for.</summary>
+        internal static int Charge(int total, int city, int parent, int next, int source) =>
+            total + (next == parent ? 0 : Cost(city, source));
+
         /// <summary>Crossing a road from its original source points away from the capital.</summary>
         internal static int Cost(int parent, int source) => parent == source ? 1 : 0;
 
@@ -97,9 +109,8 @@ namespace LeetCode75Sample.ReorderRoutes
                 var (city, parent) = item;
                 foreach (var (next, source) in graph[city])
                 {
-                    if (next == parent) continue;
-                    total += Cost(city, source);
-                    work.Push((next, city));
+                    total = Charge(total, city, parent, next, source);
+                    if (next != parent) work.Push((next, city));
                 }
             }
             return total;
@@ -116,41 +127,79 @@ namespace LeetCode75Sample.EvaluateDivision
         /// <summary>An unknown name has no ratio, even to itself. A known name divided by itself is one.</summary>
         internal static int Initial(bool known, bool same) => !known ? -1 : same ? 1 : 0;
 
-        /// <summary>Multiply along a path. Consistency lets the search stop at the first path found.</summary>
+        // Store each positive binary64 value as an exact fraction. Even an
+        // unrepresentable intermediate reciprocal can later cancel out.
+        private static Tuple<BigInteger, BigInteger> Fraction(double value)
+        {
+            int shift = 52 - Math.ILogB(value);
+            return new(new BigInteger(Math.ScaleB(value, shift)), BigInteger.One << shift);
+        }
+
+        internal static int UnitExponent(int exponent) => Math.Max(-1074, exponent - 52);
+
+        internal static bool RoundUp(int comparison, bool even) =>
+            comparison > 0 || (comparison == 0 && !even);
+
+        private static double Rounded(BigInteger numerator, BigInteger denominator)
+        {
+            int exponent = (int)(numerator.GetBitLength() - denominator.GetBitLength());
+            if ((numerator << Math.Max(0, -exponent)) < (denominator << Math.Max(0, exponent)))
+                exponent--;
+            int unit = UnitExponent(exponent);
+            numerator <<= Math.Max(0, -unit);
+            denominator <<= Math.Max(0, unit);
+            var significand = BigInteger.DivRem(numerator, denominator, out var remainder);
+            if (RoundUp(Math.Sign((remainder + remainder).CompareTo(denominator)), significand.IsEven)) significand += BigInteger.One;
+            return Math.ScaleB((double)significand, unit);
+        }
+
+        // Each label is the exact ratio from the source. A first discovery
+        // always extends a simple path, so at most one factor per edge is needed.
+        private static void Extend(Dictionary<string, Tuple<BigInteger, BigInteger>> labels,
+            string source, string from, string to, BigInteger num, BigInteger den)
+        {
+            if (from == source) labels[from] = new(BigInteger.One, BigInteger.One);
+            if (labels.ContainsKey(from) && !labels.ContainsKey(to))
+            {
+                var prefix = labels[from];
+                labels[to] = new(prefix.Item1 * num, prefix.Item2 * den);
+            }
+        }
+
+        private static double Query(IList<IList<string>> equations,
+            Tuple<BigInteger, BigInteger>[] weights, string source, string target)
+        {
+            var labels = new Dictionary<string, Tuple<BigInteger, BigInteger>>();
+            for (int pass = 0; pass < weights.Length; pass++)
+            {
+                for (int i = 0; i < weights.Length; i++)
+                {
+                    var edge = equations[i];
+                    var weight = weights[i];
+                    Extend(labels, source, edge[0], edge[1], weight.Item1, weight.Item2);
+                    Extend(labels, source, edge[1], edge[0], weight.Item2, weight.Item1);
+                }
+            }
+            int answer = Initial(labels.ContainsKey(target), source == target);
+            if (answer != 0) return answer;
+            var ratio = labels[target];
+            return Rounded(ratio.Item1, ratio.Item2);
+        }
+
+        /// <summary>After k passes every path of at most k edges has reached its endpoint.</summary>
         public double[] CalcEquation(IList<IList<string>> equations, double[] values, IList<IList<string>> queries)
         {
-            var graph = new Dictionary<string, List<(string, double)>>();
-            void Add(string a, string b, double ratio)
-            {
-                if (!graph.TryGetValue(a, out var edges)) graph[a] = edges = new();
-                edges.Add((b, ratio));
-            }
+            // Every traversal uses the same exact fraction for an edge.
+            var weights = new Tuple<BigInteger, BigInteger>[values.Length];
             for (int i = 0; i < values.Length; i++)
+                weights[i] = Fraction(values[i]);
+            var answers = new double[queries.Count];
+            for (int i = 0; i < queries.Count; i++)
             {
-                var e = equations[i];
-                Add(e[0], e[1], values[i]);
-                Add(e[1], e[0], 1.0 / values[i]);
+                var q = queries[i];
+                answers[i] = Query(equations, weights, q[0], q[1]);
             }
-            double Query(IList<string> q)
-            {
-                int answer = Initial(graph.ContainsKey(q[0]) && graph.ContainsKey(q[1]), q[0] == q[1]);
-                if (answer != 0) return answer;
-                var seen = new HashSet<string> { q[0] };
-                var queue = new Queue<(string, double)>();
-                queue.Enqueue((q[0], 1.0));
-                while (queue.TryDequeue(out var item))
-                {
-                    var (name, product) = item;
-                    foreach (var (next, ratio) in graph[name])
-                    {
-                        if (!seen.Add(next)) continue;
-                        if (next == q[1]) return product * ratio;
-                        queue.Enqueue((next, product * ratio));
-                    }
-                }
-                return -1;
-            }
-            return queries.Select(Query).ToArray();
+            return answers;
         }
     }
 }
@@ -161,20 +210,32 @@ namespace LeetCode75Sample.NearestExit
     /// <summary>Breadth-first search reaches each open cell at its shortest distance.</summary>
     public class Solution
     {
+        /// <summary>A first discovery crosses one edge from the current FIFO layer.</summary>
+        internal static int Arrival(int layer) =>
+            layer + 1;
+
         /// <summary>A boundary cell qualifies only after at least one move.</summary>
         internal static bool Exit(int r, int c, int rows, int cols, int distance) =>
             distance > 0 && (r == 0 || r == rows - 1 || c == 0 || c == cols - 1);
+
+        /// <summary>Only the first approach to an open cell can schedule it.</summary>
+        internal static bool Mark(char[] row, bool[] seen, int column)
+        {
+            if (column < 0 || column >= row.Length || row[column] != '.' || seen[column]) return false;
+            seen[column] = true;
+            return true;
+        }
 
         /// <summary>Mark cells when enqueuing them. One cell can be reached from several parents.</summary>
         public int NearestExit(char[][] maze, int[] entrance)
         {
             int rows = maze.Length, cols = maze[0].Length;
             var work = new Queue<(int, int, int)>();
-            var seen = new bool[rows * cols];
+            var seen = new bool[rows][];
+            for (int i = 0; i < rows; ++i) seen[i] = new bool[cols];
             void Visit(int r, int c, int distance)
             {
-                if (r < 0 || r >= rows || c < 0 || c >= cols || maze[r][c] != '.' || seen[r * cols + c]) return;
-                seen[r * cols + c] = true;
+                if (r < 0 || r >= rows || !Mark(maze[r], seen[r], c)) return;
                 work.Enqueue((r, c, distance));
             }
             Visit(entrance[0], entrance[1], 0);
@@ -182,10 +243,11 @@ namespace LeetCode75Sample.NearestExit
             {
                 var (r, c, d) = item;
                 if (Exit(r, c, rows, cols, d)) return d;
-                Visit(r - 1, c, d + 1);
-                Visit(r + 1, c, d + 1);
-                Visit(r, c - 1, d + 1);
-                Visit(r, c + 1, d + 1);
+                int next = Arrival(d);
+                Visit(r - 1, c, next);
+                Visit(r + 1, c, next);
+                Visit(r, c - 1, next);
+                Visit(r, c + 1, next);
             }
             return -1;
         }
@@ -198,6 +260,14 @@ namespace LeetCode75Sample.RottingOranges
     /// <summary>Start all rotten cells at minute zero so their waves spread together.</summary>
     public class Solution
     {
+        /// <summary>Any remaining fresh cell precludes a finite completion time.</summary>
+        internal static int Finish(int fresh, int minutes) =>
+            fresh == 0 ? minutes : -1;
+
+        /// <summary>A first discovery crosses one edge from the current FIFO layer.</summary>
+        internal static int Arrival(int layer) =>
+            layer + 1;
+
         /// <summary>Only fresh cells change. Mark them immediately so simultaneous sources cannot count twice.</summary>
         internal static bool Infect(int[] row, int column)
         {
@@ -227,12 +297,13 @@ namespace LeetCode75Sample.RottingOranges
             while (work.TryDequeue(out var item))
             {
                 var (r, c, time) = item;
-                Spread(r - 1, c, time + 1);
-                Spread(r + 1, c, time + 1);
-                Spread(r, c - 1, time + 1);
-                Spread(r, c + 1, time + 1);
+                int next = Arrival(time);
+                Spread(r - 1, c, next);
+                Spread(r + 1, c, next);
+                Spread(r, c - 1, next);
+                Spread(r, c + 1, next);
             }
-            return fresh == 0 ? minutes : -1;
+            return Finish(fresh, minutes);
         }
     }
 }

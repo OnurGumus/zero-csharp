@@ -46,6 +46,10 @@ def exchange(conn, address, mode, selection, case):
             assert b'sec-websocket-protocol' not in fields
         key = fields[b'sec-websocket-key']
         assert len(base64.b64decode(key, validate=True)) == 16
+        if case is not None and case[0] is None:
+            # Withhold the upgrade until the client's timeout closes the socket.
+            assert not stream.read(1)
+            return
         accept = hashlib.sha1(key + b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest()
         # The upgrade reader may already hold the first frame.
         first = b'\x82\x80abcd' if mode == 'masked' else b'\x89\x02hi'
@@ -108,7 +112,10 @@ def temporary(client, secure):
         (b'\x82\x01x', None),
         (b'\x88\x02\x03\xe8', None),
     ]
-    cases = (replies + [(b'', 'No answer in time.')]) * 2 + [replies[0]]
+    # An immediate upgrade can skip the socket's shared cancellation callback.
+    # Force a pending upgrade read in both the warm-up and the measured round.
+    timeouts = [(b'', 'No answer in time.'), (None, 'No answer in time.')]
+    cases = (replies + timeouts) * 2 + [replies[0]]
     test(client, secure, cases=cases)
 
 

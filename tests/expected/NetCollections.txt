@@ -1,3 +1,4 @@
+PASS arrays, tuples and scaling (10 checks)
 PASS List<T> (16 checks)
 PASS Dictionary<TKey, TValue> (16 checks)
 PASS HashSet<T> (12 checks)

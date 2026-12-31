@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 
 // 1137. N th tribonacci number
 namespace LeetCode75Sample.Tribonacci
@@ -102,22 +101,19 @@ namespace LeetCode75Sample.UniquePaths
     /// <summary>Paths enter a cell from above or from the left.</summary>
     public class Solution
     {
-        /// <summary>At j the old entry is the number arriving from above.
-        /// Its left neighbor already belongs to this row. The first column stays one.</summary>
-        internal static void Advance(int[] row)
-        {
-            for (int j = 1; j < row.Length; j++)
-            {
-                row[j] += row[j - 1];
-            }
-        }
-
         /// <summary>Only right moves reach the first row. Each sweep adds one down move.</summary>
         public int UniquePaths(int m, int n)
         {
-            int[] paths = Enumerable.Repeat(1, n).ToArray();
+            var paths = new int[n];
+            for (int k = 0; k < n; k++)
+            {
+                paths[k] = 1;
+            }
             for (int i = 1; i < m; i++)
-                Advance(paths);
+            {
+                for (int j = 1; j < n; j++)
+                    paths[j] += paths[j - 1];
+            }
             return paths[n - 1];
         }
     }
@@ -190,7 +186,11 @@ namespace LeetCode75Sample.EditDistance
         /// <summary>Row j starts above the current cell. Row j-1 is already on this row.</summary>
         public int MinDistance(string a, string b)
         {
-            var row = Enumerable.Range(0, b.Length + 1).ToArray();
+            var row = new int[b.Length + 1];
+            for (int j = 0; j < row.Length; j++)
+            {
+                row[j] = j;
+            }
             for (int i = 1; i <= a.Length; i++)
             {
                 int diagonal = row[0];

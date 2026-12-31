@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics.Contracts;
+using System.Linq;
 
 // 1137. N th tribonacci number
 namespace LeetCode75Sample.Tribonacci
@@ -8,13 +9,14 @@ namespace LeetCode75Sample.Tribonacci
     {
         /// <summary>The three starting values and the recurrence uniquely determine every legal answer.</summary>
         [Prove, NoThrow, NoOverflow]
-        static bool ThreeTerms(int n, int[] terms)
+        static bool ThreeTerms(int n)
         {
             Prove.Assume(0 <= n && n <= 37);
-            Prove.Assume(terms.Length == 38 && terms[0] == 0 && terms[1] == 1 && terms[2] == 1);
-            Prove.Assume(Contract.ForAll(0, 38, i => terms[i] >= 0));
-            Prove.Assume(Contract.ForAll(3, 38, i => terms[i] == (long)terms[i - 3] + terms[i - 2] + terms[i - 1]));
-            return new Solution().Tribonacci(n, terms) == terms[n];
+            var terms = new long[38];
+            terms[1] = terms[2] = 1;
+            for (int i = 3; i < terms.Length; i++)
+                terms[i] = terms[i - 3] + terms[i - 2] + terms[i - 1];
+            return new Solution().Tribonacci(n) == terms[n];
         }
     }
 }
@@ -28,12 +30,12 @@ namespace LeetCode75Sample.ClimbingCost
         [Prove, NoThrow, NoOverflow]
         static bool LastJump(int[] cost, int[] best)
         {
-            Prove.Assume(2 <= cost.Length && cost.Length <= 1000);
-            Prove.Assume(Contract.ForAll(0, cost.Length, i => 0 <= cost[i] && cost[i] <= 999));
+            Prove.Assume(Prove.LengthBetween(cost, 2, 1000));
+            Prove.Assume(Prove.AllBetween(cost, 0, 999));
             Prove.Assume(best.Length == cost.Length + 1 && best[0] == 0 && best[1] == 0);
-            Prove.Assume(Contract.ForAll(0, best.Length, i => 0 <= best[i] && best[i] <= 999000));
+            Prove.Assume(Prove.AllBetween(best, 0, 999000));
             Prove.Assume(Contract.ForAll(2, best.Length, i => best[i] == Math.Min(best[i - 1] + cost[i - 1], best[i - 2] + cost[i - 2])));
-            return new Solution().MinCostClimbingStairs(cost, best) == best[cost.Length];
+            return new Solution().MinCostClimbingStairs(cost) == best[cost.Length];
         }
     }
 }
@@ -78,11 +80,11 @@ namespace LeetCode75Sample.HouseRobber
         [Prove, NoThrow, NoOverflow]
         static bool UpperBound(int[] nums, bool[] chosen)
         {
-            Prove.Assume(1 <= nums.Length && nums.Length <= 100);
-            Prove.Assume(Contract.ForAll(0, nums.Length, i => 0 <= nums[i] && nums[i] <= 400));
+            Prove.Assume(Prove.LengthBetween(nums, 1, 100));
+            Prove.Assume(Prove.AllBetween(nums, 0, 400));
             Prove.Assume(chosen.Length == nums.Length);
             Prove.Assume(Contract.ForAll(1, chosen.Length, i => !chosen[i - 1] || !chosen[i]));
-            Prove.Modifies(nums, 0, 0);
+            Prove.ReadOnly(nums);
 
             int[] totals = PrefixTotals(nums);
             int result = new Solution().Rob(nums);
@@ -108,9 +110,9 @@ namespace LeetCode75Sample.HouseRobber
         [Prove, NoThrow, NoOverflow]
         static bool Attainable(int[] nums)
         {
-            Prove.Assume(1 <= nums.Length && nums.Length <= 100);
-            Prove.Assume(Contract.ForAll(0, nums.Length, i => 0 <= nums[i] && nums[i] <= 400));
-            Prove.Modifies(nums, 0, 0);
+            Prove.Assume(Prove.LengthBetween(nums, 1, 100));
+            Prove.Assume(Prove.AllBetween(nums, 0, 400));
+            Prove.ReadOnly(nums);
 
             int[] totals = PrefixTotals(nums);
             int result = new Solution().Rob(nums);
@@ -157,8 +159,60 @@ namespace LeetCode75Sample.Tilings
             Prove.Assume(ways.Length == n + 3 && ways[0] == 1 && ways[1] == 1 && ways[2] == 2);
             Prove.Assume(Contract.ForAll(0, ways.Length, i => 0 <= ways[i] && ways[i] < 1000000007));
             Prove.Assume(Contract.ForAll(3, ways.Length, i => ways[i] == (ways[i - 3] + 2L * ways[i - 1]) % 1000000007L));
-            return new Solution().NumTilings(n, ways) == ways[n];
+            return new Solution().NumTilings(n) == ways[n];
         }
+
+        // The low two bits describe this column and the next two describe
+        // the following column. A tile must cover the first vacant cell.
+        static int Place(int mask, int target, int tile)
+        {
+            int first = (mask & 1) == 0 ? 1 : 2;
+            if ((mask & tile) != 0 || (tile & first) == 0) return 0;
+            int filled = mask | tile;
+            // If a cell remains, the top horizontal domino was placed first.
+            // Only the bottom horizontal domino fits the remaining two cells.
+            if ((filled & 3) != 3)
+            {
+                if ((filled & 10) != 0) return 0;
+                filled |= 10;
+            }
+            return (filled >> 2) == target ? 1 : 0;
+        }
+
+        static int Choices(int mask, int target)
+        {
+            if (mask == 3) return target == 0 ? 1 : 0;
+            // One vertical and two horizontal dominoes, then all four L shapes.
+            return Place(mask, target, 3) + Place(mask, target, 5) + Place(mask, target, 10)
+                + Place(mask, target, 7) + Place(mask, target, 11)
+                + Place(mask, target, 13) + Place(mask, target, 14);
+        }
+
+        static long Next(int target, long clear, long top, long bottom, long both) =>
+            Choices(0, target) * clear + Choices(1, target) * top +
+            Choices(2, target) * bottom + Choices(3, target) * both;
+
+        // Three exact column extensions yield an identity with integer
+        // coefficients. It therefore holds for residues modulo 1,000,000,007.
+        static bool FromMask(int mask)
+        {
+            long a = Choices(mask, 0);
+            long b = Choices(mask, 1);
+            long c = Choices(mask, 2);
+            long d = Choices(mask, 3);
+            long second = Next(0, a, b, c, d);
+            long top = Next(1, a, b, c, d);
+            long bottom = Next(2, a, b, c, d);
+            long filled = Next(3, a, b, c, d);
+            long third = Next(0, second, top, bottom, filled);
+            return third == 2 * second + (mask == 0 ? 1 : 0) &&
+                (mask != 0 || a == 1 && second == 2);
+        }
+
+        // Each incoming tiling has exactly one of the four frontier masks.
+        [Prove, NoThrow, NoOverflow]
+        static bool TilingFrontier() =>
+            FromMask(0) && FromMask(1) && FromMask(2) && FromMask(3);
     }
 }
 
@@ -167,17 +221,15 @@ namespace LeetCode75Sample.UniquePaths
 {
     static class Proof
     {
-        /// <summary>The new row is the sequence of prefix sums of the old row.</summary>
         [Prove, NoThrow, NoOverflow]
-        static bool DisjointArrivals(int[] row, int[] expected)
+        static bool GridPaths(int m, int n, int[] rows)
         {
-            Prove.Assume(1 <= row.Length && row.Length <= 100 && expected.Length == row.Length);
-            Prove.Assume(row != expected && row[0] == 1 && expected[0] == 1);
-            Prove.Assume(Contract.ForAll(1, row.Length, i =>
-                expected[i] == (long)expected[i - 1] + row[i]));
-            Prove.Modifies(row, 1, row.Length);
-            Solution.Advance(row, expected);
-            return Contract.ForAll(0, row.Length, i => row[i] == expected[i]);
+            Prove.Assume(1 <= m && m <= 100 && 1 <= n && n <= 100 && rows.Length == 128 * (m - 1) + n);
+            Prove.Assume(Contract.ForAll(0, n, j => rows[j] == 1));
+            Prove.Assume(Contract.ForAll(0, rows.Length, k => (k & 127) != 0 || rows[k] == 1));
+            Prove.Assume(Contract.ForAll(0, rows.Length, k =>
+                k < 128 || (k & 127) == 0 || (k & 127) >= n || rows[k] == (long)rows[k - 128] + rows[k - 1]));
+            return new Solution().UniquePaths(m, n) == rows[128 * (m - 1) + n - 1];
         }
     }
 }
@@ -197,6 +249,23 @@ namespace LeetCode75Sample.LongestSubsequence
             int value = Solution.Cell(diagonal, left, above, same);
             return same ? value == diagonal + 1 :
                 value >= left && value >= above && (value == left || value == above);
+        }
+
+        [Prove, NoThrow, NoOverflow]
+        static bool LongestSubsequenceTable(string a, string b, int[] table)
+        {
+            Prove.Assume(a.Length <= 1000 && b.Length <= 1000);
+            Prove.Assume(table.Length == 1024 * a.Length + b.Length + 1);
+            Prove.Assume(Contract.ForAll(0, b.Length + 1, j => table[j] == 0));
+            Prove.Assume(Contract.ForAll(0, table.Length, k => (k & 1023) != 0 || table[k] == 0));
+            Prove.Assume(Contract.ForAll(0, table.Length, k =>
+                (k & 1023) > b.Length || 0 <= table[k] && table[k] <= 1000));
+            Prove.Assume(Contract.ForAll(0, table.Length, k =>
+                k < 1024 || (k & 1023) == 0 || (k & 1023) > b.Length ||
+                table[k] == (a[(k >> 10) - 1] == b[(k & 1023) - 1]
+                        ? 1L + table[k - 1025]
+                        : Math.Max(table[k - 1], table[k - 1024]))));
+            return new Solution().LongestCommonSubsequence(a, b) == table[table.Length - 1];
         }
     }
 }
@@ -232,7 +301,7 @@ namespace LeetCode75Sample.StockFee
             Prove.Assume(Contract.ForAll(1, n, i =>
                 flat[i] == Math.Max(flat[i - 1], owned[i - 1] + prices[i] - fee) &&
                 owned[i] == Math.Max(owned[i - 1], flat[i - 1] - prices[i])));
-            return new Solution().MaxProfit(prices, fee, flat, owned) == flat[n - 1];
+            return new Solution().MaxProfit(prices, fee) == flat[n - 1];
         }
     }
 }
@@ -252,6 +321,23 @@ namespace LeetCode75Sample.EditDistance
             int value = Solution.Cell(diagonal, left, above, same);
             return same ? value == diagonal :
                 value <= left + 1 && value <= above + 1 && value <= diagonal + 1 && (value == left + 1 || value == above + 1 || value == diagonal + 1);
+        }
+
+        [Prove, NoThrow, NoOverflow]
+        static bool EditDistanceTable(string a, string b, int[] table)
+        {
+            Prove.Assume(a.Length <= 500 && b.Length <= 500);
+            Prove.Assume(table.Length == 1024 * a.Length + b.Length + 1);
+            Prove.Assume(Contract.ForAll(0, b.Length + 1, j => table[j] == j));
+            Prove.Assume(Contract.ForAll(0, table.Length, k => (k & 1023) != 0 || table[k] == (k >> 10)));
+            Prove.Assume(Contract.ForAll(0, table.Length, k =>
+                (k & 1023) > b.Length || 0 <= table[k] && table[k] <= 500));
+            Prove.Assume(Contract.ForAll(0, table.Length, k =>
+                k < 1024 || (k & 1023) == 0 || (k & 1023) > b.Length ||
+                table[k] == (a[(k >> 10) - 1] == b[(k & 1023) - 1]
+                        ? table[k - 1025]
+                        : 1L + Math.Min(table[k - 1025], Math.Min(table[k - 1], table[k - 1024])))));
+            return new Solution().MinDistance(a, b) == table[table.Length - 1];
         }
     }
 }

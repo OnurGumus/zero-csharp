@@ -23,17 +23,16 @@ namespace LeetCode75Sample.SingleNumber
 {
     static class Proof
     {
-        /// <summary>Any selected output bit is set exactly when the number of input occurrences of that bit is odd.</summary>
+        /// <summary>At every prefix, keep a bit exactly when it has appeared an odd number of times.</summary>
         [Prove, NoThrow, NoOverflow]
-        static bool OddMultiplicityBit(int[] nums, int bit, bool[] parity)
+        static bool OddMultiplicityBit(int[] nums, int[] parity)
         {
-            Prove.Assume(1 <= nums.Length && nums.Length <= 30000);
-            Prove.Assume(0 <= bit && bit < 32);
-            Prove.Assume(parity.Length == nums.Length + 1 && !parity[0]);
-            int mask = 1 << bit;
-            Prove.Assume(Contract.ForAll(0, nums.Length, i => parity[i + 1] == (parity[i] != ((nums[i] & mask) != 0))));
-            int answer = new Solution().SingleNumber(nums, mask, parity);
-            return ((answer & mask) != 0) == parity[nums.Length];
+            Prove.Assume(Prove.LengthBetween(nums, 1, 30000));
+            Prove.Assume(parity.Length == nums.Length + 1 && parity[0] == 0);
+            // Bits set in both operands cancel. Keep those in just one operand.
+            Prove.Assume(Contract.ForAll(0, nums.Length, i =>
+                parity[i + 1] == ((parity[i] & ~nums[i]) | (nums[i] & ~parity[i]))));
+            return new Solution().SingleNumber(nums) == parity[nums.Length];
         }
     }
 }
@@ -66,7 +65,7 @@ namespace LeetCode75Sample.MinimumFlips
             Prove.Assume(Contract.ForAll(0, 31, i => 0 <= costs[i] && costs[i] <= 2 * i));
             Prove.Assume(Contract.ForAll(0, 30, i =>
                 costs[i + 1] == (long)costs[i] + ((mismatch >> i) & 1) + ((twice >> i) & 1)));
-            return new Solution().MinFlips(a, b, c, costs) == costs[30];
+            return new Solution().MinFlips(a, b, c) == costs[30];
         }
     }
 }

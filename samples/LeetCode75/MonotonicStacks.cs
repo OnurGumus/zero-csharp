@@ -35,7 +35,7 @@ namespace LeetCode75Sample.DailyTemperatures
 namespace LeetCode75Sample.StockSpan
 {
     /// <summary>Summarize a run of cheaper prices by its length.</summary>
-    public class StockSpanner
+    public partial class StockSpanner
     {
         private readonly int[] prices = new int[10000];
         private readonly int[] spans = new int[10000];

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text;
 
 // 2390. Removing stars from a string
 namespace LeetCode75Sample.RemoveStars
@@ -30,6 +29,10 @@ namespace LeetCode75Sample.AsteroidCollision
     /// <summary>Only a right mover followed by a left mover can collide.</summary>
     public class Solution
     {
+        /// <summary>Only an adjacent pair moving toward each other needs another reduction.</summary>
+        internal static bool Collides(int top, int rock) =>
+            top > 0 && rock < 0;
+
         /// <summary>Positive means the older asteroid wins, zero destroys both, negative keeps the newcomer.</summary>
         internal static int Duel(int older, int incoming) => older + incoming;
 
@@ -38,18 +41,17 @@ namespace LeetCode75Sample.AsteroidCollision
         {
             var stack = new int[asteroids.Length];
             int n = 0;
-            foreach (int rock in asteroids)
+            for (int i = 0; i < asteroids.Length; i++)
             {
-                bool alive = true;
-                while (alive && rock < 0 && n > 0 && stack[n - 1] > 0)
-                {
-                    int result = Duel(stack[n - 1], rock);
-                    if (result <= 0) n--;
-                    alive = result < 0;
-                }
-                if (alive) stack[n++] = rock;
+                int rock = asteroids[i];
+                while (n > 0 && stack[n - 1] > 0 && stack[n - 1] < -rock)
+                    n--;
+                if (n == 0 || !Collides(stack[n - 1], rock))
+                    stack[n++] = rock;
+                else if (Duel(stack[n - 1], rock) == 0)
+                    n--;
             }
-            return stack[..n];
+            return stack.AsSpan(0, n).ToArray();
         }
     }
 }
@@ -60,33 +62,50 @@ namespace LeetCode75Sample.DecodeString
     /// <summary>Remember the outer text and repeat count at each opening bracket.</summary>
     public class Solution
     {
+        /// <summary>Reserve the saved prefix and one slot per character in each copy.</summary>
+        internal static int Capacity(int parent, int size, int times) =>
+            parent + times * size;
+
         /// <summary>Accumulate a decimal count one digit at a time, including internal zeroes.</summary>
         internal static int AppendDigit(int prefix, char digit) => prefix * 10 + digit - '0';
 
-        /// <summary>Close the innermost block first so its parent repeats already decoded text.</summary>
+        /// <summary>Write one complete block and return the next unused position.</summary>
+        internal static int Append(char[] buffer, int start, string block)
+        {
+            block.AsSpan().CopyTo(buffer.AsSpan(start));
+            return start + block.Length;
+        }
+
+        internal static string Close(string parent, string child, int times)
+        {
+            var result = new char[Capacity(parent.Length, child.Length, times)];
+            int start = Append(result, 0, parent);
+            for (int i = 0; i < times; i++) start = Append(result, start, child);
+            return new string(result);
+        }
+
+        private static Tuple<string, int> Step(string text, int count, string parent, int times, char c)
+        {
+            if (char.IsAsciiDigit(c)) return new(text, AppendDigit(count, c));
+            if (c == '[') return new("", 0);
+            if (c == ']') return new(Close(parent, text, times), 0);
+            return new(text + char.ToString(c), count);
+        }
+
+        /// <summary>Restore the innermost saved pair when a block ends.</summary>
         public string DecodeString(string s)
         {
-            var frames = new Stack<(StringBuilder, int)>();
-            var text = new StringBuilder();
-            int count = 0;
-            foreach (char c in s)
+            var frames = new Stack<Tuple<string, int>>();
+            var empty = new Tuple<string, int>("", 0);
+            var state = empty;
+            for (int i = 0; i < s.Length; i++)
             {
-                if (char.IsAsciiDigit(c)) count = AppendDigit(count, c);
-                else if (c == '[')
-                {
-                    frames.Push((text, count));
-                    text = new StringBuilder();
-                    count = 0;
-                }
-                else if (c == ']')
-                {
-                    string inner = text.ToString();
-                    (text, int times) = frames.Pop();
-                    for (int i = 0; i < times; i++) text.Append(inner);
-                }
-                else text.Append(c);
+                char c = s[i];
+                if (c == '[') frames.Push(state);
+                var saved = c == ']' ? frames.Pop() : empty;
+                state = Step(state.Item1, state.Item2, saved.Item1, saved.Item2, c);
             }
-            return text.ToString();
+            return state.Item1;
         }
     }
 }
@@ -95,7 +114,7 @@ namespace LeetCode75Sample.DecodeString
 namespace LeetCode75Sample.RecentCounter
 {
     /// <summary>Ordered timestamps make expired calls a prefix.</summary>
-    public class RecentCounter
+    public partial class RecentCounter
     {
         // The problem permits at most 10,000 calls. Keep two indices into that history.
         private readonly int[] times = new int[10000];
@@ -125,6 +144,10 @@ namespace LeetCode75Sample.Dota2Senate
     /// <summary>Schedule surviving senators one round after their current turn.</summary>
     public class Solution
     {
+        /// <summary>The earlier of the two heads gets to ban the other.</summary>
+        internal static bool RadiantActs(int r, int d) =>
+            r < d;
+
         /// <summary>Compare the two earliest opponents. Only the first gets another turn.</summary>
         public string PredictPartyVictory(string senate)
         {
@@ -135,7 +158,7 @@ namespace LeetCode75Sample.Dota2Senate
             while (radiant.Count > 0 && dire.Count > 0)
             {
                 int r = radiant.Dequeue(), d = dire.Dequeue();
-                (r < d ? radiant : dire).Enqueue(Next(r, d, senate.Length));
+                (RadiantActs(r, d) ? radiant : dire).Enqueue(Next(r, d, senate.Length));
             }
             return radiant.Count > 0 ? "Radiant" : "Dire";
         }

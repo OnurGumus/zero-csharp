@@ -10,10 +10,10 @@ namespace LeetCode75Sample.DailyTemperatures
         [Prove, NoThrow, NoOverflow]
         static bool FirstWarmer(int[] t, int day, int k)
         {
-            Prove.Assume(1 <= t.Length && t.Length <= 100000);
+            Prove.Assume(Prove.LengthBetween(t, 1, 100000));
             Prove.Assume(0 <= day && day < t.Length && 0 <= k && k < t.Length);
-            Prove.Modifies(t, 0, 0);
-            int[] waits = new Solution().DailyTemperatures(t, k);
+            Prove.ReadOnly(t);
+            int[] waits = new Solution().DailyTemperatures(t);
             int d = waits[day];
             return waits.Length == t.Length && 0 <= d && d < t.Length - day &&
                 (d == 0 || t[day + d] > t[day]) &&
@@ -25,6 +25,13 @@ namespace LeetCode75Sample.DailyTemperatures
 // 901. Online stock span
 namespace LeetCode75Sample.StockSpan
 {
+    public partial class StockSpanner
+    {
+        internal int[] Prices => prices;
+        internal int[] Spans => spans;
+        internal int Used => count;
+    }
+
     static class Proof
     {
         /// <summary>The two histories start empty and have room for all legal calls.</summary>
@@ -48,7 +55,7 @@ namespace LeetCode75Sample.StockSpan
             Prove.Assume(Contract.ForAll(0, n, i => 1 <= spans[i] && spans[i] <= i + 1 &&
                 (k < i + 1 - spans[i] || k >= i || a[k] <= a[i])));
             int oldPrice = a[k], oldSpan = spans[k];
-            int width = stock.Next(price, k);
+            int width = stock.Next(price);
             int first = n + 1 - width;
             return stock.Used == n + 1 && stock.Prices[n] == price && stock.Spans[n] == width &&
                 (k == n || stock.Prices[k] == oldPrice && stock.Spans[k] == oldSpan) &&

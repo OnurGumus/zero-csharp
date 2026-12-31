@@ -1,13 +1,4 @@
 using System;
-using System.Collections.Generic;
-
-namespace LeetCode75Sample
-{
-    readonly struct ByEnd : IComparer<int[]>
-    {
-        public int Compare(int[]? a, int[]? b) => a![1].CompareTo(b![1]);
-    }
-}
 
 // 435. Non overlapping intervals
 namespace LeetCode75Sample.EraseOverlap
@@ -21,15 +12,24 @@ namespace LeetCode75Sample.EraseOverlap
         /// <summary>Compare endpoints directly so extreme coordinates cannot overflow a subtraction.</summary>
         public int EraseOverlapIntervals(int[][] ranges)
         {
-            ranges.AsSpan().Sort(new ByEnd());
-            int end = ranges[0][1], answer = ranges.Length - 1;
-            for (int i = 1; i < ranges.Length; i++)
+            Array.Sort(ranges, (a, b) => a[1].CompareTo(b[1]));
+            var starts = Array.ConvertAll(ranges, r => r[0]);
+            var ends = Array.ConvertAll(ranges, r => r[1]);
+            return Scan(starts, ends);
+        }
+
+        internal static int Scan(int[] starts, int[] ends)
+        {
+            int end = ends[0], count = 1;
+            for (int i = 1; i < starts.Length; i++)
             {
-                if (!Compatible(ranges[i][0], end)) continue;
-                end = ranges[i][1];
-                answer--;
+                if (Compatible(starts[i], end))
+                {
+                    end = ends[i];
+                    count++;
+                }
             }
-            return answer;
+            return starts.Length - count;
         }
     }
 }
@@ -46,15 +46,24 @@ namespace LeetCode75Sample.MinimumArrows
         /// <summary>Compare endpoints directly so extreme coordinates cannot overflow a subtraction.</summary>
         public int FindMinArrowShots(int[][] ranges)
         {
-            ranges.AsSpan().Sort(new ByEnd());
-            int end = ranges[0][1], answer = 1;
-            for (int i = 1; i < ranges.Length; i++)
+            Array.Sort(ranges, (a, b) => a[1].CompareTo(b[1]));
+            var starts = Array.ConvertAll(ranges, r => r[0]);
+            var ends = Array.ConvertAll(ranges, r => r[1]);
+            return Scan(starts, ends);
+        }
+
+        internal static int Scan(int[] starts, int[] ends)
+        {
+            int end = ends[0], count = 1;
+            for (int i = 1; i < starts.Length; i++)
             {
-                if (!Misses(ranges[i][0], end)) continue;
-                end = ranges[i][1];
-                answer++;
+                if (Misses(starts[i], end))
+                {
+                    end = ends[i];
+                    count++;
+                }
             }
-            return answer;
+            return count;
         }
     }
 }

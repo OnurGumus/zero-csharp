@@ -101,11 +101,11 @@ namespace LeetCode75Sample.KidsWithCandies
         [Prove, NoThrow, NoOverflow]
         static bool EveryChild(int[] candies, int extra, int child)
         {
-            Prove.Assume(2 <= candies.Length && candies.Length <= 100);
-            Prove.Assume(Contract.ForAll(0, candies.Length, i => 1 <= candies[i] && candies[i] <= 100));
+            Prove.Assume(Prove.LengthBetween(candies, 2, 100));
+            Prove.Assume(Prove.AllBetween(candies, 1, 100));
             Prove.Assume(1 <= extra && extra <= 50);
             Prove.Assume(0 <= child && child < candies.Length);
-            Prove.Modifies(candies, 0, 0);
+            Prove.ReadOnly(candies);
 
             IList<bool> result = new Solution().KidsWithCandies(candies, extra);
             return result.Count == candies.Length && result[child] ==
@@ -163,7 +163,7 @@ namespace LeetCode75Sample.CanPlaceFlowers
         {
             Prove.Assume(Valid(bed));
             Prove.Assume(0 <= n && n <= bed.Length);
-            Prove.Modifies(bed, 0, 0);
+            Prove.ReadOnly(bed);
 
             var best = Capacities(bed);
             bool answer = new Solution().CanPlaceFlowers(bed, n);
@@ -185,8 +185,8 @@ namespace LeetCode75Sample.CanPlaceFlowers
             Prove.Assume(chosen.Length == bed.Length);
             Prove.Assume(Contract.ForAll(0, bed.Length, i => !chosen[i] || Free(bed, i)));
             Prove.Assume(Contract.ForAll(1, bed.Length, i => !chosen[i] || !chosen[i - 1]));
-            Prove.Modifies(bed, 0, 0);
-            Prove.Modifies(chosen, 0, 0);
+            Prove.ReadOnly(bed);
+            Prove.ReadOnly(chosen);
 
             var best = Capacities(bed);
             int other = 0;
@@ -305,9 +305,9 @@ namespace LeetCode75Sample.ProductExceptSelf
         [Prove, NoThrow]
         static bool EveryProduct(int[] nums, int k)
         {
-            Prove.Assume(2 <= nums.Length && nums.Length <= 100000);
+            Prove.Assume(Prove.LengthBetween(nums, 2, 100000));
             Prove.Assume(0 <= k && k < nums.Length);
-            Prove.Modifies(nums, 0, 0);
+            Prove.ReadOnly(nums);
 
             int left = Prefix(nums, k);
             int right = Suffix(nums, k + 1);
@@ -340,8 +340,8 @@ namespace LeetCode75Sample.IncreasingTriplet
         [Prove, NoThrow, NoOverflow]
         static bool ExactlyWhenPresent(int[] nums)
         {
-            Prove.Assume(1 <= nums.Length && nums.Length <= 500000);
-            Prove.Modifies(nums, 0, 0);
+            Prove.Assume(Prove.LengthBetween(nums, 1, 500000));
+            Prove.ReadOnly(nums);
 
             bool expected = Contract.Exists(0, nums.Length, j =>
                 Contract.Exists(0, j, i => nums[i] < nums[j]) &&

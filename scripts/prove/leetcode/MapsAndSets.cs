@@ -23,13 +23,13 @@ namespace LeetCode75Sample.FindDifference
         [Prove, NoThrow, NoOverflow]
         static bool BothDifferences(int[] nums1, int[] nums2, int value)
         {
-            Prove.Assume(1 <= nums1.Length && nums1.Length <= 1000);
-            Prove.Assume(1 <= nums2.Length && nums2.Length <= 1000);
+            Prove.Assume(Prove.LengthBetween(nums1, 1, 1000));
+            Prove.Assume(Prove.LengthBetween(nums2, 1, 1000));
             Prove.Assume(-1000 <= value && value <= 1000);
-            Prove.Assume(Contract.ForAll(0, nums1.Length, j => -1000 <= nums1[j] && nums1[j] <= 1000));
-            Prove.Assume(Contract.ForAll(0, nums2.Length, j => -1000 <= nums2[j] && nums2[j] <= 1000));
-            Prove.Modifies(nums1, 0, 0);
-            Prove.Modifies(nums2, 0, 0);
+            Prove.Assume(Prove.AllBetween(nums1, -1000, 1000));
+            Prove.Assume(Prove.AllBetween(nums2, -1000, 1000));
+            Prove.ReadOnly(nums1);
+            Prove.ReadOnly(nums2);
 
             bool a = nums1.AsSpan().Count(value) > 0;
             bool b = nums2.AsSpan().Count(value) > 0;
@@ -61,9 +61,9 @@ namespace LeetCode75Sample.UniqueOccurrences
         [Prove, NoThrow, NoOverflow]
         static bool DistinctFrequencies(int[] arr)
         {
-            Prove.Assume(1 <= arr.Length && arr.Length <= 1000);
-            Prove.Assume(Contract.ForAll(0, arr.Length, i => -1000 <= arr[i] && arr[i] <= 1000));
-            Prove.Modifies(arr, 0, 0);
+            Prove.Assume(Prove.LengthBetween(arr, 1, 1000));
+            Prove.Assume(Prove.AllBetween(arr, -1000, 1000));
+            Prove.ReadOnly(arr);
             var counts = Frequencies(arr);
             bool result = new Solution().UniqueOccurrences(arr);
             bool distinct = Contract.ForAll(0, counts.Length, i =>

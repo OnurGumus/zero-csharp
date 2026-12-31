@@ -1,7 +1,7 @@
 # LeetCode 75 on Zero
 
 The [runner](../LeetCode75.cs) exercises the C# solutions from
-[DotNetProve at 18c5fcd](https://github.com/OnurGumus/DotNetProve/tree/18c5fcdef60da21879314730cfcb03a053728a37/examples/algorithms)
+[DotNetProve at 9bdbabe](https://github.com/OnurGumus/DotNetProve/tree/9bdbabe1fbb014414df19b750a2179f8c9649142/examples/algorithms)
 (MIT). Each numbered section keeps the original project name as its namespace
 under `LeetCode75Sample`. The linked list and tree problems share node types.
 
@@ -58,22 +58,48 @@ from the objects allocated by each case.
 
 ## Proofs
 
-The [proof sources](../../scripts/prove/leetcode/) follow the same file layout.
-The checker copies the current solutions to a temporary directory.
-[Proof annotations](../../scripts/prove/leetcode/instrument.py) add loop
-invariants and observer arguments to those copies. Each insertion must match
-exactly once in its problem. A renamed method or changed loop header may
-require updating its matching annotation. The sample builds directly from
-the plain C# files in this directory.
+The [proofs](../../scripts/prove/leetcode/) follow the same topic layout as the
+solutions. The checker builds these C# files directly against Zero's host
+CoreLib and BflatLib. Invariants and reference calculations live in the proof
+files. Three stateful types use partial classes so the proof build alone can
+inspect their private state.
 
-Run `python3 scripts/prove/leetcode/check.py` with the .NET 11 SDK and DotNetProve.
-For a source build, set `DOTNET_PROVE_DLL` to the built `DotNetProve.dll` and
-`Z3` to the solver executable. Use a prover with Zero support for character
-arrays, span queries and LINQ. Version 0.1.24 skips some of those checks.
+Use the .NET 11 SDK, Z3 and a build of DotNetProve with
+[Zero sequence and cached weight support](https://github.com/OnurGumus/DotNetProve/tree/fa23e7131e15bee76596419fdb84faa8f6fd1ba5).
+Version 0.1.27 predates some of the required annotations. For a source build,
+set `DOTNET_PROVE_DLL` to the absolute path to `DotNetProve.dll` and
+`Z3` to the solver executable. Otherwise the checker uses the installed
+`dotnet-prove` tool.
 
-The script checks 86 named properties and four constructors against the host
-Zero libraries with 32-bit and 64-bit native integers. It fails on missing or
-unresolved checks. The [original study plan](https://github.com/OnurGumus/DotNetProve/blob/18c5fcdef60da21879314730cfcb03a053728a37/docs/leetcode/study-plan.md)
-classifies 44 problems as fully proved and 31 as partial. A passing property
-can cover just one step, such as the outcome of a single asteroid collision.
-The runtime examples exercise all 75 problems independently of the solver.
+```sh
+dotnet fsi scripts/prove/leetcode/check.fsx
+dotnet fsi scripts/prove/leetcode/check.fsx --mistake
+```
+
+The [manifest](../../scripts/prove/leetcode/claims.txt) lists all 161 study
+plan claims and four additional methods with contracts. The checker also
+requires four constructor proofs. It expects all 338 verdicts at 32 and 64
+bits combined. A missing, duplicate, conditional or inconclusive check fails
+the run. `PROVE_TIMEOUT` controls the seconds per solver query.
+
+The second command changes three comparisons or moves in temporary copies.
+It requires counterexamples at both widths for a tree tie, a missing maze
+direction and an inverted binary search. The normal sample is untouched.
+CI runs both commands with the pinned verifier in separate jobs for each
+integer width. To reproduce one job's 169 proofs and three counterexamples,
+add `--width 32` or `--width 64` after `check.fsx` in both commands.
+
+The [study plan](https://github.com/OnurGumus/DotNetProve/blob/9bdbabe1fbb014414df19b750a2179f8c9649142/docs/leetcode/study-plan.md)
+documents each input domain and model. The two backtracking proofs enumerate
+their finite domains. The other proofs use symbolic checks, including
+induction and library contracts. Zero keeps 64-bit tree level sums and uses
+a span copy for the populated prefix in Find Difference. Runtime tests
+separately check arena lifetimes and edge cases beyond the study plan.
+Evaluate Division converts the input weights to exact fractions once per
+call and reuses them across queries. The paired array sort used by Maximum
+Subsequence Score reorders keys and values in place.
+
+To explore the bundled upstream C# and F# lesson, run
+`dotnet prove example MergeAlternately` or
+`dotnet prove example MergeAlternately --mistake`. Those commands use
+the tool's embedded sources. Use the F# script above to verify this checkout.

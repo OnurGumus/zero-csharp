@@ -12,6 +12,14 @@ namespace LeetCode75Sample.EraseOverlap
             Prove.Assume(early <= late);
             return Solution.Compatible(start, early) == (early <= start) && (!Solution.Compatible(start, late) || Solution.Compatible(start, early));
         }
+
+        [Prove, NoThrow, NoOverflow]
+        static bool FewestRemovals(int[][] ranges)
+        {
+            Prove.Assume(Prove.Intervals(ranges, 100000));
+            return Prove.PackingAndCover(ranges, IntervalBounds.OpenClosed,
+                ranges.Length - new Solution().EraseOverlapIntervals(ranges));
+        }
     }
 }
 
@@ -27,6 +35,14 @@ namespace LeetCode75Sample.MinimumArrows
             Prove.Assume(early <= late && point <= early);
             return Solution.Misses(start, early) == (early < start) &&
                 (start > point || !Solution.Misses(start, early) && early <= late);
+        }
+
+        [Prove, NoThrow, NoOverflow]
+        static bool MinimumShots(int[][] ranges)
+        {
+            Prove.Assume(Prove.Intervals(ranges, 100000));
+            return Prove.PackingAndCover(ranges, IntervalBounds.Closed,
+                new Solution().FindMinArrowShots(ranges));
         }
     }
 }

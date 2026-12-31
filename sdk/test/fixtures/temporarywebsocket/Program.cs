@@ -40,10 +40,11 @@ static class Program
     {
         string url = args[0];
         long before = 0;
-        for (int i = 0; i < 15; i++)
+        // Six replies, a reply timeout and an upgrade timeout, then repeat and recover.
+        for (int i = 0; i < 17; i++)
         {
-            Ask(url, "hello", i % 7 == 6 ? 1000 : 5000);
-            if (i == 6) before = GC.GetTotalAllocatedBytes();
+            Ask(url, "hello", i % 8 >= 6 ? 1000 : 5000);
+            if (i == 7) before = GC.GetTotalAllocatedBytes();
         }
         if (GC.GetTotalAllocatedBytes() != before)
             throw new Exception("Kept a WebSocket conversation.");

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace LeetCode75Sample
 {
@@ -103,6 +102,15 @@ namespace LeetCode75Sample.PathSum
     /// <summary>Subtract a prefix to isolate a downward path ending here.</summary>
     public class Solution
     {
+        internal static int Occurrences(Dictionary<long, int> counts, long key) =>
+            counts.TryGetValue(key, out int value) ? value : 0;
+
+        internal static void Enter(Dictionary<long, int> counts, long prefix) =>
+            counts[prefix] = Occurrences(counts, prefix) + 1;
+
+        internal static void Leave(Dictionary<long, int> counts, long prefix) =>
+            counts[prefix]--;
+
         /// <summary>Equal prefix sums can occur at several ancestors. Count every matching start.</summary>
         public int PathSum(TreeNode? root, int targetSum)
         {
@@ -111,11 +119,11 @@ namespace LeetCode75Sample.PathSum
             {
                 if (node == null) return 0;
                 prefix += node.val;
-                int count = frequency.GetValueOrDefault(Required(prefix, targetSum));
-                frequency[prefix] = frequency.GetValueOrDefault(prefix) + 1;
+                int count = Occurrences(frequency, Required(prefix, targetSum));
+                Enter(frequency, prefix);
                 count += Visit(node.left, prefix) + Visit(node.right, prefix);
                 // A prefix on this branch cannot start a path in a sibling.
-                frequency[prefix]--;
+                Leave(frequency, prefix);
                 return count;
             }
             return Visit(root, 0);
@@ -159,6 +167,10 @@ namespace LeetCode75Sample.LowestCommonAncestor
     /// <summary>The first completed subtree containing both targets has the lowest common ancestor at its root.</summary>
     public class Solution
     {
+        /// <summary>Encode the two distinct target identities at this node.</summary>
+        internal static int LocalMask(bool isP, bool isQ) =>
+            (isP ? 1 : 0) + (isQ ? 2 : 0);
+
         /// <summary>Bit zero marks p and bit one marks q. A target can be the root itself.</summary>
         internal static int Merge(int left, int right, int here) => left | right | here;
 
@@ -179,7 +191,7 @@ namespace LeetCode75Sample.LowestCommonAncestor
                     continue;
                 }
                 int mask = Merge(node.left == null ? 0 : found[node.left],
-                    node.right == null ? 0 : found[node.right], node == p ? 1 : node == q ? 2 : 0);
+                    node.right == null ? 0 : found[node.right], LocalMask(node == p, node == q));
                 if (mask == 3) return node;
                 found[node] = mask;
             }
@@ -225,6 +237,10 @@ namespace LeetCode75Sample.MaxLevelSum
     /// <summary>Compare complete levels in ascending order so earlier ties survive.</summary>
     public class Solution
     {
+        /// <summary>Accumulate only nodes from the frozen queue segment.</summary>
+        internal static long Accumulate(long sum, long value) =>
+            sum + value;
+
         /// <summary>Replace a winner only for a strict improvement.</summary>
         internal static bool Better(long sum, long best) => sum > best;
 
@@ -242,7 +258,7 @@ namespace LeetCode75Sample.MaxLevelSum
                 for (int remaining = queue.Count; remaining > 0; remaining--)
                 {
                     var node = queue.Dequeue();
-                    sum += node.val;
+                    sum = Accumulate(sum, node.val);
                     if (node.left != null) queue.Enqueue(node.left);
                     if (node.right != null) queue.Enqueue(node.right);
                 }

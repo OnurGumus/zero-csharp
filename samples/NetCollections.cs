@@ -56,8 +56,88 @@ public static class Program
         return text.ToString();
     }
 
+    // Reference tuples compare through object and IComparable even when
+    // a type also implements the generic interfaces.
+    sealed class Entry : IComparable, IComparable<Entry>, IEquatable<Entry>
+    {
+        readonly int id;
+        public Entry(int value) => id = value;
+        public int CompareTo(object? other) => id.CompareTo(((Entry)other!).id);
+        public int CompareTo(Entry? other) => 0;
+        public bool Equals(Entry? other) => true;
+    }
+
+    static bool PairedOrder()
+    {
+        int[] keys = new int[97], rows = new int[97];
+        for (int i = 0; i < keys.Length; i++)
+        {
+            rows[i] = i;
+            keys[i] = (i * 37) % 13;
+        }
+        Array.Sort(keys, rows);
+#if !ZERO_DOTNET
+        long before = GC.GetTotalAllocatedBytes();
+#endif
+        for (int pass = 0; pass < 10; pass++)
+        {
+            Array.Reverse(keys);
+            Array.Reverse(rows);
+            Array.Sort(keys, rows);
+        }
+#if !ZERO_DOTNET
+        if (GC.GetTotalAllocatedBytes() != before) return false;
+#endif
+        var seen = new bool[keys.Length];
+        for (int i = 0; i < keys.Length; i++)
+        {
+            if (i > 0 && keys[i - 1] > keys[i]) return false;
+            if (seen[rows[i]] || keys[i] != (rows[i] * 37) % 13) return false;
+            seen[rows[i]] = true;
+        }
+        return true;
+    }
+
+    static void Arrays()
+    {
+        object[] strings = new string[] { "a", "b" };
+        var copy = (object[])strings.Clone();
+        Check("clone keeps the runtime type", copy is string[] && copy != strings && copy[0] == strings[0]);
+        int[] keys = [2, 1, 2, -1];
+        var original = (int[])keys.Clone();
+        string[] values = ["a", "b", "c", "d", "extra"];
+        Array.Sort(keys, values);
+        Check("paired sort", keys[0] == -1 && values[0] == "d" && keys[1] == 1 && values[1] == "b"
+            && keys[2] == 2 && keys[3] == 2 && values[2] == "a" && values[3] == "c" && values[4] == "extra");
+        Check("repeated in-place paired sort", PairedOrder());
+        Check("clone is independent", original[0] == 2 && original[3] == -1);
+        Check("index of", Array.IndexOf(keys, 2) == 2 && Array.IndexOf(keys, 3) == -1);
+        Array.Sort(original);
+        Array.Sort(keys, (a, b) => b.CompareTo(a));
+        var doubled = Array.ConvertAll(keys, n => 2 * n);
+        Check("sort and convert", original[0] == -1 && doubled[0] == 4 && doubled[3] == -2);
+        var pair = new Tuple<string, int>("x", 1);
+        var equal = new Tuple<string, int>("x", 1);
+        Check("reference pairs", pair != equal && pair.Equals(equal) && pair.GetHashCode() == equal.GetHashCode()
+            && pair.ToString() == "(x, 1)" && ((IComparable)pair).CompareTo(new Tuple<string, int>("x", 2)) < 0);
+        var first = new Tuple<Entry, int>(new Entry(1), 0);
+        var second = new Tuple<Entry, int>(new Entry(2), 0);
+        Check("object equality and comparison", !first.Equals(second) && ((IComparable)first).CompareTo(second) < 0);
+        var lower = new Tuple<string, string>("one", "two");
+        var upper = new Tuple<string, string>("ONE", "TWO");
+        var ignoreCase = StringComparer.OrdinalIgnoreCase;
+        Check("structural pair comparers",
+            ((IStructuralEquatable)lower).Equals(upper, ignoreCase)
+            && ((IStructuralComparable)lower).CompareTo(upper, ignoreCase) == 0
+            && ((IStructuralEquatable)lower).GetHashCode(ignoreCase)
+                == ((IStructuralEquatable)upper).GetHashCode(ignoreCase));
+        Check("binary scaling", Math.ILogB(double.Epsilon) == -1074 && Math.ScaleB(double.Epsilon, 1074) == 1);
+        Section("arrays, tuples and scaling");
+    }
+
     public static int Main()
     {
+        Arrays();
         Lists();
         Dictionaries();
         Sets();
