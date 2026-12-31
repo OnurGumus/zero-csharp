@@ -142,6 +142,20 @@ Try("snapshot from the root", () =>
     using var strict = services.BuildServiceProvider(validateScopes: true);
     strict.GetRequiredService<IOptionsSnapshot<Mail>>();
 });
+// Each configuration step gets a transient dependency once, even if
+// the same factory creates more than one value.
+var steps = new ServiceCollection();
+steps.AddTransient<Counter>();
+steps.AddOptions<Numbered>()
+    .Configure<Counter>((n, c) => n.Count = ++c.Value)
+    .PostConfigure<Counter>((n, c) => n.Count += ++c.Value)
+    .Validate<Counter>((n, c) => n.Count == ++c.Value * 2);
+using (var scope = steps.BuildServiceProvider())
+{
+    var factory = scope.GetRequiredService<IOptionsFactory<Numbered>>();
+    if (factory.Create("").Count != 2 || factory.Create("").Count != 4)
+        throw new Exception("the factory replaced the step's dependencies");
+}
 Console.WriteLine("options passed");
 
 static void Show(Mail m)
@@ -199,3 +213,5 @@ class Sending(IOptions<Mail> mail, IOptionsSnapshot<Sender> sender)
 {
     public void Send() => Console.WriteLine($"send by {mail.Value.Host} from {sender.Value.Name}");
 }
+
+class Counter { public int Value; }

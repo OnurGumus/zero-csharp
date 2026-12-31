@@ -141,7 +141,7 @@ namespace Microsoft.Extensions.Options
             return this;
         }
 
-        // With services: each step asks for them when the options are made.
+        // With services: each step keeps its dependencies for every call.
         // (.NET's are virtual. A generic virtual method can't be compiled here.)
 
         public OptionsBuilder<TOptions> Configure<TDep>(Action<TOptions, TDep> configureOptions)
@@ -149,8 +149,12 @@ namespace Microsoft.Extensions.Options
         {
             ArgumentNullException.ThrowIfNull(configureOptions);
             string name = Name;
-            Services.AddTransient<IConfigureOptions<TOptions>>(provider => new ConfigureNamedOptions<TOptions>(name,
-                options => configureOptions(options, provider.GetRequiredService<TDep>())));
+            Services.AddTransient<IConfigureOptions<TOptions>>(provider =>
+            {
+                var dep1 = provider.GetRequiredService<TDep>();
+                return new ConfigureNamedOptions<TOptions>(name,
+                    options => configureOptions(options, dep1));
+            });
             return this;
         }
 
@@ -159,8 +163,12 @@ namespace Microsoft.Extensions.Options
         {
             ArgumentNullException.ThrowIfNull(configureOptions);
             string name = Name;
-            Services.AddTransient<IPostConfigureOptions<TOptions>>(provider => new PostConfigureOptions<TOptions>(name,
-                options => configureOptions(options, provider.GetRequiredService<TDep>())));
+            Services.AddTransient<IPostConfigureOptions<TOptions>>(provider =>
+            {
+                var dep1 = provider.GetRequiredService<TDep>();
+                return new PostConfigureOptions<TOptions>(name,
+                    options => configureOptions(options, dep1));
+            });
             return this;
         }
 
@@ -169,8 +177,12 @@ namespace Microsoft.Extensions.Options
         {
             ArgumentNullException.ThrowIfNull(validation);
             string name = Name;
-            Services.AddTransient<IValidateOptions<TOptions>>(provider => new ValidateOptions<TOptions>(name,
-                options => validation(options, provider.GetRequiredService<TDep>()), failureMessage));
+            Services.AddTransient<IValidateOptions<TOptions>>(provider =>
+            {
+                var dep1 = provider.GetRequiredService<TDep>();
+                return new ValidateOptions<TOptions>(name,
+                    options => validation(options, dep1), failureMessage);
+            });
             return this;
         }
 
@@ -179,8 +191,13 @@ namespace Microsoft.Extensions.Options
         {
             ArgumentNullException.ThrowIfNull(configureOptions);
             string name = Name;
-            Services.AddTransient<IConfigureOptions<TOptions>>(provider => new ConfigureNamedOptions<TOptions>(name,
-                options => configureOptions(options, provider.GetRequiredService<TDep1>(), provider.GetRequiredService<TDep2>())));
+            Services.AddTransient<IConfigureOptions<TOptions>>(provider =>
+            {
+                var dep1 = provider.GetRequiredService<TDep1>();
+                var dep2 = provider.GetRequiredService<TDep2>();
+                return new ConfigureNamedOptions<TOptions>(name,
+                    options => configureOptions(options, dep1, dep2));
+            });
             return this;
         }
 
@@ -189,8 +206,13 @@ namespace Microsoft.Extensions.Options
         {
             ArgumentNullException.ThrowIfNull(configureOptions);
             string name = Name;
-            Services.AddTransient<IPostConfigureOptions<TOptions>>(provider => new PostConfigureOptions<TOptions>(name,
-                options => configureOptions(options, provider.GetRequiredService<TDep1>(), provider.GetRequiredService<TDep2>())));
+            Services.AddTransient<IPostConfigureOptions<TOptions>>(provider =>
+            {
+                var dep1 = provider.GetRequiredService<TDep1>();
+                var dep2 = provider.GetRequiredService<TDep2>();
+                return new PostConfigureOptions<TOptions>(name,
+                    options => configureOptions(options, dep1, dep2));
+            });
             return this;
         }
 
@@ -199,8 +221,13 @@ namespace Microsoft.Extensions.Options
         {
             ArgumentNullException.ThrowIfNull(validation);
             string name = Name;
-            Services.AddTransient<IValidateOptions<TOptions>>(provider => new ValidateOptions<TOptions>(name,
-                options => validation(options, provider.GetRequiredService<TDep1>(), provider.GetRequiredService<TDep2>()), failureMessage));
+            Services.AddTransient<IValidateOptions<TOptions>>(provider =>
+            {
+                var dep1 = provider.GetRequiredService<TDep1>();
+                var dep2 = provider.GetRequiredService<TDep2>();
+                return new ValidateOptions<TOptions>(name,
+                    options => validation(options, dep1, dep2), failureMessage);
+            });
             return this;
         }
 
@@ -209,8 +236,14 @@ namespace Microsoft.Extensions.Options
         {
             ArgumentNullException.ThrowIfNull(configureOptions);
             string name = Name;
-            Services.AddTransient<IConfigureOptions<TOptions>>(provider => new ConfigureNamedOptions<TOptions>(name,
-                options => configureOptions(options, provider.GetRequiredService<TDep1>(), provider.GetRequiredService<TDep2>(), provider.GetRequiredService<TDep3>())));
+            Services.AddTransient<IConfigureOptions<TOptions>>(provider =>
+            {
+                var dep1 = provider.GetRequiredService<TDep1>();
+                var dep2 = provider.GetRequiredService<TDep2>();
+                var dep3 = provider.GetRequiredService<TDep3>();
+                return new ConfigureNamedOptions<TOptions>(name,
+                    options => configureOptions(options, dep1, dep2, dep3));
+            });
             return this;
         }
 
@@ -219,8 +252,14 @@ namespace Microsoft.Extensions.Options
         {
             ArgumentNullException.ThrowIfNull(configureOptions);
             string name = Name;
-            Services.AddTransient<IPostConfigureOptions<TOptions>>(provider => new PostConfigureOptions<TOptions>(name,
-                options => configureOptions(options, provider.GetRequiredService<TDep1>(), provider.GetRequiredService<TDep2>(), provider.GetRequiredService<TDep3>())));
+            Services.AddTransient<IPostConfigureOptions<TOptions>>(provider =>
+            {
+                var dep1 = provider.GetRequiredService<TDep1>();
+                var dep2 = provider.GetRequiredService<TDep2>();
+                var dep3 = provider.GetRequiredService<TDep3>();
+                return new PostConfigureOptions<TOptions>(name,
+                    options => configureOptions(options, dep1, dep2, dep3));
+            });
             return this;
         }
 
@@ -229,8 +268,14 @@ namespace Microsoft.Extensions.Options
         {
             ArgumentNullException.ThrowIfNull(validation);
             string name = Name;
-            Services.AddTransient<IValidateOptions<TOptions>>(provider => new ValidateOptions<TOptions>(name,
-                options => validation(options, provider.GetRequiredService<TDep1>(), provider.GetRequiredService<TDep2>(), provider.GetRequiredService<TDep3>()), failureMessage));
+            Services.AddTransient<IValidateOptions<TOptions>>(provider =>
+            {
+                var dep1 = provider.GetRequiredService<TDep1>();
+                var dep2 = provider.GetRequiredService<TDep2>();
+                var dep3 = provider.GetRequiredService<TDep3>();
+                return new ValidateOptions<TOptions>(name,
+                    options => validation(options, dep1, dep2, dep3), failureMessage);
+            });
             return this;
         }
 
@@ -239,8 +284,15 @@ namespace Microsoft.Extensions.Options
         {
             ArgumentNullException.ThrowIfNull(configureOptions);
             string name = Name;
-            Services.AddTransient<IConfigureOptions<TOptions>>(provider => new ConfigureNamedOptions<TOptions>(name,
-                options => configureOptions(options, provider.GetRequiredService<TDep1>(), provider.GetRequiredService<TDep2>(), provider.GetRequiredService<TDep3>(), provider.GetRequiredService<TDep4>())));
+            Services.AddTransient<IConfigureOptions<TOptions>>(provider =>
+            {
+                var dep1 = provider.GetRequiredService<TDep1>();
+                var dep2 = provider.GetRequiredService<TDep2>();
+                var dep3 = provider.GetRequiredService<TDep3>();
+                var dep4 = provider.GetRequiredService<TDep4>();
+                return new ConfigureNamedOptions<TOptions>(name,
+                    options => configureOptions(options, dep1, dep2, dep3, dep4));
+            });
             return this;
         }
 
@@ -249,8 +301,15 @@ namespace Microsoft.Extensions.Options
         {
             ArgumentNullException.ThrowIfNull(configureOptions);
             string name = Name;
-            Services.AddTransient<IPostConfigureOptions<TOptions>>(provider => new PostConfigureOptions<TOptions>(name,
-                options => configureOptions(options, provider.GetRequiredService<TDep1>(), provider.GetRequiredService<TDep2>(), provider.GetRequiredService<TDep3>(), provider.GetRequiredService<TDep4>())));
+            Services.AddTransient<IPostConfigureOptions<TOptions>>(provider =>
+            {
+                var dep1 = provider.GetRequiredService<TDep1>();
+                var dep2 = provider.GetRequiredService<TDep2>();
+                var dep3 = provider.GetRequiredService<TDep3>();
+                var dep4 = provider.GetRequiredService<TDep4>();
+                return new PostConfigureOptions<TOptions>(name,
+                    options => configureOptions(options, dep1, dep2, dep3, dep4));
+            });
             return this;
         }
 
@@ -259,8 +318,15 @@ namespace Microsoft.Extensions.Options
         {
             ArgumentNullException.ThrowIfNull(validation);
             string name = Name;
-            Services.AddTransient<IValidateOptions<TOptions>>(provider => new ValidateOptions<TOptions>(name,
-                options => validation(options, provider.GetRequiredService<TDep1>(), provider.GetRequiredService<TDep2>(), provider.GetRequiredService<TDep3>(), provider.GetRequiredService<TDep4>()), failureMessage));
+            Services.AddTransient<IValidateOptions<TOptions>>(provider =>
+            {
+                var dep1 = provider.GetRequiredService<TDep1>();
+                var dep2 = provider.GetRequiredService<TDep2>();
+                var dep3 = provider.GetRequiredService<TDep3>();
+                var dep4 = provider.GetRequiredService<TDep4>();
+                return new ValidateOptions<TOptions>(name,
+                    options => validation(options, dep1, dep2, dep3, dep4), failureMessage);
+            });
             return this;
         }
 
@@ -269,8 +335,16 @@ namespace Microsoft.Extensions.Options
         {
             ArgumentNullException.ThrowIfNull(configureOptions);
             string name = Name;
-            Services.AddTransient<IConfigureOptions<TOptions>>(provider => new ConfigureNamedOptions<TOptions>(name,
-                options => configureOptions(options, provider.GetRequiredService<TDep1>(), provider.GetRequiredService<TDep2>(), provider.GetRequiredService<TDep3>(), provider.GetRequiredService<TDep4>(), provider.GetRequiredService<TDep5>())));
+            Services.AddTransient<IConfigureOptions<TOptions>>(provider =>
+            {
+                var dep1 = provider.GetRequiredService<TDep1>();
+                var dep2 = provider.GetRequiredService<TDep2>();
+                var dep3 = provider.GetRequiredService<TDep3>();
+                var dep4 = provider.GetRequiredService<TDep4>();
+                var dep5 = provider.GetRequiredService<TDep5>();
+                return new ConfigureNamedOptions<TOptions>(name,
+                    options => configureOptions(options, dep1, dep2, dep3, dep4, dep5));
+            });
             return this;
         }
 
@@ -279,8 +353,16 @@ namespace Microsoft.Extensions.Options
         {
             ArgumentNullException.ThrowIfNull(configureOptions);
             string name = Name;
-            Services.AddTransient<IPostConfigureOptions<TOptions>>(provider => new PostConfigureOptions<TOptions>(name,
-                options => configureOptions(options, provider.GetRequiredService<TDep1>(), provider.GetRequiredService<TDep2>(), provider.GetRequiredService<TDep3>(), provider.GetRequiredService<TDep4>(), provider.GetRequiredService<TDep5>())));
+            Services.AddTransient<IPostConfigureOptions<TOptions>>(provider =>
+            {
+                var dep1 = provider.GetRequiredService<TDep1>();
+                var dep2 = provider.GetRequiredService<TDep2>();
+                var dep3 = provider.GetRequiredService<TDep3>();
+                var dep4 = provider.GetRequiredService<TDep4>();
+                var dep5 = provider.GetRequiredService<TDep5>();
+                return new PostConfigureOptions<TOptions>(name,
+                    options => configureOptions(options, dep1, dep2, dep3, dep4, dep5));
+            });
             return this;
         }
 
@@ -289,8 +371,16 @@ namespace Microsoft.Extensions.Options
         {
             ArgumentNullException.ThrowIfNull(validation);
             string name = Name;
-            Services.AddTransient<IValidateOptions<TOptions>>(provider => new ValidateOptions<TOptions>(name,
-                options => validation(options, provider.GetRequiredService<TDep1>(), provider.GetRequiredService<TDep2>(), provider.GetRequiredService<TDep3>(), provider.GetRequiredService<TDep4>(), provider.GetRequiredService<TDep5>()), failureMessage));
+            Services.AddTransient<IValidateOptions<TOptions>>(provider =>
+            {
+                var dep1 = provider.GetRequiredService<TDep1>();
+                var dep2 = provider.GetRequiredService<TDep2>();
+                var dep3 = provider.GetRequiredService<TDep3>();
+                var dep4 = provider.GetRequiredService<TDep4>();
+                var dep5 = provider.GetRequiredService<TDep5>();
+                return new ValidateOptions<TOptions>(name,
+                    options => validation(options, dep1, dep2, dep3, dep4, dep5), failureMessage);
+            });
             return this;
         }
     }

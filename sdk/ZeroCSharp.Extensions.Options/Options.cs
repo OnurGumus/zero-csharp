@@ -213,19 +213,14 @@ namespace Microsoft.Extensions.Options
             return null;
         }
 
-        // Another thread may add the same name first: then that one is it.
+        // The caller holds the arena lock or, on the heap, _own. Publish
+        // only after the entry and its name are ready for lock-free readers.
         Entry Add(string name)
         {
             using var home = _home.Enter();
-            // The caller's string may be gone before the value, which may keep it.
-            var entry = new Entry(new string(name.AsSpan()), _home.IsHeap ? new Lock() : null);
-            while (true)
-            {
-                Entry? last = Volatile.Read(ref _last);
-                if (Find(name) is { } there) return there;
-                entry.Next = last;
-                if (Interlocked.CompareExchange(ref _last, entry, last) == last) return entry;
-            }
+            var entry = new Entry(new string(name.AsSpan()), _home.IsHeap ? new Lock() : null) { Next = _last };
+            Volatile.Write(ref _last, entry);
+            return entry;
         }
 
         internal TOptions Get(string? name)
@@ -233,7 +228,12 @@ namespace Microsoft.Extensions.Options
             name ??= Options.DefaultName;
             Entry? entry = Find(name);
             if (entry != null && Volatile.Read(ref entry.Value) is { } ready) return ready;
-            if (_home.IsHeap) entry ??= Add(name);
+            if (_home.IsHeap && entry == null)
+            {
+                // Avoid allocating a losing entry. Never run factories under
+                // this lock, as one name can wait for a different name.
+                lock (_own) entry = Find(name) ?? Add(name);
+            }
             Lock gate = entry?.Gate ?? _scope?.LockFor(_own) ?? _own;
             gate.Enter();
             entry ??= Find(name);
