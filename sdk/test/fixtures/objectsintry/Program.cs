@@ -43,6 +43,18 @@ for (int i = 0; i < 2; i++)
 cache.Set("name", "tea");
 Console.WriteLine(cache.TryGetValue("name", out string name) ? name : "none");
 
+Services.Caught(provider);
+Services.Boxed(provider);
+Services.AliasRead(provider);
+Services.AliasWrite(provider);
+Services.InFinally(provider, false);
+Services.InFinally(provider, true);
+Services.Constrained<ServiceScope>(provider.CreateScope);
+await Services.GenericAsync<int>(provider);
+Services.After(provider);
+await Services.Later(provider);
+Services.Using(provider);
+
 class Clock : IDisposable
 {
     public static bool Closed;
@@ -467,5 +479,161 @@ class Keeper
         try { kept = value; T same = await Task.FromResult(value); _last = same; throw new Exception(); }
         catch { return (T)_last; }
         finally { Console.WriteLine(kept.Equals(value)); }
+    }
+}
+
+// #746. The handler reads only the service. Check disposal before reading
+// its memory so that Release catches the regression even without guard pages.
+static class Services
+{
+    static void Check(Clock clock, string test = "service closed")
+    {
+        if (Clock.Closed || clock.Name != "ccc") throw new Exception(test);
+    }
+
+    public static void Caught(ServiceProvider provider)
+    {
+        Clock.Closed = false;
+        Clock clock = null;
+        try
+        {
+            var scope = provider.CreateScope();
+            clock = scope.ServiceProvider.GetRequiredService<Clock>();
+            throw new InvalidOperationException();
+        }
+        catch (InvalidOperationException) { Check(clock); }
+    }
+
+    public static void Boxed(ServiceProvider provider)
+    {
+        Clock.Closed = false;
+        Clock clock = null;
+        try
+        {
+            object scope = provider.CreateScope();
+            clock = ((IServiceScope)scope).ServiceProvider.GetRequiredService<Clock>();
+            throw new InvalidOperationException();
+        }
+        catch (InvalidOperationException) { Check(clock, "Boxed"); }
+    }
+
+    public static void AliasRead(ServiceProvider provider)
+    {
+        Clock.Closed = false;
+        Clock clock = null;
+        ref Clock alias = ref clock;
+        try
+        {
+            var scope = provider.CreateScope();
+            clock = scope.ServiceProvider.GetRequiredService<Clock>();
+            throw new InvalidOperationException();
+        }
+        catch (InvalidOperationException) { Check(alias, "AliasRead"); }
+    }
+
+    public static void AliasWrite(ServiceProvider provider)
+    {
+        Clock.Closed = false;
+        Clock clock = null;
+        ref Clock alias = ref clock;
+        try
+        {
+            var scope = provider.CreateScope();
+            alias = scope.ServiceProvider.GetRequiredService<Clock>();
+            throw new InvalidOperationException();
+        }
+        catch (InvalidOperationException) { Check(clock, "AliasWrite"); }
+    }
+
+    public static void InFinally(ServiceProvider provider, bool fail)
+    {
+        Clock.Closed = false;
+        Clock clock = null;
+        try
+        {
+            try { if (fail) throw new InvalidOperationException(); }
+            finally
+            {
+                var scope = provider.CreateScope();
+                clock = scope.ServiceProvider.GetRequiredService<Clock>();
+            }
+        }
+        catch (InvalidOperationException) { }
+        Check(clock, "InFinally");
+    }
+
+    public static void Constrained<T>(Func<T> make) where T : struct, IServiceScope
+    {
+        Clock.Closed = false;
+        Clock clock = null;
+        try
+        {
+            var scope = make();
+            clock = scope.ServiceProvider.GetRequiredService<Clock>();
+            throw new InvalidOperationException();
+        }
+        catch (InvalidOperationException) { Check(clock, "Constrained"); }
+    }
+
+    public static async Task GenericAsync<T>(ServiceProvider provider)
+    {
+        Clock.Closed = false;
+        Clock clock = null;
+        try
+        {
+            var scope = provider.CreateScope();
+            clock = scope.ServiceProvider.GetRequiredService<Clock>();
+            await Task.Yield();
+            throw new InvalidOperationException();
+        }
+        catch (InvalidOperationException) { Check(clock, "GenericAsync"); }
+    }
+
+    public static void After(ServiceProvider provider)
+    {
+        Clock.Closed = false;
+        Clock clock = null;
+        try
+        {
+            try
+            {
+                IServiceScope scope = provider.CreateScope();
+                clock = scope.ServiceProvider.GetService<Clock>();
+                throw new InvalidOperationException();
+            }
+            finally { if (Clock.Closed) throw new Exception("closed before finally"); }
+        }
+        catch (InvalidOperationException) { }
+        Check(clock);
+    }
+
+    public static async Task Later(ServiceProvider provider)
+    {
+        Clock.Closed = false;
+        Clock clock = null;
+        try
+        {
+            var scope = provider.CreateScope();
+            clock = scope.ServiceProvider.GetRequiredService<Clock>();
+            await Task.Yield();
+            throw new InvalidOperationException();
+        }
+        catch (InvalidOperationException) { Check(clock); }
+    }
+
+    public static void Using(ServiceProvider provider)
+    {
+        Clock.Closed = false;
+        Clock clock = null;
+        try
+        {
+            using var scope = provider.CreateScope();
+            clock = scope.ServiceProvider.GetRequiredService<Clock>();
+            throw new InvalidOperationException();
+        }
+        catch (InvalidOperationException)
+        {
+            if (!Clock.Closed || clock == null) throw new Exception("using did not close");
+        }
     }
 }

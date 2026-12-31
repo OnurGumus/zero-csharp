@@ -399,7 +399,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             method.Body = new MethodBody(method) { InitLocals = true };
             var state = new VariableDefinition((TypeReference?)stateType ?? frame);
             method.Body.Variables.Add(state);
-            var outer = new Emitter(this, method.Body, state, 0, source.Instructions.Count);
+            var outer = new Emitter(this, method.Body, state, 0, source.Instructions.Count, []);
             if (method.HasThis) Capture(source.ThisParameter);
             foreach (var p in method.Parameters) Capture(p);
             outer.Range(0, source.Instructions.Count, null, null);
@@ -998,6 +998,54 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             return levels;
         }
 
+        // A handler may keep the service without keeping the scope (#746).
+        // At the getter the receiver is still on the stack, even if the
+        // compiler gave the scope no local. Never inspect the service itself:
+        // a reused slot can contain an object whose scope has already closed.
+        // The runtime checks which mark owns this exact ticket. A scope
+        // from before the try is left alone, even behind a cast or ref.
+        int ServiceDepth(Op getter, out int outer)
+        {
+            int at = Index(getter), levels = 0;
+            outer = int.MaxValue;
+            foreach (var region in regions)
+            {
+                if (at < region.Begin || at >= region.End) continue;
+                // Outer regions come first. Count every intervening mark.
+                if (levels == 0 && !KeepsReference(region)) continue;
+                if (levels == 0) outer = region.Begin;
+                levels++;
+            }
+            return levels;
+        }
+
+        readonly Dictionary<Region, bool> keepsReference = [];
+        bool KeepsReference(Region region)
+        {
+            if (keepsReference.TryGetValue(region, out bool kept)) return kept;
+            for (int i = region.Begin; i < region.End; i++)
+            {
+                var store = source.Instructions[i];
+                // An indirect write can replace a local through a ref
+                // acquired before the try. The store need not name the local.
+                if (store.OpCode.Code == Code.Stind_Ref && Aliased.Count != 0)
+                    return keepsReference[region] = true;
+                // An async local can be a field of MoveNext's state machine.
+                var type = store.OpCode.Code switch
+                {
+                    Code.Stloc or Code.Starg => originalTypes[slots[store.Operand]],
+                    Code.Stfld when store.Operand is FieldReference field &&
+                        field.DeclaringType.GetElementType().FullName == method.DeclaringType.FullName &&
+                        IsAsyncMachine(method.DeclaringType) => FieldType(field),
+                    _ => null
+                };
+                if (type != null && !type.IsValueType && !type.IsByReference && !type.IsPointer &&
+                    (Aliased.Contains(Variable(store.Operand)!) || LiveAfterExit(store, region)))
+                    return keepsReference[region] = true;
+            }
+            return keepsReference[region] = false;
+        }
+
         // The variables that a ref local may refer to: `ref kept`, `some ? ref kept : ref spare`,
         // or what a method makes of it, `ref Pick(ref kept)`. In an async method they are fields.
         HashSet<object>? aliased;
@@ -1231,7 +1279,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             return false;
         }
 
-        sealed class Emitter(RewriteMethod owner, MethodBody output, VariableDefinition? state, int begin, int end)
+        sealed class Emitter(RewriteMethod owner, MethodBody output, VariableDefinition? state, int begin, int end,
+            (int Start, FieldDefinition Error)[] cleanups)
         {
             readonly Dictionary<Op, int> exits = new();
             readonly Dictionary<FieldDefinition, VariableDefinition> scratch = new();
@@ -1273,6 +1322,39 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 }
             }
 
+            void RetainService(Op op)
+            {
+                // Prefixes must stay adjacent to their call. A constrained
+                // receiver is already a managed pointer, including ref T.
+                var constraint = op.OpCode == Constrained ? (TypeReference)op.Operand : null;
+                var getter = constraint == null ? op : op.Next;
+                if (getter?.Operand is not MethodReference { Name: "get_ServiceProvider", DeclaringType: var scope } ||
+                    !(ServiceScope(scope) || ServiceScopeInterface(scope))) return;
+                int depth = owner.ServiceDepth(getter, out int outer);
+                if (depth == 0) return;
+
+                Emit(Op.Create(Dup));
+                if (constraint == null && ServiceScopeInterface(scope))
+                {
+                    var box = new VariableDefinition(scope);
+                    output.Variables.Add(box);
+                    Emit(Op.Create(Stloc, box));
+                    Emit(Op.Create(Ldloca, box));
+                }
+                Emit(Op.Create(Ldc_I4, depth));
+                // Finish installs an extra mark only when unwinding an
+                // exception. Count it if it lies inside the outermost try.
+                foreach (var cleanup in cleanups)
+                {
+                    if (cleanup.Start < outer) continue;
+                    Read(cleanup.Error);
+                    Emit(Op.Create(Ldnull));
+                    Emit(Op.Create(Cgt_Un));
+                    Emit(Op.Create(Add));
+                }
+                Emit(Op.Create(Call, owner.RetainMethod(constraint ?? scope)));
+            }
+
             public void Range(int first, int limit, FieldDefinition? caught, Op? done)
             {
                 for (int k = first; k < limit;)
@@ -1293,6 +1375,10 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     }
                     k++;
                     int start = output.Instructions.Count;
+                    if (state == null && owner.Runtime.serviceScope != null &&
+                        op.OpCode.Code is Code.Constrained or Code.Call or Code.Callvirt &&
+                        op.Previous is not { OpCode.OpCodeType: OpCodeType.Prefix })
+                        RetainService(op);
                     switch (op.OpCode.Code)
                     {
                         case Code.Stfld or Code.Stsfld when state == null && op.Operand is FieldReference target &&
@@ -1449,7 +1535,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             {
                 var types = owner.module.TypeSystem;
                 var helper = NewHelper();
-                var body = new Emitter(owner, helper.Body, null, region.Begin, region.End);
+                var body = new Emitter(owner, helper.Body, null, region.Begin, region.End, cleanups);
                 body.Range(region.Begin, region.End, caught, null);
                 body.Finish();
 
@@ -1525,7 +1611,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                         // Dispose can close a service scope owning part of
                         // the pending exception. Keep it visible to cleanup.
                         var cleanup = NewHelper();
-                        var code = new Emitter(owner, cleanup.Body, null, start, limit);
+                        var code = new Emitter(owner, cleanup.Body, null, start, limit, [.. cleanups, (start, error)]);
                         var ret = Op.Create(Ret);
                         code.Range(start, limit, caught, ret);
                         code.Emit(ret);
