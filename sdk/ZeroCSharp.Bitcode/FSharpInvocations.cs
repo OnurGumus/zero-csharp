@@ -139,7 +139,7 @@ sealed class FSharpInvocations(ModuleDefinition module, ModuleDefinition core)
         init.Body.Instructions.Insert(0, Op.Create(OpCodes.Call, register));
     }
 
-    void EnumTable(ILProcessor il, TypeReference t)
+    internal void EnumTable(ILProcessor il, TypeReference t)
     {
         var definition = t.Resolve();
         var fields = EnumConstant.InOrder(definition.Fields.Where(f => f.IsLiteral)

@@ -14,6 +14,7 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("ZeroCSharp.Compression")]
 [assembly: InternalsVisibleTo("ZeroCSharp.DependencyInjection")]
 [assembly: InternalsVisibleTo("ZeroCSharp.Extensions.Logging")]
+[assembly: InternalsVisibleTo("ZeroCSharp.Extensions.Options")]
 [assembly: InternalsVisibleTo("ZeroCSharp.Http")]
 [assembly: InternalsVisibleTo("ZeroCSharp.HttpServer")]
 [assembly: InternalsVisibleTo("ZeroCSharp.Pipelines")]

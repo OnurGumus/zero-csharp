@@ -43,12 +43,25 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
 
         var options = new ReaderParameters { AssemblyResolver = resolver };
         using var program = CompilerCaches.ReadWithSymbols(input, resolver);
-        if (args.Contains("--exceptions") && !args.Contains("--fsharp"))
+        using var contract = ModuleDefinition.ReadModule(args[2], options);
+        using var system = ModuleDefinition.ReadModule(Path.Combine(refs, "System.Private.CoreLib.dll"), options);
+        string? binder = args.Skip(3).FirstOrDefault(IsSettingsLibrary);
+        using var settings = binder == null ? null : ModuleDefinition.ReadModule(binder, options);
+        // After the container's part, if there is one.
+        bool BindSettings(Reflection rewriter)
+        {
+            try { return settings != null && rewriter.RewriteSettings(settings); }
+            catch (AssemblyResolutionException e) { throw RewriteError($"cannot rewrite {input}: {e.Message}"); }
+        }
+        bool binds = args.Contains("--no-reflection") && BindSettings(new Reflection(program, contract, system));
+        // Without either option, only the settings package asked for this.
+        if ((args.Contains("--exceptions") || args.Contains("--no-reflection")) && !args.Contains("--fsharp"))
         {
             // Keep unmodified C# IL byte-for-byte, including the embedded
             // PDB used for WebAssembly source locations. Desktop builds
             // can compile the original sources and keep native exports.
-            bool direct = args.Contains("--no-reflection") && !ExceptionRegions.NeedsRewrite(program);
+            bool direct = args.Contains("--no-reflection") && !binds &&
+                !(args.Contains("--exceptions") && ExceptionRegions.NeedsRewrite(program));
             if (args.Contains("--entry"))
             {
                 Files.WriteText(Path.Combine(dir, "entry-mode.txt"), direct ? "source" : "wrapper");
@@ -61,18 +74,22 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
                 return;
             }
         }
+        else if (args.Contains("--fsharp") && args.Contains("--no-reflection") && !args.Contains("--exceptions") && !binds)
+        {
+            // Nothing to do, so a signed one is fine too.
+            CompilerCaches.CopyWithSymbols(input, output);
+            return;
+        }
         if (program.Assembly.Name.HasPublicKey)
             throw RewriteError("signed programs are not supported");
         if (args.Contains("--entry") && (program.EntryPoint == null || GuardedLoops.HasNamedExports(program) ||
                                         !GuardedLoops.WriteEntry(program, dir)))
             throw RewriteError(args.Contains("--exceptions")
                 ? "expected a C# program with a standard entry point and no native exports"
-                : "ZeroReflection and ZeroCSharp.DependencyInjection need a C# program with a standard entry point " +
+                : "ZeroReflection, ZeroCSharp.DependencyInjection and settings bound to a class need a C# program with a standard entry point " +
                   "and no native exports ([UnmanagedCallersOnly(EntryPoint = ...)])");
 
         string? library = args.Skip(3).FirstOrDefault(IsInjectionLibrary);
-        using var contract = ModuleDefinition.ReadModule(args[2], options);
-        using var system = ModuleDefinition.ReadModule(Path.Combine(refs, "System.Private.CoreLib.dll"), options);
         try
         {
             using var services = library == null ? null : ModuleDefinition.ReadModule(library, options);
@@ -80,6 +97,7 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
             {
                 var rewriter = new Reflection(program, contract, system);
                 if (services != null) rewriter.RewriteInjection(services);
+                BindSettings(rewriter);
                 rewriter.Rewrite(args.Contains("--full"));
             }
             if (args.Contains("--exceptions"))
@@ -249,6 +267,9 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
             a.AttributeType.FullName == "System.Runtime.CompilerServices.IsByRefLikeAttribute");
     }
 
+    // An init accessor returns void with a mark on it.
+    static TypeReference Plain(TypeReference type) => type is IModifierType marked ? marked.ElementType : type;
+
     // Identify the overridden declaration in the open hierarchy. Closing
     // B<T> over int first would make A<T>.M(T) and A<T>.M(int) identical.
     static MethodDefinition? BaseSlot(MethodDefinition method)
@@ -267,8 +288,8 @@ sealed partial class Reflection(ModuleDefinition module, ModuleDefinition api, M
                 if (!candidate.IsVirtual || candidate.HasGenericParameters || candidate.Name != method.Name ||
                     candidate.Parameters.Count != signature.Length ||
                     candidate.Parameters.Any(p => !Supported(p.ParameterType)) ||
-                    !Supported(candidate.ReturnType)) continue;
-                if (Key(Close(candidate.ReturnType, owner)) == Key(method.ReturnType) &&
+                    !Supported(Plain(candidate.ReturnType))) continue;
+                if (Key(Close(Plain(candidate.ReturnType), owner)) == Key(Plain(method.ReturnType)) &&
                     candidate.Parameters.Select(p => Key(Close(p.ParameterType, owner))).SequenceEqual(signature))
                     return candidate;
             }

@@ -1,0 +1,70 @@
+== Get
+smtp.shop 2525 True 00:00:30 High 7  Shop a@b
+  to default,first,second; ports 99,1,2; limits daily=10,hourly=2
+  backups b0:25,b1:9; added new; fixed hidden []
+  named x=X; url https://a.b/c; seq s0; rol r0; set t0; 1b4e28ba-2fa1-11d2-883f-0016d3cca427 1.5 z
+True
+12
+hello
+4,5
+4,5
+a=1,b=2
+0
+True
+== Bind
+smtp.shop 2525 True 00:00:30 High 7  Shop a@b
+  to default,first,second; ports 99,1,2; limits daily=10,hourly=2,old=1
+  backups b0:25,b1:9; added kept,new; fixed hidden []
+  named x=X; url https://a.b/c; seq s0; rol r0; set t0; 1b4e28ba-2fa1-11d2-883f-0016d3cca427 1.5 z
+before
+Shop a@b
+== records and constructors
+Point { Name = n, Size = 3 }
+Point { Name = n, Size = 5 }
+missing parameter: ok
+no usable constructor: Cannot create instance of type 'TwoWays' because it has multiple public parameterized constructors.
+abstract: Cannot create instance of type 'Shape' because it is either abstract or an interface.
+== errors
+bad number: Failed to convert configuration value 'many' at 'Mail:Port' to type 'System.Int32'. <- many is not a valid value for Int32. (Parameter 'value')
+bad bool: Failed to convert configuration value 'yes' at 'Mail:Secure' to type 'System.Boolean'. <- yes is not a valid value for Boolean.
+bad enum: Failed to convert configuration value 'highest' at 'Mail:Level' to type 'Level'. <- highest is not a valid value for Level.
+bad item: ok
+bad dictionary value: ok
+empty number: Failed to convert configuration value '' at 'Port' to type 'System.Int32'. <-  is not a valid value for Int32. (Parameter 'value')
+True
+empty nullable: ok
+unknown key: 'ErrorOnUnknownConfiguration' was set on the provided BinderOptions, but the following properties were not found on the instance of Mail: 'Prot'
+5
+== options
+smtp.shop! 2526 True 00:00:30 High 7  Shop a@b
+  to default,first,second; ports 99,1,2; limits daily=10,hourly=2
+  backups b0:25,b1:9; added new; fixed hidden []
+  named x=X; url https://a.b/c; seq s0; rol r0; set t0; 1b4e28ba-2fa1-11d2-883f-0016d3cca427 1.5 z
+True
+by code
+default
+validation: Count is too small; A validation error has occurred.
+validation again: Count is too small; A validation error has occurred.
+monitor 0: not yet
+monitor 1: not yet
+monitor 1: not yet
+monitor 1: not yet
+itself: ValueFactory attempted to access the Value property of this instance.
+itself: ValueFactory attempted to access the Value property of this instance.
+snapshot 0: not yet
+snapshot 1: not yet
+snapshot 1: not yet
+snapshot 1: not yet
+2526 b1 9 localhost
+True
+False
+77 9
+late late@
+True
+True
+2526 b1
+False
+send by smtp.shop! from by code
+made
+snapshot from the root: Cannot resolve scoped service 'Microsoft.Extensions.Options.IOptionsSnapshot`1[Mail]' from root provider.
+options passed

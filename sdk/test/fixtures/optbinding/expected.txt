@@ -1,0 +1,71 @@
+record no name: P { Name = , Size = 3 }
+record strict: null
+struct: 3 4
+nested record: P { Name = a, Size = 9 }
+get-only object: x
+null get-only object: null
+private set: p
+init: x
+empty list: null
+null value: null
+null int: 0
+list of lists: 1,2|3
+list order: two,ten,ex
+int keys: 1a
+enum keys: Twob,Onea
+dict in place: anew8
+idict: a1
+iset ! Value cannot be null. (Parameter 'values')
+icoll: 1
+roc: 1
+default roi: 9,1
+default ienum: 9,1
+object: 1
+alias: 1
+byte[]: 1,2,3
+date: 2026-01-02T03:04:05.0000000+00:00
+culture: en-US
+missing struct: null
+top list object: q
+ctor+props: 1 2
+ctor param no prop ! Cannot create instance of type 'R' because one or more parameters cannot be bound to. Constructor parameters must have corresponding properties. Fields are not supported. Missing properties are: 'a'
+two ctors: 1
+private ctor ! Cannot create instance of type 'X' because it is missing a public instance constructor.
+static prop: s
+setter throws: setter
+bad value in get<int> ! Failed to convert configuration value 'x' at 'a' to type 'System.Int32'.
+culture nobody has ! Failed to convert configuration value 'not a culture' at 'C' to type 'System.Globalization.CultureInfo'.
+GetValue: Two 3 True 9
+GetValue wrong ! Failed to convert configuration value 'x' at 'A:F' to type 'System.Int32'.
+decimal parameter: Price { A = 1, Each = 1.25 }
+generic helper: helped
+own list: 1,2
+derived: neFalse
+hidden: x
+ignored: kept
+section: 1
+grid ! Cannot create instance of type 'System.Int32[,]' because multidimensional arrays are not supported.
+strict item ! 'ErrorOnUnknownConfiguration' was set and binding has failed. The likely cause is an invalid configuration value.
+flags: One, Two
+undefined enum: 77
+GetValue of the rest: https://a.b/c de-DE 3 o True
+enum in a generic class: High Low
+a class in itself: 1 2 3 True
+known, but not set: a
+not known ! 'ErrorOnUnknownConfiguration' was set on the provided BinderOptions, but the following properties were not found on the instance of Closed: 'Nobody'
+time of day: 09:30:00.0000000 21:00:00.0000000 True
+no time of day ! Failed to convert configuration value 'late' at 'Opens' to type 'System.TimeOnly'.
+Collection: Sun,Mon,Tue 1Wed
+getters that throw: 5 x
+a getter that throws, needed: no name
+a getter that throws, filled: no host
+structs in a dictionary: a52 b06 c34 72
+init in a derived class: a c,b n
+ignored in a base: 0q
+into what can't add: 2 3 2 2 0 2
+a list that is a struct: 2 0 0 2 1 2
+a class the build can't know: 1uk
+the same in a dictionary: 1u
+in an object: 5 2 7 2
+binding through an interface: 2 7 8
+attributes on overrides: Ada ready

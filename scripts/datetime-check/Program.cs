@@ -320,7 +320,12 @@ static class Program
             "2024-01-01T24:00:00Z",
 #endif
             "2024-01-01T24:00:00.00000001Z", "2024-01-01T24:00:01Z", "2024-01-01T12:00:00+14:01",
-            "2024-01-01T12:00:00+02:60", "2024-01-01T12:00:00Zjunk" })
+            "2024-01-01T12:00:00+02:60", "2024-01-01T12:00:00Zjunk",
+            "2024-02-29 9 PM", "2024-02-29 9PM", "2024-02-29 9", "2024-02-29 13:00 PM", "2024-02-29 13:00 AM",
+            "2024-02-29 9:30:15,5", "2024-02-29 09 : 30 : 15", "2024-02-29T9 PM", "2024-02-29T9PM", "2024-02-29T9", "2024-02-29T9:30",
+            "2024-02-29T09:30 PM", "2024-02-29T09:30AM", "2024-02-29T13:00 PM", "2024-02-29T09 : 30", "2024-02-29T 09:30", "2024-02-29T09:30:5",
+            "2024-02-29T09:5", "2024-02-29T09:30:15,5", "2024-02-29T9:30:15Z", "2024-02-29t09:30", "2024-02-29T09:30:15 +02:00",
+            "2024-02-29 0 PM", "2024-02-29 12 AM", "2024-02-29 23 PM" })
         {
             Same("DateTime.TryParse", text, () => Z.DateTime.TryParse(text, out var d) + d.ToString("O"),
                 () => S.DateTime.TryParse(text, out var d) + d.ToString("O"));
@@ -329,6 +334,24 @@ static class Program
             Same("DateOnly.TryParse", text, () => Z.DateOnly.TryParse(text, out var d) + d.ToString("O"),
                 () => S.DateOnly.TryParse(text, out var d) + d.ToString("O"));
         }
+        foreach (string text in new[] { null, "", "bad", "9", "09:30", "9:30", "9:30:15", "09:30:15.1234567", "09:30:15.12345678",
+            "09:30:15,5", "09:30,5", " 09:30 ", "09 : 30", "09:30 :15", "9:30 PM", "9:30PM", "9:30 pm", "12:00 AM", "12:30 PM", "13:00 PM",
+            "13:00 AM", "23:59 PM", "0:00 AM", "0:00 PM", "9 PM", "9AM", "12 AM", "24 PM", "9:30 A", "9:60", "9:30:60", "25:00", "09:30:",
+#if NET11_0_OR_GREATER
+            "24:00", "24:00:00", "24:00 PM",
+#endif
+            "24:00:01", "23:59:59.9999999", "23:59:59.99999999", "0:0", "9:5", "009:30", "-9:30", "T09:30", "09:30Z", "09:30 GMT",
+            "09:30 +01:00", "2024-02-29 09:30", "2024-02-29" })
+        {
+            Same("TimeOnly.TryParse", text, () => Z.TimeOnly.TryParse(text, out var t) + t.ToString("O"),
+                () => S.TimeOnly.TryParse(text, out var t) + t.ToString("O"));
+        }
+        var zclock = new Z.DateTimeFormatInfo { AMDesignator = "morning", PMDesignator = "evening", TimeSeparator = "~" };
+        var sclock = new S.Globalization.DateTimeFormatInfo { AMDesignator = "morning", PMDesignator = "evening", TimeSeparator = "~" };
+        foreach (string text in new[] { "9:30 evening", "9~30 evening", "9~30:00 morning", "9:30 PM", "9:30 AM", "9 PM", "9 morning",
+            "9~30~45 EvENing", "9:30 ev", "9:30pm" })
+            Same("TimeOnly.TryParse with a provider", text, () => Z.TimeOnly.TryParse(text, zclock, out var t) + t.ToString("O"),
+                () => S.TimeOnly.TryParse(text, sclock, out var t) + t.ToString("O"));
         foreach (string text in new[] { null, "", "bad", "0", "-1", "12:34", "24:00", "24:00:00",
             "1:2:3:4", "1.02:03:04.5", "-00:00:00.0000001", "00:00:00.12345678",
             "1 :02", "00:00:00.0268435455", "00:00:00.0268435456", "00:00:00.0500000000",

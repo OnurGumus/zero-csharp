@@ -72,6 +72,7 @@ using System.Threading;
 [assembly: InternalsVisibleTo("ZeroCSharp.Http")]
 [assembly: InternalsVisibleTo("ZeroCSharp.DependencyInjection")]
 [assembly: InternalsVisibleTo("ZeroCSharp.Extensions.Logging")]
+[assembly: InternalsVisibleTo("ZeroCSharp.Extensions.Options")]
 
 public partial struct Arena
 {

@@ -88,7 +88,10 @@
     <_ZeroReflectionEnabled Condition="'$(_ZeroReflectionApi)' == 'true' or ('$(ZeroDependencyInjection)' == 'true' and '$(ZeroBuildsNative)' == 'true' and '$(_ZeroDotnet)' != 'true')">true</_ZeroReflectionEnabled>
     <ZeroExceptionHandling Condition="'$(ZeroExceptionHandling)' == '' and ('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe') and '$(_ZeroDotnet)' != 'true' and '$(ZeroGpu)' == ''">true</ZeroExceptionHandling>
     <_ZeroExceptions Condition="'$(ZeroExceptionHandling)' == 'true' and ('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe') and '$(_ZeroDotnet)' != 'true'">true</_ZeroExceptions>
-    <_ZeroRewriteProgram Condition="'$(_ZeroReflectionEnabled)' == 'true' or '$(_ZeroExceptions)' == 'true'">true</_ZeroRewriteProgram>
+    <!-- ZeroCSharp.Configuration needs the classes that settings fill. A
+         program without any is compiled from its source, as without this. -->
+    <_ZeroSettings Condition="'$(ZeroSettingsClasses)' == 'true' and '$(ZeroBuildsNative)' == 'true' and '$(_ZeroDotnet)' != 'true' and '$(ZeroGpu)' == ''">true</_ZeroSettings>
+    <_ZeroRewriteProgram Condition="'$(_ZeroReflectionEnabled)' == 'true' or '$(_ZeroExceptions)' == 'true' or '$(_ZeroSettings)' == 'true'">true</_ZeroRewriteProgram>
   </PropertyGroup>
   <ItemGroup Condition="'$(ZeroLanguage)' == 'CSharp' and '$(_ZeroDotnet)' != 'true'">
     <Reference Include="$(ZeroRefDir)System.Private.CoreLib.dll" Private="false" ZeroFramework="true" />
@@ -533,7 +536,7 @@
     </ItemGroup>
     <PropertyGroup>
       <_ZeroTemporaryInput Condition="'$(_ZeroRewriteProgram)' == 'true'">$(_ZeroReflectOutput)</_ZeroTemporaryInput>
-      <_ZeroTemporaryInput Condition="'$(_ZeroExceptions)' == 'true'">$(_ZeroReflectInput)</_ZeroTemporaryInput>
+      <_ZeroTemporaryInput Condition="'$(_ZeroExceptions)' == 'true' or ('$(_ZeroRewriteProgram)' == 'true' and '$(_ZeroReflectionEnabled)' != 'true')">$(_ZeroReflectInput)</_ZeroTemporaryInput>
       <_ZeroTemporaryInput Condition="'$(_ZeroTemporaryInput)' == ''">@(IntermediateAssembly)</_ZeroTemporaryInput>
     </PropertyGroup>
     <!-- Keep referenced projects' paths out of the shell, as in ZeroTemporaryCheck. -->
@@ -1685,7 +1688,7 @@
       <_ZeroReflectOutput>$(_ZeroReflectDir)$(_ZeroComptimeAssemblyName).dll</_ZeroReflectOutput>
       <_ZeroReflectArgs>$(_ZeroReflectDir)il.args</_ZeroReflectArgs>
       <_ZeroReflectEntry>$(_ZeroReflectDir)Entry.cs</_ZeroReflectEntry>
-      <_ZeroEntryMode Condition="'$(_ZeroExceptions)' == 'true'">$(_ZeroReflectDir)entry-mode.txt</_ZeroEntryMode>
+      <_ZeroEntryMode Condition="'$(_ZeroExceptions)' == 'true' or ('$(_ZeroSettings)' == 'true' and '$(_ZeroReflectionEnabled)' != 'true')">$(_ZeroReflectDir)entry-mode.txt</_ZeroEntryMode>
       <_ZeroReflectOption>--entry</_ZeroReflectOption>
     </PropertyGroup>
     <PropertyGroup Condition="'$(_ZeroRewriteProgram)' == 'true'">
@@ -2278,8 +2281,9 @@
       <_ZeroBuiltWithProps>$(IntermediateOutputPath)zero-pack/$(PackageId).props</_ZeroBuiltWithProps>
       <_ZeroPackLinkItems>@(_ZeroPackLinkName->'&lt;ZeroLinkLibrary Include=&quot;%(Identity)&quot; ZeroTarget=&quot;%(ZeroTarget)&quot; /&gt;', '')</_ZeroPackLinkItems>
       <_ZeroPackLinkItems>$(_ZeroPackLinkItems)@(_ZeroPackLinkFile->'&lt;ZeroLinkLibrary Include=&quot;%(Packed)&quot; DllImport=&quot;%(DllImport)&quot; ZeroTarget=&quot;%(ZeroTarget)&quot; RuntimeFile=&quot;%(PackedRuntime)&quot; /&gt;', '')</_ZeroPackLinkItems>
-      <!-- ZeroCSharp.DependencyInjection: programs using it get the rewriting pass. -->
+      <!-- ZeroCSharp.DependencyInjection and ZeroCSharp.Configuration: programs using them get the rewriting pass. -->
       <_ZeroPackProperties Condition="'$(ZeroDependencyInjection)' == 'true'">&lt;PropertyGroup&gt;&lt;ZeroDependencyInjection&gt;true&lt;/ZeroDependencyInjection&gt;&lt;/PropertyGroup&gt;</_ZeroPackProperties>
+      <_ZeroPackProperties Condition="'$(ZeroSettingsClasses)' == 'true'">$(_ZeroPackProperties)&lt;PropertyGroup&gt;&lt;ZeroSettingsClasses&gt;true&lt;/ZeroSettingsClasses&gt;&lt;/PropertyGroup&gt;</_ZeroPackProperties>
     </PropertyGroup>
     <WriteLinesToFile File="$(_ZeroBuiltWithProps)" Overwrite="true" WriteOnlyWhenDifferent="true"
                       Lines="&lt;Project&gt;$(_ZeroPackProperties)&lt;ItemGroup&gt;&lt;ZeroLibraryBuiltWith Include=&quot;$(PackageId)&quot; SdkVersion=&quot;$(ZeroSdkVersion)&quot; /&gt;$(_ZeroPackLinkItems)&lt;/ItemGroup&gt;&lt;/Project&gt;" />

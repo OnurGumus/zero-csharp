@@ -1,6 +1,6 @@
 ---
 title: Write structured logs
-index: 6
+index: 7
 ---
 
 # Write structured logs

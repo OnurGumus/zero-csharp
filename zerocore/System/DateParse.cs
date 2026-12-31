@@ -146,18 +146,32 @@ namespace System
             return true;
         }
 
-        bool Clock(out long ticks)
+        // At least so many digits, and at most two. If not, -1.
+        int ReadDigits(int least)
+        {
+            int start = _at, n = ReadNumber(2);
+            return _at - start < least ? -1 : n;
+        }
+
+        // iso: after a T, which wants 09:30 and not 9:30, 9 PM or 09:30 AM.
+        bool Clock(bool iso, out long ticks, DateTimeFormatInfo? format = null)
         {
             ticks = 0;
-            int h = ReadNumber(2);
-            if (h < 0 || h > 24 || !Take(':')) return false;
-            int m = ReadNumber(2), s = 0;
-            if (m < 0 || m >= 60) return false;
-            if (Take(':'))
+            int digits = iso ? 2 : 1, h = ReadDigits(digits);
+            if (h < 0 || h > 24) return false;
+            int m = 0, s = 0;
+            bool minutes = Colon(format);
+            if (iso && !minutes) return false;
+            if (minutes)
             {
-                s = ReadNumber(2);
+                m = ReadDigits(digits);
+                if (m < 0 || m >= 60) return false;
+            }
+            if (minutes && Colon(format))
+            {
+                s = ReadDigits(digits);
                 if (s < 0 || s >= 60) return false;
-                if (Take('.'))
+                if (Take('.') || Take(','))
                 {
                     if (!Digit(Peek)) return false;
                     for (int i = 0; i < 7; i++)
@@ -173,14 +187,43 @@ namespace System
                 }
             }
             Spaces();
-            bool pm = Word("PM");
-            if (pm || Word("AM"))
+            bool pm = format != null && Word(format.PMDesignator) || Word("PM");
+            if (pm || format != null && Word(format.AMDesignator) || Word("AM"))
             {
-                if (h > 12) return false;
+                if (iso) return false;
+                // 13:00 PM is one o'clock, but there's no 13:00 AM.
+                if (h > (pm ? 23 : 12)) return false;
                 h = h % 12 + (pm ? 12 : 0);
             }
+            else if (!minutes) return false; // 9 PM, but not 9
             if (h == 24 && (m != 0 || s != 0 || ticks != 0)) return false;
             ticks += (h * 3600L + m * 60 + s) * TimeSpan.TicksPerSecond;
+            return true;
+        }
+
+        // White space may be on both sides of it.
+        bool Colon(DateTimeFormatInfo? format)
+        {
+            int start = _at;
+            Spaces();
+            if (format != null && Word(format.TimeSeparator) || Take(':'))
+            {
+                Spaces();
+                return true;
+            }
+            _at = start;
+            return false;
+        }
+
+        // A time alone: 24:00 is midnight.
+        internal bool ReadTime(IFormatProvider? provider, out long ticks)
+        {
+            if (!Digit(Peek) || !Clock(false, out ticks, DateTimeFormatInfo.GetInstance(provider)) || !End())
+            {
+                ticks = 0;
+                return false;
+            }
+            ticks %= TimeSpan.TicksPerDay;
             return true;
         }
 
@@ -202,7 +245,8 @@ namespace System
             bool isoTime = Take('T') || Take('t');
             if (timeOnly || isoTime || (!dateOnly && Spaces() && Digit(Peek)))
             {
-                if (!Clock(out long clock)) return false;
+                Spaces();
+                if (!Clock(isoTime, out long clock)) return false;
                 ticks += clock;
                 if (ticks > DateTime.MaxValue.Ticks) return false;
             }
@@ -299,6 +343,39 @@ namespace System
             }
             value = new TimeSpan(negative ? unchecked(-(long)ticks) : (long)ticks);
             return true;
+        }
+    }
+
+    public readonly partial struct TimeOnly
+    {
+        public static TimeOnly Parse(string s) => Parse(s, null);
+
+        public static TimeOnly Parse(string s, IFormatProvider? provider)
+        {
+            ArgumentNullException.ThrowIfNull(s);
+            return Parse(Number.AsSpan(s), provider);
+        }
+
+        public static TimeOnly Parse(ReadOnlySpan<char> s, IFormatProvider? provider = null)
+        {
+            if (TryParse(s, provider, out TimeOnly result)) return result;
+            throw new FormatException("String '" + s.ToString() + "' was not recognized as a valid TimeOnly.");
+        }
+
+        public static bool TryParse(string? s, out TimeOnly result) =>
+            TryParse(Number.AsSpan(s), null, out result);
+
+        public static bool TryParse(string? s, IFormatProvider? provider, out TimeOnly result) =>
+            TryParse(Number.AsSpan(s), provider, out result);
+
+        public static bool TryParse(ReadOnlySpan<char> s, out TimeOnly result) =>
+            TryParse(s, null, out result);
+
+        public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider? provider, out TimeOnly result)
+        {
+            bool ok = new DateReader(s).ReadTime(provider, out long ticks);
+            result = new TimeOnly(ticks);
+            return ok;
         }
     }
 

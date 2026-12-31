@@ -86,7 +86,7 @@ namespace System
 
     // A time of day with no date: ticks since midnight, with .NET's members,
     // results and messages. Adding wraps around midnight.
-    public readonly struct TimeOnly : IComparable, IComparable<TimeOnly>, IEquatable<TimeOnly>, ISpanFormattable, IKeepsNoArgument
+    public readonly partial struct TimeOnly : IComparable, IComparable<TimeOnly>, IEquatable<TimeOnly>, ISpanFormattable, IKeepsNoArgument
     {
         private const long MaxTimeTicks = TimeSpan.TicksPerDay - 1;
 

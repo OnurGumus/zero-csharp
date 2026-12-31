@@ -89,9 +89,8 @@ sealed class ConfigurationRoot(Dictionary<string, string?>[] layers) :
     {
         get
         {
-            for (int i = layers.Length - 1; i >= 0; i--)
-                if (layers[i].TryGetValue(key, out var value)) return value;
-            return null;
+            TryGetValue(key, out string? value);
+            return value;
         }
         set
         {
@@ -106,6 +105,15 @@ sealed class ConfigurationRoot(Dictionary<string, string?>[] layers) :
             }
             top[key] = value;
         }
+    }
+
+    /// <summary>True with null for a name that has no value: "Port": null in JSON.</summary>
+    bool TryGetValue(string key, out string? value)
+    {
+        for (int i = layers.Length - 1; i >= 0; i--)
+            if (layers[i].TryGetValue(key, out value)) return true;
+        value = null;
+        return false;
     }
 
     public IConfigurationSection GetSection(string key) => new Section(this, key);
@@ -142,7 +150,7 @@ sealed class ConfigurationRoot(Dictionary<string, string?>[] layers) :
         }
     }
 
-    sealed class Section : IConfigurationSection
+    internal sealed class Section : IConfigurationSection
     {
         readonly ConfigurationRoot _root;
         public string Key { get; }
@@ -160,6 +168,8 @@ sealed class ConfigurationRoot(Dictionary<string, string?>[] layers) :
             get => _root[Path];
             set => _root[Path] = value;
         }
+
+        internal bool TryGetValue(out string? value) => _root.TryGetValue(Path, out value);
 
         public string? this[string key]
         {

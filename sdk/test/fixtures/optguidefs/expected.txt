@@ -1,0 +1,7 @@
+smtp.shop:2525, 2 addresses
+smtp.shop:2525 sends: Your order is on its way
+Mail:Port must be above 0
+smtp.shop
+smtp.backup
+2526
+2527

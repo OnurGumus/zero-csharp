@@ -78,6 +78,7 @@ shows how to change that.
 | ZERO040 (warning) | A dependency injection scope is kept as an `IServiceScope`, an `IDisposable` or an `object`. That leaves a small object in memory for each scope. Declare it with `var`. | [Limits and differences from .NET](../guides/packages/dependency-injection.html#limits-and-differences-from.net) |
 | ZERO041 | A class can't be registered for dependency injection: it is abstract, one of its constructor parameters can't be a service, or the build can't know its type. | [When something is wrong](../guides/packages/dependency-injection.html#when-something-is-wrong) |
 | ZERO042 (warning) | A logger class of your own gets a copy of each message, because it may keep it. Nothing frees the copies. Add `IKeepsNothing` to a class that is done with a message when `Log` returns. If it does keep them, hide the warning with `<NoWarn>$(NoWarn);ZERO042</NoWarn>`. | [Send messages somewhere else](../guides/packages/log-messages.html#send-messages-somewhere-else) |
+| ZERO043 (warning) | `OnChange` of an `IOptionsMonitor<T>` is called. Settings are read once, so what you give to it never runs. Start the program again to use a changed file. If that is fine, put `#pragma warning disable ZERO043` before the call. F# shows it as FS0044. | [Limits and differences from .NET](../guides/packages/options.html#limits-and-differences-from.net) |
 
 ## Numbers with two meanings
 

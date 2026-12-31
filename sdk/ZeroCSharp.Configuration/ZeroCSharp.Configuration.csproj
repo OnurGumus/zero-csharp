@@ -1,6 +1,8 @@
 <Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
   <PropertyGroup>
     <OutputType>Library</OutputType>
+    <!-- Goes into the package: see Sdk.targets. -->
+    <ZeroSettingsClasses>true</ZeroSettingsClasses>
     <Version>@ZERO_SDK_VERSION@</Version>
     <Authors>Zero C# contributors</Authors>
     <Description>Layered settings from memory, JSON, environment variables and command-line arguments for zero-mode programs.</Description>
