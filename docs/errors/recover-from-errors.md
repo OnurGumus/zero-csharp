@@ -472,7 +472,16 @@ checks library methods too, even those that you don't call.
 
 A handler can use an [object scope](../reference/glossary.html#object-scope), or a `ServiceScope` from
 [dependency injection](../guides/packages/dependency-injection.html), that was opened inside its `try`. The SDK keeps
-such a scope open until the handler has finished. For this it must be able to follow the scope, so:
+such a scope open for the handler.
+
+From SDK 0.30.0, if the `try` opens a service scope and reads its `ServiceProvider`, the SDK also keeps
+the scope open when a local holding a reference can still be read in the handler or after the `try`.
+That local might be a service. This can keep a scope open longer than necessary. A `using` or F# `use`
+still closes it at the end of its block. For predictable cleanup, open the scope **before** the
+`try` and dispose it after the last use of the service.
+
+The build checks one method at a time. It cannot protect a service saved in a field or obtained
+inside a helper that hides the scope. Follow these rules when a handler needs the scope:
 
 - **Keep the scope in a local variable.** Storing it in a field, an array or a struct inside the `try` gives
   ZERO039, and so does passing it with `ref` or `out`, or using it through a `ref` variable. To open a scope in a

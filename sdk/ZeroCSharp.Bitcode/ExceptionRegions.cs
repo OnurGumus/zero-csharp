@@ -998,6 +998,46 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             return levels;
         }
 
+        // A handler may keep the service without keeping the scope (#746).
+        // At the getter the receiver is still on the stack, even if the
+        // compiler gave the scope no local. Never inspect the service itself:
+        // a reused slot can contain an object whose scope has already closed.
+        int ServiceDepth(Op getter)
+        {
+            int at = Index(getter), levels = 0;
+            foreach (var region in regions)
+            {
+                if (at < region.Begin || at >= region.End) continue;
+                // Outer regions come first. Count every intervening mark.
+                if (levels != 0 || Makers(getter).Any(v => Opened(v, region)) &&
+                    KeepsReference(region)) levels++;
+            }
+            return levels;
+        }
+
+        readonly Dictionary<Region, bool> keepsReference = [];
+        bool KeepsReference(Region region)
+        {
+            if (keepsReference.TryGetValue(region, out bool kept)) return kept;
+            for (int i = region.Begin; i < region.End; i++)
+            {
+                var store = source.Instructions[i];
+                // An async local can be a field of MoveNext's state machine.
+                var type = store.OpCode.Code switch
+                {
+                    Code.Stloc or Code.Starg => originalTypes[slots[store.Operand]],
+                    Code.Stfld when store.Operand is FieldReference field &&
+                        field.DeclaringType.FullName == method.DeclaringType.FullName &&
+                        IsAsyncMachine(method.DeclaringType) => FieldType(field),
+                    _ => null
+                };
+                if (type != null && !type.IsValueType && !type.IsByReference && !type.IsPointer &&
+                    LiveAfterExit(store, region))
+                    return keepsReference[region] = true;
+            }
+            return keepsReference[region] = false;
+        }
+
         // The variables that a ref local may refer to: `ref kept`, `some ? ref kept : ref spare`,
         // or what a method makes of it, `ref Pick(ref kept)`. In an async method they are fields.
         HashSet<object>? aliased;
@@ -1342,6 +1382,27 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                                 Emit(Op.Create(Call, owner.Runtime.retainLock));
                                 Emit(doneTaking);
                             }
+                            break;
+                        case Code.Call or Code.Callvirt when state == null && owner.Runtime.serviceScope != null &&
+                            op.Operand is MethodReference { Name: "get_ServiceProvider", DeclaringType: var scope } get &&
+                            (ServiceScope(scope) || ServiceScopeInterface(scope)) &&
+                            op.Previous.OpCode.OpCodeType != OpCodeType.Prefix:
+                            int depth = owner.ServiceDepth(op);
+                            if (depth != 0)
+                            {
+                                Emit(Op.Create(Dup));
+                                // A struct receiver is already a managed pointer.
+                                if (ServiceScopeInterface(scope))
+                                {
+                                    var box = new VariableDefinition(scope);
+                                    output.Variables.Add(box);
+                                    Emit(Op.Create(Stloc, box));
+                                    Emit(Op.Create(Ldloca, box));
+                                }
+                                Emit(Op.Create(Ldc_I4, depth));
+                                Emit(Op.Create(Call, owner.RetainMethod(scope)));
+                            }
+                            Emit(Op.Create(op.OpCode, get));
                             break;
                         case Code.Leave:
                             Leave((Op)op.Operand);

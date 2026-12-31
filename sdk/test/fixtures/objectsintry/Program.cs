@@ -43,6 +43,11 @@ for (int i = 0; i < 2; i++)
 cache.Set("name", "tea");
 Console.WriteLine(cache.TryGetValue("name", out string name) ? name : "none");
 
+Services.Caught(provider);
+Services.After(provider);
+await Services.Later(provider);
+Services.Using(provider);
+
 class Clock : IDisposable
 {
     public static bool Closed;
@@ -467,5 +472,76 @@ class Keeper
         try { kept = value; T same = await Task.FromResult(value); _last = same; throw new Exception(); }
         catch { return (T)_last; }
         finally { Console.WriteLine(kept.Equals(value)); }
+    }
+}
+
+// #746. The handler reads only the service. Check disposal before reading
+// its memory so that Release catches the regression even without guard pages.
+static class Services
+{
+    static void Check(Clock clock)
+    {
+        if (Clock.Closed || clock.Name != "ccc") throw new Exception("service closed");
+    }
+
+    public static void Caught(ServiceProvider provider)
+    {
+        Clock.Closed = false;
+        Clock clock = null;
+        try
+        {
+            var scope = provider.CreateScope();
+            clock = scope.ServiceProvider.GetRequiredService<Clock>();
+            throw new InvalidOperationException();
+        }
+        catch (InvalidOperationException) { Check(clock); }
+    }
+
+    public static void After(ServiceProvider provider)
+    {
+        Clock.Closed = false;
+        Clock clock = null;
+        try
+        {
+            try
+            {
+                IServiceScope scope = provider.CreateScope();
+                clock = scope.ServiceProvider.GetService<Clock>();
+                throw new InvalidOperationException();
+            }
+            finally { if (Clock.Closed) throw new Exception("closed before finally"); }
+        }
+        catch (InvalidOperationException) { }
+        Check(clock);
+    }
+
+    public static async Task Later(ServiceProvider provider)
+    {
+        Clock.Closed = false;
+        Clock clock = null;
+        try
+        {
+            var scope = provider.CreateScope();
+            clock = scope.ServiceProvider.GetRequiredService<Clock>();
+            await Task.Yield();
+            throw new InvalidOperationException();
+        }
+        catch (InvalidOperationException) { Check(clock); }
+    }
+
+    public static void Using(ServiceProvider provider)
+    {
+        Clock.Closed = false;
+        Clock clock = null;
+        try
+        {
+            using var scope = provider.CreateScope();
+            clock = scope.ServiceProvider.GetRequiredService<Clock>();
+            throw new InvalidOperationException();
+        }
+        catch (InvalidOperationException)
+        {
+            if (!Clock.Closed || clock == null) throw new Exception("using did not close");
+        }
     }
 }

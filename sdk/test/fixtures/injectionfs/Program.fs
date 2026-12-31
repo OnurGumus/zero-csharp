@@ -77,6 +77,17 @@ let check what ok =
     if not ok then
         failwith what
 
+// Only the service is live in the handler. Its scope has no use binding.
+let caught (provider: ServiceProvider) =
+    let mutable db = Unchecked.defaultof<IDb>
+    let before = closed
+    try
+        let scope = provider.CreateScope()
+        db <- scope.ServiceProvider.GetRequiredService<IDb>()
+        invalidOp "failed"
+    with :? InvalidOperationException ->
+        check "service in handler" (closed = before && db.Id = made)
+
 [<EntryPoint>]
 let main _ =
     let services = ServiceCollection()
@@ -235,5 +246,6 @@ let main _ =
         printfn "%s" text
         check "the exception's text" (text = $"tenant {tenants - 1}, then tenant {tenants}")
 
+    caught provider
     printfn "injection passed"
     0
