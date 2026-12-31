@@ -1247,6 +1247,20 @@ test_options() {
     if [ ! -f "$dir/bin/Debug/$TFM/native/optsigned$HOST_LIB_EXT" ]; then fail "$name" "no library"; return; fi
     pass "$name"
 
+    name="settings in a library field read by a module initializer"
+    dir=$(fixture optstartup)
+    if ! run_in "$dir/App" optstartup run || ! grep -qE $'^2525\r?$' "$LOG"; then
+        fail "$name" "settings metadata was missing at startup"; return
+    fi
+    pass "$name"
+
+    name="an unused settings overload in a native library"
+    if ! run_in "$dir/Overload" optoverload build ||
+        [ ! -f "$dir/Overload/bin/Debug/$TFM/native/Overload$HOST_LIB_EXT" ]; then
+        fail "$name" "the string overload triggered settings binding"; return
+    fi
+    pass "$name"
+
     name="Microsoft.Extensions.Options leaves nothing behind"
     dir=$(fixture optleaks)
     if ! run_in "$dir" optleaks-build build; then fail "$name" "optleaks failed to build"; return; fi

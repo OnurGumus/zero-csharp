@@ -49,8 +49,8 @@ sealed partial class Reflection
         names.Remove(module.Assembly.Name.Name);
         var touched = module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody && (m == module.EntryPoint ||
             m.CustomAttributes.Any(a => a.AttributeType.FullName == "System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute") ||
-            m.Body.Instructions.Any(i => i.Operand is MethodReference called &&
-                called.DeclaringType.GetElementType().Scope is AssemblyNameReference scope && names.Contains(scope.Name)))).ToArray();
+            m.Body.Instructions.Any(i => i.Operand is MemberReference { DeclaringType: { } owner } &&
+                i.Operand is MethodReference or FieldReference && owner.GetElementType().Scope is AssemblyNameReference scope && names.Contains(scope.Name)))).ToArray();
 
         var types = new Dictionary<string, TypeReference>();
         foreach (var type in search.Bound.Values)
@@ -172,11 +172,19 @@ sealed partial class Reflection
             return type is TypeSpecification outer ? Parts(outer.ElementType) : [];
         }
 
-        // By name, without looking for the definition: most aren't in these modules.
-        static string Name(TypeReference type) => type.GetElementType().FullName;
-        static string Name(MethodReference method) => Name(method.DeclaringType) + "::" + Signature(method);
-        static string Signature(MethodReference method) => method.Name + "`" +
-            (method is GenericInstanceMethod closed ? closed.GenericArguments.Count : method.GenericParameters.Count) + "(" + method.Parameters.Count;
+        // Keep the assembly and the open signature. Load<T>(string) and
+        // Load<T>(IConfiguration) need not have the same demands.
+        static string Name(TypeReference type) => Id(type.GetElementType());
+        static string Name(MethodReference method) =>
+            Name(method.DeclaringType) + "::" + Signature(method.GetElementMethod());
+
+        static string Signature(MethodReference method, TypeReference? owner = null)
+        {
+            TypeReference[] types = owner is GenericInstanceType g ? g.GenericArguments.ToArray() : [];
+            string Part(TypeReference t) => ParameterName(types.Length == 0 ? t : Fill(t, types, []));
+            return (method.HasThis ? "instance " : "static ") + method.Name + "`" + method.GenericParameters.Count +
+                "(" + string.Join(",", method.Parameters.Select(p => Part(p.ParameterType))) + "):" + Part(method.ReturnType);
+        }
 
         void Follow(MemberReference use, TypeDefinition type, MethodDefinition? method)
         {
@@ -184,9 +192,9 @@ sealed partial class Reflection
             TypeReference[] types = owner?.GenericArguments.ToArray() ?? [];
             var call = use as GenericInstanceMethod;
             TypeReference[] methods = call?.GenericArguments.ToArray() ?? [];
-            if (call != null && Name(call.DeclaringType) == BinderName)
+            if (call != null && Name(call.DeclaringType) == SettingsAssembly + ":" + BinderName)
                 Add(call.Name switch { "Get" or "Bind" => Demand.Bind, _ => Demand.Value }, methods[0], type, method);
-            else if (use is TypeReference made && Name(made) == SettingsSpace + "NewSettings`1")
+            else if (use is TypeReference made && Name(made) == SettingsAssembly + ":" + SettingsSpace + "NewSettings`1")
                 Add(Demand.New, types[0], type, method);
             else if (demands.TryGetValue(call != null ? Name(call) : Name((TypeReference)use), out var known))
                 foreach (var (kind, wanted) in known.Values.ToArray()) Add(kind, Fill(wanted, types, methods), type, method);
@@ -209,9 +217,21 @@ sealed partial class Reflection
             foreach (var slot in method.Overrides) Demanded(Name(slot), kind, wanted);
             IfFoundOnly(() =>
             {
-                foreach (var contract in Interfaces(type)) Demanded(Name(contract) + "::" + Signature(method), kind, wanted);
-                for (var parent = type.BaseType; parent != null; parent = Definition(parent).BaseType)
-                    Demanded(Name(parent) + "::" + Signature(method), kind, wanted);
+                string signature = Signature(method);
+                void Slots(TypeReference owner)
+                {
+                    foreach (var slot in Definition(owner).Methods)
+                        if (slot.IsVirtual && slot.Name == method.Name && Signature(slot, owner) == signature)
+                            Demanded(Name(slot), kind, wanted);
+                }
+                if (method.IsPublic)
+                    foreach (var contract in Interfaces(type)) Slots(contract);
+                if (!method.IsNewSlot)
+                    for (var parent = type.BaseType; parent != null;)
+                    {
+                        Slots(parent);
+                        parent = Definition(parent).BaseType is { } next ? Close(next, parent) : null;
+                    }
             });
         }
 
@@ -232,8 +252,10 @@ sealed partial class Reflection
         {
             GenericParameter parameter => (parameter.Type == GenericParameterType.Method ? "!!" : "!") + parameter.Position,
             GenericInstanceType generic => Name(generic) + "<" + string.Join(",", generic.GenericArguments.Select(ParameterName)) + ">",
-            TypeSpecification outer => ParameterName(outer.ElementType) + "[]",
-            _ => type.FullName
+            ArrayType array => ParameterName(array.ElementType) + "[" + array.Rank + "]",
+            ByReferenceType by => ParameterName(by.ElementType) + "&",
+            PointerType pointer => ParameterName(pointer.ElementType) + "*",
+            _ => Id(type)
         };
 
         static bool UsesMethod(TypeReference type) => type switch
