@@ -136,6 +136,10 @@ namespace Microsoft.FSharp.Core
                 | null, null -> true
                 | null, _ -> false
                 | _, null -> false
+                // Boxed values (including nested dictionary keys) follow
+                // F# equality. Only the ER comparer equates two NaNs.
+                | (:? float as x), (:? float as y) when not er -> (# "ceq" x y : bool #)
+                | (:? float32 as x), (:? float32 as y) when not er -> (# "ceq" x y : bool #)
                 | (:? Array as x1), (:? Array as y1) -> ArrayEquality er comp x1 y1
                 | (:? IStructuralEquatable as x1), _ -> x1.Equals(yobj, comp)
                 | _ -> xobj.Equals(yobj)

@@ -63,7 +63,6 @@ module Task =
         task {
             let results = ResizeArray<'T>()
             for start in computations do
-                ct.ThrowIfCancellationRequested()
                 let! value = start ct
                 results.Add value
             return results.ToArray()
@@ -76,14 +75,22 @@ module Task =
     [<CompiledName("ParallelLimit")>]
     let parallelLimit<'T> maxDegreeOfParallelism (ct: CancellationToken) (computations: seq<CancellationToken -> Task<'T>>) =
         if maxDegreeOfParallelism < 1 then invalidArg "maxDegreeOfParallelism" "The input must be positive."
-        if maxDegreeOfParallelism = 1 then sequential ct computations
-        else
-            let run start = async {
-                let! token = Async.CancellationToken
-                return! Async.AwaitTask (start token : Task<'T>)
-            }
-            Async.Parallel(Seq.map run computations, maxDegreeOfParallelism)
-            |> startAsyncImmediate ct
+        task {
+            ct.ThrowIfCancellationRequested()
+            if maxDegreeOfParallelism = 1 then
+                return! sequential ct computations
+            else
+                let jobs = Seq.toArray computations
+                if jobs.Length <= 1 then
+                    return! sequential ct jobs
+                else
+                    let run start = async {
+                        let! token = Async.CancellationToken
+                        return! Async.AwaitTask (start token : Task<'T>)
+                    }
+                    return! Async.Parallel(Seq.map run jobs, maxDegreeOfParallelism)
+                            |> startAsyncImmediate ct
+        }
 
     [<CompiledName("ParallelDoLimit")>]
     let parallelDoLimit maxDegreeOfParallelism ct computations =

@@ -438,20 +438,29 @@ namespace Microsoft.FSharp.Collections
             [<CompiledName("SortDescending")>]
             let sortDescending<'T when 'T: comparison> (array: 'T array) = sortWith (fun a b -> compare b a) array
 
+            // Project once, before either the local sorts or the merge.
+            // Sort indices so keys need no boxing and elements stay paired.
+            let private sortedBy projection compareKeys (array: 'T array) =
+                let keys = map projection array
+                let order = Array.init array.Length id
+                sortInPlaceWith (fun i j -> compareKeys keys.[i] keys.[j]) order
+                Array.map (fun i -> array.[i]) order
+
             [<CompiledName("SortBy")>]
             let sortBy<'T,'Key when 'Key: comparison> (projection: 'T -> 'Key) array =
-                sortWith (fun a b -> compare (projection a) (projection b)) array
+                sortedBy projection compare array
 
             [<CompiledName("SortByDescending")>]
             let sortByDescending<'T,'Key when 'Key: comparison> (projection: 'T -> 'Key) array =
-                sortWith (fun a b -> compare (projection b) (projection a)) array
+                sortedBy projection (fun a b -> compare b a) array
 
             [<CompiledName("SortInPlace")>]
             let sortInPlace<'T when 'T: comparison> (array: 'T array) = sortInPlaceWith compare array
 
             [<CompiledName("SortInPlaceBy")>]
             let sortInPlaceBy<'T,'Key when 'Key: comparison> (projection: 'T -> 'Key) array =
-                sortInPlaceWith (fun a b -> compare (projection a) (projection b)) array
+                let sorted = sortedBy projection compare array
+                Array.blit sorted 0 array 0 array.Length
 
 #endif
 

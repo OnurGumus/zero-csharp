@@ -218,8 +218,7 @@ namespace Microsoft.FSharp.Control
 
         // Runs a now, until it first waits. failed gets what it throws and
         // doesn't catch.
-        let start (a: Async<'T>) (token: CancellationToken) (k: 'T -> unit) (canceled: unit -> unit) (failed: exn -> unit) =
-            let r = Runner()
+        let startOn (r: Runner) (a: Async<'T>) (token: CancellationToken) (k: 'T -> unit) (canceled: unit -> unit) (failed: exn -> unit) =
             r.Error <- failed
             if token.IsCancellationRequested then
                 canceled ()
@@ -229,6 +228,9 @@ namespace Microsoft.FSharp.Control
                 let before = Arena.CurrentAllocator()
                 r.Start(fun () -> a.Invoke(AsyncContext(token, r, canceled), k))
                 Arena.SetAllocator before
+
+        let start a token k canceled failed =
+            startOn (Runner()) a token k canceled failed
 
         // Starts a from the dispatcher, after the other fibers have run.
         let queue (a: Async<'T>) (token: CancellationToken) (k: 'T -> unit) (canceled: unit -> unit) (failed: exn -> unit) =
@@ -556,8 +558,15 @@ namespace Microsoft.FSharp.Control
                                              cancellationContinuation: OperationCanceledException -> unit,
                                              ?cancellationToken: CancellationToken) =
             let token = defaultArg cancellationToken AsyncCode.defaultSource.Token
-            AsyncCode.start computation token continuation
-                (fun () -> cancellationContinuation (OperationCanceledException token)) exceptionContinuation
+            // Terminal callbacks run outside the workflow's error handler.
+            // In particular a throw from success must escape to the caller.
+            let runner = Runner()
+            let terminal callback value =
+                runner.Error <- Unchecked.defaultof<_>
+                callback value
+            AsyncCode.startOn runner computation token (terminal continuation)
+                (fun () -> terminal cancellationContinuation (OperationCanceledException token))
+                (terminal exceptionContinuation)
 
         static member StartChildAsTask(computation: Async<'T>, ?taskCreationOptions: TaskCreationOptions) : Async<Task<'T>> =
             AsyncCode.make (fun c k ->
@@ -583,28 +592,29 @@ namespace Microsoft.FSharp.Control
 
         static member AwaitEvent(event: IEvent<'Delegate,'T>, ?cancelAction: unit -> unit) : Async<'T> =
             AsyncCode.make (fun c k ->
-                let result = AsyncCode.Outcome<'T>(c.Runner.Home)
+                // The producer may be an OS thread. It only claims and posts
+                // the result. Touch the subscription, token and runner here
+                // on the thread which owns the scheduler.
+                let signal = c.Runner.AtHome(fun () -> ThreadCompletionSource<'T>())
                 let mutable subscription: IDisposable = null
                 let mutable registration = Unchecked.defaultof<CancellationTokenRegistration>
-                let mutable done' = 0
-                let finish complete =
-                    if Interlocked.CompareExchange(&done', 1, 0) = 0 then
-                        if not (isNull subscription) then subscription.Dispose()
-                        registration.Dispose()
-                        complete ()
-                subscription <- event.Subscribe(fun value -> finish (fun () -> result.Succeed value))
-                // An event can fire synchronously inside Subscribe.
-                if done' <> 0 then subscription.Dispose()
-                else
-                    registration <- c.Token.Register(Action(fun () ->
-                        finish (fun () ->
-                            match cancelAction with
-                            | Some cancel -> Catch.Run(Action cancel) |> ignore
-                            | None -> ()
-                            result.Cancel())))
-                    // A producer can win between Subscribe and Register.
-                    if Volatile.Read(&done') <> 0 then registration.Dispose()
-                result.Await.Invoke(c,k))
+                let setupError = Catch.Run(Action(fun () ->
+                    subscription <- event.Subscribe(fun value -> signal.TrySetResult value |> ignore)
+                    registration <- c.Token.Register(Action(fun () -> signal.TrySetCanceled() |> ignore))))
+                // Even a failed Subscribe must release the inbox reservation.
+                if not (isNull setupError) then signal.TrySetCanceled() |> ignore
+                let resume () =
+                    registration.Dispose()
+                    if not (isNull subscription) then subscription.Dispose()
+                    if not (isNull setupError) then c.Runner.Fail setupError
+                    elif signal.Task.IsCanceled then
+                        match cancelAction with
+                        | Some cancel -> Catch.Run(Action cancel) |> ignore
+                        | None -> ()
+                        c.Cancel()
+                    else k signal.Task.Result
+                if signal.Task.IsCompleted then resume ()
+                else c.Runner.Await(signal.Task, resume))
 
         /// A fiber scheduler runs these completions one at a time. Mark the
         /// winner before requesting cancellation, which can run callbacks.
@@ -616,14 +626,20 @@ namespace Microsoft.FSharp.Control
                     let group = CancellationTokenSource.CreateLinkedTokenSource(c.Token, CancellationToken.None)
                     let result = AsyncCode.Outcome<'T option>(c.Runner.Home)
                     let mutable left = all.Length
-                    let mutable decided = false
+                    // A losing child can be waiting for a task that ignores
+                    // cancellation. Its runner and finally blocks still need
+                    // the current arena. Delay publication until they finish.
+                    let scoped = Arena.Of(Arena.CurrentAllocator()).IsCreated
+                    let mutable winner = None
                     let finish win complete =
                         left <- left - 1
-                        if not decided && (win || left = 0) then
-                            decided <- true
+                        if winner.IsNone && (win || left = 0) then
+                            winner <- Some complete
                             group.Cancel()
-                            complete ()
-                        if left = 0 then group.Dispose()
+                            if not scoped then complete ()
+                        if left = 0 then
+                            group.Dispose()
+                            if scoped then winner.Value ()
                     for child in all do
                         AsyncCode.queue child group.Token
                             (fun value -> finish value.IsSome (fun () -> result.Succeed value))
@@ -829,17 +845,6 @@ namespace Microsoft.FSharp.Control
                     if cond () then body r (fun () -> r.Step loop) else k ()
                 loop ())
 
-        member _.For(items: seq<'T>, body: 'T -> TaskCode<unit>) : TaskCode<unit> =
-            (fun r k ->
-                let e = items.GetEnumerator()
-                let rec loop () =
-                    if e.MoveNext() then
-                        (body e.Current) r (fun () -> r.Step loop)
-                    else
-                        e.Dispose()
-                        k ()
-                loop ())
-
         // As async's (AsyncCode.tryWith, tryFinally), without cancellation.
         member _.TryFinally(body: TaskCode<'T>, compensation: unit -> unit) : TaskCode<'T> =
             (fun r k ->
@@ -867,6 +872,12 @@ namespace Microsoft.FSharp.Control
 
         member b.Using(resource: 'R, body: 'R -> TaskCode<'T>) : TaskCode<'T> when 'R :> IDisposable =
             b.TryFinally(b.Delay(fun () -> body resource), fun () -> if not (isNull (box resource)) then resource.Dispose())
+
+        member b.For(items: seq<'T>, body: 'T -> TaskCode<unit>) : TaskCode<unit> =
+            (fun r k ->
+                let e = items.GetEnumerator()
+                let loop = b.While(e.MoveNext, b.Delay(fun () -> body e.Current))
+                b.TryFinally(loop, e.Dispose) r k)
 
         member _.Run(code: TaskCode<'T>) : Task<'T> =
             let source = TaskCompletionSource<'T>()

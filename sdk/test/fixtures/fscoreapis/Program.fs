@@ -361,8 +361,139 @@ let parallelFault () =
     check "worker fault" failed
     check "workers joined" (Array.Parallel.sum [|1..16|] = 136)
 
+let structuralKeys () =
+    check "NaN equality" (not (HashIdentity.Structural<float>.Equals(nan, nan)))
+    check "single NaN equality" (not (HashIdentity.Structural<float32>.Equals(nanf, nanf)))
+    check "nested NaN" (not (HashIdentity.Structural<float voption>.Equals(ValueSome nan, ValueSome nan)))
+    check "NaN keys" ((dict [nan, 1; nan, 2]).Count = 2)
+    check "single NaN keys" ((readOnlyDict [nanf, 1; nanf, 2]).Count = 2)
+    check "zero keys" ((dict [-0., 1; 0., 2]).Count = 1)
+
+let sortKeys () =
+    for n in [0;1;3;10] do
+        let values = [|n .. -1 .. 1|]
+        let mutable calls = 0
+        let key (x: int) =
+            Interlocked.Increment(&calls) |> ignore
+            -x
+        let sorted = Array.Parallel.sortBy key values
+        check "sortBy keys" (calls = n && sorted = values)
+        calls <- 0
+        let descending = Array.Parallel.sortByDescending key values
+        check "sortByDescending keys" (calls = n && descending = [|1..n|])
+        calls <- 0
+        Array.Parallel.sortInPlaceBy key descending
+        check "sortInPlaceBy keys" (calls = n && descending = values)
+
+let taskFactories () =
+    for throws in [false; true] do
+        let mutable closed = false
+        let jobs = seq {
+            try
+                yield fun (_: CancellationToken) ->
+                    if throws then failwith "factory"
+                    task {
+                        do! Task.Yield()
+                        return (failwith "factory" : int)
+                    }
+            finally
+                closed <- true
+        }
+        let failed = Task.sequential CancellationToken.None jobs
+        try failed.Wait() with _ -> ()
+        check "failed task closed input" (failed.IsFaulted && closed)
+    use source = new CancellationTokenSource()
+    let ct = source.Token
+    let same (token: CancellationToken) = Task.result (token = ct)
+    check "single job token" ((Task.parallelLimit 2 ct [same]).Result = [|true|])
+    let stop (_: CancellationToken) =
+        source.Cancel()
+        Task.result false
+    check "cancel between factories" ((Task.sequential ct [stop; same]).Result = [|false; true|])
+    check "already canceled" ((Task.sequential ct [same]).Result = [|true|])
+    let mutable ran = false
+    let observe (token: CancellationToken) =
+        ran <- token.IsCancellationRequested
+        Task.result ()
+    (Task.sequentialDo ct [observe]).Wait()
+    check "sequentialDo received cancellation" ran
+    for limit in [1; 2] do
+        ran <- false
+        let canceled = Task.parallelLimit limit ct [observe]
+        try canceled.Wait() with _ -> ()
+        check "parallel pre-cancellation" (canceled.IsCanceled && not ran)
+
+let terminalCallbacks () =
+    let mutable calls = 0
+    let success (_: int) : unit =
+        calls <- calls + 1
+        failwith "callback"
+    let unexpected (_: exn) = calls <- calls + 1
+    try
+        Async.StartWithContinuations(Async.result 42, success, unexpected, (fun e -> unexpected e))
+        failwith "missing callback error"
+    with e -> check "single callback" (e.Message = "callback" && calls = 1)
+
+let threadedEvent () =
+    let ev = Event<int>()
+    let pending = Async.StartImmediateAsTask(Async.AwaitEvent ev.Publish)
+#if ZERO && !ZERO_DOTNET_BCL
+    let worker = Task.RunOnThread(fun () -> ev.Trigger 42)
+#else
+    let worker = Task.Run(fun () -> ev.Trigger 42)
+#endif
+    check "threaded event" (pending.Result = 42)
+    worker.Wait()
+
+#if ZERO && !ZERO_DOTNET
+[<Safety "the temporary subscription ends in its scope and the workflow returns only an integer">]
+let guardedLifetimes () =
+    Arena.PageProtection <- PageProtection.UseAfterFree
+    let frame = Arena.Create(4096un, "FSharp.Core")
+    let ev = Event<int>()
+    let mutable total = 0
+    ev.Publish.Add(fun n -> total <- total + n)
+    let subscribe () =
+        use scope = frame.OpenObjectScope()
+        use listener = ev.Publish.Subscribe(fun n -> total <- total + n)
+        ev.Trigger 1
+    subscribe ()
+    ev.Trigger 2
+    check "event snapshot survived" (total = 4)
+    let mutable cleaned = false
+    let work = async {
+        let started = TaskCompletionSource<unit>()
+        let loser = async {
+            try
+                started.SetResult()
+                // This wait does not observe the group's cancellation.
+                do! Async.AwaitTask(Task.Delay 30)
+                return None
+            finally
+                cleaned <- true
+        }
+        let winner = async {
+            do! Async.AwaitTask started.Task
+            return Some 42
+        }
+        let! result = Async.Choice [loser; winner]
+        return Option.get result
+    }
+    let answer = run (Async.InArena(frame, work))
+    check "choice joined before arena close" (answer = 42 && cleaned)
+    frame.Destroy()
+#endif
+
 [<EntryPoint>]
 let main _ =
+#if ZERO && !ZERO_DOTNET
+    guardedLifetimes ()
+#endif
+    structuralKeys ()
+    sortKeys ()
+    taskFactories ()
+    terminalCallbacks ()
+    threadedEvent ()
     everyday ()
     collections ()
     events ()

@@ -79,9 +79,14 @@ the clock starts when you wait for the child. A zero child timeout checks whethe
 the result is ready and leaves the child running.
 
 Use `Async.Choice` to take the first `Some` and cancel the remaining computations.
-If they all return `None`, the result is `None`. `Async.StartChildAsTask` starts a
-child with the parent's cancellation token. `Async.StartWithContinuations` takes
-separate callbacks for success, exceptions and cancellation.
+If they all return `None`, the result is `None`. Inside `Async.InArena` or a
+`StartScoped` handler, the remaining computations must finish before the arena
+can close. A child waiting on a task that ignores cancellation can delay the
+result until that task finishes.
+
+`Async.StartChildAsTask` starts a child with the parent's cancellation token.
+`Async.StartWithContinuations` invokes one callback for success, failure or
+cancellation. If the success callback throws, the failure callback doesn't run.
 
 `Async.OnCancel` registers a callback. Bind the registration with `use!` to remove
 it when you leave the block. `Async.TryCancelled` runs its compensation if the
@@ -97,9 +102,12 @@ without changing the parent's lifetime.
 
 Create an `Event<int>()`, send a number with `Trigger` and give listeners its
 `Publish` property. `Async.AwaitEvent` waits for one notification and removes
-its subscription on completion or cancellation. For repeated notifications use
-`Observable.subscribe` and dispose its result when you finish. A callback can
-add or remove listeners. The change takes effect on the next trigger.
+its subscription on completion or cancellation. A worker thread can trigger the
+event. The waiting computation resumes on its own scheduler.
+
+For repeated notifications use `Observable.subscribe` and dispose its result
+when you finish. A callback can add or remove listeners. The change takes
+effect on the next trigger.
 
 `Event.map` and `Event.filter` stay attached to the source. When the listener
 has a shorter lifetime, use `Observable.map` and `Observable.filter` so that
@@ -112,6 +120,10 @@ disposing the subscription also detaches it from the source.
 stays canceled. `ValueTask` has the same three functions. To limit the number
 of tasks running at once, pass `Task.parallelLimit` a positive limit, a
 cancellation token and a sequence of functions that start the tasks.
+`Task.parallelLimit` skips the work if the token is already canceled. With a
+limit of one or a single job, the factory receives the original token.
+`Task.sequential` and `Task.sequentialDo` pass the token to each factory and
+let the factory decide whether to stop.
 
 `task { }` makes a .NET `Task`. Use it when you call a library method that returns a task, or when C# code
 should call yours. Unlike `async`, a task starts as soon as you call the function:

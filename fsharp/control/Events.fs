@@ -21,6 +21,7 @@ namespace Microsoft.FSharp.Control
 
 open System
 open System.Threading
+open System.Collections.Generic
 open Microsoft.FSharp.Core
 open Microsoft.FSharp.Collections
 
@@ -28,11 +29,16 @@ open Microsoft.FSharp.Collections
 // another callback or trigger the same event again. Remove the last match.
 [<CompiledName("FSharpEvent`1")>]
 type Event<'T>() =
+    let mutable home = CollectionHome.Here()
     let mutable handlers: Handler<'T> array = [||]
 
     let rec change update =
         let before = Volatile.Read(&handlers)
+        // A subscription may come and go inside a shorter object scope.
+        // Every published snapshot has to live as long as the event.
+        let scope = home.Enter()
         let after = update before
+        scope.Dispose()
         if not (obj.ReferenceEquals(Interlocked.CompareExchange(&handlers, after, before), before)) then
             change update
 
@@ -42,6 +48,9 @@ type Event<'T>() =
             match Array.tryFindIndexBack (fun h -> h.Equals(handler)) items with
             | None -> items
             | Some i -> Array.removeAt i items)
+
+    interface IHasCollectionHome with
+        member _.Copied(arena) = home <- home.MovedFrom(arena)
 
     member _.Trigger(arg: 'T) =
         for handler in Volatile.Read(&handlers) do handler.Invoke(null, arg)
