@@ -438,7 +438,7 @@ namespace System.IO
             }
             _read = true;
             int n;
-            if (ReadsThrough(buffer.Length))
+            if (_buffer == null || ReadsThrough(buffer.Length)) // null is in both, for the nullable analysis
             {
                 // A big read goes straight to the file.
 #if ZERO_DOTNET
