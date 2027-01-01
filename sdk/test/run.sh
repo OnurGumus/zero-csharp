@@ -5578,18 +5578,55 @@ test_fsharp_quotations() {
             fail "$name" "missing source diagnostic for $bad"; return
         fi
     done
+    # Reading a marked binding must not leave FSI's implicit 'it' behind.
+    cat > "$dir/Kernel.fs" <<'EOF'
+module Kernel
+let previous = ZeroQuotation.compile <@ 456 @>
+let it = 123
+let bad = ZeroQuotation.compile <@ %it + 1 @>
+EOF
+    if run_in "$dir" quotes-capture build -c Release ||
+       ! grep -Eq "Kernel.fs\(4,[0-9]+\): error ZERO044: .*'it'" "$LOG"; then
+        fail "$name" "a target binding captured the previous quotation"; return
+    fi
+    for bad in 'F x' '(x, y)'; do
+        printf 'module Kernel\nlet %s = ZeroQuotation.compile <@ 1 @>\n' "$bad" > "$dir/Kernel.fs"
+        if run_in "$dir" quotes-pattern build -c Release || ! grep -q 'ZERO044: Use a module binding' "$LOG"; then
+            fail "$name" "accepted a parameter or destructuring pattern: $bad"; return
+        fi
+    done
+    # fsc must still see the type constraint around the marker.
+    echo 'module Kernel
+let bad = (ZeroQuotation.compile <@ 123 @> : bool)' > "$dir/Kernel.fs"
+    if run_in "$dir" quotes-type build -c Release || ! grep -q 'error FS0001' "$LOG"; then
+        fail "$name" "target type constraint lost"; return
+    fi
     cp "$ROOT/sdk/test/fixtures/fsquotations/Kernel.fs" "$dir/Kernel.fs"
     # The last file in an executable can omit its module declaration.
     # Two marked files retain their own scope and project order.
     dir=$(fixture fsquotations fsquotations-top)
     sed -i.bak 's/Include="Program.fs"/Include="Program.fs" ZeroQuotations="true"/' "$dir/fsquotations.fsproj"
     cat > "$dir/Program.fs" <<'EOF'
-let step = ZeroQuotation.compile <@ fun x -> x - 1 @>
+let it : int = ZeroQuotation.compile <@ 1 @>
+let F = ZeroQuotation.compile <@ fun x -> x + %it @>
+#if CHOICE
+let step : int -> int = ZeroQuotation.compile <@ fun x -> (%F) x @>
+#else
+let step = (ZeroQuotation.compile <@ fun x -> x - %it @> : int -> int)
+#endif
 Out.Line("result ", int64 (step (Kernel.run 1)))
 EOF
     if ! run_in "$dir" quotes-top build -c Release ||
        [ "$("$(exe "$dir/bin/Release/$TFM/fsquotations")" | tr -d '\r')" != "result 39" ]; then
         fail "$name" "top-level program with two marked files"; return
+    fi
+    # Only OtherFlags changes between builds. Both passes must switch branches.
+    exe=$(exe "$dir/bin/Release/$TFM/fsquotations")
+    if ! run_in "$dir" quotes-define build -c Release -p:OtherFlags=--define:CHOICE ||
+       [ "$("$exe" | tr -d '\r')" != "result 41" ] ||
+       ! run_in "$dir" quotes-undefine build -c Release -p:OtherFlags=-d:OTHER ||
+       [ "$("$exe" | tr -d '\r')" != "result 39" ]; then
+        fail "$name" "changing compiler definitions did not select the correct quotation"; return
     fi
     pass "$name"
 }

@@ -97,25 +97,39 @@ let private evaluate (host: FsiEvaluationSession) (text: ISourceText) (id: Ident
     let name = text.GetSubTextFromRange id.idRange
     let input =
         $"let {name} =\n" + String(' ', arg.StartColumn) +
-        text.GetSubTextFromRange arg + "\n" + name
+        text.GetSubTextFromRange arg
     let result, diagnostics = host.EvalInteractionNonThrowing(input, arg.FileName)
     match diagnostics |> Array.tryFind (fun d -> d.Severity = FSharpDiagnosticSeverity.Error) with
     | Some d -> Error (max 1 (arg.StartLine + d.StartLine - 2), d.StartColumn, d.Message)
     | None ->
+        // Evaluating the name as a trailing expression would create an
+        // implicit FSI 'it' that a later splice could accidentally capture.
         match result with
-        | Choice1Of2 (Some v) when v.ReflectionType.IsGenericType &&
-                                    v.ReflectionType.GetGenericTypeDefinition() = typedefof<Expr<_>> ->
-            Ok (render (v.ReflectionValue :?> Expr))
         | Choice2Of2 ex -> failwith ex.Message
-        | _ -> failwith "ZeroQuotation.compile needs a typed quotation (<@ ... @>)"
+        | Choice1Of2 _ ->
+            match host.TryFindBoundValue id.idText with
+            | Some binding when binding.Value.ReflectionType.IsGenericType &&
+                                binding.Value.ReflectionType.GetGenericTypeDefinition() = typedefof<Expr<_>> ->
+                Ok (render (binding.Value.ReflectionValue :?> Expr))
+            | _ -> failwith "ZeroQuotation.compile needs a typed quotation (<@ ... @>)"
 
 // Use the parsed syntax, so comments, strings, inactive #if branches and
 // ordinary uses of a function named compile never become build actions.
 let rec private (|CompileQuotation|_|) = function
-    | SynExpr.Paren(expr = inner) -> (|CompileQuotation|_|) inner
-    | SynExpr.App(funcExpr = SynExpr.LongIdent(longDotId = name); argExpr = arg)
+    // Keep the outer syntax in the target source so fsc checks annotations.
+    | SynExpr.Paren(expr = inner)
+    | SynExpr.Typed(expr = inner) -> (|CompileQuotation|_|) inner
+    | SynExpr.App(funcExpr = SynExpr.LongIdent(longDotId = name); argExpr = arg) as call
         when name.LongIdent |> List.map _.idText = ["ZeroQuotation"; "compile"] ->
-        Some arg.Range
+        Some (arg.Range, call.Range)
+    | _ -> None
+
+// A capitalized value is parsed as a potentially qualified name. Accept
+// only one identifier with no parameters, just like a lowercase binding.
+let private (|BindingName|_|) = function
+    | SynPat.Named(SynIdent(id, _), _, _, _)
+    | SynPat.LongIdent(longDotId = SynLongIdent([id], [], _); argPats = SynArgPats.Pats []) ->
+        Some id
     | _ -> None
 
 let private transform (checker: FSharpChecker) defines file =
@@ -163,9 +177,9 @@ let private transform (checker: FSharpChecker) defines file =
                 | SynModuleDecl.Let(isRecursive = recursive; bindings = bindings) ->
                     for SynBinding(headPat = pat; expr = expr; isMutable = mut) in bindings do
                         match expr, pat with
-                        | CompileQuotation arg, SynPat.Named(SynIdent(id, _), _, _, _)
+                        | CompileQuotation(arg, call), BindingName id
                             when not recursive && not mut && not failed ->
-                            replace host id arg expr.Range
+                            replace host id arg call
                         | CompileQuotation _, _ when not failed ->
                             error expr.Range.StartLine expr.Range.StartColumn
                                 "Use a module binding: let name = ZeroQuotation.compile expression"

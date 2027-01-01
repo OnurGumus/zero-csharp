@@ -8,6 +8,13 @@
       <_ZeroQuoteHost>$(DOTNET_HOST_PATH)</_ZeroQuoteHost>
       <_ZeroQuoteHost Condition="'$(_ZeroQuoteHost)' == ''">dotnet</_ZeroQuoteHost>
     </PropertyGroup>
+    <!-- Let the same Fsc task that compiles the project split and unquote
+         OtherFlags. Only pass definitions through to the quotation host. -->
+    <Fsc DefineConstants="$(DefineConstants)" OtherFlags="$(OtherFlags)"
+         DotnetFscCompilerPath="$(DotnetFscCompilerPath)" ToolExe="$(FscToolExe)" ToolPath="$(FscToolPath)"
+         ProvideCommandLineArgs="true" SkipCompilerExecution="true">
+      <Output TaskParameter="CommandLineArgs" ItemName="_ZeroQuoteFlag" />
+    </Fsc>
     <ItemGroup>
       <!-- Preserve order, metadata and implicit module names. Files linked
            from different directories may have the same name. -->
@@ -18,8 +25,8 @@
         <_ZeroQuotationPath>$(_ZeroQuoteDir)$([MSBuild]::StableStringHash('%(FullPath)'))/%(Filename)%(Extension)</_ZeroQuotationPath>
       </_ZeroQuoteSource>
       <_ZeroQuoted Include="@(_ZeroQuoteSource->WithMetadataValue('ZeroQuotations', 'true'))" />
-      <_ZeroQuoteDefine Include="$(DefineConstants)" />
-      <_ZeroQuoteArg Include="@(_ZeroQuoteDefine->'--define:%(Identity)')" />
+      <_ZeroQuoteArg Include="$([System.Text.RegularExpressions.Regex]::Replace('%(_ZeroQuoteFlag.Identity)', '^(--define|-d|/define|/d):', '--define:'))"
+                     Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(_ZeroQuoteFlag.Identity)', '^(--define|-d|/define|/d):'))" />
       <_ZeroQuoteArg Include="@(_ZeroQuoted->'%(FullPath)|%(_ZeroQuotationPath)')" />
     </ItemGroup>
     <MakeDir Directories="$(_ZeroQuoteDir)" />
