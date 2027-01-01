@@ -62,6 +62,22 @@ So this helps when the program is waiting. It doesn't make a calculation faster,
 still run one at a time. To use several processor cores, see
 [Run a loop on every processor](../guides/concurrency/use-threads.html#run-a-loop-on-every-processor).
 
+To transform the result of an asynchronous operation, use `Async.map`. When the next
+step returns another computation, use `Async.bind`. `Async.result` wraps a value.
+`Async.catch` returns `Ok` or `Error`, and `Async.catchWith` lets a handler supply a
+fallback. Canceling the computation bypasses both handlers.
+
+`Async.parallelLimit 4 jobs` runs up to four jobs at once and keeps their results
+in input order. For jobs returning `unit`, use `Async.parallelDoLimit` or
+`Async.sequentialDo`. `Async.StartTaskImmediate` passes the computation's token to
+a function that starts a `Task` or `ValueTask` when the computation runs.
+
+`Async.RunSynchronously(work, timeout = 500)` requests cancellation after 500 ms
+and waits for cleanup before raising `TimeoutException`. An explicit cancelable token
+takes precedence over this timeout. With `Async.StartChild(work, millisecondsTimeout = 500)`,
+the clock starts when you wait for the child. A zero child timeout checks whether
+the result is ready and leaves the child running.
+
 Use `Async.Choice` to take the first `Some` and cancel the remaining computations.
 If they all return `None`, the result is `None`. `Async.StartChildAsTask` starts a
 child with the parent's cancellation token. `Async.StartWithContinuations` takes
@@ -70,6 +86,12 @@ separate callbacks for success, exceptions and cancellation.
 `Async.OnCancel` registers a callback. Bind the registration with `use!` to remove
 it when you leave the block. `Async.TryCancelled` runs its compensation if the
 wrapped computation is canceled.
+
+`Async.StartAsTask` and `Async.StartChildAsTask` take `taskCreationOptions`.
+Use `None`, `RunContinuationsAsynchronously`, `AttachedToParent` or a combination
+of the last two. The fiber dispatcher already queues continuations. It has no
+executing parent task to attach to, so the flag is recorded in `CreationOptions`
+without changing the parent's lifetime.
 
 ## Wait for an event
 
@@ -206,6 +228,11 @@ To observe a failure even at startup, construct the agent, subscribe to `Error`
 and then call `Start` or `StartImmediate`. The latter runs up to the first wait
 before returning. Cancellation does not raise `Error`. To keep processing after a
 bad message, catch the exception inside the loop.
+
+Disposing an agent clears queued messages. Later calls to `Post` are ignored by
+default. Set `isThrowExceptionAfterDisposed = true` on the constructor, `Start`
+or `StartImmediate` to make those calls raise `ObjectDisposedException`.
+Use a cancellation token to stop a body that is already running.
 
 ## Reuse a request handler in a task loop
 

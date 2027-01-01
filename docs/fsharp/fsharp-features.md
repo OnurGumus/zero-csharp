@@ -119,6 +119,8 @@ objects by identity. `ComparisonIdentity.FromFunction` makes an ordering from a 
 List slices include both endpoints. For `xs = [1; 2; 3; 4]`, `xs[1..2]` gives `[2; 3]`.
 With the preview language version, `xs[^0]` gives `4`. To change one position in a copy,
 use `updateAt`, `insertAt` or `removeAt`. The `Seq` versions read the source as you go.
+When `Seq.map2` or `Seq.map3` opens multiple sources in an SDK build and a later
+source fails to open, zero disposes the enumerators it already opened.
 
 Use `randomChoices` for draws with replacement and `randomSample` to draw different
 positions. Pass a seeded `System.Random` to the `With` versions for repeatable results,

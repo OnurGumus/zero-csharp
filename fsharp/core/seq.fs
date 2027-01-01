@@ -164,17 +164,35 @@ namespace Microsoft.FSharp.Collections
                         ValueSome x
                     else ValueNone) e.Dispose)
 
+        // While opening the remaining sources the consumer does not yet
+        // have the combined enumerator to dispose. Register each successful
+        // open with the SDK recovery frame until ownership passes to it.
+        let inline private protect (e: IEnumerator<'T>) action =
+#if ZERO_SDK
+            let mutable entry = Unchecked.defaultof<System.Runtime.Enumeration>
+            System.Runtime.Enumeration.Enter(&entry, e)
+            let result = action ()
+            System.Runtime.Enumeration.Leave(&entry)
+            result
+#else
+            action ()
+#endif
+
+        let inline private acquire (source: seq<'T>) create =
+            let e = source.GetEnumerator()
+            protect e (fun () -> create e)
+
         [<CompiledName("Map2")>]
         let map2<'T1, 'T2, 'U> (mapping: 'T1 -> 'T2 -> 'U) (source1: seq<'T1>) (source2: seq<'T2>) : seq<'U> =
             checkNonNull "source1" source1
             checkNonNull "source2" source2
             IEnumerator.mkSeq (fun () ->
-                let e1 = source1.GetEnumerator()
-                let e2 = source2.GetEnumerator()
-                enumerator (fun () ->
-                    if e1.MoveNext() && e2.MoveNext() then
-                        ValueSome(mapping e1.Current e2.Current)
-                    else ValueNone) (fun () -> try e1.Dispose() finally e2.Dispose()))
+                acquire source1 (fun e1 ->
+                    let e2 = source2.GetEnumerator()
+                    enumerator (fun () ->
+                        if e1.MoveNext() && e2.MoveNext() then
+                            ValueSome(mapping e1.Current e2.Current)
+                        else ValueNone) (fun () -> try e1.Dispose() finally e2.Dispose())))
 
         [<CompiledName("Indexed")>]
         let indexed<'T> (source: seq<'T>) : seq<int * 'T> = mapi (fun i x -> i, x) source
@@ -1006,20 +1024,20 @@ namespace Microsoft.FSharp.Collections
             checkNonNull "source2" source2
             checkNonNull "source3" source3
             IEnumerator.mkSeq (fun () ->
-                let a = source1.GetEnumerator()
-                let b = source2.GetEnumerator()
-                let c = source3.GetEnumerator()
-                enumerator (fun () ->
-                    let x = a.MoveNext()
-                    let y = b.MoveNext()
-                    let z = c.MoveNext()
-                    if x && y && z then ValueSome(mapping a.Current b.Current c.Current)
-                    else ValueNone)
-                    (fun () ->
-                        try a.Dispose()
-                        finally
-                            try b.Dispose()
-                            finally c.Dispose()))
+                acquire source1 (fun a ->
+                    acquire source2 (fun b ->
+                        let c = source3.GetEnumerator()
+                        enumerator (fun () ->
+                            let x = a.MoveNext()
+                            let y = b.MoveNext()
+                            let z = c.MoveNext()
+                            if x && y && z then ValueSome(mapping a.Current b.Current c.Current)
+                            else ValueNone)
+                            (fun () ->
+                                protect c (fun () ->
+                                    protect b a.Dispose
+                                    b.Dispose())
+                                c.Dispose()))))
 
         [<CompiledName("FoldBack2")>]
         let foldBack2<'T1,'T2,'State> (folder: 'T1 -> 'T2 -> 'State -> 'State) source1 source2 state =

@@ -53,6 +53,13 @@ functions take ZeroLib's `Random`. The Net option uses the SDK modules.
 
 The remaining compiler and runtime work has separate costs.
 
+- The SDK 11 comparison still finds six missing names on `Async`.
+  `AwaitWaitHandle` and `AwaitIAsyncResult` need wait handles, which
+  zerocore lacks. `AsBeginEnd` and `FromBeginEnd` need a way to dispatch
+  external callbacks to the owning fiber scheduler. `SwitchToContext`
+  needs a synchronization context, and `SwitchToNewThread` would have to
+  move a running workflow between threads. See [Async and agents](../docs/fsharp/fsharp-async-and-agents.md)
+  for the supported operations.
 - With `--reflectionfree`, fsc rejects even `sprintf "%A" 1` with FS0741
   before the formatter runs. Supporting this syntax needs a compiler change
   or a build step that supplies printers for statically known types. The

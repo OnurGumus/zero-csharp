@@ -194,11 +194,182 @@ let workflows () =
     stopped.Task.Wait()
     check "mailbox cancellation" (errors = 0)
 
+// A sequence can fail before MoveNext, while its enumerator is being opened.
+type Probe(failOpen: bool, closed: unit -> unit) =
+    interface IEnumerable<int> with
+        member _.GetEnumerator() =
+            if failOpen then failwith "open"
+            { new IEnumerator<int> with
+                member _.Current = 1
+              interface System.Collections.IEnumerator with
+                member _.Current = box 1
+                member _.MoveNext() = true
+                member _.Reset() = ()
+              interface IDisposable with
+                member _.Dispose() = closed () }
+    interface System.Collections.IEnumerable with
+        member x.GetEnumerator() =
+            (x :> seq<int>).GetEnumerator() :> System.Collections.IEnumerator
+
+let acquisition () =
+    for failed in [2;3] do
+        let mutable closed = 0
+        let source n = Probe((n = failed), fun () -> closed <- closed + 1)
+        let values = Seq.map3 (fun x y z -> x+y+z) (source 1) (source 2) (source 3)
+        try
+            Seq.head values |> ignore
+            failwith "missed open failure"
+        with e -> check "open error" (e.Message = "open")
+#if ZERO && !ZERO_DOTNET
+        // The SDK's revamp3 leaves earlier enumerators open on this path.
+        check "dispose partial acquisition" (closed = failed - 1)
+#endif
+
+    let mutable closed = 0
+    let first = Probe(false, fun () -> failwith "close")
+    let next = Probe(false, fun () -> closed <- closed + 1)
+    try
+        Seq.map3 (fun x y z -> x+y+z) first next next |> Seq.head |> ignore
+        failwith "missed close failure"
+    with e -> check "close error" (e.Message = "close")
+    check "dispose remaining sources" (closed = 2)
+    closed <- 0
+    try
+        Seq.map2 (+) next (Probe(true, ignore)) |> Seq.head |> ignore
+        failwith "missed second open failure"
+    with e -> check "second open error" (e.Message = "open")
+#if ZERO && !ZERO_DOTNET
+    check "dispose map2 source" (closed = 1)
+#endif
+
+let disposal () =
+    let body (_: MailboxProcessor<int>) = async.Return ()
+    let loose = new MailboxProcessor<int>(body)
+    loose.Post 4
+    loose.Dispose()
+    loose.Dispose()
+    loose.Post 5
+    check "discard" (loose.CurrentQueueLength = 0)
+    let strict = MailboxProcessor.StartImmediate(body, isThrowExceptionAfterDisposed = true)
+    (strict :> IDisposable).Dispose()
+    try
+        strict.Post 7
+        failwith "post after dispose"
+    with :? ObjectDisposedException -> ()
+
+let run computation = Async.RunSynchronously computation
+
+let asyncHelpers () =
+    let answer = Async.result 3 |> Async.map ((+) 1) |> Async.bind (fun n -> Async.result (n*n))
+    check "async map/bind" (run answer = 16)
+    let broken = async { return (failwith "broken" : int) }
+    check "catchWith" (run (Async.catchWith (fun _ -> 42) broken) = 42)
+    match run (Async.catch broken) with
+    | Error e -> check "async catch" (e.Message = "broken")
+    | _ -> failwith "missing error"
+    let mutable active = 0
+    let mutable peak = 0
+    let gate = obj()
+    let job (n: int) = async {
+        lock gate (fun () ->
+            active <- active + 1
+            peak <- max peak active)
+        try
+            do! Async.Sleep 2
+            return n
+        finally
+            lock gate (fun () -> active <- active - 1)
+    }
+    let ordered = [1..8] |> List.map job |> Async.parallelLimit 2 |> run
+    check "bounded" (ordered = [|1..8|] && peak <= 2 && active = 0)
+    [Async.empty; Async.ignore<int> answer] |> Async.parallelDoLimit 2 |> run
+    [Async.ignore<int> answer; Async.empty] |> Async.sequentialDo |> run
+    let start (_: CancellationToken) : Task<int> = Task.result 12
+    let startValue (_: CancellationToken) : ValueTask<int> = ValueTask.result 13
+    check "start task" (run (Async.StartTaskImmediate start) = 12)
+    check "start value task" (run (Async.StartTaskImmediate startValue) = 13)
+    for flags in [TaskCreationOptions.None; TaskCreationOptions.AttachedToParent;
+                  TaskCreationOptions.RunContinuationsAsynchronously;
+                  TaskCreationOptions.RunContinuationsAsynchronously ||| TaskCreationOptions.AttachedToParent] do
+        let child = run (Async.StartChildAsTask(answer, taskCreationOptions = flags))
+        check "child flags" (child.CreationOptions = flags && child.Result = 16)
+    try
+        Async.StartAsTask(answer, TaskCreationOptions.LongRunning) |> ignore
+        failwith "invalid options"
+    with :? ArgumentOutOfRangeException -> ()
+    let mutable cleaned = false
+    let slow = async {
+        try
+            do! Async.Sleep 5000
+        finally
+            cleaned <- true
+    }
+    try
+        Async.RunSynchronously(slow, timeout = 50)
+        failwith "timeout"
+    with :? TimeoutException -> check "timed cleanup" cleaned
+    cleaned <- false
+    let wait = async {
+        let! child = Async.StartChild(slow, millisecondsTimeout = 50)
+        return! child
+    }
+    try
+        run wait
+        failwith "child timeout"
+    with :? TimeoutException -> check "child cleanup" cleaned
+    let fault = TaskCompletionSource<string>()
+    Async.StartWithContinuations(broken, (fun _ -> failwith "success"),
+        (fun e -> fault.SetResult e.Message), (fun _ -> failwith "canceled"))
+    check "fault callback" (fault.Task.Result = "broken")
+    use canceled = new CancellationTokenSource()
+    canceled.Cancel()
+    let canceledResult = TaskCompletionSource<bool>()
+    Async.StartWithContinuations(answer, (fun _ -> failwith "success"),
+        (fun _ -> failwith "error"), (fun _ -> canceledResult.SetResult true), canceled.Token)
+    check "cancel callback" canceledResult.Task.Result
+    let mutable canceledHandler = false
+    let guarded = Async.catchWith (fun _ -> canceledHandler <- true; 0) answer
+    let skipped = Async.StartImmediateAsTask(guarded, canceled.Token)
+    try skipped.Wait() with _ -> ()
+    check "cancel bypasses catch" (skipped.IsCanceled && not canceledHandler)
+    let ready = TaskCompletionSource<unit>()
+    let ended = TaskCompletionSource<unit>()
+    let loser = async {
+        try
+            ready.SetResult()
+            do! Async.Sleep 5000
+            return Some 0
+        finally
+            ended.SetResult()
+    }
+    let winner = async {
+        do! Async.AwaitTask ready.Task
+        return Some 1
+    }
+    check "choice winner" (run (Async.Choice [loser; winner]) = Some 1)
+    ended.Task.Wait()
+    check "all none" (run (Async.Choice [Async.result (None: int option)]) = None)
+    match run (Async.catch (Async.Choice [Async.map Some broken])) with
+    | Error e -> check "choice fault" (e.Message = "broken")
+    | _ -> failwith "choice should fail"
+
+let parallelFault () =
+    let mutable failed = false
+    try
+        Array.Parallel.iter (fun i -> if i = 3 then failwith "worker") [|1..16|]
+    with _ -> failed <- true
+    check "worker fault" failed
+    check "workers joined" (Array.Parallel.sum [|1..16|] = 136)
+
 [<EntryPoint>]
 let main _ =
     everyday ()
     collections ()
     events ()
     workflows ()
+    acquisition ()
+    disposal ()
+    asyncHelpers ()
+    parallelFault ()
     printfn "PASS FSharp.Core"
     0
