@@ -34,17 +34,96 @@ public class PriorityQueue<TElement, TPriority> : ICollectionNode
         EnqueueRange(items);
     }
 
+    private UnorderedItemsCollection? _unordered;
+    public UnorderedItemsCollection UnorderedItems
+    {
+        get
+        {
+            if (_unordered != null) return _unordered;
+            using var scope = _heap.Home.Enter();
+            return _unordered = new UnorderedItemsCollection(this);
+        }
+    }
+
+    public sealed class UnorderedItemsCollection :
+        IReadOnlyCollection<(TElement Element, TPriority Priority)>, ICollection
+    {
+        private readonly PriorityQueue<TElement, TPriority> _queue;
+        internal UnorderedItemsCollection(PriorityQueue<TElement, TPriority> queue) => _queue = queue;
+        public int Count => _queue.Count;
+        bool ICollection.IsSynchronized => false;
+        object ICollection.SyncRoot => this;
+        void ICollection.CopyTo(Array array, int index)
+        {
+            ArgumentNullException.ThrowIfNull(array);
+            ArgumentOutOfRangeException.ThrowIfNegative(index);
+            if (array.Length - index < Count) throw new ArgumentException();
+            if (array is (TElement, TPriority)[] pairs) _queue._heap.CopyTo(pairs, index);
+            else if (array is object[] objects)
+            {
+                foreach (var pair in this) objects[index++] = pair;
+            }
+            else throw new ArgumentException("Invalid array type.", nameof(array));
+        }
+        public struct Enumerator : IEnumerator<(TElement Element, TPriority Priority)>
+        {
+            private List<(TElement, TPriority)>.Enumerator _inner;
+            internal Enumerator(PriorityQueue<TElement, TPriority> queue) => _inner = queue._heap.GetEnumerator();
+            public (TElement Element, TPriority Priority) Current => _inner.Current;
+            object IEnumerator.Current => Current;
+            public bool MoveNext() => _inner.MoveNext();
+            private static void Reset<T>(ref T iterator) where T : IEnumerator => iterator.Reset();
+            void IEnumerator.Reset() => Reset(ref _inner);
+            public void Dispose() { }
+        }
+        public Enumerator GetEnumerator() => new(_queue);
+        IEnumerator<(TElement Element, TPriority Priority)>
+            IEnumerable<(TElement Element, TPriority Priority)>.GetEnumerator() => GetEnumerator();
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    public bool Remove(TElement element, [MaybeNullWhen(false)] out TElement removedElement,
+        [MaybeNullWhen(false)] out TPriority priority, IEqualityComparer<TElement>? equalityComparer = null)
+    {
+        equalityComparer ??= EqualityComparer<TElement>.Default;
+        for (int i = 0; i < Count; i++)
+        {
+            if (!equalityComparer.Equals(element, _heap[i].Element)) continue;
+            (removedElement, priority) = _heap[i];
+            int last = Count - 1;
+            if (i != last) _heap[i] = _heap[last];
+            _heap.RemoveAt(last);
+            if (i != last)
+            {
+                if (Comparer.Compare(_heap[i].Priority, priority) < 0) Up(i);
+                else Down(i);
+            }
+            return true;
+        }
+        removedElement = default;
+        priority = default;
+        return false;
+    }
+
     public void Clear() => _heap.Clear();
     public int EnsureCapacity(int capacity)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(capacity);
         // At least four more, as in .NET.
         if (Capacity < capacity)
+        {
+            _heap._version++;
             _heap.Capacity = Capacity > int.MaxValue / 2 - 4 ? capacity :
                 Math.Max(capacity, Math.Max(Capacity * 2, Capacity + 4));
+        }
         return Capacity;
     }
-    public void TrimExcess() => _heap.TrimExcess();
+    public void TrimExcess()
+    {
+        int before = Capacity;
+        _heap.TrimExcess();
+        if (Capacity != before) _heap._version++;
+    }
     public void Enqueue(TElement element, TPriority priority)
     {
         int index = Count;

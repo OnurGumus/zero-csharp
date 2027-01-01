@@ -208,6 +208,8 @@ static partial class TemporaryCheck
             return call.Name is ".ctor" or "get_Length" or "get_IsEmpty" or "get_Item" or "Slice" or "CopyTo" or
                 "Clear" or "op_Implicit" or "GetPinnableReference";
         if (FromCore(type) && call.FullName is "System.Void System.Object::.ctor()" or
+            "System.Boolean System.Char::IsAsciiDigit(System.Char)" or
+            "System.Boolean System.Char::IsAsciiHexDigit(System.Char)" or
             "System.String System.String::FromChars(System.ReadOnlySpan`1<System.Char>)") return true;
         return type.FullName switch
         {

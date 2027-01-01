@@ -41,6 +41,45 @@ public static class Program
         return kept == "a" && words.Count == 2 && words.Min == "a";
     }
 
+    static bool Views()
+    {
+        var all = new SortedSet<int> { 0, 2, 4, 6 };
+        var view = all.GetViewBetween(1, 4);
+        var middle = view.GetViewBetween(2, 3);
+        System.Collections.IEnumerator loop = view.GetEnumerator();
+        if (Catch.Run(() => { _ = loop.Current; }) is not InvalidOperationException ||
+            !loop.MoveNext() || loop.Current is not 2) return false;
+        while (loop.MoveNext()) { }
+        if (Catch.Run(() => { _ = loop.Current; }) is not InvalidOperationException) return false;
+        loop.Reset();
+        if (Catch.Run(() => { _ = loop.Current; }) is not InvalidOperationException) return false;
+        long before = GC.GetTotalAllocatedBytes();
+        for (int i = 0; i < 10; i++) all.UnionWith(view);
+#if !ZERO_DOTNET
+        if (GC.GetTotalAllocatedBytes() != before) return false;
+        // .NET can invalidate the source enumerator on an overlapping edit.
+        view.UnionWith(middle);
+        view.ExceptWith(middle);
+        if (all.Contains(2) || view.Count != 1) return false;
+        all.Add(2);
+#endif
+        all.Add(1);
+        middle.Add(3);
+        if (view.Min != 1 || view.Max != 4 || view.Count != 4 || !all.Contains(3) ||
+            view.Contains(6) || view.Remove(6) || !view.Reverse().SequenceEqual([4, 3, 2, 1]) ||
+            Catch.Run(() => view.Add(5)) is not ArgumentOutOfRangeException ||
+            view.RemoveWhere(x => x % 2 == 0) != 2 || middle.Count != 1) return false;
+        view.Clear();
+        if (middle.Count != 0 || !all.SetEquals([0, 6])) return false;
+        var heap = new PriorityQueue<string, int>();
+        var pairs = heap.UnorderedItems;
+        heap.Enqueue("a", 9);
+        heap.Enqueue("b", 3);
+        return heap.Remove("B", out var word, out int priority, StringComparer.OrdinalIgnoreCase) &&
+            word == "b" && priority == 3 && pairs.Count == 1 && pairs.First().Element == "a" &&
+            !heap.Remove("b", out _, out _);
+    }
+
     static bool Room()
     {
         var heap = new PriorityQueue<int, int>(1);
@@ -129,6 +168,7 @@ public static class Program
         map.Remove(0);
         if (keys.Count != 100 || keys.Contains(0)) return 8;
         if (!Edits()) return 9;
+        if (!Views()) return 19;
         if (!Equal()) return 10;
         if (!Room()) return 11;
         if (!Compares()) return 12;

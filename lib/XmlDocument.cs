@@ -37,8 +37,7 @@
 //   keeps them up to date with those events); they stay registered with
 //   their document until disposed (.NET lets the garbage collector drop
 //   them), so dispose those made in a loop.
-// - XmlNode doesn't implement ICloneable or IXPathNavigable (zerocore has no
-//   ICloneable); Clone() is there.
+// - XmlNode has Clone() but doesn't implement ICloneable or IXPathNavigable.
 // - When Load, LoadXml or an InnerXml setter throws inside lib's Catch.Run,
 //   the document is left as .NET leaves it (.NET's finally blocks are
 //   replaced by a Catch.Run that rethrows).

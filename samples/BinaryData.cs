@@ -11,6 +11,10 @@ public static class Program
 {
     public static int Main()
     {
+        var terms = SearchValues.Create(new[] { "world", "HELLO" }, StringComparison.OrdinalIgnoreCase);
+        if (!terms.Contains("hello") || terms.Contains("ell") ||
+            "!Hello world".AsSpan().IndexOfAny(terms) != 1 ||
+            !"WORLD".AsSpan().ContainsAny(terms)) return 30;
         Span<char> output = stackalloc char[2];
         using var stream = new MemoryStream();
         using (var writer = new BinaryWriter(stream, Encoding.UTF8, true))

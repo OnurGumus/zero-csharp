@@ -44,6 +44,8 @@ public static class Program
             using (scratch.OpenObjectScope()) status = Basics();
             if (status != 0) return status;
             bool ok;
+            using (scratch.OpenObjectScope()) ok = Parts();
+            if (!ok) return 21;
             using (scratch.OpenObjectScope()) ok = Hosts();
             if (!ok) return 10;
             using (scratch.OpenObjectScope()) ok = Builder();
@@ -181,6 +183,23 @@ public static class Program
             new UriBuilder(a).Equals(b);
     }
 
+    static bool Parts()
+    {
+        var root = new Uri("https://bücher.de/docs/");
+        var link = new Uri("a b?q#frag", UriKind.Relative);
+        var mail = new Uri("mailto:user@example.org");
+        if (!mail.IsBaseOf(new Uri("a", UriKind.Relative)) || mail.IsBaseOf(root) ||
+            Uri.IsWellFormedUriString("file://C:/a", UriKind.Absolute) ||
+            Uri.IsWellFormedUriString("file:////a", UriKind.Absolute) ||
+            Uri.IsWellFormedUriString("file:///folder/a%2Fb", UriKind.Absolute) ||
+            !Uri.IsWellFormedUriString("file:///C:/a?x=%2F", UriKind.Absolute)) return false;
+        return root.IdnHost == "xn--bcher-kva.de" && root.IsBaseOf(link) &&
+            Uri.TryCreate(root, link, out var joined) && joined.Segments.Length == 3 &&
+            joined.Segments[2] == "a%20b" && joined.GetLeftPart(UriPartial.Query) ==
+                "https://bücher.de/docs/a%20b?q" &&
+            !Uri.IsWellFormedUriString(link.OriginalString, UriKind.Relative);
+    }
+
     static bool Hosts()
     {
         var local = new Uri("http://0177.1:8080/");
@@ -190,6 +209,7 @@ public static class Program
         var scoped = new Uri("https://[FE80:0:0:0:0:0:0:1%25eth0]:444/a");
         if (scoped.HostNameType != UriHostNameType.IPv6 || scoped.IsLoopback ||
             scoped.Host != "[fe80::1]" || scoped.DnsSafeHost != "fe80::1%25eth0" ||
+            new Uri(scoped, "b").DnsSafeHost != scoped.DnsSafeHost ||
             scoped.AbsoluteUri != "https://[fe80::1]:444/a") return false;
         var mapped = new Uri("ws://[::FFFF:7F00:1]/");
         return mapped.IsLoopback && mapped.Host == "[::ffff:127.0.0.1]" &&

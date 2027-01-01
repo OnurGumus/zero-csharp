@@ -162,10 +162,57 @@ namespace System.Net.Http
         }
     }
 
-    public sealed class HttpRequestMessage(HttpMethod method, string requestUri) : IDisposable
+    public sealed class HttpRequestMessage : IDisposable, IHasCollectionHome
     {
-        public HttpMethod Method { get; } = method ?? throw new ArgumentNullException(nameof(method));
-        public string RequestUri { get; } = requestUri ?? throw new ArgumentNullException(nameof(requestUri));
+        CollectionHome _home = CollectionHome.Here();
+        void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
+
+        public HttpRequestMessage(HttpMethod method, string requestUri)
+            : this(method, Parse(requestUri)) { }
+
+        static Uri Parse(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            foreach (char c in text)
+                if (c < ' ' || c == 127 || c == '\\') throw new ArgumentException("Invalid HTTP URL.");
+            return new Uri(text, UriKind.RelativeOrAbsolute);
+        }
+
+        public HttpRequestMessage(HttpMethod method, Uri requestUri)
+        {
+            Method = method ?? throw new ArgumentNullException(nameof(method));
+            RequestUri = requestUri;
+        }
+
+        public HttpMethod Method { get; }
+        Uri _requestUri;
+        public Uri RequestUri
+        {
+            get => _requestUri;
+            set
+            {
+                using var home = _home.Enter();
+                _requestUri = home.Changed && value is not null
+                    ? new Uri(new string(value.OriginalString.AsSpan()),
+                        value.IsAbsoluteUri ? UriKind.Absolute : UriKind.Relative)
+                    : value;
+            }
+        }
+
+        internal void Resolve(Uri root)
+        {
+            if (RequestUri?.IsAbsoluteUri == true) return;
+            if (root is null)
+            {
+                if (OperatingSystem.IsWasi() && RequestUri?.OriginalString.StartsWith('/') == true) return;
+                throw new InvalidOperationException("An invalid request URI was provided. Either the request URI must be an absolute URI or BaseAddress must be set.");
+            }
+            // The request can outlive the client or the caller's current scope.
+            using var home = _home.Enter();
+            _requestUri = new Uri(root, _requestUri?.OriginalString ?? "");
+        }
+
+        internal string Address => RequestUri.IsAbsoluteUri ? Endpoint.Address(RequestUri) : RequestUri.OriginalString;
         /// <summary>Absolute HTTP(S) top-level site for native cookies. Defaults to the request site.</summary>
         public string TopLevelSite { get; set; }
         public HttpHeaders Headers { get; } = new();

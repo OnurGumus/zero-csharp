@@ -14,6 +14,26 @@ public static partial class MemoryExtensions
     public static Memory<T> AsMemory<T>(this ArraySegment<T> segment, int start, int length) =>
         segment.AsMemory().Slice(start, length);
 
+    public static int IndexOfAny(this ReadOnlySpan<char> span, SearchValues<string> values)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        var terms = (SearchValues.Strings)values;
+        int first = -1;
+        foreach (string term in terms.Values)
+        {
+            int found = span.IndexOf(term.AsSpan(), terms.Comparison);
+            if (found == 0) return 0;
+            if (found > 0 && (first < 0 || found < first)) first = found;
+        }
+        return first;
+    }
+    public static bool ContainsAny(this ReadOnlySpan<char> span, SearchValues<string> values) =>
+        span.IndexOfAny(values) >= 0;
+    public static int IndexOfAny(this Span<char> span, SearchValues<string> values) =>
+        ((ReadOnlySpan<char>)span).IndexOfAny(values);
+    public static bool ContainsAny(this Span<char> span, SearchValues<string> values) =>
+        ((ReadOnlySpan<char>)span).ContainsAny(values);
+
     static int Search<T>(ReadOnlySpan<T> span, SearchValues<T> values, bool except, bool backwards)
         where T : IEquatable<T>?
     {

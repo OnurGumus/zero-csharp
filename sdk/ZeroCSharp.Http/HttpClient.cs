@@ -21,11 +21,38 @@ internal readonly struct RequestDeadline(int timeout)
         HttpTimeout.RemainingMilliseconds(timeout, (Clock.Monotonic - _start) / 1_000_000);
 }
 
-public sealed class HttpClient : IDisposable
+public sealed class HttpClient : IDisposable, IHasCollectionHome
 {
     readonly SocketsHttpHandler _handler;
     readonly bool _disposeHandler;
-    bool _disposed;
+    bool _disposed, _started;
+    CollectionHome _home = CollectionHome.Here();
+    void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
+    Uri _baseAddress;
+
+    public Uri BaseAddress
+    {
+        get => _baseAddress;
+        set
+        {
+            if (value is not null && !value.IsAbsoluteUri)
+                throw new ArgumentException("The base address must be an absolute URI.", nameof(value));
+            if (_disposed) throw new ObjectDisposedException(nameof(HttpClient));
+            if (_started) throw new InvalidOperationException(
+                "This instance has already started one or more requests. Properties can only be modified before sending the first request.");
+            using var home = _home.Enter();
+            _baseAddress = home.Changed && value is not null
+                ? new Uri(new string(value.OriginalString.AsSpan())) : value;
+        }
+    }
+
+    void Prepare(HttpRequestMessage request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (_disposed) throw new ObjectDisposedException(nameof(HttpClient));
+        _started = true;
+        request.Resolve(_baseAddress);
+    }
 
     public HttpClient()
     {
@@ -64,6 +91,7 @@ public sealed class HttpClient : IDisposable
     {
         if (OperatingSystem.IsWasi())
         {
+            Prepare(request);
             response = SendCore(request, null, Deadline(), default);
             error = response == null ? FetchError : null;
             return response != null;
@@ -98,6 +126,7 @@ public sealed class HttpClient : IDisposable
             token.ThrowIfCancellationRequested();
             return SendAsync(request, lease, token).GetAwaiter().GetResult();
         }
+        Prepare(request);
         return SendCore(request, lease, Deadline(), token) ?? throw new HttpRequestException(FetchError);
     }
 
@@ -107,7 +136,7 @@ public sealed class HttpClient : IDisposable
         if (_disposed) throw new ObjectDisposedException(nameof(HttpClient));
         ArgumentNullException.ThrowIfNull(request);
         token.ThrowIfCancellationRequested();
-        string url = request.RequestUri;
+        string url = request.Address;
         Endpoint endpoint = null;
         if (OperatingSystem.IsWasi() && url.StartsWith('/') && !url.StartsWith("//", StringComparison.Ordinal))
             Endpoint.ValidateCharacters(url);
@@ -195,7 +224,7 @@ public sealed class HttpClient : IDisposable
             redirect.Redirected = true;
             redirect.CrossedOrigin |= !endpoint.SameOrigin(next);
             // The initiating site still governs SameSite and partitioned cookies.
-            site ??= request.RequestUri;
+            site ??= request.Address;
             if (RedirectPolicy.ChangeToGet((int)response.StatusCode, method == "POST",
                 method == "GET" || method == "HEAD"))
             {
@@ -259,11 +288,12 @@ public sealed class HttpClient : IDisposable
 
     Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, StreamLease lease, CancellationToken cancellationToken)
     {
+        Prepare(request);
         if (cancellationToken.IsCancellationRequested)
             return Task.FromCanceled<HttpResponseMessage>(cancellationToken);
         var deadline = Deadline();
         return OperatingSystem.IsWasi()
-            ? Task.FromResult(Send(request, lease, cancellationToken))
+            ? Task.FromResult(SendCore(request, lease, deadline, cancellationToken) ?? throw new HttpRequestException(FetchError))
             : RunInCallerScope(() => SendCore(request, lease, deadline, cancellationToken));
     }
 
@@ -289,6 +319,33 @@ public sealed class HttpClient : IDisposable
         (await GetAsync(requestUri, cancellationToken)).EnsureSuccessStatusCode().Content.ReadAsString();
 
     public async Task<byte[]> GetByteArrayAsync(string requestUri, CancellationToken cancellationToken = default) =>
+        (await GetAsync(requestUri, cancellationToken)).EnsureSuccessStatusCode().Content.Bytes;
+
+    public string GetString(Uri requestUri) => Get(requestUri).EnsureSuccessStatusCode().Content.ReadAsString();
+    public byte[] GetByteArray(Uri requestUri) => Get(requestUri).EnsureSuccessStatusCode().Content.Bytes;
+    public Stream GetStream(Uri requestUri) => OpenStream(Get(requestUri, HttpCompletionOption.ResponseHeadersRead));
+    public HttpResponseMessage Get(Uri requestUri) => Send(new HttpRequestMessage(HttpMethod.Get, requestUri));
+    public HttpResponseMessage Get(Uri requestUri, HttpCompletionOption completionOption) =>
+        Send(new HttpRequestMessage(HttpMethod.Get, requestUri), completionOption);
+
+    public Task<HttpResponseMessage> GetAsync(Uri requestUri, CancellationToken cancellationToken = default) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Get, requestUri), cancellationToken);
+    public Task<HttpResponseMessage> GetAsync(Uri requestUri, HttpCompletionOption completionOption,
+        CancellationToken cancellationToken = default) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Get, requestUri), completionOption, cancellationToken);
+    public Task<HttpResponseMessage> DeleteAsync(Uri requestUri, CancellationToken cancellationToken = default) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Delete, requestUri), cancellationToken);
+    public Task<HttpResponseMessage> PostAsync(Uri requestUri, HttpContent content,
+        CancellationToken cancellationToken = default) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Post, requestUri) { Content = content }, cancellationToken);
+    public Task<HttpResponseMessage> PutAsync(Uri requestUri, HttpContent content,
+        CancellationToken cancellationToken = default) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Put, requestUri) { Content = content }, cancellationToken);
+    public async Task<Stream> GetStreamAsync(Uri requestUri, CancellationToken cancellationToken = default) =>
+        OpenStream(await GetAsync(requestUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken));
+    public async Task<string> GetStringAsync(Uri requestUri, CancellationToken cancellationToken = default) =>
+        (await GetAsync(requestUri, cancellationToken)).EnsureSuccessStatusCode().Content.ReadAsString();
+    public async Task<byte[]> GetByteArrayAsync(Uri requestUri, CancellationToken cancellationToken = default) =>
         (await GetAsync(requestUri, cancellationToken)).EnsureSuccessStatusCode().Content.Bytes;
 
     public void Dispose()

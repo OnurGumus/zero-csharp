@@ -9,6 +9,12 @@ HttpClient.
     if (response.IsSuccessStatusCode)
         Console.WriteLine(await response.Content.ReadAsStringAsync());
 
+Set `BaseAddress` to an absolute URI before the first send. A trailing slash
+keeps the last directory when resolving a relative request. HTTP requests,
+cookies and WebSocket connections also accept `Uri` values. After sending,
+`HttpRequestMessage.RequestUri` contains the resolved URI. Pages can still
+send a rooted path to Fetch without a base.
+
 Use `PostAsync` with `StringContent` or `ByteArrayContent`, or build an
 `HttpRequestMessage` and call `SendAsync`. A 404 is a response. Use
 `EnsureSuccessStatusCode` or `GetStringAsync` to fail on non-2xx status.

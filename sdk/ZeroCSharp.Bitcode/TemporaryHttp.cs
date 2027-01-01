@@ -24,11 +24,14 @@ static partial class TemporaryCheck
             { Scope.Name: HttpAssembly, FullName: "System.Net.HttpStatusCode" } ||
          call.Name == "get_IsSuccessStatusCode" && call.ReturnType.MetadataType == MetadataType.Boolean);
 
+    static bool HttpAddress(TypeReference type) => type.MetadataType == MetadataType.String ||
+        type.FullName == "System.Uri" && FromCore(type);
+
     static bool BufferedGet(MethodReference call, bool asynchronous)
     {
         if (!call.HasThis || call.DeclaringType.Scope.Name != HttpAssembly ||
             call.DeclaringType.FullName != Client || call.Parameters.Count != (asynchronous ? 2 : 1) ||
-            call.Parameters[0].ParameterType.MetadataType != MetadataType.String) return false;
+            !HttpAddress(call.Parameters[0].ParameterType)) return false;
         var result = call.ReturnType;
         if (asynchronous)
         {
@@ -217,7 +220,9 @@ static partial class TemporaryCheck
         IsHeaderTuple(ctor.DeclaringType) && Takes(ctor, "!0", "!1") ||
         ctor.DeclaringType.Scope.Name == HttpAssembly && (ctor.DeclaringType.FullName switch
         {
-            Request => Takes(ctor, "System.Net.Http.HttpMethod", "System.String"),
+            Request => ctor.Parameters.Count == 2 &&
+                ctor.Parameters[0].ParameterType.FullName == "System.Net.Http.HttpMethod" &&
+                HttpAddress(ctor.Parameters[1].ParameterType),
             "System.Net.Http.StringContent" => Takes(ctor, "System.String", "System.Text.Encoding", "System.String"),
             "System.Net.Http.ByteArrayContent" => Takes(ctor, "System.Byte[]"),
             _ => false

@@ -77,6 +77,11 @@ public partial class Uri : IEquatable<Uri>, ISpanFormattable
     public string PathAndQuery => AbsolutePath + Query;
     private string Delimiter => _hasAuthority ? "://" : ":";
     private string Origin => Scheme + Delimiter + (_hasUser ? UserInfo + "@" : "") + Authority;
+    // A path merged with this base inherits its interface, even though
+    // the public Authority and AbsoluteUri omit an IPv6 zone.
+    private string ResolutionOrigin => _scope.Length == 0 ? Origin :
+        Scheme + Delimiter + (_hasUser ? UserInfo + "@" : "") + "[" + DnsSafeHost + "]" +
+        (IsDefaultPort ? "" : ":" + Port.ToString());
     public string AbsoluteUri => Origin + _path + Query + Fragment;
     public override unsafe string ToString()
     {
@@ -268,7 +273,7 @@ public partial class Uri : IEquatable<Uri>, ISpanFormattable
             }
             path = path.Substring(0, root) + "/";
             relative = relative.Substring(1);
-            if (!plain) return baseUri.Origin + path + relative;
+            if (!plain) return baseUri.ResolutionOrigin + path + relative;
         }
         else path = path.Substring(0, path.LastIndexOf('/') + 1);
         if (plain)
@@ -281,7 +286,7 @@ public partial class Uri : IEquatable<Uri>, ISpanFormattable
         }
         // Parse resolves the dot segments of the other schemes itself.
         if (baseUri._hasAuthority && !raw)
-            return baseUri.Origin + path + relative;
+            return baseUri.ResolutionOrigin + path + relative;
         int end = relative.IndexOf('#');
         if (end < 0) end = relative.Length;
         int query = HasQuery(baseUri._scheme) ? relative.IndexOf('?', 0, end) : -1;
@@ -291,7 +296,7 @@ public partial class Uri : IEquatable<Uri>, ISpanFormattable
         // An opaque path keeps its first segment, as in urn:a/b.
         int first = path.IndexOf('/');
         if (first >= 0) path = path.Substring(0, first) + RemoveDots(path.Substring(first), false);
-        return baseUri.Origin + path + relative.Substring(end);
+        return baseUri.ResolutionOrigin + path + relative.Substring(end);
     }
 
     // Any other white space is part of the address.

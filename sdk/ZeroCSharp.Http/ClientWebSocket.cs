@@ -141,6 +141,13 @@ public sealed class ClientWebSocket : WebSocket
         return reply;
     }
 
+    public Task ConnectAsync(Uri uri, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        if (!uri.IsAbsoluteUri) throw new ArgumentException("An absolute URI is required.", nameof(uri));
+        return ConnectAsync(Endpoint.Address(uri), cancellationToken);
+    }
+
     public Task ConnectAsync(string uri, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(uri);
