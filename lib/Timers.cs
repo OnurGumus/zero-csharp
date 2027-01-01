@@ -152,7 +152,8 @@ internal abstract class TimerFiber
         }
     }
 
-    // Timers running, on every thread, for the check when Main returns.
+    // Timers running, on every thread, for the check when Main returns. Changed
+    // atomically: a lost -1 would stop a correct program there.
     static int s_running;
 
     internal bool Running
@@ -224,10 +225,10 @@ internal abstract class TimerFiber
         }
         if (!running)
         {
-            s_running--;
+            System.Threading.Interlocked.Decrement(ref s_running);
             return;
         }
-        if (s_running++ == 0 && s_installed == 0 && System.Threading.Interlocked.CompareExchange(ref s_installed, 1, 0) == 0)
+        if (System.Threading.Interlocked.Increment(ref s_running) == 1 && s_installed == 0 && System.Threading.Interlocked.CompareExchange(ref s_installed, 1, 0) == 0)
             unsafe { s_next = Environment.AddAtMainReturn(&CheckAtMainReturn); } // SAFETY: a static method
     }
 
@@ -244,7 +245,7 @@ internal abstract class TimerFiber
             if (s_next != null)
                 s_next();
         }
-        if (s_running > 0)
+        if (System.Threading.Volatile.Read(ref s_running) > 0)
             Environment.FailFast("Timer: Main returned with a timer still running. Timers fire only inside Fiber.Run(): call it after starting them, instead of waiting in Console.ReadLine. Stop timers that shouldn't fire.");
     }
 

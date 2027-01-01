@@ -523,7 +523,30 @@ public static class Program
             End("Provider outside a fiber");
         }
 
+        // Timers on two threads at once: each thread starts and stops its
+        // own. Both counted every one in the same count, which lost some, and
+        // then Main's return stopped the program for a timer still running.
+        {
+            Task other = Task.RunOnThread(StartAndStop);
+            StartAndStop();
+            other.Wait();
+            Check("the other thread is done", other.IsCompletedSuccessfully);
+            End("Two threads");
+        }
+
         return s_failures;
+    }
+
+    static void StartAndStop()
+    {
+        var timer = new Timer(60_000);
+        for (int i = Environment.ProcessorCount > 1 ? 200_000 : 10; i > 0; i--)
+        {
+            timer.Start();
+            timer.Stop();
+        }
+        timer.Dispose();
+        Fiber.Run(); // its fiber ends
     }
 
     const int Infinite = System.Threading.Timeout.Infinite;
