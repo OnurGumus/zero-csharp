@@ -4,6 +4,7 @@ import re
 
 TOPIC = re.compile(r'<!-- leetcode: (\w+) -->')
 PROBLEM = re.compile(r'// (\d+)\. (.+)')
+ALIAS = re.compile(r'using (\w+)\s*=.+;')
 
 
 def leetcode_guide(html, root, repo):
@@ -21,6 +22,7 @@ def leetcode_guide(html, root, repo):
                        if (match := PROBLEM.fullmatch(text))}
         lines = (root / source).read_text().splitlines()
         starts = [i for i, text in enumerate(lines) if PROBLEM.fullmatch(text)]
+        aliases = {match[1]: line for line in lines if (match := ALIAS.fullmatch(line))}
         blocks = []
         for start, end in zip(starts, starts[1:] + [len(lines)]):
             number, title = PROBLEM.fullmatch(lines[start]).groups()
@@ -28,6 +30,9 @@ def leetcode_guide(html, root, repo):
                 raise SystemExit(f'{source}:{start + 1}: duplicate LeetCode {number} or missing test or proof')
             shown.add(number)
             code = '\n'.join(lines[start + 1:end]).rstrip()
+            imports = [line for name, line in aliases.items() if re.search(rf'\b{name}\b', code)]
+            if imports:
+                code = '\n'.join(imports) + '\n\n' + code
             blocks.append(
                 f'<details class="lesson" id="problem-{number}">'
                 f'<summary>{number}. {escape(title)}</summary>'
