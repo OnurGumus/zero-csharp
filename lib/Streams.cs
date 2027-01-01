@@ -738,6 +738,7 @@ public partial class FileStream : Stream
     bool _read;              // the file was last read, so a write must seek first (C's rule)
     bool _busy;              // an async operation is running (lib/FileAsync.cs)
     readonly bool _canRead, _canWrite;
+    readonly bool _arrives;  // a pipe or terminal: a read takes what is there (File.ReadArrived)
     readonly long _appendStart = -1; // FileMode.Append: where the file ended when opened
 
     /// <summary>The path the file was opened with.</summary>
@@ -798,6 +799,7 @@ public partial class FileStream : Stream
             }
         }
         _file.Unbuffer();
+        _arrives = _canRead && _file.Arrives;
         if (bufferSize > 1)
             _buffer = new byte[bufferSize];
     }
@@ -902,15 +904,22 @@ public partial class FileStream : Stream
         if (_readPos == _readLen)
         {
             // Nothing read ahead: a big read goes straight to the file.
-            if (_buffer == null || buffer.Length >= _buffer.Length)
-                return _file.Read(buffer);
+            if (ReadsThrough(buffer.Length))
+                return ReadFile(buffer);
             _readPos = 0;
-            _readLen = _file.Read(_buffer);
+            _readLen = ReadFile(_buffer);
             if (_readLen == 0)
                 return 0;
         }
         return TakeReadAhead(buffer);
     }
+
+    // Whether a read goes straight to the file, and not through the buffer: a
+    // big one, and any of a terminal or pipe that is also written to. The
+    // buffer is for both, and there what was read ahead can't be read again.
+    bool ReadsThrough(int length) => _buffer == null || length >= _buffer.Length || _arrives && _canWrite;
+
+    int ReadFile(Span<byte> buffer) => _arrives ? _file.ReadArrived(buffer) : _file.Read(buffer);
 
     // Copies what was read ahead into buffer, as much as fits.
     int TakeReadAhead(Span<byte> buffer)
@@ -926,6 +935,11 @@ public partial class FileStream : Stream
     // also the seek C requires between a read and a write.
     void LeaveReading()
     {
+        if (_arrives)
+        {
+            _read = false; // no position to go back to, and nothing read ahead (ReadsThrough)
+            return;
+        }
         long position = _file.Position - (_readLen - _readPos);
         _readPos = _readLen = 0;
         _read = false;

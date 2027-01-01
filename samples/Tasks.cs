@@ -450,6 +450,7 @@ public static class Program
 
     [System.Runtime.InteropServices.DllImport("libc")] static unsafe extern int pipe(int* fds);
     [System.Runtime.InteropServices.DllImport("libc")] static unsafe extern nint write(int fd, void* buffer, nuint count);
+    [System.Runtime.InteropServices.DllImport("libc")] static unsafe extern int mkfifo(byte* path, int mode);
 
     // A file that isn't on a disk: a pipe, by its name in /dev/fd. Its writer
     // stays open, so a read of it waits until something is written.
@@ -478,6 +479,45 @@ public static class Program
         await wrote;
         File.Delete("TASKSA.TMP");
         File.Delete("TASKSB.TMP");
+
+        // A read returns what has arrived, and doesn't wait for a full buffer:
+        // straight into a big array, through the stream's buffer, and blocking.
+        byte[] big = new byte[100];
+        Send(ends[1], 5);
+        read = input.ReadAsync(big).AsTask();
+        await Task.WhenAny(read, Task.Delay(5_000));
+        Check("ReadAsync returns what there is", read.IsCompleted && read.Result == 5 && big[4] == 'e');
+        if (!read.IsCompleted)
+            return; // the blocking reads below would never end
+        using var buffered = new FileStream("/dev/fd/" + ends[0], FileMode.Open, FileAccess.Read);
+        Send(ends[1], 3);
+        Check("and through a buffer", await buffered.ReadAsync(big) == 3);
+        Send(ends[1], 4);
+        Check("so does Read", input.Read(big, 0, 100) == 4 && big[3] == 'd');
+        Send(ends[1], 2);
+        Check("Read through a buffer", buffered.ReadByte() == 'a' && buffered.Read(big, 0, 100) == 1 && big[0] == 'b');
+
+        // Read from and written to, as a terminal is. What the first read
+        // left is still there for the next, and the write needs no position.
+        Check("mkfifo", MakePipe("TASKSP.TMP\0"u8));
+        using (var both = new FileStream("TASKSP.TMP", FileMode.Open, FileAccess.ReadWrite))
+        {
+            both.Write("abcde"u8);
+            bool started = both.Read(big, 0, 2) == 2 && big[1] == 'b';
+            both.Write("z"u8);
+            Check("a read, a write, a read", started && both.Read(big, 0, 100) == 4 && big[0] == 'c' && big[3] == 'z');
+            await both.WriteAsync(new byte[] { 1, 2 });
+            Check("and async", await both.ReadAsync(big) == 2 && big[1] == 2);
+        }
+        File.Delete("TASKSP.TMP");
+    }
+
+    static bool MakePipe(ReadOnlySpan<byte> name)
+    {
+        // At build time: DOS and UEFI have no mkfifo to link.
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+            return false;
+        unsafe { fixed (byte* path = name) return mkfifo(path, 0x180) == 0; } // SAFETY: ends in a zero
     }
 
     static void Send(int fd, int count)

@@ -66,9 +66,10 @@ sealed partial class FileThread : Fiber.IoWaiter
     [DllImport("libc")] static unsafe extern void free(void* memory);
 
     internal const int Read = 0, Write = 1, Flush = 2;
+    internal const int ReadArrived = 3; // File.ReadArrived
     const short POLLIN = 1;
 
-    // One fread, fwrite or fflush. The task is the waiting side's alone: the
+    // One fread, fwrite, fflush or read. The task is the waiting side's alone: the
     // I/O thread touches only the C fields.
     struct Job
     {
@@ -344,6 +345,7 @@ sealed partial class FileThread : Fiber.IoWaiter
             {
                 Read => (nint)fread(buffer, 1, length, job->Stream),
                 Write => (nint)fwrite(buffer, 1, length, job->Stream),
+                ReadArrived => global::File.ReadArrived(job->Stream, buffer, length),
                 _ => fflush(job->Stream),
             };
         }
@@ -436,13 +438,13 @@ namespace System.IO
             }
             _read = true;
             int n;
-            if (_buffer == null || buffer.Length >= _buffer.Length)
+            if (ReadsThrough(buffer.Length))
             {
                 // A big read goes straight to the file.
 #if ZERO_DOTNET
                 using System.Buffers.MemoryHandle pinned2 = buffer.Pin(); // real .NET: the GC moves arrays; not this one, while the I/O thread writes to it
 #endif
-                n = await FileThread.RunAsync(FileThread.Read, _file, FileThread.Address(buffer), buffer.Length);
+                n = await FileThread.RunAsync(_arrives ? FileThread.ReadArrived : FileThread.Read, _file, FileThread.Address(buffer), buffer.Length);
             }
             else
             {
@@ -450,7 +452,7 @@ namespace System.IO
 #if ZERO_DOTNET
                 using System.Buffers.MemoryHandle pinned3 = new Memory<byte>(_buffer).Pin(); // as above
 #endif
-                _readLen = await FileThread.RunAsync(FileThread.Read, _file, FileThread.Address(_buffer), _buffer.Length);
+                _readLen = await FileThread.RunAsync(_arrives ? FileThread.ReadArrived : FileThread.Read, _file, FileThread.Address(_buffer), _buffer.Length);
                 n = TakeReadAhead(buffer.Span);
             }
             _busy = false;

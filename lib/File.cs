@@ -267,6 +267,52 @@ public partial struct File
         }
     }
 
+    // Whether reads come from something that hands over bytes as they arrive:
+    // a pipe or a terminal, which have no position. fread would wait there
+    // until the whole buffer is full. (Not on Windows: its C library's
+    // numbers for files aren't the ones read takes, win/runtime.c.)
+    internal bool Arrives => (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsAndroid())
+        && Stream != 0 && Position < 0;
+
+    // For such a file: waits until there is something, and reads what there
+    // is, up to length bytes; 0 at the end. Only after Unbuffer, and with no
+    // fread on the file: the C library then holds none of its bytes.
+    internal static unsafe int ReadArrived(nint stream, void* buffer, nuint length)
+    {
+        // At build time, as in Arrives: the other systems' C libraries may not
+        // have fileno.
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS() && !OperatingSystem.IsAndroid())
+            return 0;
+        unsafe
+        {
+            // SAFETY: the stream is open, and read writes at most length bytes.
+            nint n;
+            do
+                n = UnixRead.read(UnixRead.fileno(stream), buffer, length);
+            while (n < 0 && *FileSystem.__errno_location() == 4); // EINTR
+            return n < 0 ? 0 : (int)n; // a failed read ends the file, as with fread
+        }
+    }
+
+    internal int ReadArrived(Span<byte> buffer)
+    {
+        if (Stream == 0 || buffer.Length == 0)
+            return 0;
+        unsafe
+        {
+            // SAFETY: the stream is open and buffer has the room.
+            fixed (byte* p = buffer)
+                return ReadArrived(_stream, p, (nuint)buffer.Length);
+        }
+    }
+
+    // In a class of its own, so only programs for these systems link them.
+    static class UnixRead
+    {
+        [DllImport("libc")] internal static unsafe extern int fileno(nint stream);
+        [DllImport("libc")] internal static unsafe extern nint read(int fd, void* buffer, nuint count);
+    }
+
     /// <summary>Writes bytes as they are and returns how many were written.</summary>
     public int Write(ReadOnlySpan<byte> bytes)
     {
