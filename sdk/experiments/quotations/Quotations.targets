@@ -1,0 +1,17 @@
+<Project>
+  <!-- Run only the explicitly opted-in host script. FSI has the full
+       FSharp.Core. The target compiler sees only Kernel.g.fs. -->
+  <Target Name="GenerateKernel" DependsOnTargets="PrepareForBuild"
+          Inputs="$(MSBuildThisFileDirectory)Kernel.fsx;$(MSBuildThisFileDirectory)Emit.fs;$(MSBuildThisFileFullPath)"
+          Outputs="$(IntermediateOutputPath)Kernel.g.fs">
+    <Exec WorkingDirectory="$(MSBuildThisFileDirectory)"
+          Command="dotnet fsi --exec Kernel.fsx &quot;$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)Kernel.g.fs', '$(MSBuildProjectDirectory)'))&quot;" />
+  </Target>
+  <Target Name="IncludeKernel" BeforeTargets="FSharpSourceCodeCompileOrder;ZeroFSharpShapes"
+          DependsOnTargets="GenerateKernel">
+    <ItemGroup>
+      <CompileBefore Include="$(IntermediateOutputPath)Kernel.g.fs" />
+      <FileWrites Include="$(IntermediateOutputPath)Kernel.g.fs" />
+    </ItemGroup>
+  </Target>
+</Project>

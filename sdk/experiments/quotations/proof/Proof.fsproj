@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="DotNetProve.Annotations" Version="0.1.33" PrivateAssets="all" />
+    <Compile Include="Proof.fs" />
+  </ItemGroup>
+  <Import Project="../Quotations.targets" />
+</Project>
