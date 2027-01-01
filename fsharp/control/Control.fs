@@ -599,7 +599,10 @@ namespace Microsoft.FSharp.Control
                 let mutable subscription: IDisposable = null
                 let mutable registration = Unchecked.defaultof<CancellationTokenRegistration>
                 let setupError = Catch.Run(Action(fun () ->
-                    subscription <- event.Subscribe(fun value -> signal.TrySetResult value |> ignore)
+                    // A producer may still hold a snapshot after cancellation
+                    // closes the current scope. Keep its observer with signal.
+                    subscription <- c.Runner.AtHome(fun () ->
+                        event.Subscribe(fun value -> signal.TrySetResult value |> ignore))
                     registration <- c.Token.Register(Action(fun () -> signal.TrySetCanceled() |> ignore))))
                 // Even a failed Subscribe must release the inbox reservation.
                 if not (isNull setupError) then signal.TrySetCanceled() |> ignore

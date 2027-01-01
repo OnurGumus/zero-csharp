@@ -361,6 +361,25 @@ let parallelFault () =
     check "worker fault" failed
     check "workers joined" (Array.Parallel.sum [|1..16|] = 136)
 
+let limitedArrays () =
+    let cyclic: obj[] = [|null|]
+    cyclic.[0] <- box cyclic
+    check "cyclic array" (limitedHash 1 cyclic = -1)
+    check "nested array" (limitedHash 1 [|box [|42|]|] = -1)
+    check "primitive array" (limitedHash 1 [|42|] = 42)
+
+let cancelAction () =
+    use cts = new CancellationTokenSource()
+    let ev = Event<int>()
+    let mutable calls = 0
+    let cancel () =
+        calls <- calls + 1
+        ev.Trigger 1
+    let pending = Async.StartImmediateAsTask(Async.AwaitEvent(ev.Publish, cancel), cts.Token)
+    cts.Cancel()
+    try pending.Wait() with _ -> ()
+    check "cancel action" (calls = 1 && pending.IsCanceled)
+
 let structuralKeys () =
     check "NaN equality" (not (HashIdentity.Structural<float>.Equals(nan, nan)))
     check "single NaN equality" (not (HashIdentity.Structural<float32>.Equals(nanf, nanf)))
@@ -481,6 +500,42 @@ let guardedLifetimes () =
     }
     let answer = run (Async.InArena(frame, work))
     check "choice joined before arena close" (answer = 42 && cleaned)
+    let mutable eventPair = 0
+    let mutable observablePair = 0
+    ev.Publish |> Event.pairwise |> Event.add (fun (a,b) -> eventPair <- a+b)
+    use pair = ev.Publish |> Observable.pairwise |> Observable.subscribe (fun (a,b) -> observablePair <- a+b)
+    subscribe ()
+    ev.Trigger 2
+    check "pairwise across scopes" (eventPair = 3 && observablePair = 3)
+
+    // Repeatedly change the subscription set without growing the event.
+    let churn () =
+        use scope = frame.OpenObjectScope()
+        use listener = ev.Publish.Subscribe(fun n -> total <- total + n)
+        ()
+    churn ()
+    let before = GC.GetTotalAllocatedBytes()
+    for _ = 1 to 100 do churn ()
+    check "event reuses storage" (GC.GetTotalAllocatedBytes() = before)
+
+    // A producer can take a snapshot before unsubscription and deliver it
+    // after cancellation has closed the workflow's arena.
+    let mutable captured: IObserver<int> = null
+    let publisher =
+        { new IEvent<int> with
+            member _.AddHandler _ = ()
+            member _.RemoveHandler _ = ()
+          interface IObservable<int> with
+            member _.Subscribe observer =
+                captured <- observer
+                { new IDisposable with member _.Dispose() = () } }
+    use cts = new CancellationTokenSource()
+    let wait = Async.InArena(frame, Async.AwaitEvent publisher)
+    let pending = Async.StartImmediateAsTask(wait, cts.Token)
+    cts.Cancel()
+    try pending.Wait() with _ -> ()
+    check "canceled in scope" pending.IsCanceled
+    captured.OnNext 99
     frame.Destroy()
 #endif
 
@@ -489,6 +544,8 @@ let main _ =
 #if ZERO && !ZERO_DOTNET
     guardedLifetimes ()
 #endif
+    limitedArrays ()
+    cancelAction ()
     structuralKeys ()
     sortKeys ()
     taskFactories ()

@@ -265,7 +265,15 @@ namespace Microsoft.FSharp.Core
                 let mutable acc = 0
                 let mutable i = 0
                 while i < 18 && items.MoveNext() do
-                    acc <- (# "shl" acc 1 : int #) + GenericHashParamObj iec items.Current + 631 * i
+                    // Object elements consume the caller's hash budget,
+                    // including when an array contains itself.
+                    let code =
+                        match box a with
+                        | :? (int[]) as xs -> GetArray xs i
+                        | :? (byte[]) as xs -> (# "conv.i4" (GetArray xs i) : int #)
+                        | :? (int64[]) as xs -> (# "conv.i4" (GetArray xs i) : int #)
+                        | _ -> iec.GetHashCode(items.Current)
+                    acc <- (# "shl" acc 1 : int #) + code + 631 * i
                     i <- i + 1
                 acc
 
@@ -306,8 +314,10 @@ namespace Microsoft.FSharp.Core
                 interface IEqualityComparer with
                     member this.Equals(x, y) = GenericEqualityObj false this x y
                     member this.GetHashCode(x) =
-                        remaining <- remaining - 1
-                        if remaining > 0 then GenericHashParamObj this x else -1
+                        if remaining <= 1 then -1
+                        else
+                            remaining <- remaining - 1
+                            GenericHashParamObj this x
 
             let LimitedGenericHashIntrinsic (limit:int) (input:'T) =
                 GenericHashParamObj (LimitedHasher(limit)) (box input)

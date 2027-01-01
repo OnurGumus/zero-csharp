@@ -8,7 +8,6 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("FSharp.Core")]
 #endif
 [assembly: InternalsVisibleTo("BflatLib")]
-[assembly: InternalsVisibleTo("FSharp.Control")]
 // Optional packages use CollectionHome for retained data and for
 // allocator changes reported by Arena.CopyOut.
 [assembly: InternalsVisibleTo("ZeroCSharp.Configuration")]

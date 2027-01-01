@@ -21,39 +21,56 @@ namespace Microsoft.FSharp.Control
 
 open System
 open System.Threading
-open System.Collections.Generic
+open System.Buffers
 open Microsoft.FSharp.Core
 open Microsoft.FSharp.Collections
 
-// Publish immutable snapshots so a callback can unsubscribe itself, add
-// another callback or trigger the same event again. Remove the last match.
+// A trigger owns its snapshot until the last callback returns. Concurrent
+// and recursive triggers rent separate buffers and never hold the event lock
+// while calling user code.
+[<Struct; NoEquality; NoComparison>]
+type private Dispatch<'T> =
+    [<DefaultValue(false)>] val mutable Handlers: ResizeArray<Handler<'T>>
+    [<DefaultValue(false)>] val mutable Items: Handler<'T> array
+    [<DefaultValue(false)>] val mutable Count: int
+    [<DefaultValue(false)>] val mutable Argument: 'T
+
 [<CompiledName("FSharpEvent`1")>]
 type Event<'T>() =
-    let mutable home = CollectionHome.Here()
-    let mutable handlers: Handler<'T> array = [||]
+    // ResizeArray keeps its storage in the event's allocator, including
+    // after CopyOut. Removing a temporary listener reuses its slot.
+    let handlers = ResizeArray<Handler<'T>>()
+    let gate = Lock()
 
-    let rec change update =
-        let before = Volatile.Read(&handlers)
-        // A subscription may come and go inside a shorter object scope.
-        // Every published snapshot has to live as long as the event.
-        let scope = home.Enter()
-        let after = update before
-        scope.Dispose()
-        if not (obj.ReferenceEquals(Interlocked.CompareExchange(&handlers, after, before), before)) then
-            change update
+    let change action =
+        gate.Enter()
+        let error = global.Catch.Run(action: Action)
+        gate.Exit()
+        if not (isNull error) then raise error
 
-    let add handler = change (fun items -> Array.append items [|handler|])
+    let add handler = change (Action(fun () -> handlers.Add handler))
     let remove handler =
-        change (fun items ->
-            match Array.tryFindIndexBack (fun h -> h.Equals(handler)) items with
-            | None -> items
-            | Some i -> Array.removeAt i items)
+        change (Action(fun () ->
+            let i = handlers.LastIndexOf handler
+            if i >= 0 then handlers.RemoveAt i))
 
-    interface IHasCollectionHome with
-        member _.Copied(arena) = home <- home.MovedFrom(arena)
+    static member val private Snapshot = CatchAction<Dispatch<'T>>(fun state ->
+        state.Count <- state.Handlers.Count
+        state.Items <- ArrayPool<Handler<'T>>.Shared.Rent(state.Count)
+        state.Handlers.CopyTo state.Items)
+
+    static member val private Invoke = CatchAction<Dispatch<'T>>(fun state ->
+        for i = 0 to state.Count - 1 do
+            state.Items.[i].Invoke(null, state.Argument))
 
     member _.Trigger(arg: 'T) =
-        for handler in Volatile.Read(&handlers) do handler.Invoke(null, arg)
+        let mutable state = Dispatch(Handlers = handlers, Argument = arg)
+        gate.Enter()
+        let error = global.Catch.Run(&state, Event<'T>.Snapshot)
+        gate.Exit()
+        let error = if isNull error then global.Catch.Run(&state, Event<'T>.Invoke) else error
+        if not (isNull state.Items) then ArrayPool<Handler<'T>>.Shared.Return(state.Items, true)
+        if not (isNull error) then raise error
 
     member _.Publish =
         { new IEvent<'T> with
@@ -134,14 +151,14 @@ module Event =
     [<CompiledName("Pairwise")>]
     let pairwise (sourceEvent: IEvent<'Delegate, 'T>) : IEvent<'T * 'T> =
         let ev = new Event<'T * 'T>()
-        let mutable lastArgs = None
+        let mutable lastArgs = ValueNone
 
         sourceEvent.Add(fun args2 ->
             (match lastArgs with
-             | None -> ()
-             | Some args1 -> ev.Trigger(args1, args2))
+             | ValueNone -> ()
+             | ValueSome args1 -> ev.Trigger(args1, args2))
 
-            lastArgs <- Some args2)
+            lastArgs <- ValueSome args2)
 
         ev.Publish
 
@@ -295,17 +312,17 @@ module Observable =
     let pairwise (source: IObservable<'T>) : IObservable<'T * 'T> =
         { new IObservable<_> with
             member x.Subscribe(observer) =
-                let mutable lastArgs = None
+                let mutable lastArgs = ValueNone
 
                 source.Subscribe
                     { new BasicObserver<'T>() with
 
                         member x.Next(args2) =
                             match lastArgs with
-                            | None -> ()
-                            | Some args1 -> observer.OnNext(args1, args2)
+                            | ValueNone -> ()
+                            | ValueSome args1 -> observer.OnNext(args1, args2)
 
-                            lastArgs <- Some args2
+                            lastArgs <- ValueSome args2
 
                         member x.Error(e) =
                             observer.OnError(e)
