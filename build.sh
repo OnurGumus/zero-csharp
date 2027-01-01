@@ -1083,14 +1083,49 @@ build_lib() {
 needs_handlers() {
     case "$1" in Arena|Guards|Catches) return 1 ;; esac
     [[ " ${GPU_SAMPLES[*]} " != *" $1 "* ]] || return 1
+    local name=$1 files=() result tool=bin/tools/zero-generate/zero-generate.dll
     shift
-    local files=() result
     while [ "$1" != -- ]; do files+=("$1"); shift; done
     # Only parse candidates. Roslyn rules out comments and inactive code
     # (e.g. ArenaCopies has try blocks only under #if ZERO_DOTNET).
     grep -qw try "${files[@]}" || return 1
-    result=$(dotnet bin/tools/zero-generate/zero-generate.dll --has-try "${files[@]}" "$@" "${CSHARP_FLAGS[@]}") || exit 1
+    if [ ! -f "$tool" ] || ! command -v dotnet >/dev/null 2>&1; then
+        # A sample with just a line comment such as // docs:try needs no probe.
+        grep -hw try "${files[@]}" | grep -v '^[[:space:]]*//' >/dev/null || return 1
+        check_without_sdk "$name" "${files[@]}" "$@"
+        return 1
+    fi
+    result=$(dotnet "$tool" --has-try "${files[@]}" "$@" "${CSHARP_FLAGS[@]}") || exit 1
     [ "$result" = yes ]
+}
+
+# Without the SDK, ask bflat's own C# lexer. In a disposable copy only,
+# a # immediately after the keyword is a misplaced directive (CS1040).
+# In comments, strings and disabled #if branches it stays text. This keeps
+# handler-free programs buildable without a second C# preprocessor.
+check_without_sdk() {
+    local name=$1 dir=bin/handler-probes/$1 file sources=()
+    shift
+    mkdir -p "$dir" || exit 1
+    while [ "$1" != -- ]; do
+        file="$dir/${#sources[@]}.cs"
+        sed -E 's/(^|[^[:alnum:]_@])try([^[:alnum:]_]|$)/\1try#\2/g' "$1" > "$file" || exit 1
+        sources+=("$file")
+        shift
+    done
+    shift
+    # shellcheck disable=SC2046
+    if ! "$BFLAT_DIR/bflat" build-il "${sources[@]}" "${LIB_REFS[@]}" $(sample_refs "$name") \
+            -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" "$@" -o "$dir/probe.dll" > "$dir/build.log" 2>&1; then
+        if grep -q 'error CS1040:' "$dir/build.log"; then missing_handler_tools "$name"; fi
+        cat "$dir/build.log" >&2
+        exit 1
+    fi
+}
+
+missing_handler_tools() {
+    echo "Error: $1 needs the .NET SDK (10 or newer) to rewrite exception handlers." >&2
+    exit 1
 }
 
 # Remember the target defines for the matching handler-enabled core. Build
@@ -1108,6 +1143,7 @@ build_sample_lib() {
 HANDLER_DIR=bin/handlers
 handler_refs() {
     if [ -n "$HANDLER_CORE" ]; then return; fi
+    [ -f bin/tools/zero-bitcode/zero-bitcode.dll ] || missing_handler_tools "$2"
     local target=$1 reference=$CORE lib
     local CORE=$HANDLER_DIR/ref/System.Private.CoreLib.dll LIB=$HANDLER_DIR/ref/BflatLib.dll
     build_core "$CORE" -d ZERO_SDK
@@ -1136,29 +1172,62 @@ rewrite_handlers() {
         --exceptions --no-reflection "$@" "${HANDLER_LIBS[@]}"
 }
 
+# The detector and build-il must see the same definitions as bflat build.
+# System.CommandLine accepts both separated and joined option values.
+native_il_flags() {
+    local flag option next= optimize=-O
+    NATIVE_IL_FLAGS=(-d "$1" -d "$(echo "$2" | tr a-z A-Z)")
+    for flag in ${BFLAT_EXTRA_FLAGS:-}; do
+        if [ -n "$next" ]; then NATIVE_IL_FLAGS+=("$flag"); next=; continue; fi
+        option=${flag%%[=:]*}
+        case "$option" in
+            -O0|--no-optimization)
+                case "$flag" in *[=:]false) optimize=-O ;; *) optimize= ;; esac ;;
+            -d|--define|-r|--reference|--compiler-feature|-res|--resource)
+                NATIVE_IL_FLAGS+=("$option")
+                if [ "$flag" = "$option" ]; then next=1
+                else NATIVE_IL_FLAGS+=("${flag#*[=:]}")
+                fi ;;
+            -d?*)   NATIVE_IL_FLAGS+=(-d "${flag#-d}") ;;
+            -res?*) NATIVE_IL_FLAGS+=(-res "${flag#-res}") ;;
+            -r?*)   NATIVE_IL_FLAGS+=(-r "${flag#-r}") ;;
+        esac
+    done
+    if [ -n "$optimize" ]; then NATIVE_IL_FLAGS+=("$optimize"); fi
+}
+
+# UEFI does not use zero-bitcode for traces. Prepare it on the host only
+# for programs that will use it inside the build container.
+prepare_uefi_handlers() {
+    local name sources=()
+    command -v dotnet >/dev/null 2>&1 || return 0
+    native_il_flags UEFI "$BFLAT_ARCH"
+    for name in "$@"; do
+        # shellcheck disable=SC2207
+        sources=($(sample_sources "$name"))
+        if needs_handlers "$name" "${sources[@]}" -- "${NATIVE_IL_FLAGS[@]}"; then
+            build_bitcode_tool
+            return
+        fi
+    done
+}
+
 # bflat build takes C# sources. As in the SDK, give it a small entry
 # point calling the rewritten assembly, whose name must differ from the
 # final program's. Unchanged IL (e.g. an optimized-away try) keeps
 # the direct source build, including its native exports.
 native_inputs() {
     local name=$1 core=$2 os=$3 arch=$4 loop=${5:-} dir=$HANDLER_DIR/$1
-    local flags=(-d "$os" -d "$(echo "$arch" | tr a-z A-Z)") flag next= optimize=-O
+    native_il_flags "$os" "$arch"
     # shellcheck disable=SC2207
     NATIVE_SOURCES=($(sample_sources "$name"))
     NATIVE_INPUTS=("${NATIVE_SOURCES[@]}" "${LIB_REFS[@]}" -r "$core")
-    for flag in ${BFLAT_EXTRA_FLAGS:-}; do
-        if [ -n "$next" ]; then flags+=("$flag"); next=; continue; fi
-        case "$flag" in
-            -O0) optimize= ;;
-            -d|--define|-r|--reference|--compiler-feature|-res|--resource) flags+=("$flag"); next=1 ;;
-        esac
-    done
-    if needs_handlers "$name" "${NATIVE_SOURCES[@]}" -- "${flags[@]}"; then
-        handler_refs "$core"
+    if needs_handlers "$name" "${NATIVE_SOURCES[@]}" -- "${NATIVE_IL_FLAGS[@]}"; then
+        handler_refs "$core" "$name"
         mkdir -p "$dir/input"
         # shellcheck disable=SC2046
         "$BFLAT_DIR/bflat" build-il "${NATIVE_SOURCES[@]}" "${LIB_REFS[@]}" $(sample_refs "$name") -r "$core" --stdlib:none \
-            "${CSHARP_FLAGS[@]}" ${optimize:+"$optimize"} "${flags[@]}" \
+            "${CSHARP_FLAGS[@]}" "${NATIVE_IL_FLAGS[@]}" \
             -o "$dir/input/$name.Program.dll"
         rewrite_handlers "$dir/input/$name.Program.dll" "$dir/$name.Program.dll" --entry
         if [ "$(cat "$dir/entry-mode.txt")" = wrapper ]; then
@@ -1313,7 +1382,7 @@ compile_bitcode() {
     # shellcheck disable=SC2207
     sources=(${BITCODE_SOURCES:-$(sample_sources "$name")})
     if [ -z "${BITCODE_SOURCES:-}" ] && needs_handlers "$name" "${sources[@]}" -- "${defines[@]}"; then
-        handler_refs "$core"
+        handler_refs "$core" "$name"
         mkdir -p "$obj/input"
         input=$obj/input/$name.dll
     fi
@@ -1576,7 +1645,7 @@ build_bitcode_tool() {
 }
 
 build_trace_tool() {
-    if ! (build_bitcode_tool); then
+    if ! command -v dotnet >/dev/null 2>&1 || ! (build_bitcode_tool); then
         rm -rf bin/tools/zero-bitcode
         echo "Warning: crash traces will not be named without zero-bitcode." >&2
     fi
@@ -3342,7 +3411,7 @@ case "$TARGET" in
         BFLAT_ARCH=arm64 run android "$@"
         ;;
     uefi)
-        build_bitcode_tool
+        prepare_uefi_handlers "$@"
         if ! UEFI_CLANG=$(find_dos_clang); then
             echo "Error: no clang that can compile for Windows targets. Install clang (Xcode's works)." >&2
             exit 1
