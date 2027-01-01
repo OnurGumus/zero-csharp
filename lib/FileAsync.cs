@@ -47,8 +47,8 @@ using System.Threading.Tasks;
 // the first. It runs the freads, fwrites and fflushes it's given, in order,
 // and wakes Fiber.Run when each is done. Two pipes connect them: Fiber.Run
 // writes a byte into one for each job it queues, and the I/O thread waits in
-// read on it; the I/O thread writes a byte into the other for each batch it
-// finishes, and Fiber.Run waits for that in poll, with the sockets and in
+// read on it; the I/O thread writes a byte into the other when it finishes a
+// job, and Fiber.Run waits for that in poll, with the sockets and in
 // place of a fiber (Fiber.IoWaiter). Jobs pass between them on two lock-free
 // lists. Where there are no pipes or threads (DOS, UEFI, microcontrollers,
 // WebAssembly), a job runs at once, blocking, on the calling thread.
@@ -318,10 +318,17 @@ sealed partial class FileThread : Fiber.IoWaiter
                     Job* job = jobs;
                     jobs = job->Next;
                     RunJob(job);
-                    Push(ref shared->Done, job);
+                    // Said at once, not after the last of these: the next may
+                    // wait for long (a pipe, a terminal), even for something
+                    // the program does once it hears of this one. One byte
+                    // for all that Fiber.Run finds there together, so the
+                    // pipe can't fill up.
+                    if (Push(ref shared->Done, job))
+                    {
+                        byte done = 1;
+                        write(shared->DoneWrite, &done, 1);
+                    }
                 }
-                byte done = 1;
-                write(shared->DoneWrite, &done, 1);
             }
         }
     }
@@ -343,7 +350,8 @@ sealed partial class FileThread : Fiber.IoWaiter
     }
 
     // A lock-free list of jobs: Push from one thread, TakeAll from the other.
-    static void Push(ref long head, Job* job)
+    // Push returns whether the list was empty.
+    static bool Push(ref long head, Job* job)
     {
         unsafe
         {
@@ -355,6 +363,7 @@ sealed partial class FileThread : Fiber.IoWaiter
                 job->Next = (Job*)old;
             }
             while (Interlocked.CompareExchange(ref head, (long)job, old) != old);
+            return old == 0;
         }
     }
 

@@ -448,6 +448,50 @@ public static class Program
         return 0;
     }
 
+    [System.Runtime.InteropServices.DllImport("libc")] static unsafe extern int pipe(int* fds);
+    [System.Runtime.InteropServices.DllImport("libc")] static unsafe extern nint write(int fd, void* buffer, nuint count);
+
+    // A file that isn't on a disk: a pipe, by its name in /dev/fd. Its writer
+    // stays open, so a read of it waits until something is written.
+    static async Task FilesOnPipes()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS() || !File.Exists("/dev/fd/0"))
+            return;
+        int[] ends = new int[2];
+        unsafe { fixed (int* fds = ends) Check("pipe", pipe(fds) == 0); } // SAFETY: room for two
+        using var input = new FileStream("/dev/fd/" + ends[0], FileMode.Open, FileAccess.Read, FileShare.Read, 0);
+
+        // Three operations queued together: the I/O thread is busy with the
+        // first when the others come. The write in the middle is done, and
+        // must say so, while the read after it still waits. (A big one, so
+        // that it ends after this thread has heard of the first.)
+        using var first = new FileStream("TASKSA.TMP", FileMode.Create);
+        using var second = new FileStream("TASKSB.TMP", FileMode.Create);
+        Task busy = first.WriteAsync(new byte[16 << 20]).AsTask();
+        Task wrote = second.WriteAsync(new byte[8 << 20]).AsTask();
+        byte[] one = new byte[1];
+        Task<int> read = input.ReadAsync(one).AsTask();
+        await Task.WhenAny(Task.WhenAll(busy, wrote), Task.Delay(10_000));
+        Check("a write is done while a later read waits", wrote.IsCompleted && !read.IsCompleted);
+        Send(ends[1], 1);
+        Check("the read got its byte", await read == 1 && one[0] == 'a');
+        await wrote;
+        File.Delete("TASKSA.TMP");
+        File.Delete("TASKSB.TMP");
+    }
+
+    static void Send(int fd, int count)
+    {
+        unsafe
+        {
+            // SAFETY: count bytes of this array, and the pipe's writing end.
+            byte* bytes = stackalloc byte[8];
+            for (int i = 0; i < count; i++)
+                bytes[i] = (byte)('a' + i);
+            write(fd, bytes, (nuint)count);
+        }
+    }
+
     static async Task<FileStream> OpenAndReturn()
     {
         var file = new FileStream("TASKSX.TMP", FileMode.Create);
@@ -2083,6 +2127,8 @@ public static class Program
             back = await File.ReadAllBytesAsync(name);
             Check("write after read", back.Length == data.Length && back[20] == 1 && back[22] == 3 && back[23] == data[23] && back[19] == data[19]);
             File.Remove(name);
+            if (!small)
+                await FilesOnPipes();
         }
         End("Files");
 
