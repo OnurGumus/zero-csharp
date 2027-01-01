@@ -5,6 +5,32 @@ public static class SearchValues
     public static SearchValues<byte> Create(ReadOnlySpan<byte> values) => new Bytes(values);
     public static SearchValues<char> Create(ReadOnlySpan<char> values) => new Chars(values);
 
+    public static SearchValues<string> Create(ReadOnlySpan<string> values, StringComparison comparisonType)
+    {
+        if (comparisonType != StringComparison.Ordinal && comparisonType != StringComparison.OrdinalIgnoreCase)
+            throw new ArgumentException("Only ordinal comparisons are supported.", nameof(comparisonType));
+        foreach (var value in values)
+            if (value is null) throw new ArgumentNullException(nameof(values));
+        return new Strings(values, comparisonType);
+    }
+
+    internal sealed class Strings : SearchValues<string>
+    {
+        internal readonly string[] Values;
+        internal readonly StringComparison Comparison;
+        internal Strings(ReadOnlySpan<string> values, StringComparison comparison)
+        {
+            Values = values.ToArray();
+            Comparison = comparison;
+        }
+        public override bool Contains(string value)
+        {
+            foreach (string candidate in Values)
+                if (string.Equals(value, candidate, Comparison)) return true;
+            return false;
+        }
+    }
+
     private sealed class Bytes : SearchValues<byte>
     {
         private readonly uint[] _bits = new uint[8];

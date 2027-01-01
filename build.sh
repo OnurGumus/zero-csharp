@@ -142,7 +142,9 @@ ALL_SAMPLES=(
     NumericParsing
     NumericFormatting
     NetworkUris
+    Versions
     LargeIntegers
+    WideIntegers
     BinaryData
     VirtualTest
     Casts
@@ -288,7 +290,9 @@ DOS_SAMPLES=(
     NumericParsing
     NumericFormatting
     NetworkUris
+    Versions
     LargeIntegers
+    WideIntegers
     BinaryData
     VirtualTest
     Casts
@@ -493,7 +497,9 @@ ARM_SAMPLES=(
     NumericParsing
     NumericFormatting
     NetworkUris
+    Versions
     LargeIntegers
+    WideIntegers
     BinaryData
     VirtualTest
     Casts

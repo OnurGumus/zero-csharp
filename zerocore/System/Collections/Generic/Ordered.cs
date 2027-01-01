@@ -6,10 +6,48 @@ namespace System.Collections.Generic;
 // and removal move the suffix and need no per-entry object allocation.
 public class SortedSet<T> : ISet<T>, IReadOnlySet<T>, ICollectionNode
 {
-    private readonly List<T> _items = new();
+    private readonly List<T> _items;
+    private readonly bool _bounded;
+    private readonly T _lower = default!, _upper = default!;
     public IComparer<T> Comparer { get; }
     public SortedSet() : this((IComparer<T>?)null) { }
-    public SortedSet(IComparer<T>? comparer) => Comparer = comparer ?? Comparer<T>.Default;
+    public SortedSet(IComparer<T>? comparer)
+    {
+        _items = new();
+        Comparer = comparer ?? Comparer<T>.Default;
+    }
+
+    private SortedSet(SortedSet<T> parent, T lower, T upper)
+    {
+        _items = parent._items;
+        Comparer = parent.Comparer;
+        _bounded = true;
+        _lower = lower;
+        _upper = upper;
+    }
+
+    public SortedSet<T> GetViewBetween(T lowerValue, T upperValue)
+    {
+        if (Comparer.Compare(lowerValue, upperValue) > 0)
+            throw new ArgumentException("The lower bound must not exceed the upper bound.", nameof(lowerValue));
+        if (_bounded && Comparer.Compare(lowerValue, _lower) < 0)
+            throw new ArgumentOutOfRangeException(nameof(lowerValue));
+        if (_bounded && Comparer.Compare(upperValue, _upper) > 0)
+            throw new ArgumentOutOfRangeException(nameof(upperValue));
+        return new SortedSet<T>(this, lowerValue, upperValue);
+    }
+
+    // A view shares the list. Recompute both endpoints after edits through
+    // any alias, including insertions before the lower bound.
+    private int Bound(T value, bool after)
+    {
+        int i = _items.BinarySearch(value, Comparer);
+        return CollectionBounds.SetBoundary(i, after);
+    }
+    private int Start => _bounded ? Bound(_lower, false) : 0;
+    private int End => _bounded ? Bound(_upper, true) : _items.Count;
+    private bool InRange(T item) => !_bounded ||
+        (Comparer.Compare(item, _lower) >= 0 && Comparer.Compare(item, _upper) <= 0);
     public SortedSet(IEnumerable<T> collection, IComparer<T>? comparer = null) : this(comparer)
     {
         ArgumentNullException.ThrowIfNull(collection);
@@ -34,13 +72,14 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>, ICollectionNode
         _items.RemoveRange(kept, Count - kept);
     }
     private bool SameOrder(SortedSet<T> other) => Comparer == other.Comparer || Comparer.Equals(other.Comparer);
-    public int Count => _items.Count;
-    public T? Min => Count == 0 ? default : _items[0];
-    public T? Max => Count == 0 ? default : _items[Count - 1];
+    public int Count => End - Start;
+    public T? Min => Count == 0 ? default : _items[Start];
+    public T? Max => Count == 0 ? default : _items[End - 1];
     bool ICollection<T>.IsReadOnly => false;
     void ICollection<T>.Add(T item) => Add(item);
     public bool Add(T item)
     {
+        if (!InRange(item)) throw new ArgumentOutOfRangeException(nameof(item));
         int i = _items.BinarySearch(item, Comparer);
         // It ends a loop over the set even if it changes nothing, as in .NET.
         _items._version++;
@@ -48,31 +87,72 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>, ICollectionNode
         _items.Insert(~i, item);
         return true;
     }
-    public bool Contains(T item) => _items.BinarySearch(item, Comparer) >= 0;
+    public bool Contains(T item) => InRange(item) && _items.BinarySearch(item, Comparer) >= 0;
     public bool TryGetValue(T equalValue, [MaybeNullWhen(false)] out T actualValue)
     {
-        int i = _items.BinarySearch(equalValue, Comparer);
+        int i = InRange(equalValue) ? _items.BinarySearch(equalValue, Comparer) : -1;
         actualValue = i < 0 ? default : _items[i];
         return i >= 0;
     }
     public bool Remove(T item)
     {
-        if (Count == 0) return false;
+        if (!InRange(item) || Count == 0) return false;
         int i = _items.BinarySearch(item, Comparer);
         _items._version++;
         if (i < 0) return false;
         _items.RemoveAt(i);
         return true;
     }
-    public void Clear() => _items.Clear();
+    public void Clear()
+    {
+        if (_bounded) _items.RemoveRange(Start, Count);
+        else _items.Clear();
+    }
+    public int RemoveWhere(Predicate<T> match)
+    {
+        ArgumentNullException.ThrowIfNull(match);
+        var remove = new HeldBuffer<T>(0, CollectionHome.Here());
+        foreach (var item in this) if (match(item)) remove.Add(item);
+        int removed = 0;
+        for (int i = remove.Count - 1; i >= 0; i--)
+            if (Remove(remove.Items[i])) removed++;
+        remove.Free();
+        return removed;
+    }
+    // A change through either view invalidates the other's enumerator.
+    private bool ApplySharedView(IEnumerable<T> other, bool remove)
+    {
+        if (other is not SortedSet<T> set || !ReferenceEquals(_items, set._items)) return false;
+        if (!remove && !_bounded)
+        {
+            // Every element of a view already belongs to its parent. A
+            // large union would replace equal entries and invalidate loops.
+            if (set.Count > Count / 2) _items._version++;
+            return true;
+        }
+        var snapshot = HeldBuffer<T>.Read(set, CollectionHome.Here());
+        foreach (var item in snapshot.Used)
+        {
+            if (!remove) Add(item);
+            else if (Contains(item)) Remove(item);
+        }
+        snapshot.Free();
+        return true;
+    }
     public void UnionWith(IEnumerable<T> other)
     {
         ArgumentNullException.ThrowIfNull(other);
         if (Count == 0 && other is SortedSet<T> || ReferenceEquals(this, other)) _items._version++;
         if (ReferenceEquals(this, other)) return;
+        if (ApplySharedView(other, remove: false)) return;
+        if (_bounded)
+        {
+            foreach (var item in other) Add(item);
+            return;
+        }
         if (Count == 0 && other is SortedSet<T> source)
         {
-            if (SameOrder(source)) { _items.AddRange(source._items); return; }
+            if (SameOrder(source)) { _items.AddRange(source); return; }
             // Sorted first, which decides which of several equal items stays.
             var items = Distinct(other);
             _items.AddRange(items.Used);
@@ -94,6 +174,7 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>, ICollectionNode
         ArgumentNullException.ThrowIfNull(other);
         if (Count == 0) return;
         if (ReferenceEquals(this, other)) { Clear(); return; }
+        if (ApplySharedView(other, remove: true)) return;
         foreach (var item in other) if (Contains(item)) Remove(item);
     }
     public void IntersectWith(IEnumerable<T> other)
@@ -112,7 +193,7 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>, ICollectionNode
         ArgumentNullException.ThrowIfNull(other);
         if (Count == 0) { UnionWith(other); return; }
         if (ReferenceEquals(this, other)) { Clear(); return; }
-        if (other is SortedSet<T> set && SameOrder(set))
+        if (other is SortedSet<T> set && !ReferenceEquals(_items, set._items) && SameOrder(set))
         {
             foreach (var item in set) if (!Remove(item)) Add(item);
             return;
@@ -173,9 +254,59 @@ public class SortedSet<T> : ISet<T>, IReadOnlySet<T>, ICollectionNode
     public bool IsProperSubsetOf(IEnumerable<T> other) => Nested(other, Count + 1, int.MaxValue);
     public bool IsProperSupersetOf(IEnumerable<T> other) => Nested(other, 0, Count - 1);
     public bool SetEquals(IEnumerable<T> other) => Nested(other, Count, Count);
-    public void CopyTo(T[] array) => _items.CopyTo(array);
-    public void CopyTo(T[] array, int index) => _items.CopyTo(array, index);
-    public List<T>.Enumerator GetEnumerator() => _items.GetEnumerator();
+    public void CopyTo(T[] array) => CopyTo(array, 0);
+    public void CopyTo(T[] array, int index) => CopyTo(array, index, Count);
+    public void CopyTo(T[] array, int index, int count)
+    {
+        ArgumentNullException.ThrowIfNull(array);
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        if (count > array.Length - index) throw new ArgumentException();
+        _items.CopyTo(Start, array, index, Math.Min(count, Count));
+    }
+
+    public struct Enumerator : IEnumerator<T>
+    {
+        private readonly List<T> _items;
+        private readonly int _version, _first, _stop, _step;
+        private int _next;
+        private bool _valid;
+        internal Enumerator(SortedSet<T> set, bool reverse)
+        {
+            _items = set._items;
+            _version = _items._version;
+            _step = reverse ? -1 : 1;
+            _next = _first = reverse ? set.End - 1 : set.Start;
+            _stop = reverse ? set.Start - 1 : set.End;
+            Current = default!;
+        }
+        public T Current { get; private set; }
+        object? IEnumerator.Current => _valid ? Current :
+            throw new InvalidOperationException("Enumeration has either not started or has already finished.");
+        private void CheckVersion()
+        {
+            if (_version != _items._version)
+                throw new InvalidOperationException("Collection was modified.");
+        }
+        public bool MoveNext()
+        {
+            CheckVersion();
+            _valid = _next != _stop;
+            if (!_valid) { Current = default!; return false; }
+            Current = _items[_next];
+            _next += _step;
+            return true;
+        }
+        void IEnumerator.Reset() { CheckVersion(); _next = _first; _valid = false; Current = default!; }
+        public void Dispose() { }
+    }
+    private sealed class Reversed(SortedSet<T> set) : IEnumerable<T>
+    {
+        public IEnumerator<T> GetEnumerator() => new Enumerator(set, true);
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+    public IEnumerable<T> Reverse() => new Reversed(this);
+    public Enumerator GetEnumerator() => new(this, false);
     IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }

@@ -104,6 +104,80 @@ internal static class UriHost
 
     // NormalizedHost is a display form. Keep the wire host and URI
     // identity unchanged, even when individual labels decode successfully.
+    internal static string Ascii(string host)
+    {
+        int i = 0;
+        while (i < host.Length && char.IsAscii(host[i])) i++;
+        if (i == host.Length) return host;
+        var labels = host.Replace('。', '.').Replace('．', '.').Replace('｡', '.').Split('.');
+        for (i = 0; i < labels.Length; i++)
+            labels[i] = EncodeLabel(labels[i]);
+        return string.Join(".", labels);
+    }
+
+    // RFC 3492 section 6.3. A DNS label has at most 63 encoded bytes.
+    private static string EncodeLabel(string label)
+    {
+        Span<int> points = stackalloc int[63];
+        Span<char> output = stackalloc char[63];
+        int count = 0, basic = 0;
+        for (int i = 0; i < label.Length; i++)
+        {
+            if (count == points.Length) throw new UriFormatException("Invalid IDN label.");
+            int scalar = label[i];
+            if (char.IsSurrogate(label[i]))
+            {
+                if (!char.IsSurrogatePair(label, i)) throw new UriFormatException("Invalid IDN label.");
+                scalar = char.ConvertToUtf32(label, i++);
+            }
+            if (scalar < 128) output[basic++] = (char)scalar;
+            points[count++] = scalar;
+        }
+        if (basic == count) return label;
+        if (basic > 58) throw new UriFormatException("Invalid IDN label.");
+        int length = basic;
+        if (basic != 0) output[length++] = '-';
+        int n = 128, bias = 72, delta = 0, done = basic;
+        while (done < count)
+        {
+            int next = int.MaxValue;
+            for (int i = 0; i < count; i++)
+                if (points[i] >= n && points[i] < next) next = points[i];
+            delta += (next - n) * (done + 1);
+            n = next;
+            for (int i = 0; i < count; i++)
+            {
+                if (points[i] < n) delta++;
+                if (points[i] != n) continue;
+                int q = delta;
+                for (int k = 36; ; k += 36)
+                {
+                    int t = k <= bias ? 1 : k >= bias + 26 ? 26 : k - bias;
+                    if (length >= 59) throw new UriFormatException("Invalid IDN label.");
+                    int digit = q < t ? q : t + (q - t) % (36 - t);
+                    output[length++] = (char)(digit < 26 ? 'a' + digit : '0' + digit - 26);
+                    if (q < t) break;
+                    q = (q - t) / (36 - t);
+                }
+                bias = Adapt(delta, done + 1, done == basic);
+                delta = 0;
+                done++;
+            }
+            delta++;
+            n++;
+        }
+        return "xn--" + new string(output.Slice(0, length));
+    }
+
+    private static int Adapt(int delta, int size, bool first)
+    {
+        delta /= first ? 700 : 2;
+        delta += delta / size;
+        int bias = 0;
+        while (delta > 455) { delta /= 35; bias += 36; }
+        return bias + 36 * delta / (delta + 38);
+    }
+
     internal static string Normalized(string host)
     {
         if (host.Length == 0 || host[0] == '[') return host;
@@ -153,11 +227,7 @@ internal static class UriHost
                 weight *= 36 - threshold;
             }
             int size = count + 1;
-            int delta = (position - previous) / (previous == 0 ? 700 : 2);
-            delta += delta / size;
-            bias = 0;
-            while (delta > 455) { delta /= 35; bias += 36; }
-            bias += 36 * delta / (delta + 38);
+            bias = Adapt(position - previous, size, previous == 0);
             if (position / size > 0x10ffff - scalar) return label;
             scalar += position / size;
             if (scalar < 0xa0 || !Rune.IsValid(scalar)) return label;

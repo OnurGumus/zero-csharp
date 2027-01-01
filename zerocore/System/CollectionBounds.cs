@@ -9,6 +9,10 @@ internal static class CollectionBounds
     internal static int OffsetRank(int offset, int rank) =>
         rank < 0 ? rank - offset : rank + offset;
 
+    // A hit is included at the start and skipped at the exclusive end.
+    internal static int SetBoundary(int rank, bool after) =>
+        rank < 0 ? ~rank : after ? rank + 1 : rank;
+
     internal static int ReverseRank(int count, int position) => count - 1 - position;
 
     // Keep at least one empty slot so a failed linear probe terminates.

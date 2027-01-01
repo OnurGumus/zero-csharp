@@ -1138,10 +1138,32 @@ public static class Program
         return closedPort;
     }
 
+    static T Address<T>(ReadOnlySpan<byte> text) where T : IUtf8SpanParsable<T> => T.Parse(text, null);
+    static T Address<T>(ReadOnlySpan<char> text) where T : ISpanParsable<T> => T.Parse(text, null);
+
     public static int Main()
     {
+        if (!Address<IPAddress>("[::1]:80"u8).Equals(IPAddress.IPv6Loopback) ||
+            Address<IPEndPoint>("127.0.0.1:0000080"u8).Port != 80 ||
+            Address<IPEndPoint>("[::1]:65535").Port != 65535 ||
+            IPEndPoint.TryParse("[10.0.0.1]:80"u8, out _) ||
+            IPEndPoint.TryParse("127.0.0.1:65536"u8, out _) ||
+            IPAddress.TryParse(new byte[] { 0xff }, out _)) return 1;
         bool small = Fiber.DefaultStackSize < 64 * 1024;
 
+        var invalid = new byte[256];
+        invalid.AsSpan().Fill((byte)'x');
+        long startBytes = 0;
+        for (int i = 0; i < 12; i++)
+        {
+            if (i == 3) startBytes = GC.GetTotalAllocatedBytes(); // after warming up
+            invalid[0] = invalid[1] = i % 3 == 1 ? (byte)':' : (byte)'x';
+            invalid[255] = i % 3 == 2 ? (byte)0xff : (byte)'x';
+            if (IPAddress.TryParse(invalid, out _) || IPEndPoint.TryParse(invalid, out _)) return 1;
+        }
+#if !ZERO_DOTNET
+        if (GC.GetTotalAllocatedBytes() != startBytes) return 1;
+#endif
         // docs:addresses
         // Addresses parse and print as in .NET; IPv6 prints in its
         // shortest form.

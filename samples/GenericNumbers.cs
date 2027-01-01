@@ -168,7 +168,9 @@ public static class Program
     {
         if (Sum(Parse<int>("41"), Bytes<int>("1"u8)) != 42) return 1;
         if (Sum(Span<decimal>("1.5"), Bytes<decimal>("0.5"u8)) != 2m) return 2;
-        if (Span<DateOnly>("2026-12-20").Day != 20) return 3;
+        if (Span<DateOnly>("2026-12-20").Day != 20 ||
+            Parse<TimeOnly>("09:45") != new TimeOnly(9, 45) ||
+            Span<TimeOnly>("17:30:12") != new TimeOnly(17, 30, 12)) return 3;
         if (ClampSum(-12, 4, 15) != 15 || ClampSum(-1.5, 1.0, 5.0) != 2.5) return 4;
         if (ClampTo<byte, int>(-1) != 0 || ClampTo<byte, int>(256) != 255 ||
             byte.CreateTruncating(-1) != 255 || int.CreateChecked(3.5) != 3)

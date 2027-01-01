@@ -3,9 +3,9 @@ using System.Runtime.CompilerServices;
 // System.Collections.BitArray: a fixed number of bits, packed 32 to an int,
 // with .NET's members and behaviour. Count is the length, as in .NET; the bits
 // beyond it in the last int are kept clear, so whole-int operations stay right.
-// It implements IEnumerable, not ICollection and ICloneable, which zerocore
-// doesn't have; foreach over it boxes each bool. Its array comes from where
-// it was made, as a List's (Generic/CollectionMemory.cs).
+// It implements IEnumerable. A foreach over it boxes each bool.
+// Its array comes from where it was made, as a List's does
+// (Generic/CollectionMemory.cs).
 namespace System.Collections
 {
     public sealed class BitArray : IEnumerable, System.Collections.Generic.IHasCollectionHome

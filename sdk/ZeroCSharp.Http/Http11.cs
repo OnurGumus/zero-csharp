@@ -238,6 +238,24 @@ internal sealed partial class Endpoint
         foreach (char c in url) if (c <= ' ' || c > '~' || c == '\\') throw Invalid();
     }
 
+    // HTTP and the WebSocket upgrade share the ASCII authority on the wire.
+    // Keep all other components escaped and let the endpoint validate them.
+    internal static string Address(Uri uri)
+    {
+        if (uri.UserInfo.Length != 0) return uri.AbsoluteUri;
+        // AbsoluteUri drops the IPv6 zone. Keep it in the connection
+        // address so sockets and the pool distinguish network interfaces.
+        string host = uri.HostNameType switch
+        {
+            UriHostNameType.IPv6 => "[" + uri.DnsSafeHost + "]",
+            UriHostNameType.Dns => uri.IdnHost,
+            _ => uri.Host
+        };
+        if (host == uri.Host) return uri.AbsoluteUri;
+        return uri.Scheme + "://" + host + (uri.IsDefaultPort ? "" : ":" + uri.Port.ToString()) +
+            uri.PathAndQuery + uri.Fragment;
+    }
+
     internal Endpoint(string url, bool redirect = false)
     {
         Secure = url.StartsWith("https://", StringComparison.OrdinalIgnoreCase);

@@ -49,6 +49,31 @@ dotnet zero check Engine/Engine.csproj --framework net11.0
 dotnet zero check Engine/Engine.fsproj --framework net11.0
 ```
 
+### Compare several projects
+
+If you maintain several apps, use `--aggregate` to find the missing names they
+have in common. For example, from the root of the Zero C# repository, run
+
+```bash
+dotnet zero check --aggregate \
+    scripts/gen-cultures/GenCultures.csproj \
+    scripts/gen-unicode/GenUnicode.csproj \
+    web/TodoMvc/Reference/Reference.csproj \
+    web/TodoMvc/FSharp/Reference/Reference.fsproj
+```
+
+Each project gets its own report. The final table ranks names by the number
+of projects that use them, then by the number of diagnostic locations.
+Repeated paths count once. If you supply `--framework`, it applies to every
+project. A check that cannot run exits with 2 and prints no combined table.
+
+For example, both generators read `Environment.Version`. The culture generator
+alone calls `string.Normalize` eleven times. Check the dependency lists before
+deciding which gaps to tackle. Both web apps use `SqliteCommand` and
+`WebApplication`, which come from SQLite and ASP.NET Core references that
+the source check omits. Compiler diagnostics can also name local symbols or
+refer to an earlier error.
+
 ## Read the report
 
 Here is a small program that has a problem of almost every kind. It is the `Program` file of an ordinary console

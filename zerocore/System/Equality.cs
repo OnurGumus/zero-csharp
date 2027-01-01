@@ -6,6 +6,11 @@ using System.Runtime.CompilerServices;
 
 namespace System
 {
+    public interface ICloneable
+    {
+        object Clone();
+    }
+
     public interface IEquatable<T>
     {
         bool Equals(T? other);

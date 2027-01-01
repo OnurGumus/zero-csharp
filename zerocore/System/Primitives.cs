@@ -9,7 +9,7 @@ namespace System
 {
     public struct Void { }
 
-    public struct Boolean : IEquatable<bool>, IComparable<bool>, IComparable
+    public partial struct Boolean : IEquatable<bool>, IComparable<bool>, IComparable
     {
         public int CompareTo(object? obj) => obj is bool other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type Boolean.");
 
