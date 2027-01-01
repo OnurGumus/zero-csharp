@@ -487,8 +487,10 @@ public static class Program
         // Only for TLS servers:
         chain.ChainPolicy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1"));
         chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-        bool trusted = chain.Build(leaf);
         // docs:end
+        // The test leaf expires on January 1, 2027.
+        chain.ChainPolicy.VerificationTime = june;
+        bool trusted = chain.Build(leaf);
         Check("leaf, P-384 CA, RSA root", trusted && chain.ChainElements.Count == 3 && chain.ChainStatus.Length == 0);
         Check("elements in order", chain.ChainElements[0].Certificate == leaf
                                    && chain.ChainElements[1].Certificate == inter
