@@ -826,11 +826,47 @@ static partial class Program
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         string url = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port;
+        Check(Catch.Run(() => client.BaseAddress = new Uri("relative", UriKind.Relative))
+            is ArgumentException, "absolute base");
+        var jar = new CookieContainer();
+        jar.SetCookies(new Uri("https://bücher.de/a/"), "book=one; Path=/a");
+        Check(jar.GetCookieHeader(new Uri("https://xn--bcher-kva.de/a/b")) == "book=one", "IDN cookie");
+        var zone = new Uri("http://[fe80::1%2]:8080/folder/");
+        jar.SetCookies(zone, "local=two; Path=/");
+        Check(jar.GetCookieHeader("http://[fe80::1%2]:8080/") == "local=two" &&
+            jar.GetCookieHeader(new Uri(zone, "item")) == "local=two" &&
+            jar.GetCookieHeader(new Uri("http://[fe80::1%3]:8080/")) == "", "scoped IPv6 endpoint");
+        using var scoped = new HttpRequestMessage(HttpMethod.Get, "");
+        var addresses = Arena.Create(8192);
+        unsafe
+        {
+            // SAFETY: both owners must retain their own copy of the address.
+            using (addresses.AllocateObjectsHere())
+            {
+                client.BaseAddress = new Uri(url + "/folder/");
+                scoped.RequestUri = new Uri(new string("../get".AsSpan()), UriKind.Relative);
+            }
+            addresses.Destroy();
+        }
+        Check(scoped.RequestUri.OriginalString == "../get" &&
+            client.BaseAddress.AbsoluteUri == url + "/folder/", "address lifetime");
         using (var stop = new CancellationTokenSource())
         {
             stop.Cancel();
+            // Preparation happens before cancellation. Inspect the resolved
+            // endpoint without needing a live link-local network interface.
+            using var scopedClient = new HttpClient { BaseAddress = zone };
+            foreach (string reference in new string[] { null, "", "?q=1", "#next" })
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, reference);
+                Canceled(scopedClient.SendAsync(request, stop.Token), stop.Token, "scoped base");
+                Check(request.RequestUri.DnsSafeHost == "fe80::1%2" &&
+                    request.RequestUri.AbsoluteUri == "http://[fe80::1]:8080/folder/" + reference &&
+                    jar.GetCookieHeader(request.RequestUri) == "local=two", "inherited interface");
+            }
             Canceled(client.GetAsync(url + "/never", stop.Token), stop.Token, "pre-canceled token");
         }
+        Check(Catch.Run(() => client.BaseAddress = null) is InvalidOperationException, "base already used");
         SynchronousTimeout(listener, url);
         Task server = Task.Run(() => Serve(listener));
 #endif
@@ -841,7 +877,11 @@ static partial class Program
         Check(headers.TryGetValues("X-Test", out var values) &&
             values is not System.Collections.Generic.List<string> &&
             headers.GetValues("X-Test") is not System.Collections.Generic.List<string>, "private headers");
+#if PAGE
         Check(await client.GetStringAsync(url + "/get?q=1#fragment") == "hello", "get");
+#else
+        Check(await client.GetStringAsync(new Uri("../get?q=1#fragment", UriKind.Relative)) == "hello", "get");
+#endif
         using var reply = await client.PostAsync(url + "/post", new StringContent("héllo"));
         Check(reply.StatusCode == HttpStatusCode.Created && reply.Headers.Contains("x-reply"), "post status");
         Check(reply.Content.Headers.Contains("Content-Length"), "content headers");
@@ -849,10 +889,13 @@ static partial class Program
         using var missing = await client.GetAsync(url + "/missing");
         Check(!missing.IsSuccessStatusCode && missing.StatusCode == HttpStatusCode.NotFound &&
             missing.Content.ReadAsString() == "missing", "status");
-        using var requestHead = new HttpRequestMessage(new HttpMethod("head"), url + "/head");
+        using var requestHead = new HttpRequestMessage(new HttpMethod("head"), new Uri("/head", UriKind.Relative));
         Check(requestHead.Method.Method == "head", "original method");
         Check(client.TrySend(requestHead, out var head, out _), "lowercase HEAD");
         CheckMetadata(head, HttpStatusCode.OK);
+#if !PAGE
+        Check(requestHead.RequestUri.AbsoluteUri == url + "/head", "resolved request address");
+#endif
         using var cached = await client.GetAsync(url + "/cached");
         CheckMetadata(cached, HttpStatusCode.NotModified);
 #if !PAGE

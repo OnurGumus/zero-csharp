@@ -32,7 +32,7 @@ static class Program
     static int Ask(HttpClient client, string url, string tag)
     {
         using var scope = Temporary.Open();
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(url));
         request.Headers.Add("X-Tag", tag.Trim());
         for (int i = 0; i < 2; i++) request.Headers.Add("X-Try", tag);
 #if TRY_OUT

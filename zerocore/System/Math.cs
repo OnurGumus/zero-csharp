@@ -11,7 +11,7 @@ namespace System
     // (square root everywhere; rounding on arm64 and newer x64) the compiler
     // uses it; otherwise the call goes to the C math library, which is why
     // these have real bodies instead of calling themselves.
-    public static class Math
+    public static partial class Math
     {
         public static int ILogB(double x) => double.ILogB(x);
         public static double ScaleB(double x, int n) => double.ScaleB(x, n);

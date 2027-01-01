@@ -77,6 +77,11 @@ public partial class Uri : IEquatable<Uri>, ISpanFormattable
     public string PathAndQuery => AbsolutePath + Query;
     private string Delimiter => _hasAuthority ? "://" : ":";
     private string Origin => Scheme + Delimiter + (_hasUser ? UserInfo + "@" : "") + Authority;
+    // A reference that inherits this authority keeps its interface, even though
+    // the public Authority and AbsoluteUri omit an IPv6 zone.
+    private string ResolutionOrigin => _scope.Length == 0 ? Origin :
+        Scheme + Delimiter + (_hasUser ? UserInfo + "@" : "") + "[" + DnsSafeHost + "]" +
+        (IsDefaultPort ? "" : ":" + Port.ToString());
     public string AbsoluteUri => Origin + _path + Query + Fragment;
     public override unsafe string ToString()
     {
@@ -217,7 +222,6 @@ public partial class Uri : IEquatable<Uri>, ISpanFormattable
         ArgumentNullException.ThrowIfNull(baseUri);
         baseUri.Absolute();
         relative = TrimSpace(relative);
-        if (relative.Length == 0) return baseUri.AbsoluteUri;
         if (relative.StartsWith(@"\\", StringComparison.Ordinal) ||
             (DrivePrefix(relative, 0) && relative.Length > 2 && Separator(relative[2])))
             return relative;
@@ -232,7 +236,7 @@ public partial class Uri : IEquatable<Uri>, ISpanFormattable
                 return relative;
             relative = relative.Substring(colon + 1);
         }
-        else
+        else if (relative.Length != 0)
         {
             if (baseUri._implicitFile)
             {
@@ -252,10 +256,11 @@ public partial class Uri : IEquatable<Uri>, ISpanFormattable
             {
                 if (baseUri.IsUnc) relative = relative.Replace('\\', '/');
             }
-            else if (relative[0] == '?' && HasQuery(baseUri._scheme)) return baseUri.Origin + baseUri._path + relative;
-            else if (relative[0] == '#') return baseUri.Origin + baseUri._path + baseUri.Query + relative;
+            else if (relative[0] == '?' && HasQuery(baseUri._scheme)) return baseUri.ResolutionOrigin + baseUri._path + relative;
+            else if (relative[0] == '#') return baseUri.ResolutionOrigin + baseUri._path + baseUri.Query + relative;
         }
-        if (relative.Length == 0) return baseUri.AbsoluteUri;
+        if (relative.Length == 0)
+            return baseUri.ResolutionOrigin + baseUri._path + baseUri.Query + baseUri.Fragment;
         string path = plain ? UnescapeDataString(baseUri._path) : baseUri._path;
         if (relative[0] == '/' || (relative[0] == '\\' && !raw))
         {
@@ -268,7 +273,7 @@ public partial class Uri : IEquatable<Uri>, ISpanFormattable
             }
             path = path.Substring(0, root) + "/";
             relative = relative.Substring(1);
-            if (!plain) return baseUri.Origin + path + relative;
+            if (!plain) return baseUri.ResolutionOrigin + path + relative;
         }
         else path = path.Substring(0, path.LastIndexOf('/') + 1);
         if (plain)
@@ -281,7 +286,7 @@ public partial class Uri : IEquatable<Uri>, ISpanFormattable
         }
         // Parse resolves the dot segments of the other schemes itself.
         if (baseUri._hasAuthority && !raw)
-            return baseUri.Origin + path + relative;
+            return baseUri.ResolutionOrigin + path + relative;
         int end = relative.IndexOf('#');
         if (end < 0) end = relative.Length;
         int query = HasQuery(baseUri._scheme) ? relative.IndexOf('?', 0, end) : -1;
@@ -291,7 +296,7 @@ public partial class Uri : IEquatable<Uri>, ISpanFormattable
         // An opaque path keeps its first segment, as in urn:a/b.
         int first = path.IndexOf('/');
         if (first >= 0) path = path.Substring(0, first) + RemoveDots(path.Substring(first), false);
-        return baseUri.Origin + path + relative.Substring(end);
+        return baseUri.ResolutionOrigin + path + relative.Substring(end);
     }
 
     // Any other white space is part of the address.

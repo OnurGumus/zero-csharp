@@ -29,6 +29,28 @@ public readonly partial struct BigInteger
         !T.IsBuiltIn ? INumberBase<BigInteger>.FromTruncating(value) :
         NumberConversion.Big(value, Conversion.Truncating);
 
+    internal UInt128 WideBits(bool signed, Conversion mode, out bool fits)
+    {
+        // Only the low 128 bits matter on truncation. For the other modes
+        // five decimal limbs already suffice to decide overflow.
+        UInt128 bits = default;
+        UInt128 limit = !signed ? UInt128.MaxValue :
+            Sign < 0 ? Int128.MinValue.Bits : Int128.MaxValue.Bits;
+        fits = signed || Sign >= 0;
+        for (int i = _length - 1; i >= 0; i--)
+        {
+            UInt128 high = UInt128.BigMul(bits, Radix, out var product);
+            bits = product + Digit(i);
+            fits &= high == UInt128.Zero && bits >= product && bits <= limit;
+        }
+        if (!fits && mode != Conversion.Truncating)
+        {
+            if (mode == Conversion.Checked) throw new OverflowException();
+            return !signed && Sign < 0 ? UInt128.Zero : limit;
+        }
+        return Sign < 0 ? -bits : bits;
+    }
+
     internal ulong IntegerBits(long min, ulong max, Conversion mode)
     {
         ulong limit = Sign < 0 ? unchecked(0UL - (ulong)min) : max;

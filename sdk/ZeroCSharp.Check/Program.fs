@@ -158,6 +158,46 @@ let compile (project: FileInfo) temp info =
         failwith $"Could not compile the temporary Zero project.\n{output}"
     diagnostics
 
+// F# often prints the CLR name where C# prints a keyword. Keep the
+// original diagnostics and use one spelling per primitive in the table.
+let receiverName isFSharp (name: string) =
+    let shortName = if name.StartsWith("System.", StringComparison.Ordinal) then name.Substring(7) else name
+    match shortName with
+    | "String" -> "string"
+    | "Object" | "obj" -> "object"
+    | "Boolean" -> "bool"
+    | "Char" -> "char"
+    | "Byte" | "uint8" -> "byte"
+    | "SByte" | "int8" -> "sbyte"
+    | "Int16" | "int16" -> "short"
+    | "UInt16" | "uint16" -> "ushort"
+    | "Int32" | "int32" -> "int"
+    | "UInt32" | "uint32" -> "uint"
+    | "Int64" | "int64" -> "long"
+    | "UInt64" | "uint64" -> "ulong"
+    | "IntPtr" | "nativeint" -> "nint"
+    | "UIntPtr" | "unativeint" -> "nuint"
+    | "Single" | "float32" | "single" -> "float"
+    | "float" when isFSharp -> "double"
+    | "Double" -> "double"
+    | "Decimal" -> "decimal"
+    | _ -> name
+
+// Collapse use sites, receiver spellings and the compiler's extension-method
+// suggestions. Keep the complete diagnostic when the wording is unfamiliar.
+let missingName isFSharp (line: string) =
+    let message = Regex.Replace(line, @"^.*?\berror (?:CS|FS)\d+: ", "").Trim()
+    let memberName = Regex.Match(message, @"^(?:The type )?'([^']+)' does not (?:contain a definition for|define (?:the field, constructor or member|a field, constructor, or member named)) '([^']+)'")
+    let typeName = Regex.Match(message, @"^The type or namespace name '([^']+)' (?:does not exist in the namespace '([^']+)'|could not be found)")
+    let fsName = Regex.Match(message, @"^The (?:type|namespace|value, namespace, type or module|value or constructor) '([^']+)' is not defined\.")
+    if fsName.Success then fsName.Groups[1].Value
+    elif memberName.Success then
+        receiverName isFSharp memberName.Groups[1].Value + "." + memberName.Groups[2].Value
+    elif typeName.Success then
+        let ns = typeName.Groups[2].Value
+        if ns = "" then typeName.Groups[1].Value else ns + "." + typeName.Groups[1].Value
+    else message
+
 let check path framework temp =
     let file = FileInfo(path)
     if not file.Exists then failwith $"Project does not exist. {path}"
@@ -193,7 +233,38 @@ let check path framework temp =
                     yield $"{path}({finding.Line},{finding.Column}) {finding.Message}"
         ]
     printfn "\nSource check only. Build and run on the native target to check behavior and memory."
-    if diagnostics.IsEmpty && review.IsEmpty && project.Dependencies.IsEmpty then 0 else 1
+    let clean = diagnostics.IsEmpty && review.IsEmpty && project.Dependencies.IsEmpty
+    clean, missing |> List.map (snd >> missingName isFSharp)
+
+let runChecks aggregate (args: string array) =
+    let projects, framework =
+        if args.Length >= 2 && args[args.Length - 2] = "--framework" then
+            Array.take (args.Length - 2) args, Array.last args
+        else args, ""
+    if not (Regex.IsMatch(framework, "^[A-Za-z0-9.-]*$")) then failwith "Invalid target framework."
+    if projects.Length = 0 || (not aggregate && projects.Length <> 1) ||
+       Array.exists (fun (p: string) -> p.StartsWith("-", StringComparison.Ordinal)) projects then
+        failwith "Expected project paths followed by an optional --framework <tfm>."
+    let reports =
+        projects
+        |> Array.distinctBy Path.GetFullPath
+        |> Array.map (fun path ->
+            let temp = Directory.CreateTempSubdirectory "zero-check-"
+            try
+                let clean, names = check path framework temp.FullName
+                clean, names |> List.map (fun name -> name, path)
+            finally temp.Delete(true))
+    if aggregate then
+        printfn "\nMissing names or APIs across %d projects" reports.Length
+        printfn "Projects  Sites  Name"
+        reports
+        |> Array.toList
+        |> List.collect snd
+        |> List.groupBy fst
+        |> List.map (fun (name, sites) -> name, List.distinctBy snd sites |> List.length, sites.Length)
+        |> List.sortBy (fun (name, count, sites) -> -count, -sites, name)
+        |> List.iter (fun (name, count, sites) -> printfn "%8d  %5d  %s" count sites name)
+    if Array.forall fst reports then 0 else 1
 
 let skillDirectory () =
     let dir = Path.Combine(AppContext.BaseDirectory, "skills", "zero-csharp")
@@ -216,6 +287,7 @@ let installSkill (skills: string) =
     printfn "%s" target
 
 let usage = """Usage: dotnet zero check <project.csproj|project.fsproj> [--framework <tfm>]
+       dotnet zero check --aggregate <project>... [--framework <tfm>]
        dotnet zero skill                            Print the bundled skill directory
        dotnet zero skill install <skills-directory> Install a loader that follows tool updates"""
 
@@ -230,12 +302,9 @@ let main args =
         | [| "skill"; "install"; skills |] when not (skills.StartsWith("-", StringComparison.Ordinal)) ->
             installSkill skills
             0
-        | [| "check"; path |] | [| "check"; path; "--framework"; _ |] ->
-            let framework = if args.Length = 4 then args[3] else ""
-            if not (Regex.IsMatch(framework, "^[A-Za-z0-9.-]*$")) then failwith "Invalid target framework."
-            let temp = Directory.CreateTempSubdirectory "zero-check-"
-            try check path framework temp.FullName
-            finally temp.Delete(true)
+        | _ when Array.tryHead args = Some "check" ->
+            let aggregate = args.Length > 1 && args[1] = "--aggregate"
+            runChecks aggregate (Array.skip (if aggregate then 2 else 1) args)
         | _ -> eprintfn "%s" usage; 2
     with e ->
         let command = if Array.tryHead args = Some "skill" then "skill" else "check"

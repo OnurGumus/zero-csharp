@@ -8,6 +8,51 @@ internal enum Conversion { Checked, Saturating, Truncating }
 // Every reinterpretation below is guarded by an exact type comparison.
 internal static class NumberConversion
 {
+    private static bool IsWide<T>() => typeof(T) == typeof(Int128) || typeof(T) == typeof(UInt128);
+    private static UInt128 WideBits<T>(T value) => typeof(T) == typeof(Int128) ?
+        Unsafe.As<T, Int128>(ref value).Bits : Unsafe.As<T, UInt128>(ref value);
+
+    internal static UInt128 Wide<T>(T value, bool signed, Conversion mode)
+    {
+        if (typeof(T) == typeof(BigInteger))
+            return Unsafe.As<T, BigInteger>(ref value).WideBits(signed, mode, out _);
+        if (IsWide<T>())
+        {
+            var bits = WideBits(value);
+            if (mode == Conversion.Truncating || !bits.Negative || signed == (typeof(T) == typeof(Int128)))
+                return bits;
+            if (mode == Conversion.Checked) throw new OverflowException();
+            return signed ? Int128.MaxValue.Bits : UInt128.Zero;
+        }
+        if (Floating<T>())
+        {
+            // A negative fraction is out of range for checked UInt128
+            // even when its integer part is zero. Big truncates after this check.
+            double d = Double(value);
+            if (double.IsNaN(d)) return Outside(mode, 0);
+            const double limit = 170141183460469231731687303715884105728.0; // 2^127
+            if (d < (signed ? -limit : 0) || d >= (signed ? limit : 2 * limit))
+            {
+                if (mode == Conversion.Checked) throw new OverflowException();
+                if (!signed) return d < 0 ? UInt128.Zero : UInt128.MaxValue;
+                return d < 0 ? Int128.MinValue.Bits : Int128.MaxValue.Bits;
+            }
+            return Big(d, mode).WideBits(signed, Conversion.Truncating, out _);
+        }
+        if (typeof(T) == typeof(decimal))
+        {
+            Span<int> bits = stackalloc int[4];
+            decimal.GetBits(decimal.Truncate(Unsafe.As<T, decimal>(ref value)), bits);
+            UInt128 n = new((uint)bits[2], ((ulong)(uint)bits[1] << 32) | (uint)bits[0]);
+            if (bits[3] >= 0 || n == UInt128.Zero) return n;
+            return signed ? -n : Outside(mode, 0);
+        }
+        if (!Signed<T>()) return ReadUnsigned(value);
+        long v = ReadSigned(value);
+        if (!signed && v < 0 && mode != Conversion.Truncating) return Outside(mode, 0);
+        return (UInt128)v;
+    }
+
     private static bool Signed<T>() => typeof(T) == typeof(int) || typeof(T) == typeof(long) ||
         typeof(T) == typeof(short) || typeof(T) == typeof(sbyte) || typeof(T) == typeof(nint);
 
@@ -53,6 +98,15 @@ internal static class NumberConversion
     // wrap in truncating mode. Fractions always truncate toward zero first.
     internal static ulong Integer<T>(T value, long min, ulong max, Conversion mode)
     {
+        if (IsWide<T>())
+        {
+            var bits = WideBits(value);
+            if (mode == Conversion.Truncating) return bits.Lower;
+            if (typeof(T) == typeof(Int128) && bits.Negative)
+                return bits.Upper == ulong.MaxValue && bits.Lower >= (ulong)min && min < 0
+                    ? bits.Lower : Outside(mode, (ulong)min);
+            return bits.Upper == 0 && bits.Lower <= max ? bits.Lower : Outside(mode, max);
+        }
         if (typeof(T) == typeof(BigInteger))
             return Unsafe.As<T, BigInteger>(ref value).IntegerBits(min, max, mode);
         if (typeof(T) == typeof(decimal))
@@ -90,6 +144,7 @@ internal static class NumberConversion
         if (typeof(T) == typeof(float)) return Unsafe.As<T, float>(ref value);
         if (typeof(T) == typeof(Half)) return (double)Unsafe.As<T, Half>(ref value);
         if (typeof(T) == typeof(decimal)) return (double)Unsafe.As<T, decimal>(ref value);
+        if (IsWide<T>()) return Big(value, Conversion.Checked).AsDouble();
         if (typeof(T) == typeof(BigInteger)) return Unsafe.As<T, BigInteger>(ref value).AsDouble();
         if (Signed<T>()) return ReadSigned(value);
         return ReadUnsigned(value);
@@ -103,6 +158,7 @@ internal static class NumberConversion
         if (typeof(T) == typeof(nint)) return Unsafe.As<T, nint>(ref value);
         if (typeof(T) == typeof(nuint)) return Unsafe.As<T, nuint>(ref value);
         if (typeof(T) == typeof(decimal)) return (float)Unsafe.As<T, decimal>(ref value);
+        if (IsWide<T>()) return Big(value, Conversion.Checked).AsSingle();
         if (typeof(T) == typeof(BigInteger)) return Unsafe.As<T, BigInteger>(ref value).AsSingle();
         return (float)Double(value);
     }
@@ -128,6 +184,7 @@ internal static class NumberConversion
     internal static decimal DecimalValue<T>(T value, Conversion mode)
     {
         if (typeof(T) == typeof(decimal)) return Unsafe.As<T, decimal>(ref value);
+        if (IsWide<T>()) return Big(value, Conversion.Checked).AsDecimal(mode);
         if (typeof(T) == typeof(BigInteger)) return Unsafe.As<T, BigInteger>(ref value).AsDecimal(mode);
         if (Floating<T>())
         {
@@ -146,6 +203,7 @@ internal static class NumberConversion
 
     internal static BigInteger Big<T>(T value, Conversion mode)
     {
+        if (IsWide<T>()) return WideBits(value).AsBig(typeof(T) == typeof(Int128));
         if (typeof(T) == typeof(BigInteger)) return Unsafe.As<T, BigInteger>(ref value);
         if (typeof(T) == typeof(decimal))
         {

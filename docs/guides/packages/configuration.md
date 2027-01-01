@@ -277,7 +277,8 @@ copied next to the settings too.
   reload.
 - **An object of a derived class** in a property of its base class is filled only if your code also names the derived
   class, in `Get` for example. If not, it is an error.
-- **`Version`** properties can't be filled: zero mode doesn't have that type.
+- **`Version`** properties can't be filled by the configuration binder. In builds after SDK 0.30.0,
+  read the setting as a string and pass it to `Version.TryParse`.
 - **Environment variables** are read on Linux, macOS, Android and Windows. On other targets that line
   adds nothing.
 - **On DOS and UEFI**, the program can't tell a missing file from a file that failed to open for

@@ -107,6 +107,32 @@ namespace System
             Number.Partial(utf8Text, style, provider, out result, out bytesConsumed);
     }
 
+    public partial struct Int128
+    {
+        public static bool TryParsePartial([NotNullWhen(true)] string? s, NumberStyles style,
+            IFormatProvider? provider, out Int128 result, out int charsConsumed) =>
+            Number.Partial(Number.AsSpan(s), style, provider, out result, out charsConsumed);
+        public static bool TryParsePartial(ReadOnlySpan<char> s, NumberStyles style,
+            IFormatProvider? provider, out Int128 result, out int charsConsumed) =>
+            Number.Partial(s, style, provider, out result, out charsConsumed);
+        public static bool TryParsePartial(ReadOnlySpan<byte> utf8Text, NumberStyles style,
+            IFormatProvider? provider, out Int128 result, out int bytesConsumed) =>
+            Number.Partial(utf8Text, style, provider, out result, out bytesConsumed);
+    }
+
+    public partial struct UInt128
+    {
+        public static bool TryParsePartial([NotNullWhen(true)] string? s, NumberStyles style,
+            IFormatProvider? provider, out UInt128 result, out int charsConsumed) =>
+            Number.Partial(Number.AsSpan(s), style, provider, out result, out charsConsumed);
+        public static bool TryParsePartial(ReadOnlySpan<char> s, NumberStyles style,
+            IFormatProvider? provider, out UInt128 result, out int charsConsumed) =>
+            Number.Partial(s, style, provider, out result, out charsConsumed);
+        public static bool TryParsePartial(ReadOnlySpan<byte> utf8Text, NumberStyles style,
+            IFormatProvider? provider, out UInt128 result, out int bytesConsumed) =>
+            Number.Partial(utf8Text, style, provider, out result, out bytesConsumed);
+    }
+
     public partial struct IntPtr
     {
         public static bool TryParsePartial([NotNullWhen(true)] string? s, NumberStyles style,

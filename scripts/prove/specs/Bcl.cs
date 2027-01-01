@@ -252,6 +252,22 @@ static class BclSpecs
             !TemporaryFlow.CanStore(read, TemporaryOrigin.Allocation);
     }
 
+    [Prove]
+    static bool VersionFieldOrder(Version a, Version b)
+    {
+        // Compare the pairs as unsigned keys. Adding one maps the -1
+        // sentinel to zero and still fits in 32 bits for Int32.MaxValue.
+        Prove.Assume(a.Major >= 0 && a.Minor >= 0 && a.Build >= -1 && a.Revision >= -1);
+        Prove.Assume(b.Major >= 0 && b.Minor >= 0 && b.Build >= -1 && b.Revision >= -1);
+        ulong highA = ((ulong)a.Major << 32) | (uint)a.Minor;
+        ulong highB = ((ulong)b.Major << 32) | (uint)b.Minor;
+        ulong lowA = ((ulong)(a.Build + 1L) << 32) | (uint)(a.Revision + 1L);
+        ulong lowB = ((ulong)(b.Build + 1L) << 32) | (uint)(b.Revision + 1L);
+        bool less = highA < highB || (highA == highB && lowA < lowB);
+        return (a < b) == less && (a == b) == (highA == highB && lowA == lowB) &&
+            ((a.MajorRevision << 16) | (ushort)a.MinorRevision) == a.Revision;
+    }
+
     [Prove, NoAlloc]
     static bool UriParentDepth(int count, bool drive)
     {
@@ -511,6 +527,28 @@ static class BclSpecs
         long before = stop >= position ? stop - position : (long)length - position + stop;
         long after = stop >= next ? stop - next : (long)length - next + stop;
         return next >= 0 && next < length && after == before - 1 && ~next < 0 && ~~next == next;
+    }
+
+    [Prove, NoAlloc]
+    static bool WideAddition(ulong ah, ulong al, ulong bh, ulong bl)
+    {
+        var x = new UInt128(ah, al);
+        var y = new UInt128(bh, bl);
+        UInt128 sum = x + y;
+        bool carry = al > ulong.MaxValue - bl;
+        return sum == new UInt128(unchecked(ah + bh + (carry ? 1UL : 0)), unchecked(al + bl)) &&
+            sum - y == x && sum - x == y;
+    }
+
+    [Prove, NoAlloc]
+    static bool SortedSetBoundary(int count, int position, bool found)
+    {
+        Prove.Assume(count >= 0 && position >= 0 && position <= count);
+        Prove.Assume(!found || position < count);
+        int rank = found ? position : ~position;
+        int start = CollectionBounds.SetBoundary(rank, false);
+        int end = CollectionBounds.SetBoundary(rank, true);
+        return start == position && end <= count && end - start == (found ? 1 : 0);
     }
 
     [Prove, NoAlloc]

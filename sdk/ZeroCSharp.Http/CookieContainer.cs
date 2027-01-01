@@ -58,6 +58,18 @@ public sealed class CookieContainer : ICookieStore, IHasCollectionHome
         }
     }
 
+    public void SetCookies(Uri uri, string cookieHeader, string topLevelSite = null)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        SetCookies(Endpoint.Address(uri), cookieHeader, topLevelSite);
+    }
+
+    public string GetCookieHeader(Uri uri, string topLevelSite = null)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        return GetCookieHeader(Endpoint.Address(uri), topLevelSite);
+    }
+
     public void SetCookies(string uri, string cookieHeader, string topLevelSite = null) =>
         Store(new Endpoint(uri), cookieHeader, topLevelSite);
 

@@ -511,10 +511,10 @@ static class Program
         {
             string url = "http://127.0.0.1:" + app.Port;
             var jar = new System.Net.CookieContainer();
-            jar.SetCookies(url, "tag=original; Path=/");
+            jar.SetCookies(new Uri(url), "tag=original; Path=/");
             socket.Options.Cookies = jar;
-            await socket.ConnectAsync("ws://127.0.0.1:" + app.Port + "/cookie");
-            Check(jar.GetCookieHeader(url) == "tag=updated", "upgrade cookies");
+            await socket.ConnectAsync(new Uri("ws://127.0.0.1:" + app.Port + "/cookie"));
+            Check(jar.GetCookieHeader(new Uri(url)) == "tag=updated", "upgrade cookies");
             await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null);
         }
         using (var pushed = new ClientWebSocket())

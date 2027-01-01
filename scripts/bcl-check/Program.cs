@@ -19,6 +19,65 @@ void Check(bool valid, string what)
     checks++;
 }
 
+static string TextOrException(Func<string> get)
+{
+    try { return get(); }
+    catch (Exception e) { return e.GetType().Name + " " + e.Message; }
+}
+
+void CompareVersion(string input)
+{
+    byte[] bytes = Encoding.UTF8.GetBytes(input);
+    string expected = TextOrException(() => Version.Parse(input).ToString());
+    Check(TextOrException(() => ZeroTest.Version.Parse(input).ToString()) == expected &&
+        TextOrException(() => ZeroTest.Version.Parse(bytes).ToString()) == expected,
+        $"Version.Parse [{input}] expected {expected}");
+    bool valid = Version.TryParse(input, out var version);
+    Check(ZeroTest.Version.TryParse(input, out var actual) == valid &&
+        actual?.ToString() == version?.ToString() &&
+        ZeroTest.Version.TryParse(bytes, out var utf8) == valid &&
+        utf8?.ToString() == version?.ToString(), $"Version.TryParse [{input}]");
+}
+
+foreach (string text in new[] { "", "1", "1.", ".2", "1.2.", "1..2", "1.2.3.4.5",
+    "x.2.3.4.5", "1.\0", "1.2\0", " +01. 02 .+0003. -0 ", "1.2.3.λ",
+    "-1.2", "1.-2", "1.2.-3", "1.2.-3.4", "1.2.3.-4", "1.2147483648",
+    "-2147483648.0", "1.2.3.-2147483649", "1.2.3.2147483647" })
+    CompareVersion(text);
+
+byte[] malformedVersion = [49, 46, 0xff];
+Check(TextOrException(() => Version.Parse(malformedVersion).ToString()) ==
+    TextOrException(() => ZeroTest.Version.Parse(malformedVersion).ToString()) &&
+    !ZeroTest.Version.TryParse(malformedVersion, out var rejected) && rejected is null,
+    "Version malformed UTF-8");
+
+var versions = new Random(640);
+for (int i = 0; i < iterations; i++)
+{
+    var source = new Version(versions.Next(), versions.Next(), versions.Next(), versions.Next());
+    int fields = versions.Next(2, 5);
+    string text = source.ToString(fields);
+    CompareVersion(text);
+    int index = versions.Next(text.Length);
+    CompareVersion(text.Insert(index, " .-+x0"[versions.Next(6)].ToString()));
+    var a = Version.Parse(text);
+    var b = ZeroTest.Version.Parse(text);
+    Check(a.GetHashCode() == b.GetHashCode() && a.MajorRevision == b.MajorRevision &&
+        a.MinorRevision == b.MinorRevision && a.CompareTo(source) == b.CompareTo(ZeroTest.Version.Parse(source.ToString())),
+        "Version components " + text);
+    int count = versions.Next(-1, 6);
+    Check(TextOrException(() => a.ToString(count)) == TextOrException(() => b.ToString(count)),
+        $"Version.ToString({count}) {text}");
+    int requested = versions.Next(fields + 1);
+    int size = versions.Next(text.Length + 2);
+    char[] x = new string('#', size).ToCharArray(), y = (char[])x.Clone();
+    byte[] u = Encoding.UTF8.GetBytes(x), v = (byte[])u.Clone();
+    Check(a.TryFormat(x, requested, out int m) == b.TryFormat(y, requested, out int n) &&
+        m == n && x.SequenceEqual(y) &&
+        a.TryFormat(u, requested, out m) == b.TryFormat(v, requested, out n) &&
+        m == n && u.SequenceEqual(v), $"Version.TryFormat {text} with {requested} fields in {size}");
+}
+
 foreach (string input in new[] { "0", "+0", "-0", " \t-42\r\n", "\v1\f", "123\0\0",
     "123 \0", "123\0 ", "\u00a01", "1\u2002", "", "+", " - 1", "000001234567890" })
 {
@@ -28,11 +87,98 @@ foreach (string input in new[] { "0", "+0", "-0", " \t-42\r\n", "\v1\f", "123\0\
         "BigInteger parsing " + input.Replace("\0", "\\0"));
 }
 
+foreach (string input in new[] { "https://u:p@EXAMPLE.org:443/a//b?q=1#old", "https://bücher.de/π",
+    "https://例え.テスト/a/b/", "https://[fe80::1%25eth0]:8080/a", "file:///C:/a/b",
+    "file://host/share/a", "mailto:joe@example.org?subject=hi", "urn:example:id", "news:abc" })
+{
+    var a = new Uri(input);
+    var b = new ZeroTest.Uri(input);
+    Check(a.Segments.SequenceEqual(b.Segments) && a.IdnHost == b.IdnHost, "URI segments and host " + input);
+    foreach (var part in Enum.GetValues<UriPartial>())
+        Check(a.GetLeftPart(part) == b.GetLeftPart((ZeroTest.UriPartial)part), "URI left " + input + part);
+}
+foreach (string input in new[] { "https://h/π", "https://[::1]/", "https://h/a%2Fb", "http://h/%ZZ",
+    "http://h/a b", "file:///a/b", "abc", "/x", "a#b", "x/y:z", "?x:y", "a b", "π", "", "https://h/a?x[a]", "https://h/a#b#c", "http://h/😀",
+    "  http://h/  ", "abc[d]", "./a b", "foo:%21", "//example.com/path", "file:/tmp/q",
+    "http://h/\u0085", "http://h/\ud800", "http://h/\udc00", "http://h/%C2%80",
+    "file://C:/a", "file:/C:/a", "file:///C:/a", "file:////a", "file://///host/a", "file:////",
+    "file:///folder/a%2Fb", "file:///a%5cb", "file://host/share/%2f", "file:///a/../b",
+    "file:///a%252Fb", "file:///dir?a=%2F", "file:///dir#%5C" })
+    foreach (var kind in Enum.GetValues<UriKind>())
+        Check(Uri.IsWellFormedUriString(input, kind) == ZeroTest.Uri.IsWellFormedUriString(input, (ZeroTest.UriKind)kind),
+            "URI well formed " + input + " " + kind);
+
+foreach (string address in new[] { "ftp://host/a", "gopher://host/a", "telnet://host/a",
+    "nntp://host/a", "news:abc", "uuid:123", "https://host/a", "urn:abc" })
+foreach (string suffix in new[] { "?b", "%3Fb", "#a?b", "?", "?b#c" })
+    Check(Uri.IsWellFormedUriString(address + suffix, UriKind.Absolute) ==
+        ZeroTest.Uri.IsWellFormedUriString(address + suffix, ZeroTest.UriKind.Absolute),
+        "scheme query " + address + suffix);
+
+static string AddressText<T>(string text) where T : ISpanParsable<T>, IUtf8SpanParsable<T>
+{
+    bool parsed = T.TryParse(text, null, out var a);
+    bool chars = T.TryParse(text.AsSpan(), null, out var b);
+    bool bytes = T.TryParse(Encoding.UTF8.GetBytes(text), null, out var c);
+    if (parsed != chars || chars != bytes || a?.ToString() != b?.ToString() || b?.ToString() != c?.ToString())
+        throw new Exception($"Parsing interfaces disagree on {text}");
+    return parsed ? a!.ToString()! : TextOrException(() => T.Parse(text, null).ToString()!);
+}
+
+foreach (string host in new[] { "", "0", "10.0.1", "127.0.0.1", "256.0.0.1", "0x7f.1",
+    "010.1", "::", "::1", "fe80::1%2", "2001:db8::1", "::ffff:127.0.0.1", "[::1]",
+    "[127.0.0.1]", "[fe80::2%8]", "[::1", "[::]", "λ", new string('x', 256) })
+foreach (string port in new[] { "", ":", ":0", ":80", ":65535", ":65536", ":0000080", ":0x80", ":abc" })
+{
+    // An unbracketed scope extends to the end of the text. Named interfaces
+    // are OS-specific and Zero accepts only numeric scopes.
+    string input = host == "fe80::1%2" && port != "" ? "[" + host + "]" + port : host + port;
+    Check(AddressText<System.Net.IPAddress>(input) == AddressText<ZeroTest.IPAddress>(input),
+        "IPAddress " + input);
+    Check(AddressText<System.Net.IPEndPoint>(input) == AddressText<ZeroTest.IPEndPoint>(input),
+        "IPEndPoint " + input);
+}
+
+foreach (string source in new[] { "mailto:user@example.org", "mailto:user@example.org/f/x",
+    "news:abc", "urn:abc", "foo:x/y", "http://example.org/", "mailto:alice@a.com/a/",
+    "mailto:alice@a.com:27/a/file", "http://h/%7buser%7d/", "http://h/%2f/" })
+foreach (string target in new[] { "a", "/a", "mailto:foo@example.com", "mailto:joe@example.org/f/ok",
+    "news:xyz", "urn:x", "foo:x/z", "http://elsewhere.org/", "mailto:bob@b.com/a/item",
+    "mailto:bob@a.com/a/item", "mailto:bob@a.com:27/a/item", "http://h/%7Buser%7D/profile",
+    "http://h/%2F/profile", "http://h/%2f/profile" })
+{
+    var expected = new Uri(source).IsBaseOf(new Uri(target, UriKind.RelativeOrAbsolute));
+    var actual = new ZeroTest.Uri(source).IsBaseOf(new ZeroTest.Uri(target, ZeroTest.UriKind.RelativeOrAbsolute));
+    Check(expected == actual, $"IsBaseOf {source} {target} expected {expected}");
+}
+foreach (string path in new[] { "file", "/a", "//[fe80::1%3]/x" })
+{
+    const string address = "http://[fe80::1%2]:8080/base/";
+    Check(new Uri(new Uri(address), path).DnsSafeHost ==
+        new ZeroTest.Uri(new ZeroTest.Uri(address), path).DnsSafeHost, "relative scope " + path);
+}
+
+foreach (string reference in new[] { "", " ", "http:", "?q=1", "#next" })
+{
+    const string address = "http://[fe80::1%2]:8080/base/?old#was";
+    var expected = new Uri(new Uri(address), reference);
+    var actual = new ZeroTest.Uri(new ZeroTest.Uri(address), reference);
+    // .NET 11 omits the zone in some of these combinations. Zero must
+    // retain it for routing, while producing the same public URI text.
+    Check(expected.AbsoluteUri == actual.AbsoluteUri && actual.DnsSafeHost == "fe80::1%2",
+        "inherited IPv6 interface " + reference);
+}
+
 var origin = new Uri("https://user:pw@EXAMPLE.org:443/a/b?q=1#old");
 var zeroOrigin = new ZeroTest.Uri(origin.OriginalString);
 foreach (string path in new[] { "", "../x", " ./a ", "/x", "//example.net:8080/y", "?q=2", "#new",
     "a\\b", "%2e%2E/x", "%41%7e%2F", "a b", "%CE%BB", "[a]", "😀", "./a//b/../", "a%2Fb" })
 {
+    var rel = new Uri(path, UriKind.Relative);
+    var zrel = new ZeroTest.Uri(path, ZeroTest.UriKind.Relative);
+    Check(origin.IsBaseOf(rel) == zeroOrigin.IsBaseOf(zrel) &&
+        Uri.TryCreate(origin, rel, out var joined) == ZeroTest.Uri.TryCreate(zeroOrigin, zrel, out var zjoined) &&
+        joined?.AbsoluteUri == zjoined?.AbsoluteUri, "base URI " + path);
     var expected = new Uri(origin, path);
     var actual = new ZeroTest.Uri(zeroOrigin, path);
     Check(expected.AbsoluteUri == actual.AbsoluteUri && expected.ToString() == actual.ToString(),
@@ -449,11 +595,13 @@ void Compare<T>(Func<T> reference, Func<T> actual, string label)
 {
     T expected;
     try { expected = reference(); }
-    catch (OverflowException)
+    catch (Exception e) when (e is OverflowException or ArgumentException or DivideByZeroException)
     {
         try { actual(); }
-        catch (OverflowException) { Check(true, label); return; }
-        throw new Exception(label + " expected OverflowException");
+        catch (Exception other) when (other.GetType() == e.GetType() &&
+            (other as ArgumentException)?.ParamName == (e as ArgumentException)?.ParamName)
+        { Check(true, label); return; }
+        throw new Exception(label + " expected " + e.GetType().Name);
     }
     T got = actual();
     Check(EqualityComparer<T>.Default.Equals(expected, got), $"{label} expected {expected}, got {got}");
@@ -829,6 +977,211 @@ foreach (int sign in new[] { -1, 1 })
     Check((a << int.MinValue).ToString() == (x << int.MinValue).ToString(), "minimum left shift");
     Check((a >>> int.MaxValue).ToString() == (x >>> int.MaxValue).ToString(), "maximum logical shift");
 }
+
+foreach (int sign in new[] { -1, 0, 1 })
+foreach (int power in new[] { 0, 1, 31, 64, 270, 1200 })
+{
+    BigInteger value = sign * ((BigInteger.One << power) + 1);
+    var portable = ZeroInt.Parse(value.ToString());
+    foreach (double basis in new[] { -1, 0, 0.5, 1, 2, Math.E, 10, double.PositiveInfinity, double.NaN })
+    {
+        double a = BigInteger.Log(value, basis), b = ZeroInt.Log(portable, basis);
+        Check(a.Equals(b) || Math.Abs(a - b) < 1e-11, "BigInteger.Log");
+    }
+    foreach (int modulus in new[] { -77, -1, 0, 1, 103 })
+    {
+        Check(BigInteger.GreatestCommonDivisor(value, modulus).ToString() ==
+            ZeroInt.GreatestCommonDivisor(portable, modulus).ToString(), "GCD");
+        foreach (var exponent in new BigInteger[] { -1, 0, 1, 10, (BigInteger.One << 65) + 1 })
+            Compare(() => BigInteger.ModPow(value, exponent, modulus).ToString(),
+                () => ZeroInt.ModPow(portable, ZeroInt.Parse(exponent.ToString()), modulus).ToString(), "ModPow");
+    }
+}
+
+foreach (var order in new[] { Comparer<int>.Default, Comparer<int>.Create((a, b) => b.CompareTo(a)) })
+{
+    int low = order.Compare(1, 8) < 0 ? 1 : 8, high = 9 - low;
+    var a = new SortedSet<int>(order);
+    var b = new ZeroTest.SortedSet<int>(order);
+    var av = a.GetViewBetween(low, high);
+    var bv = b.GetViewBetween(low, high);
+    var edits = new Random(640);
+    for (int i = 0; i < iterations; i++)
+    {
+        int n = edits.Next(-2, 12);
+        switch (edits.Next(6))
+        {
+            case 0: Compare(() => av.Add(n), () => bv.Add(n), "view Add"); break;
+            case 1: Check(av.Remove(n) == bv.Remove(n), "view Remove"); break;
+            case 2: Check(a.Add(n) == b.Add(n), "parent Add"); break;
+            case 3: a.Remove(n); b.Remove(n); break;
+            case 4: if (n == 2) { av.Clear(); bv.Clear(); } break;
+            default: Check(av.RemoveWhere(x => x < n) == bv.RemoveWhere(x => x < n), "RemoveWhere"); break;
+        }
+        Check(a.SequenceEqual(b) && av.SequenceEqual(bv) && av.Reverse().SequenceEqual(bv.Reverse()) &&
+            av.Count == bv.Count && av.Min == bv.Min && av.Max == bv.Max, "live range");
+    }
+    var queue = new PriorityQueue<int, int>(order);
+    var portable = new ZeroTest.PriorityQueue<int, int>(order);
+    var pairs = portable.UnorderedItems;
+    for (int i = 0; i < iterations; i++)
+    {
+        int key = edits.Next(20), p = edits.Next(40);
+        if (edits.Next(2) == 0) { queue.Enqueue(key, p); portable.Enqueue(key, p); }
+        else Check(queue.Remove(key, out var x, out var xp) == portable.Remove(key, out var y, out var yp)
+            && x == y && xp == yp, "queue remove");
+        Check(queue.UnorderedItems.SequenceEqual(pairs), "queue items");
+    }
+}
+
+foreach (var comparison in new[] { StringComparison.Ordinal, StringComparison.OrdinalIgnoreCase })
+foreach (var terms in new string[][] { [], [""], ["a", "abc", "x"], ["λ", "😀", "aBC"] })
+{
+    var needles = System.Buffers.SearchValues.Create(terms, comparison);
+    var portable = ZeroTest.SearchValues.Create(terms, comparison);
+    foreach (string input in new[] { "", "abC", "a", "xxa", "Λ", "😀", "abc😀", "xyz" })
+        Check(needles.Contains(input) == portable.Contains(input) &&
+            input.AsSpan().IndexOfAny(needles) == ZeroTest.MemoryExtensions.IndexOfAny(input.AsSpan(), portable) &&
+            input.AsSpan().ContainsAny(needles) == ZeroTest.MemoryExtensions.ContainsAny(input.ToCharArray().AsSpan(), portable),
+            "string search values");
+}
+
+foreach (string input in new[] { "0", "  +42  ", "-0", "-0.0", "3.1", "1.000", "1E38", "1E39",
+    "1E9999999", "1,456", "FF", "11", "101010", "01\0", "not an integer", "",
+    "170141183460469231731687303715884105727", "170141183460469231731687303715884105728",
+    "-170141183460469231731687303715884105728", "-170141183460469231731687303715884105729",
+    "340282366920938463463374607431768211455", "340282366920938463463374607431768211456",
+    new string('F', 32), new string('1', 129), new string('0', 200) + "1" })
+foreach (NumberStyles style in new[] { NumberStyles.Integer, NumberStyles.HexNumber, NumberStyles.BinaryNumber,
+    NumberStyles.Number, NumberStyles.Any })
+{
+    var culture = CultureInfo.InvariantCulture;
+    byte[] encoded = Encoding.UTF8.GetBytes(input);
+    foreach (bool unsigned in new[] { false, true })
+    {
+        string expected = TextOrException(() => unsigned ? UInt128.Parse(input, style, culture).ToString() :
+            Int128.Parse(input, style, culture).ToString());
+        string actual = TextOrException(() => unsigned ? ZeroTest.UInt128.Parse(input, style, culture).ToString() :
+            ZeroTest.Int128.Parse(input, style, culture).ToString());
+        Check(expected == actual, $"wide {input} {style} unsigned={unsigned} expected {expected}, got {actual}");
+        Check((unsigned ? UInt128.TryParse(encoded, style, culture, out _) : Int128.TryParse(encoded, style, culture, out _)) ==
+            (unsigned ? ZeroTest.UInt128.TryParse(encoded, style, culture, out _) : ZeroTest.Int128.TryParse(encoded, style, culture, out _)),
+            "wide UTF-8 parse");
+    }
+}
+
+foreach (var value in new[] { Int128.Zero, Int128.One, Int128.NegativeOne, Int128.MinValue, Int128.MaxValue })
+foreach (string format in new[] { "D40", "N2", "E5", "g4", "x40", "B150", "P0", "R", "F" })
+{
+    var x = ZeroTest.Int128.Parse(value.ToString());
+    string expected = value.ToString(format, CultureInfo.InvariantCulture);
+    byte[] utf8 = new byte[expected.Length];
+    Check(x.ToString(format, CultureInfo.InvariantCulture) == expected &&
+        x.TryFormat(utf8, out int count, format, CultureInfo.InvariantCulture) &&
+        count == utf8.Length && Encoding.UTF8.GetString(utf8) == expected &&
+        !x.TryFormat(utf8.AsSpan(1), out count, format, CultureInfo.InvariantCulture) && count == 0,
+        "wide format " + format + " " + value);
+}
+
+foreach (double value in new[] { double.NegativeInfinity, -1.5, -0.5, -double.Epsilon, -0.0,
+    0.0, double.Epsilon, 0.5, 1.5, Math.ScaleB(1, 128), double.PositiveInfinity, double.NaN })
+{
+    Compare(() => UInt128.CreateChecked(value).ToString(),
+        () => ConvertNumber.Wide(value, false, Conversion.Checked).ToString(), "checked UInt128 " + value);
+    Compare(() => UInt128.CreateSaturating(value).ToString(),
+        () => ConvertNumber.Wide(value, false, Conversion.Saturating).ToString(), "saturating UInt128 " + value);
+    Compare(() => UInt128.CreateTruncating(value).ToString(),
+        () => ConvertNumber.Wide(value, false, Conversion.Truncating).ToString(), "truncating UInt128 " + value);
+}
+var wideRandom = new Random(640);
+for (int i = 0; i < iterations; i++)
+{
+    ulong NextPart() => (ulong)wideRandom.NextInt64() * 2 + (uint)wideRandom.Next(2);
+    ulong hi = NextPart(), lo = NextPart(), h = NextPart(), l = NextPart();
+    if ((i & 1) == 0) h = 0;
+    if (i % 7 == 0) hi = h = 0;
+    if (i % 11 == 0) hi = lo = ulong.MaxValue;
+    if (i % 13 == 0) l = (uint)(i % 25);
+    if (i % 17 == 0) { hi = 1UL << 63; lo = 0; }
+    int shift = wideRandom.Next(-257, 258);
+    {
+        var a = new Int128(hi, lo);
+        var b = new Int128(h, l);
+        var x = new ZeroTest.Int128(hi, lo);
+        var y = new ZeroTest.Int128(h, l);
+        Check(a.ToString() == x.ToString() && a.ToString("X") == x.ToString("X") &&
+            a.ToString("B") == x.ToString("B") && ZeroTest.Int128.Parse(a.ToString()) == x &&
+            ZeroTest.Int128.Parse(a.ToString("X"), NumberStyles.HexNumber) == x, "Int128 text");
+        Check((a + b).ToString() == (x + y).ToString() && (a - b).ToString() == (x - y).ToString()
+            && (a * b).ToString() == (x * y).ToString(), "Int128 arithmetic");
+        Compare(() => checked(a + b).ToString(), () => checked(x + y).ToString(), "Int128 checked sum");
+        Compare(() => checked(a - b).ToString(), () => checked(x - y).ToString(), "Int128 checked difference");
+        Compare(() => checked(a * b).ToString(), () => checked(x * y).ToString(), "Int128 checked product");
+        Compare(() => (a / b).ToString(), () => (x / y).ToString(), "Int128 quotient");
+        Compare(() => (a % b).ToString(), () => (x % y).ToString(), "Int128 remainder");
+        Check(Int128.BigMul(a, b, out var low).ToString() ==
+            ZeroTest.Int128.BigMul(x, y, out var portableLow).ToString() &&
+            low.ToString() == portableLow.ToString(), "Int128 wide product");
+        Check((a >> shift).ToString() == (x >> shift).ToString() &&
+            (a >>> shift).ToString() == (x >>> shift).ToString() &&
+            (a << shift).ToString() == (x << shift).ToString() &&
+            Int128.RotateLeft(a, shift).ToString() == ZeroTest.Int128.RotateLeft(x, shift).ToString(),
+            "Int128 shifts");
+        Check(Int128.PopCount(a).ToString() == ZeroTest.Int128.PopCount(x).ToString() &&
+            Int128.LeadingZeroCount(a).ToString() == ZeroTest.Int128.LeadingZeroCount(x).ToString() &&
+            Int128.TrailingZeroCount(a).ToString() == ZeroTest.Int128.TrailingZeroCount(x).ToString(),
+            "Int128 counts");
+        Compare(() => long.CreateChecked(a),
+            () => (long)ConvertNumber.Integer(x, long.MinValue, long.MaxValue, Conversion.Checked), "Int128 narrow");
+        Check(double.CreateChecked(a) == ConvertNumber.Double(x) &&
+            float.CreateChecked(a) == ConvertNumber.Single(x), "Int128 floating");
+    }
+    {
+        var a = new UInt128(hi, lo);
+        var b = new UInt128(h, l);
+        var x = new ZeroTest.UInt128(hi, lo);
+        var y = new ZeroTest.UInt128(h, l);
+        Check(a.ToString() == x.ToString() && a.ToString("X") == x.ToString("X") &&
+            a.ToString("B") == x.ToString("B") && ZeroTest.UInt128.Parse(a.ToString()) == x &&
+            ZeroTest.UInt128.Parse(a.ToString("X"), NumberStyles.HexNumber) == x, "UInt128 text");
+        Check((a + b).ToString() == (x + y).ToString() && (a - b).ToString() == (x - y).ToString()
+            && (a * b).ToString() == (x * y).ToString(), "UInt128 arithmetic");
+        Compare(() => checked(a + b).ToString(), () => checked(x + y).ToString(), "UInt128 checked sum");
+        Compare(() => checked(a - b).ToString(), () => checked(x - y).ToString(), "UInt128 checked difference");
+        Compare(() => checked(a * b).ToString(), () => checked(x * y).ToString(), "UInt128 checked product");
+        Compare(() => (a / b).ToString(), () => (x / y).ToString(), "UInt128 quotient");
+        Compare(() => (a % b).ToString(), () => (x % y).ToString(), "UInt128 remainder");
+        Check(UInt128.BigMul(a, b, out var low).ToString() ==
+            ZeroTest.UInt128.BigMul(x, y, out var portableLow).ToString() &&
+            low.ToString() == portableLow.ToString(), "UInt128 wide product");
+        Check((a >> shift).ToString() == (x >> shift).ToString() &&
+            (a >>> shift).ToString() == (x >>> shift).ToString() &&
+            (a << shift).ToString() == (x << shift).ToString() &&
+            UInt128.RotateLeft(a, shift).ToString() == ZeroTest.UInt128.RotateLeft(x, shift).ToString(),
+            "UInt128 shifts");
+        Check(UInt128.PopCount(a).ToString() == ZeroTest.UInt128.PopCount(x).ToString() &&
+            UInt128.LeadingZeroCount(a).ToString() == ZeroTest.UInt128.LeadingZeroCount(x).ToString() &&
+            UInt128.TrailingZeroCount(a).ToString() == ZeroTest.UInt128.TrailingZeroCount(x).ToString(),
+            "UInt128 counts");
+        Compare(() => long.CreateChecked(a),
+            () => (long)ConvertNumber.Integer(x, long.MinValue, long.MaxValue, Conversion.Checked), "UInt128 narrow");
+        Check(double.CreateChecked(a) == ConvertNumber.Double(x) &&
+            float.CreateChecked(a) == ConvertNumber.Single(x), "UInt128 floating");
+    }
+    byte[] data = new byte[wideRandom.Next(0, 20)];
+    wideRandom.NextBytes(data);
+    foreach (bool unsigned in new[] { false, true })
+    {
+        bool ok = ReadWide<Int128>(data, unsigned, out var a);
+        Check(ZeroTest.Int128.TryReadBigEndian(data, unsigned, out var x) == ok &&
+            (!ok || a.ToString() == x.ToString()), "Int128 read");
+        ok = ReadWide<UInt128>(data, unsigned, out var b);
+        Check(ZeroTest.UInt128.TryReadBigEndian(data, unsigned, out var y) == ok &&
+            (!ok || b.ToString() == y.ToString()), "UInt128 read");
+    }
+}
+static bool ReadWide<T>(byte[] bytes, bool unsigned, out T value) where T : IBinaryInteger<T> =>
+    T.TryReadBigEndian(bytes, unsigned, out value!);
 
 var heap = new PriorityQueue<int, int>();
 var zeroHeap = new ZeroTest.PriorityQueue<int, int>();

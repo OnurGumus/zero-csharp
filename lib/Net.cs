@@ -26,7 +26,7 @@ public abstract class EndPoint
 }
 
 /// <summary>An IPv4 or IPv6 address.</summary>
-public class IPAddress
+public class IPAddress : ISpanParsable<IPAddress>, IUtf8SpanParsable<IPAddress>
 {
     readonly uint _v4;          // IPv4: a.b.c.d is a << 24 | b << 16 | c << 8 | d
     readonly ushort[]? _v6;      // IPv6: the eight 16-bit groups; null for IPv4
@@ -180,6 +180,41 @@ public class IPAddress
         return true;
     }
 
+    // Numeric scope IDs and the IP literal grammar are entirely ASCII.
+    internal static bool ReadAscii(ReadOnlySpan<byte> bytes, Span<char> chars)
+    {
+        for (int i = 0; i < bytes.Length; i++)
+        {
+            if (bytes[i] > 127) return false;
+            chars[i] = (char)bytes[i];
+        }
+        return true;
+    }
+
+    /// <summary>Reads an IP address from UTF-8.</summary>
+    public static IPAddress Parse(ReadOnlySpan<byte> utf8Text) =>
+        TryParse(utf8Text, out var value) ? value : throw new FormatException("An invalid IP address was specified.");
+
+    /// <summary>Reads an IP address from UTF-8. Returns false for malformed input.</summary>
+    public static bool TryParse(ReadOnlySpan<byte> utf8Text, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPAddress? result)
+    {
+        result = null;
+        HeldRoom room = default;
+        Span<char> text = utf8Text.Length <= 128 ? stackalloc char[utf8Text.Length] : room.Chars(utf8Text.Length);
+        try { return ReadAscii(utf8Text, text) && TryParse(text, out result); }
+        finally { room.Free(); }
+    }
+
+    static IPAddress IParsable<IPAddress>.Parse(string s, IFormatProvider? provider) => Parse(s);
+    static IPAddress ISpanParsable<IPAddress>.Parse(ReadOnlySpan<char> s, IFormatProvider? provider) => Parse(s);
+    static IPAddress IUtf8SpanParsable<IPAddress>.Parse(ReadOnlySpan<byte> s, IFormatProvider? provider) => Parse(s);
+    static bool IParsable<IPAddress>.TryParse(string? s, IFormatProvider? provider,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPAddress? result) => TryParse(s, out result);
+    static bool ISpanParsable<IPAddress>.TryParse(ReadOnlySpan<char> s, IFormatProvider? provider,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPAddress? result) => TryParse(s, out result);
+    static bool IUtf8SpanParsable<IPAddress>.TryParse(ReadOnlySpan<byte> s, IFormatProvider? provider,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPAddress? result) => TryParse(s, out result);
+
     /// <summary>Parses an address. Invalid text throws FormatException. Use TryParse for input.</summary>
     public static IPAddress Parse(string ipString)
     {
@@ -192,12 +227,12 @@ public class IPAddress
     public static IPAddress Parse(ReadOnlySpan<char> ipSpan)
     {
         if (!TryParse(ipSpan, out IPAddress? address))
-            throw new FormatException("IPAddress: not a valid IP address");
+            throw new FormatException("An invalid IP address was specified.");
         return address;
     }
 
     /// <summary>Parses an address: 192.168.0.1, ::1, fe80::1%2... False if the text isn't one.</summary>
-    public static bool TryParse(string ipString, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPAddress? address)
+    public static bool TryParse(string? ipString, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPAddress? address)
     {
         if (ipString == null)
         {
@@ -211,6 +246,23 @@ public class IPAddress
     public static bool TryParse(ReadOnlySpan<char> ipSpan, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPAddress? address)
     {
         address = null;
+        if (!ipSpan.IsEmpty && ipSpan[0] == '[')
+        {
+            int close = ipSpan.IndexOf(']');
+            if (close < 0) return false;
+            // IPAddress accepts a bracketed IPv6 literal followed by a
+            // syntactically valid port, ignoring the value of that port.
+            if (close + 1 < ipSpan.Length)
+            {
+                if (ipSpan[close + 1] != ':') return false;
+                var port = ipSpan.Slice(close + 2);
+                bool hex = port.Length >= 2 && port[0] == '0' && port[1] == 'x';
+                for (int i = hex ? 2 : 0; i < port.Length; i++)
+                    if (!(hex ? char.IsAsciiHexDigit(port[i]) : char.IsAsciiDigit(port[i]))) return false;
+            }
+            ipSpan = ipSpan.Slice(1, close - 1);
+            if (ipSpan.IndexOf(':') < 0) return false;
+        }
         if (ipSpan.IndexOf(':') < 0)
         {
             if (!IpLiteral.TryParseAnyV4(ipSpan, out uint v4))
@@ -227,10 +279,12 @@ public class IPAddress
                 return false;
             ipSpan = ipSpan.Slice(0, percent);
         }
-        ushort[] groups = new ushort[8];
+        Span<ushort> groups = stackalloc ushort[8];
         if (!IpLiteral.TryParseV6(ipSpan, groups))
             return false;
-        address = new IPAddress(groups, scope);
+        ushort[] saved = new ushort[8];
+        groups.CopyTo(saved);
+        address = new IPAddress(saved, scope);
         return true;
     }
 
@@ -327,7 +381,7 @@ public class IPAddress
 }
 
 /// <summary>An IP address and a port.</summary>
-public class IPEndPoint : EndPoint
+public class IPEndPoint : EndPoint, ISpanParsable<IPEndPoint>, IUtf8SpanParsable<IPEndPoint>
 {
     /// <summary>The smallest port, 0 (bind to it to have the system choose one).</summary>
     public const int MinPort = 0;
@@ -379,6 +433,34 @@ public class IPEndPoint : EndPoint
             : string.Concat(_address.ToString(), ":", port);
     }
 
+    /// <summary>Reads an endpoint from UTF-8.</summary>
+    public static IPEndPoint Parse(ReadOnlySpan<byte> utf8Text) =>
+        TryParse(utf8Text, out var value) ? value : throw new FormatException("An invalid IPEndPoint was specified.");
+
+    /// <summary>Reads an endpoint from UTF-8. Returns false for malformed input.</summary>
+    public static bool TryParse(ReadOnlySpan<byte> utf8Text, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPEndPoint? result)
+    {
+        result = null;
+        HeldRoom room = default;
+        Span<char> text = utf8Text.Length <= 128 ? stackalloc char[utf8Text.Length] : room.Chars(utf8Text.Length);
+        try { return IPAddress.ReadAscii(utf8Text, text) && TryParse(text, out result); }
+        finally { room.Free(); }
+    }
+
+    static IPEndPoint IParsable<IPEndPoint>.Parse(string s, IFormatProvider? provider) => Parse(s);
+    static IPEndPoint ISpanParsable<IPEndPoint>.Parse(ReadOnlySpan<char> s, IFormatProvider? provider) => Parse(s);
+    static IPEndPoint IUtf8SpanParsable<IPEndPoint>.Parse(ReadOnlySpan<byte> s, IFormatProvider? provider) => Parse(s);
+    static bool IParsable<IPEndPoint>.TryParse(string? s, IFormatProvider? provider,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPEndPoint? result) => TryParse(s, out result);
+    static bool ISpanParsable<IPEndPoint>.TryParse(ReadOnlySpan<char> s, IFormatProvider? provider,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPEndPoint? result) => TryParse(s, out result);
+    static bool IUtf8SpanParsable<IPEndPoint>.TryParse(ReadOnlySpan<byte> s, IFormatProvider? provider,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPEndPoint? result) => TryParse(s, out result);
+
+    /// <summary>Parses an address with an optional port.</summary>
+    public static bool TryParse(string? s, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPEndPoint? result) =>
+        TryParse(s.AsSpan(), out result);
+
     /// <summary>Parses "address:port" or "[ipv6]:port"; false if the text isn't one.</summary>
     public static bool TryParse(ReadOnlySpan<char> s, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPEndPoint? result)
     {
@@ -392,13 +474,12 @@ public class IPEndPoint : EndPoint
             if (close < 0)
                 return false;
             host = s.Slice(1, close - 1);
+            if (host.IndexOf(':') < 0 || host[0] == '[') return false;
             if (close + 1 < s.Length)
             {
                 if (s[close + 1] != ':' || !ParsePort(s.Slice(close + 2), out port))
                     return false;
             }
-            else if (close + 1 != s.Length)
-                return false;
         }
         else if (colon >= 0 && s.IndexOf(':') == colon)
         {
@@ -418,23 +499,30 @@ public class IPEndPoint : EndPoint
     {
         if (s == null)
             throw new ArgumentNullException(nameof(s));
-        if (!TryParse(s.AsSpan(), out IPEndPoint? result))
-            throw new FormatException("IPEndPoint: not a valid endpoint");
+        return Parse(s.AsSpan());
+    }
+
+    /// <summary>Parses an address with an optional port.</summary>
+    public static IPEndPoint Parse(ReadOnlySpan<char> s)
+    {
+        if (!TryParse(s, out IPEndPoint? result))
+            throw new FormatException("An invalid IPEndPoint was specified.");
         return result;
     }
 
     static bool ParsePort(ReadOnlySpan<char> text, out long port)
     {
         port = 0;
-        if (text.IsEmpty || text.Length > 5)
+        if (text.IsEmpty)
             return false;
         foreach (char c in text)
         {
             if (c < '0' || c > '9')
                 return false;
             port = port * 10 + (c - '0');
+            if (port > MaxPort) return false;
         }
-        return port <= MaxPort;
+        return true;
     }
 
     /// <summary>Whether <paramref name="comparand"/> is the same address and port.</summary>

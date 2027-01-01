@@ -41,6 +41,10 @@ public static class Program
     {
         var n = BigInteger.Parse("123456789012345678901234567890");
         if ((n * n).ToString() != "15241578753238836750495351562536198787501905199875019052100") return 1;
+        if (BigInteger.GreatestCommonDivisor(-n, 90) != 90 ||
+            BigInteger.ModPow(-3, 5, 10) != -3 ||
+            Math.Abs(BigInteger.Log10(BigInteger.Pow(10, 100)) - 100) > 1e-10 ||
+            Math.Abs(BigInteger.Log(256, 2) - 8) > 1e-10) return 30;
         var q = BigInteger.DivRem(-n, 1234567, out var r);
         if (q.ToString() != "-100000072100052632948422" || r != -64616) return 2;
         if (q * 1234567 + r != -n || n * n / n != n || (n - n).Sign != 0) return 3;

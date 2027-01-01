@@ -59,7 +59,12 @@ let showPage (client: HttpClient) (url: string) =
     Console.WriteLine(page)
 ```
 
-Pass the full address, such as `https://example.com/`. Escape spaces as `%20`.
+Pass a string or a `Uri`. To send several requests to one server, set
+`client.BaseAddress` to an absolute `Uri` before the first request. With
+`https://example.com/api/` as the base, `items` goes to `/api/items`.
+With `https://example.com/api` as the base, `items` replaces the last
+component and goes to `/items`. A leading slash always starts at the server
+root. The resolved address is available on `HttpRequestMessage.RequestUri`.
 The function prints the whole page. If the server is down or returns a status
 such as 404, `GetString` throws. Use [`TrySend`](#handle-a-server-that-cant-be-reached)
 when you want to keep going.
@@ -463,7 +468,6 @@ read in a second arena.
 
 ## What is different from .NET
 
-- Addresses are strings. There are no versions of the methods that take a `Uri`, and there is no `BaseAddress`.
 - The client speaks HTTP/1.1, not HTTP/2 or HTTP/3. For `https://` it uses [TLS 1.3](use-https.html) only.
 - Text is always read as UTF-8.
 - **SDK 0.27.0 and earlier don't follow redirects.** See [Redirects](configure-httpclient.html#follow-redirects).

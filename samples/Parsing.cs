@@ -70,8 +70,15 @@ public static class Program
         return bytes;
     }
 
+    static T Read<T>(string text) where T : IParsable<T> => T.Parse(text, null);
+    static T Read<T>(ReadOnlySpan<char> text) where T : ISpanParsable<T> => T.Parse(text, null);
+
     public static int Main()
     {
+        if (!Read<bool>(" \tTrUe\0") || Read<bool>("FALSE".AsSpan()) ||
+            bool.TryParse("yes", out _) || bool.TryParse(null, out _) ||
+            Read<string>("word") != "word" || Read<string>("abc".AsSpan(1)) != "bc" ||
+            Catch.Run(() => Read<string>(null!)) is not ArgumentNullException { ParamName: "s" }) return 1;
         s_never = false;
 
         // docs:integers
