@@ -9747,11 +9747,13 @@ test_port_check() {
         if ! grep -Fq "$pattern" "$LOG"; then fail "$name" "C# report missing $pattern"; return; fi
     done
     echo 'Console.WriteLine(Environment.WorkingSet);' >> "$dir/cs/Program.cs"
+    echo 'Console.WriteLine("text".Normalize());' >> "$dir/cs/Program.cs"
     cp "$dir/fs/App.fs" "$dir/fs/Original.txt"
-    printf '\nlet memory = System.Environment.WorkingSet\n' >> "$dir/fs/App.fs"
+    printf '\nlet memory = System.Environment.WorkingSet\nlet normalized = "text".Normalize()\n' >> "$dir/fs/App.fs"
     code=0; run_in "$dir" port-aggregate zero check --aggregate cs/App.csproj ./cs/App.csproj fs/App.fsproj --framework net10.0 || code=$?
     if [ "$code" != 1 ] || ! grep -Fq "across 2 projects" "$LOG" ||
-        ! grep -Eq '^[ ]*2 +3 +Environment.WorkingSet$' "$LOG"; then
+        ! grep -Eq '^[ ]*2 +3 +Environment.WorkingSet$' "$LOG" ||
+        ! grep -Eq '^[ ]*2 +2 +string\.Normalize$' "$LOG"; then
         fail "$name" "wrong per-project or per-site counts"; return
     fi
     mv "$dir/fs/Original.txt" "$dir/fs/App.fs"

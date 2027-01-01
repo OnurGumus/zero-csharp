@@ -158,15 +158,41 @@ let compile (project: FileInfo) temp info =
         failwith $"Could not compile the temporary Zero project.\n{output}"
     diagnostics
 
+// F# often prints the CLR name where C# prints a keyword. Keep the
+// original diagnostics and use one spelling per primitive in the table.
+let receiverName isFSharp (name: string) =
+    let shortName = if name.StartsWith("System.", StringComparison.Ordinal) then name.Substring(7) else name
+    match shortName with
+    | "String" -> "string"
+    | "Object" | "obj" -> "object"
+    | "Boolean" -> "bool"
+    | "Char" -> "char"
+    | "Byte" | "uint8" -> "byte"
+    | "SByte" | "int8" -> "sbyte"
+    | "Int16" | "int16" -> "short"
+    | "UInt16" | "uint16" -> "ushort"
+    | "Int32" | "int32" -> "int"
+    | "UInt32" | "uint32" -> "uint"
+    | "Int64" | "int64" -> "long"
+    | "UInt64" | "uint64" -> "ulong"
+    | "IntPtr" | "nativeint" -> "nint"
+    | "UIntPtr" | "unativeint" -> "nuint"
+    | "Single" | "float32" | "single" -> "float"
+    | "float" when isFSharp -> "double"
+    | "Double" -> "double"
+    | "Decimal" -> "decimal"
+    | _ -> name
+
 // Collapse use sites, receiver spellings and the compiler's extension-method
 // suggestions. Keep the complete diagnostic when the wording is unfamiliar.
-let missingName (line: string) =
+let missingName isFSharp (line: string) =
     let message = Regex.Replace(line, @"^.*?\berror (?:CS|FS)\d+: ", "").Trim()
     let memberName = Regex.Match(message, @"^(?:The type )?'([^']+)' does not (?:contain a definition for|define (?:the field, constructor or member|a field, constructor, or member named)) '([^']+)'")
     let typeName = Regex.Match(message, @"^The type or namespace name '([^']+)' (?:does not exist in the namespace '([^']+)'|could not be found)")
     let fsName = Regex.Match(message, @"^The (?:type|namespace|value, namespace, type or module|value or constructor) '([^']+)' is not defined\.")
     if fsName.Success then fsName.Groups[1].Value
-    elif memberName.Success then memberName.Groups[1].Value + "." + memberName.Groups[2].Value
+    elif memberName.Success then
+        receiverName isFSharp memberName.Groups[1].Value + "." + memberName.Groups[2].Value
     elif typeName.Success then
         let ns = typeName.Groups[2].Value
         if ns = "" then typeName.Groups[1].Value else ns + "." + typeName.Groups[1].Value
@@ -208,7 +234,7 @@ let check path framework temp =
         ]
     printfn "\nSource check only. Build and run on the native target to check behavior and memory."
     let clean = diagnostics.IsEmpty && review.IsEmpty && project.Dependencies.IsEmpty
-    clean, missing |> List.map (snd >> missingName)
+    clean, missing |> List.map (snd >> missingName isFSharp)
 
 let runChecks aggregate (args: string array) =
     let projects, framework =

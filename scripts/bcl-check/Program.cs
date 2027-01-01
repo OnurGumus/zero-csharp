@@ -100,6 +100,7 @@ foreach (string input in new[] { "https://u:p@EXAMPLE.org:443/a//b?q=1#old", "ht
 foreach (string input in new[] { "https://h/π", "https://[::1]/", "https://h/a%2Fb", "http://h/%ZZ",
     "http://h/a b", "file:///a/b", "abc", "/x", "a#b", "x/y:z", "?x:y", "a b", "π", "", "https://h/a?x[a]", "https://h/a#b#c", "http://h/😀",
     "  http://h/  ", "abc[d]", "./a b", "foo:%21", "//example.com/path", "file:/tmp/q",
+    "http://h/\u0085", "http://h/\ud800", "http://h/\udc00", "http://h/%C2%80",
     "file://C:/a", "file:/C:/a", "file:///C:/a", "file:////a", "file://///host/a", "file:////",
     "file:///folder/a%2Fb", "file:///a%5cb", "file://host/share/%2f", "file:///a/../b",
     "file:///a%252Fb", "file:///dir?a=%2F", "file:///dir#%5C" })
