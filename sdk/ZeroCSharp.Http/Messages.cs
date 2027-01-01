@@ -209,7 +209,9 @@ namespace System.Net.Http
             }
             // The request can outlive the client or the caller's current scope.
             using var home = _home.Enter();
-            _requestUri = new Uri(root, _requestUri?.OriginalString ?? "");
+            _requestUri = _requestUri is null || _requestUri.OriginalString.Length == 0
+                ? new Uri(new string(root.OriginalString.AsSpan()), UriKind.Absolute)
+                : new Uri(root, _requestUri.OriginalString);
         }
 
         internal string Address => RequestUri.IsAbsoluteUri ? Endpoint.Address(RequestUri) : RequestUri.OriginalString;

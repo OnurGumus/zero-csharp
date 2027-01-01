@@ -77,7 +77,7 @@ public partial class Uri : IEquatable<Uri>, ISpanFormattable
     public string PathAndQuery => AbsolutePath + Query;
     private string Delimiter => _hasAuthority ? "://" : ":";
     private string Origin => Scheme + Delimiter + (_hasUser ? UserInfo + "@" : "") + Authority;
-    // A path merged with this base inherits its interface, even though
+    // A reference that inherits this authority keeps its interface, even though
     // the public Authority and AbsoluteUri omit an IPv6 zone.
     private string ResolutionOrigin => _scope.Length == 0 ? Origin :
         Scheme + Delimiter + (_hasUser ? UserInfo + "@" : "") + "[" + DnsSafeHost + "]" +
@@ -222,7 +222,6 @@ public partial class Uri : IEquatable<Uri>, ISpanFormattable
         ArgumentNullException.ThrowIfNull(baseUri);
         baseUri.Absolute();
         relative = TrimSpace(relative);
-        if (relative.Length == 0) return baseUri.AbsoluteUri;
         if (relative.StartsWith(@"\\", StringComparison.Ordinal) ||
             (DrivePrefix(relative, 0) && relative.Length > 2 && Separator(relative[2])))
             return relative;
@@ -237,7 +236,7 @@ public partial class Uri : IEquatable<Uri>, ISpanFormattable
                 return relative;
             relative = relative.Substring(colon + 1);
         }
-        else
+        else if (relative.Length != 0)
         {
             if (baseUri._implicitFile)
             {
@@ -257,10 +256,11 @@ public partial class Uri : IEquatable<Uri>, ISpanFormattable
             {
                 if (baseUri.IsUnc) relative = relative.Replace('\\', '/');
             }
-            else if (relative[0] == '?' && HasQuery(baseUri._scheme)) return baseUri.Origin + baseUri._path + relative;
-            else if (relative[0] == '#') return baseUri.Origin + baseUri._path + baseUri.Query + relative;
+            else if (relative[0] == '?' && HasQuery(baseUri._scheme)) return baseUri.ResolutionOrigin + baseUri._path + relative;
+            else if (relative[0] == '#') return baseUri.ResolutionOrigin + baseUri._path + baseUri.Query + relative;
         }
-        if (relative.Length == 0) return baseUri.AbsoluteUri;
+        if (relative.Length == 0)
+            return baseUri.ResolutionOrigin + baseUri._path + baseUri.Query + baseUri.Fragment;
         string path = plain ? UnescapeDataString(baseUri._path) : baseUri._path;
         if (relative[0] == '/' || (relative[0] == '\\' && !raw))
         {

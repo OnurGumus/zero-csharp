@@ -107,6 +107,13 @@ foreach (string input in new[] { "https://h/π", "https://[::1]/", "https://h/a%
         Check(Uri.IsWellFormedUriString(input, kind) == ZeroTest.Uri.IsWellFormedUriString(input, (ZeroTest.UriKind)kind),
             "URI well formed " + input + " " + kind);
 
+foreach (string address in new[] { "ftp://host/a", "gopher://host/a", "telnet://host/a",
+    "nntp://host/a", "news:abc", "uuid:123", "https://host/a", "urn:abc" })
+foreach (string suffix in new[] { "?b", "%3Fb", "#a?b", "?", "?b#c" })
+    Check(Uri.IsWellFormedUriString(address + suffix, UriKind.Absolute) ==
+        ZeroTest.Uri.IsWellFormedUriString(address + suffix, ZeroTest.UriKind.Absolute),
+        "scheme query " + address + suffix);
+
 static string AddressText<T>(string text) where T : ISpanParsable<T>, IUtf8SpanParsable<T>
 {
     bool parsed = T.TryParse(text, null, out var a);
@@ -132,9 +139,12 @@ foreach (string port in new[] { "", ":", ":0", ":80", ":65535", ":65536", ":0000
 }
 
 foreach (string source in new[] { "mailto:user@example.org", "mailto:user@example.org/f/x",
-    "news:abc", "urn:abc", "foo:x/y", "http://example.org/" })
+    "news:abc", "urn:abc", "foo:x/y", "http://example.org/", "mailto:alice@a.com/a/",
+    "mailto:alice@a.com:27/a/file", "http://h/%7buser%7d/", "http://h/%2f/" })
 foreach (string target in new[] { "a", "/a", "mailto:foo@example.com", "mailto:joe@example.org/f/ok",
-    "news:xyz", "urn:x", "foo:x/z", "http://elsewhere.org/" })
+    "news:xyz", "urn:x", "foo:x/z", "http://elsewhere.org/", "mailto:bob@b.com/a/item",
+    "mailto:bob@a.com/a/item", "mailto:bob@a.com:27/a/item", "http://h/%7Buser%7D/profile",
+    "http://h/%2F/profile", "http://h/%2f/profile" })
 {
     var expected = new Uri(source).IsBaseOf(new Uri(target, UriKind.RelativeOrAbsolute));
     var actual = new ZeroTest.Uri(source).IsBaseOf(new ZeroTest.Uri(target, ZeroTest.UriKind.RelativeOrAbsolute));
@@ -145,6 +155,17 @@ foreach (string path in new[] { "file", "/a", "//[fe80::1%3]/x" })
     const string address = "http://[fe80::1%2]:8080/base/";
     Check(new Uri(new Uri(address), path).DnsSafeHost ==
         new ZeroTest.Uri(new ZeroTest.Uri(address), path).DnsSafeHost, "relative scope " + path);
+}
+
+foreach (string reference in new[] { "", " ", "http:", "?q=1", "#next" })
+{
+    const string address = "http://[fe80::1%2]:8080/base/?old#was";
+    var expected = new Uri(new Uri(address), reference);
+    var actual = new ZeroTest.Uri(new ZeroTest.Uri(address), reference);
+    // .NET 11 omits the zone in some of these combinations. Zero must
+    // retain it for routing, while producing the same public URI text.
+    Check(expected.AbsoluteUri == actual.AbsoluteUri && actual.DnsSafeHost == "fe80::1%2",
+        "inherited IPv6 interface " + reference);
 }
 
 var origin = new Uri("https://user:pw@EXAMPLE.org:443/a/b?q=1#old");

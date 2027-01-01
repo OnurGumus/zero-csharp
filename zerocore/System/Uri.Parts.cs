@@ -61,14 +61,15 @@ public partial class Uri
             if (!TryCreate(this, uri, out var absolute)) return false;
             uri = absolute;
         }
-        // Without a // authority, a mail address or opaque identifier
-        // occupies the last component. Only the scheme and directory matter.
-        if (_hasAuthority ? !SameServer(uri) : _scheme != uri._scheme) return false;
-        // Only complete path segments constrain the target. The last
-        // component of a base without a trailing slash is a file name.
+        // A bare mail address is the last component. Once a slash follows
+        // it, the host and port belong to the directory being compared.
         int length = _path.LastIndexOf('/') + 1;
-        return uri._path.Length >= length && string.Compare(_path, 0, uri._path, 0, length,
-            _drive || IsUnc ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) == 0;
+        bool compareServer = _hasAuthority || (_scheme == UriSchemeMailto && length != 0);
+        if (compareServer ? !SameServer(uri) : _scheme != uri._scheme) return false;
+        if (uri._path.Length < length) return false;
+        if (_drive || IsUnc)
+            return string.Compare(_path, 0, uri._path, 0, length, StringComparison.OrdinalIgnoreCase) == 0;
+        return SamePrefix(_path, uri._path, length);
     }
 
     public static bool IsWellFormedUriString(string? uriString, UriKind uriKind) =>
@@ -96,6 +97,7 @@ public partial class Uri
         {
             char c = text[i];
             if (i == bracket || i == close) continue;
+            if (c == '?' && !fragment && !HasQuery(_scheme)) return false;
             if (c is '?' or '#') filePath = false;
             if (c == '%')
             {

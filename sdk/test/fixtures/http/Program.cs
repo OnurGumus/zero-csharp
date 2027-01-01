@@ -853,6 +853,17 @@ static partial class Program
         using (var stop = new CancellationTokenSource())
         {
             stop.Cancel();
+            // Preparation happens before cancellation. Inspect the resolved
+            // endpoint without needing a live link-local network interface.
+            using var scopedClient = new HttpClient { BaseAddress = zone };
+            foreach (string reference in new string[] { null, "", "?q=1", "#next" })
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, reference);
+                Canceled(scopedClient.SendAsync(request, stop.Token), stop.Token, "scoped base");
+                Check(request.RequestUri.DnsSafeHost == "fe80::1%2" &&
+                    request.RequestUri.AbsoluteUri == "http://[fe80::1]:8080/folder/" + reference &&
+                    jar.GetCookieHeader(request.RequestUri) == "local=two", "inherited interface");
+            }
             Canceled(client.GetAsync(url + "/never", stop.Token), stop.Token, "pre-canceled token");
         }
         Check(Catch.Run(() => client.BaseAddress = null) is InvalidOperationException, "base already used");

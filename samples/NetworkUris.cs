@@ -193,6 +193,14 @@ public static class Program
             Uri.IsWellFormedUriString("file:////a", UriKind.Absolute) ||
             Uri.IsWellFormedUriString("file:///folder/a%2Fb", UriKind.Absolute) ||
             !Uri.IsWellFormedUriString("file:///C:/a?x=%2F", UriKind.Absolute)) return false;
+        var directory = new Uri("mailto:alice@a.com/a/");
+        if (!directory.IsBaseOf(new Uri("mailto:bob@a.com/a/item")) ||
+            directory.IsBaseOf(new Uri("mailto:bob@b.com/a/item")) ||
+            directory.IsBaseOf(new Uri("mailto:bob@a.com:27/a/item")) ||
+            !new Uri("http://h/%7buser%7d/").IsBaseOf(new Uri("http://h/%7Buser%7D/profile")) ||
+            new Uri("http://h/%2f/").IsBaseOf(new Uri("http://h/%2F/profile")) ||
+            Uri.IsWellFormedUriString("ftp://host/a?b", UriKind.Absolute) ||
+            !Uri.IsWellFormedUriString("ftp://host/a%3Fb#c?d", UriKind.Absolute)) return false;
         return root.IdnHost == "xn--bcher-kva.de" && root.IsBaseOf(link) &&
             Uri.TryCreate(root, link, out var joined) && joined.Segments.Length == 3 &&
             joined.Segments[2] == "a%20b" && joined.GetLeftPart(UriPartial.Query) ==

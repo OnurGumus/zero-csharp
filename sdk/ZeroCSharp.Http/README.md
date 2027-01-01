@@ -15,6 +15,10 @@ cookies and WebSocket connections also accept `Uri` values. After sending,
 `HttpRequestMessage.RequestUri` contains the resolved URI. Pages can still
 send a rooted path to Fetch without a base.
 
+A relative request inherits the numeric IPv6 scope of its base, including
+when it changes only the query or fragment. Use `DnsSafeHost` to see the
+scope. The public `AbsoluteUri` omits it.
+
 Use `PostAsync` with `StringContent` or `ByteArrayContent`, or build an
 `HttpRequestMessage` and call `SendAsync`. A 404 is a response. Use
 `EnsureSuccessStatusCode` or `GetStringAsync` to fail on non-2xx status.
