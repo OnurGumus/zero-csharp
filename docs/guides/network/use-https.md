@@ -403,10 +403,9 @@ chain.ChainPolicy.ExtraStore.Add(inter);   // what the server sent
 // Only for TLS servers:
 chain.ChainPolicy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1"));
 chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-bool trusted = chain.Build(leaf);
 ```
 
-`Build` returns `true` only if all of this is right:
+Call `chain.Build(leaf)` to check the certificate. It returns `true` only if all of this is right:
 
 - each signature is correct
 - each certificate is valid today
