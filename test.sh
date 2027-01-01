@@ -101,6 +101,7 @@ SMALL_SAMPLES=(
     SmallScratch
     SmallTemporary
     SmallCatches
+    SmallHandlers
     SmallExceptionTrace
     SmallOutOfMemory
     SmallScratchBuffer
@@ -455,6 +456,7 @@ CX16_SAMPLES=(
     SmallChannels
     SmallScratch
     SmallCatches
+    SmallHandlers
     SmallNativeSource
 )
 # Microcontrollers: no SIMD to benchmark, no PC screen for Vga. Blink,

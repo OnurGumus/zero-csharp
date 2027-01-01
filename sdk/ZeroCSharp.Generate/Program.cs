@@ -1,3 +1,4 @@
+// zero-generate --has-try <source.cs>... -- <bflat flags>
 // zero-generate <out-dir> <sample.cs>... [-- <library sources>...]
 //
 // For each sample, runs the SDK's source generators over the sample, with the
@@ -23,11 +24,26 @@ if (args.Length < 2)
 string outDir = args[0];
 int split = Array.IndexOf(args, "--");
 string[] samples = args[1..(split < 0 ? args.Length : split)];
-string[] library = split < 0 ? Array.Empty<string>() : args[(split + 1)..];
+string[] trailing = split < 0 ? Array.Empty<string>() : args[(split + 1)..];
 
 var parse = new CSharpParseOptions(LanguageVersion.Preview, DocumentationMode.None)
     .WithFeatures(new[] { new KeyValuePair<string, string>("updated-memory-safety-rules", "true") });
-var trees = library.Select(path => CSharpSyntaxTree.ParseText(File.ReadAllText(path), parse, path)).ToList();
+if (outDir == "--has-try")
+{
+    // Match build-il, including the target and architecture symbols passed
+    // by build.sh. Only an explicit try selects the larger recovery runtime.
+    string[] flags = trailing;
+    var symbols = new List<string> { "BFLAT" };
+    for (int i = 0; i + 1 < flags.Length; i++)
+        if (flags[i] is "-d" or "--define") symbols.Add(flags[++i]);
+    parse = parse.WithPreprocessorSymbols(symbols);
+    bool found = samples.Any(path => CSharpSyntaxTree.ParseText(File.ReadAllText(path), parse, path)
+        .GetRoot().DescendantNodes().Any(node => node.IsKind(SyntaxKind.TryStatement)));
+    Console.WriteLine(found ? "yes" : "no");
+    return 0;
+}
+
+var trees = trailing.Select(path => CSharpSyntaxTree.ParseText(File.ReadAllText(path), parse, path)).ToList();
 var options = new CSharpCompilationOptions(OutputKind.ConsoleApplication, allowUnsafe: true, nullableContextOptions: NullableContextOptions.Disable);
 var generators = new[] { new ZeroCSharp.Json.JsonGenerator().AsSourceGenerator(), new ZeroCSharp.Xml.XmlGenerator().AsSourceGenerator(), new ZeroCSharp.Shapes.ShapeGenerator().AsSourceGenerator(), new ZeroCSharp.Shapes.InvocationGenerator().AsSourceGenerator() };
 

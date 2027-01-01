@@ -5,8 +5,8 @@
 //         works, and leaks: nothing it makes with new is ever freed.
 // Step 2: prepare the report once and make a labelled copy per recipient,
 //         first on the heap and then in a temporary scope.
-// Step 3: a missing file, recovered from with Catch.Run where .NET would
-//         use try/catch.
+// Step 3: handle a missing file with try/catch or inspect the exception
+//         returned by Catch.Run.
 // Writes notes.tmp. Exit code = number of failed checks.
 // Build: ./build.sh FirstPort
 
@@ -72,9 +72,7 @@ public static class Program
 
         if (args.Length > 0 && args[0] == "try")
         {
-            // Run by hand: the .NET way. The SDK makes the catch block run.
-            // In a direct bflat build (`./run.sh FirstPort try`) it never
-            // does; the throw ends the program with its message.
+            // Exercise the same handler with the SDK or ./run.sh FirstPort try.
             // docs:try-catch
             try
             {

@@ -11,7 +11,12 @@ public static class Program
         var loop = items.GetEnumerator();
         loop.MoveNext();
         edit();
-        return Catch.Run(() => loop.MoveNext()) == null;
+        try
+        {
+            loop.MoveNext();
+            return true;
+        }
+        catch (InvalidOperationException) { return false; }
     }
 
     static bool Edits()
@@ -26,8 +31,13 @@ public static class Program
             return false;
         var list = new LinkedList<int>();
         list.AddLast(1);
-        return Catch.Run(() => map.Add(1, 2)) is ArgumentException &&
-            map[1] == 5 && !Goes(list, () => list.Clear());
+        try
+        {
+            map.Add(1, 2);
+            return false;
+        }
+        catch (ArgumentException) { }
+        return map[1] == 5 && !Goes(list, () => list.Clear());
     }
 
     // Which of several equal items stays.
@@ -41,18 +51,27 @@ public static class Program
         return kept == "a" && words.Count == 2 && words.Min == "a";
     }
 
+    static bool RejectsCurrent(System.Collections.IEnumerator loop)
+    {
+        try
+        {
+            _ = loop.Current;
+            return false;
+        }
+        catch (InvalidOperationException) { return true; }
+    }
+
     static bool Views()
     {
         var all = new SortedSet<int> { 0, 2, 4, 6 };
         var view = all.GetViewBetween(1, 4);
         var middle = view.GetViewBetween(2, 3);
         System.Collections.IEnumerator loop = view.GetEnumerator();
-        if (Catch.Run(() => { _ = loop.Current; }) is not InvalidOperationException ||
-            !loop.MoveNext() || loop.Current is not 2) return false;
+        if (!RejectsCurrent(loop) || !loop.MoveNext() || loop.Current is not 2) return false;
         while (loop.MoveNext()) { }
-        if (Catch.Run(() => { _ = loop.Current; }) is not InvalidOperationException) return false;
+        if (!RejectsCurrent(loop)) return false;
         loop.Reset();
-        if (Catch.Run(() => { _ = loop.Current; }) is not InvalidOperationException) return false;
+        if (!RejectsCurrent(loop)) return false;
         long before = GC.GetTotalAllocatedBytes();
         for (int i = 0; i < 10; i++) all.UnionWith(view);
 #if !ZERO_DOTNET
@@ -66,9 +85,14 @@ public static class Program
         all.Add(1);
         middle.Add(3);
         if (view.Min != 1 || view.Max != 4 || view.Count != 4 || !all.Contains(3) ||
-            view.Contains(6) || view.Remove(6) || !view.Reverse().SequenceEqual([4, 3, 2, 1]) ||
-            Catch.Run(() => view.Add(5)) is not ArgumentOutOfRangeException ||
-            view.RemoveWhere(x => x % 2 == 0) != 2 || middle.Count != 1) return false;
+            view.Contains(6) || view.Remove(6) || !view.Reverse().SequenceEqual([4, 3, 2, 1])) return false;
+        try
+        {
+            view.Add(5);
+            return false;
+        }
+        catch (ArgumentOutOfRangeException) { }
+        if (view.RemoveWhere(x => x % 2 == 0) != 2 || middle.Count != 1) return false;
         view.Clear();
         if (middle.Count != 0 || !all.SetEquals([0, 6])) return false;
         var heap = new PriorityQueue<string, int>();
@@ -128,7 +152,12 @@ public static class Program
     private static long CostOfFailure(Action call)
     {
         long start = GC.GetTotalAllocatedBytes();
-        return Catch.Run(call) is InvalidOperationException ? GC.GetTotalAllocatedBytes() - start : -1;
+        try
+        {
+            call();
+            return -1;
+        }
+        catch (InvalidOperationException) { return GC.GetTotalAllocatedBytes() - start; }
     }
 
     public static int Main()

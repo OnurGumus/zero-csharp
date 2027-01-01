@@ -39,15 +39,19 @@ public static class Program
         if (long.BigMul(long.MinValue, -1) != (Int128.One << 63) ||
             ulong.BigMul(ulong.MaxValue, ulong.MaxValue) != new UInt128(ulong.MaxValue - 1, 1) ||
             Math.BigMul(-3L, 5L, out long low) != -1 || low != -15) return 5;
-        if (Catch.Run(() => { _ = checked(x * x); }) is not OverflowException ||
-            Catch.Run(() => { _ = checked((int)y); }) is not OverflowException ||
-            Catch.Run(() => { _ = Int128.MinValue / -1; }) is not OverflowException) return 6;
+        try { _ = checked(x * x); return 6; }
+        catch (OverflowException) { }
+        try { _ = checked((int)y); return 6; }
+        catch (OverflowException) { }
+        try { _ = Int128.MinValue / -1; return 6; }
+        catch (OverflowException) { }
         Span<byte> text = stackalloc byte[40];
         if (!Int128.MinValue.TryFormat(text, out int n) || n != 40 ||
             Int128.Parse(text) != Int128.MinValue) return 7;
         if (!Prefix<Int128>() || !Prefix<UInt128>()) return 8;
-        if (Catch.Run(() => UInt128.CreateChecked(-0.5)) is not OverflowException ||
-            UInt128.CreateSaturating(-0.5) != 0 || UInt128.CreateTruncating(-0.5) != 0 ||
+        try { UInt128.CreateChecked(-0.5); return 9; }
+        catch (OverflowException) { }
+        if (UInt128.CreateSaturating(-0.5) != 0 || UInt128.CreateTruncating(-0.5) != 0 ||
             UInt128.CreateChecked(-0.0) != 0 || Int128.CreateChecked(-0.5) != 0) return 9;
         Console.WriteLine("PASS wide integers");
         return 0;

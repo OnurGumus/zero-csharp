@@ -64,7 +64,7 @@
 #         ./build.sh --must-not-compile      check that tests/must-not-compile/*.cs are refused
 #         ./build.sh --c64-must-not-build    check that zero-bitcode refuses tests/c64-must-not-build/*.cs for the C64
 #         ./build.sh --il                    zerocore for each kind of target and lib/, as IL only
-#         ./build.sh --generate [--mac | ...] [Sample...]  only generate sources (bin/gen/)
+#         ./build.sh --generate [--mac | ...] [Sample...]  prepare sources and tools for a split build
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
 #         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
 #         ZERO_STACK_CHECK, ZERO_C64_HEAP_MARGIN, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG, ZERO_TEST_HOOKS (see CSHARP_FLAGS),
@@ -117,6 +117,7 @@ SMALL_SAMPLES=(
     SmallScratch
     SmallTemporary
     SmallCatches
+    SmallHandlers
     SmallExceptionTrace
     SmallOutOfMemory
     SmallScratchBuffer
@@ -471,6 +472,7 @@ CX16_SAMPLES=(
     SmallChannels
     SmallScratch
     SmallCatches
+    SmallHandlers
     SmallNativeSource
 )
 # A microcontroller has no SIMD to benchmark, and Vga is a PC game. Blink is
@@ -1054,10 +1056,14 @@ build_core_native() {
 # LIB_REFS holds the -r flags for lib/ and these.
 LIB_REFS=(-r "$LIB")
 
-build_lib() {
-    local dir name refs
+build_bflat_lib() {
     echo "[bflat] lib/*.cs -> $LIB"
     "$BFLAT_DIR/bflat" build-il lib/*.cs -O --stdlib:none -r "$CORE" "${CSHARP_FLAGS[@]}" "$@" --target Shared -o "$LIB"
+}
+
+build_lib() {
+    local dir name refs
+    build_bflat_lib "$@"
     LIB_REFS=(-r "$LIB")
     for dir in libs/*/; do
         [ -d "$dir" ] || continue
@@ -1069,6 +1075,99 @@ build_lib() {
             --target Shared -o "bin/libs/$name.dll"
         LIB_REFS+=(-r "bin/libs/$name.dll")
     done
+}
+
+# An explicit try opts a sample into the SDK pass. Arena measures the raw
+# allocator layout, Guards checks an unhandled throw, and Catches tests
+# jumping across a finally. GPU kernels don't support generated handlers.
+needs_handlers() {
+    case "$1" in Arena|Guards|Catches) return 1 ;; esac
+    [[ " ${GPU_SAMPLES[*]} " != *" $1 "* ]] || return 1
+    shift
+    local files=() result
+    while [ "$1" != -- ]; do files+=("$1"); shift; done
+    # Only parse candidates. Roslyn rules out comments and inactive code
+    # (e.g. ArenaCopies has try blocks only under #if ZERO_DOTNET).
+    grep -qw try "${files[@]}" || return 1
+    result=$(dotnet bin/tools/zero-generate/zero-generate.dll --has-try "${files[@]}" "$@" "${CSHARP_FLAGS[@]}") || exit 1
+    [ "$result" = yes ]
+}
+
+# Remember the target defines for the matching handler-enabled core. Build
+# that pair once per batch, separately from the ordinary IL used by --il,
+# the proofs and programs that cannot afford larger recovery records.
+build_sample_lib() {
+    HANDLER_CORE=
+    if [ "$#" -gt 0 ]; then
+        HANDLER_FLAGS=("${@:2}")
+        build_core "$@"
+    fi
+    build_lib
+}
+
+HANDLER_DIR=bin/handlers
+handler_refs() {
+    if [ -n "$HANDLER_CORE" ]; then return; fi
+    local target=$1 reference=$CORE lib
+    local CORE=$HANDLER_DIR/ref/System.Private.CoreLib.dll LIB=$HANDLER_DIR/ref/BflatLib.dll
+    build_core "$CORE" -d ZERO_SDK
+    build_bflat_lib -d ZERO_SDK
+    "$BFLAT_DIR/bflat" build-il sdk/ZeroCSharp.Reflection/Reflect.cs -O --stdlib:none \
+        -r "$CORE" "${CSHARP_FLAGS[@]}" --target Shared -o "$HANDLER_DIR/ref/Zero.Reflection.dll"
+    HANDLER_CORE=$CORE
+    if [ "$target" != "$reference" ]; then
+        HANDLER_CORE=$HANDLER_DIR/${target#bin/}
+        build_core "$HANDLER_CORE" -d ZERO_SDK "${HANDLER_FLAGS[@]}"
+    fi
+    HANDLER_LIBS=()
+    HANDLER_REFS=(-r "$LIB")
+    for lib in "${LIB_REFS[@]:2}"; do
+        [ "$lib" = -r ] && continue
+        HANDLER_LIBS+=("$lib")
+        HANDLER_REFS+=(-r "$HANDLER_DIR/libs/${lib##*/}")
+    done
+    zero_bitcode exception-libraries "$CORE" "$HANDLER_DIR/libs" "${HANDLER_LIBS[@]}"
+}
+
+rewrite_handlers() {
+    local input=$1 output=$2
+    shift 2
+    zero_bitcode reflect "$input" "$output" "$HANDLER_DIR/ref/Zero.Reflection.dll" \
+        --exceptions --no-reflection "$@" "${HANDLER_LIBS[@]}"
+}
+
+# bflat build takes C# sources. As in the SDK, give it a small entry
+# point calling the rewritten assembly, whose name must differ from the
+# final program's. Unchanged IL (e.g. an optimized-away try) keeps
+# the direct source build, including its native exports.
+native_inputs() {
+    local name=$1 core=$2 os=$3 arch=$4 loop=${5:-} dir=$HANDLER_DIR/$1
+    local flags=(-d "$os" -d "$(echo "$arch" | tr a-z A-Z)") flag next= optimize=-O
+    # shellcheck disable=SC2207
+    NATIVE_SOURCES=($(sample_sources "$name"))
+    NATIVE_INPUTS=("${NATIVE_SOURCES[@]}" "${LIB_REFS[@]}" -r "$core")
+    for flag in ${BFLAT_EXTRA_FLAGS:-}; do
+        if [ -n "$next" ]; then flags+=("$flag"); next=; continue; fi
+        case "$flag" in
+            -O0) optimize= ;;
+            -d|--define|-r|--reference|--compiler-feature|-res|--resource) flags+=("$flag"); next=1 ;;
+        esac
+    done
+    if needs_handlers "$name" "${NATIVE_SOURCES[@]}" -- "${flags[@]}"; then
+        handler_refs "$core"
+        mkdir -p "$dir/input"
+        # shellcheck disable=SC2046
+        "$BFLAT_DIR/bflat" build-il "${NATIVE_SOURCES[@]}" "${LIB_REFS[@]}" $(sample_refs "$name") -r "$core" --stdlib:none \
+            "${CSHARP_FLAGS[@]}" ${optimize:+"$optimize"} "${flags[@]}" \
+            -o "$dir/input/$name.Program.dll"
+        rewrite_handlers "$dir/input/$name.Program.dll" "$dir/$name.Program.dll" --entry
+        if [ "$(cat "$dir/entry-mode.txt")" = wrapper ]; then
+            NATIVE_INPUTS=("$dir/Entry.cs" -r "$dir/$name.Program.dll" "${HANDLER_REFS[@]}" -r "$HANDLER_CORE")
+        fi
+    elif [ -n "$loop" ] && [ -s "$loop" ]; then
+        dir=${loop%/*}
+        NATIVE_INPUTS=("$dir/Entry.cs" -r "$dir/$name.Numeric.dll" --ldflags "$loop" "${LIB_REFS[@]}" -r "$core")
+    fi
 }
 
 # ZERO_PREINIT_LOG=<file>: native samples are built with bflat --verbose, where
@@ -1159,28 +1258,22 @@ prepare_native_loops() {
 }
 
 build_native() {
-    local name dir sources=()
+    local name
     check_bflat
     build_core "$CORE"
     build_core_native
-    build_lib
+    build_sample_lib
     for name in "$@"; do
         echo "[bflat] $name -> bin/$name"
-        dir="bin/linux-$BFLAT_ARCH/loops/$name/optimized"
-        if [ -s "$dir/loop.o" ]; then
-            sources=("$dir/Entry.cs" -r "$dir/$name.Numeric.dll" --ldflags "$dir/loop.o")
-        else
-            # shellcheck disable=SC2207
-            sources=($(sample_sources "$name"))
-        fi
+        native_inputs "$name" "$CORE" LINUX "$BFLAT_ARCH" "bin/linux-$BFLAT_ARCH/loops/$name/optimized/loop.o"
         if [ -n "${ZERO_PREINIT_LOG:-}" ]; then
             # shellcheck disable=SC2046
-            compile_sample "$name" "${sources[@]}" "${LIB_REFS[@]}" $(sample_refs "$name") -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+            compile_sample "$name" "${NATIVE_INPUTS[@]}" $(sample_refs "$name") --stdlib:none "${CSHARP_FLAGS[@]}" \
                 "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" $(unwind_flags "$name") \
                 $(link_map "bin/$name") -o "bin/$name" --verbose 2>&1 | preinit_log "$name"
         else
             # shellcheck disable=SC2046
-            compile_sample "$name" "${sources[@]}" "${LIB_REFS[@]}" $(sample_refs "$name") -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+            compile_sample "$name" "${NATIVE_INPUTS[@]}" $(sample_refs "$name") --stdlib:none "${CSHARP_FLAGS[@]}" \
                 "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" $(unwind_flags "$name") \
                 $(link_map "bin/$name") -o "bin/$name"
         fi
@@ -1215,7 +1308,29 @@ compile_bitcode() {
     local defines=()
     case "$core" in "${C64_CORE:-}" | "${CX16_CORE:-}" | "${ARM_CORE:-}") defines=(-d NO_MODULE_INITIALIZERS) ;; esac
     # BITCODE_SOURCES: a program's files instead of the sample's.
-    "$BFLAT_DIR/bflat" build-il ${BITCODE_SOURCES:-$(sample_sources "$name")} "${LIB_REFS[@]}" -r "$CORE" -O --stdlib:none "${CSHARP_FLAGS[@]}" "${defines[@]}" -o "$obj/$name.dll"
+    local sources=() input=$obj/$name.dll
+    local LIB_REFS=("${LIB_REFS[@]}")
+    # shellcheck disable=SC2207
+    sources=(${BITCODE_SOURCES:-$(sample_sources "$name")})
+    if [ -z "${BITCODE_SOURCES:-}" ] && needs_handlers "$name" "${sources[@]}" -- "${defines[@]}"; then
+        handler_refs "$core"
+        mkdir -p "$obj/input"
+        input=$obj/input/$name.dll
+    fi
+    # Web page references belong only to this program, never the shared
+    # set of rewritten libraries.
+    local extra=()
+    if [ "$core" = "$WASM_CORE" ]; then
+        # shellcheck disable=SC2207
+        extra=($(sample_refs "$name"))
+    fi
+    "$BFLAT_DIR/bflat" build-il "${sources[@]}" "${LIB_REFS[@]}" "${extra[@]}" -r "$CORE" -O --stdlib:none "${CSHARP_FLAGS[@]}" "${defines[@]}" -o "$input"
+    if [ "$input" != "$obj/$name.dll" ]; then
+        rewrite_handlers "$input" "$obj/$name.dll"
+        core=$HANDLER_CORE
+        LIB_REFS=("${HANDLER_REFS[@]}")
+    fi
+    LIB_REFS+=("${extra[@]}")
 
     compile_il_bitcode "$name" "$obj" "$core" "$optimize" "$@"
 }
@@ -1274,8 +1389,7 @@ build_wasm_ir() {
     # WASM_SIMD: only this build has wasm/simd.c linked in, so only here does
     # zerocore's PackedSimd.IsSupported say true (DOS, C64 and ARM build
     # zerocore with -d WASM too).
-    build_core "$WASM_CORE" -d WASM -d WASI -d WASM_SIMD
-    build_lib
+    build_sample_lib "$WASM_CORE" -d WASM -d WASI -d WASM_SIMD
     # simd128 is in every WebAssembly engine since 2021 (Chrome 91, Firefox 89,
     # Safari 16.4, wasmtime, Node 16.4).
     "$WASI_SDK/bin/clang" -target wasm32-wasip1 -O2 -msimd128 -Wall -Wextra -c wasm/simd.c -o bin/wasm/simd.o
@@ -1287,14 +1401,11 @@ build_wasm_ir() {
         # methods are compiled and exported for the page to call (ILC writes
         # their names to exports.txt), and it is a WASI reactor
         # (web/reactor.c), which stays loaded after Main returns.
-        local entries=() saved_refs=("${LIB_REFS[@]}")
+        local entries=()
         if [[ "$WEB_SAMPLES" == *" $name "* ]] || [ -d "web/$name" ]; then
             entries=("--generateunmanagedentrypoints:$name" "--exportsfile:$obj/exports.txt" --export-unmanaged-entrypoints)
         fi
-        # shellcheck disable=SC2207
-        LIB_REFS+=($(sample_refs "$name"))
         compile_bitcode "$name" "$obj" "$WASM_CORE" -O "${entries[@]}"
-        LIB_REFS=("${saved_refs[@]}")
         if LC_ALL=C grep -qaF llvm.sqrt.f64 "$obj/$name".*.bc; then
             for bc in "$obj/$name".*.bc; do
                 if LC_ALL=C grep -qaE 'llvm[.]sqrt[.]f64|RhpNewArrayFastAlign8' "$bc"; then
@@ -1537,11 +1648,13 @@ generate_layouts() {
 
 generate_sources() {
     generate_layouts "$@"
-    local wanted=() name
+    local wanted=() name web=
     for name in "$@"; do
         if [ -f "samples/$name.cs" ]; then wanted+=("samples/$name.cs"); fi
+        if [ -d "web/$name" ]; then web=1; fi
     done
-    [ ${#wanted[@]} -gt 0 ] || return 0
+    # A web-only build can still need zero-generate --has-try.
+    [ ${#wanted[@]} -gt 0 ] || [ -n "$web" ] || return 0
     if ! command -v dotnet >/dev/null 2>&1; then
         for name in "${wanted[@]}"; do
             if needs_generators "$name"; then
@@ -1556,6 +1669,7 @@ generate_sources() {
         cat bin/tools/zero-generate.log >&2
         exit 1
     fi
+    [ ${#wanted[@]} -gt 0 ] || return 0
     dotnet bin/tools/zero-generate/zero-generate.dll bin/gen "${wanted[@]}" -- $(find zerocore -name '*.cs' | sort) lib/*.cs || exit 1
 }
 
@@ -1575,8 +1689,7 @@ build_dos_bitcode() {
     check_bflat
     check_dos_ilc
     build_core "$CORE"
-    build_core "$DOS_CORE" -d WASM
-    build_lib
+    build_sample_lib "$DOS_CORE" -d WASM
     for name in "$@"; do
         echo "[dos]   $name -> bitcode"
         compile_bitcode "$name" "bin/dos/obj/$name" "$DOS_CORE"
@@ -1699,8 +1812,7 @@ build_c64_bitcode() {
     check_bflat
     check_dos_ilc
     build_core "$CORE"
-    build_core "$C64_CORE" -d WASM -d C64 -d MOS6502
-    build_lib
+    build_sample_lib "$C64_CORE" -d WASM -d C64 -d MOS6502
     for name in "$@"; do
         echo "[c64]   $name -> bitcode"
         # --Os: for size, not speed. The compiler then keeps one copy of each
@@ -1804,8 +1916,7 @@ build_cx16_bitcode() {
     check_dos_ilc
     build_core "$CORE"
     # No [ModuleInitializer] support, as on the C64 (zerocore/Runtime/Startup.cs).
-    build_core "$CX16_CORE" -d WASM -d MOS6502 -d NO_MODULE_INITIALIZERS
-    build_lib
+    build_sample_lib "$CX16_CORE" -d WASM -d MOS6502 -d NO_MODULE_INITIALIZERS
     for name in "$@"; do
         echo "[cx16]  $name -> bitcode"
         compile_bitcode "$name" "bin/cx16/obj/$name" "$CX16_CORE" --Os $(native_ilc_flags 6502 "$name")
@@ -1884,8 +1995,7 @@ build_arm_bitcode() {
     # volatile loads and stores (zerocore/System/Threading.cs). No
     # [ModuleInitializer] support: its startup loop would cost every
     # program ~270 bytes of flash (zerocore/Runtime/Startup.cs).
-    build_core "$ARM_CORE" -d WASM -d INTERRUPTS -d NO_MODULE_INITIALIZERS
-    build_lib
+    build_sample_lib "$ARM_CORE" -d WASM -d INTERRUPTS -d NO_MODULE_INITIALIZERS
     for name in "$@"; do
         echo "[arm]   $name -> bitcode"
         # ARM_DEBUG=1: C# lines and variables for a debugger (DWARF), at the
@@ -1900,9 +2010,8 @@ build_arm_bitcode() {
 # $1: the program; $2: its assembly.
 arm_debug_statics() {
     [ -n "${ARM_DEBUG:-}" ] || return 0
-    local libs=(bin/libs/*.dll)
-    [ -e "${libs[0]}" ] || libs=()
-    zero_bitcode debug-statics "$1" "${1%.elf}.statics.elf" "$2" "$LIB" ${libs[@]+"${libs[@]}"} "$ARM_CORE" --arm "$ARM_TOOLCHAIN"
+    # Use the exact assemblies ILC saw, including the matching runtime.
+    zero_bitcode debug-statics "$1" "${1%.elf}.statics.elf" "${2%/*}"/assemblies/*.dll --arm "$ARM_TOOLCHAIN"
 }
 
 # $1: the board; the rest: samples.
@@ -2130,26 +2239,19 @@ build_win_arm64() {
 }
 
 build_win() {
-    local name dir sources=()
+    local name
     check_bflat
     build_core "$CORE"
-    build_core "$LLP64_CORE" -d LLP64
-    build_lib
+    build_sample_lib "$LLP64_CORE" -d LLP64
     for name in "$@"; do
         echo "[bflat] $name -> $WIN_BIN/$name.exe"
         # /entry: bflat names __managed__Main, which expects argc and argv;
         # zero_start (win/start.c) makes them first. The later /entry wins.
         # /stack: the main thread's 8 MB, as on Linux and macOS and as lib/'s
         # worker threads have (lib/Threads.cs NativeThread), not 1 MB.
-        dir="bin/win-$WIN_ARCH/loops/$name/optimized"
-        if [ -s "$dir/loop.obj" ]; then
-            sources=("$dir/Entry.cs" -r "$dir/$name.Numeric.dll" --ldflags "$dir/loop.obj")
-        else
-            # shellcheck disable=SC2207
-            sources=($(sample_sources "$name"))
-        fi
+        native_inputs "$name" "$LLP64_CORE" WINDOWS "$WIN_ARCH" "bin/win-$WIN_ARCH/loops/$name/optimized/loop.obj"
         # shellcheck disable=SC2046
-        compile_sample "$name" "${sources[@]}" "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
+        compile_sample "$name" "${NATIVE_INPUTS[@]}" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os windows --arch "$WIN_ARCH" --feature Zero.Platform.Windows=true $(BFLAT_ARCH=$WIN_ARCH bflat_flags "$name") \
             --ldflags "/entry:zero_start /stack:8388608 /wrap:getenv /wrap:fopen /wrap:remove /wrap:mkdir /wrap:rmdir /wrap:rename /wrap:getcwd /wrap:chdir /wrap:socket /wrap:bind /wrap:listen /wrap:accept /wrap:connect /wrap:sendto /wrap:recvfrom /wrap:shutdown /wrap:close /wrap:setsockopt /wrap:getsockopt /wrap:getsockname /wrap:getpeername /wrap:getaddrinfo /wrap:freeaddrinfo /wrap:gethostname $WIN_OBJ/start.obj $WIN_OBJ/runtime.obj $WIN_OBJ/zerocore.obj /map:$WIN_BIN/$name.map" -o "$WIN_BIN/$name.exe"
         rm -f "$WIN_BIN/$name.pdb"
@@ -2167,20 +2269,20 @@ build_mac_objects() {
     local name
     check_bflat
     build_core "$CORE"
-    build_lib
+    build_sample_lib
     mkdir -p "$MAC_OBJ"
     for name in "$@"; do
         echo "[bflat] $name -> $MAC_OBJ/$name.o"
-        local sources=()
-        # shellcheck disable=SC2207
-        sources=($(sample_sources "$name"))
+        native_inputs "$name" "$CORE" MACOS arm64
         # shellcheck disable=SC2046
-        compile_sample "$name" "${sources[@]}" "${LIB_REFS[@]}" -r "$CORE" --stdlib:none \
+        compile_sample "$name" "${NATIVE_INPUTS[@]}" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os macos --arch arm64 -c \
             $(BFLAT_ARCH=arm64 bflat_flags "$name") -o "$MAC_OBJ/$name.o"
         # Preserve matching release IL for the Mac link step. A cheap
         # source filter avoids recompiling programs without numeric loops.
         rm -f "$MAC_OBJ/$name.dll"
+        if [[ "${NATIVE_INPUTS[0]}" == "$HANDLER_DIR/"* ]]; then continue; fi
+        local sources=("${NATIVE_SOURCES[@]}")
         if [ -z "${BFLAT_EXTRA_FLAGS:-}" ] && grep -qF Sqrt "${sources[@]}" &&
                 grep -qw struct "${sources[@]}" && grep -qw double "${sources[@]}"; then
             "$BFLAT_DIR/bflat" build-il "${sources[@]}" "${LIB_REFS[@]}" -r "$CORE" --stdlib:none \
@@ -2279,7 +2381,7 @@ build_android() {
     check_bflat
     build_core "$CORE"
     BFLAT_ARCH=arm64 CORE_NATIVE=$ANDROID_OBJ/zerocore.o build_core_native
-    build_lib
+    build_sample_lib
     # Stripped as the Linux programs are, but position-independent: Android
     # runs nothing else. A link map in bin/android/sym (link_map).
     [ -z "${KEEP_SYMBOLS:-}" ] && strip=(--no-debug-info --ldflags --strip-all)
@@ -2287,8 +2389,9 @@ build_android() {
         echo "[bflat] $name -> bin/android/$name"
         # 16 KB pages: Android 15 and later run on phones with them, and
         # Google Play asks for it; a 4 KB-page phone loads these too.
+        native_inputs "$name" "$CORE" LINUX arm64
         # shellcheck disable=SC2046
-        compile_sample "$name" $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none \
+        compile_sample "$name" "${NATIVE_INPUTS[@]}" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os linux --arch arm64 --libc bionic \
             $(BFLAT_ARCH=arm64 bflat_flags "$name") "${strip[@]}" \
             --ldflags "$ANDROID_OBJ/zerocore.o $ANDROID_OBJ/runtime.o -z max-page-size=16384" $(link_map "bin/android/$name") -o "bin/android/$name"
@@ -2423,13 +2526,13 @@ build_uefi() {
     local name
     check_bflat
     build_core "$CORE"
-    build_core "$LLP64_CORE" -d LLP64
-    build_lib
+    build_sample_lib "$LLP64_CORE" -d LLP64
     build_uefi_lib "$UEFI_OBJ"
     for name in "$@"; do
         echo "[bflat] $name -> bin/uefi/$name.efi"
+        native_inputs "$name" "$LLP64_CORE" UEFI "$BFLAT_ARCH"
         # shellcheck disable=SC2046
-        compile_sample "$name" $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
+        compile_sample "$name" "${NATIVE_INPUTS[@]}" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os uefi --arch "$BFLAT_ARCH" --feature Zero.Platform.Windows=false $(bflat_flags "$name") \
             --ldflags "$UEFI_OBJ/start.obj $UEFI_OBJ/runtime.obj $UEFI_OBJ/machine.obj $UEFI_OBJ/stack.obj $UEFI_OBJ/zerocore.obj $UEFI_OBJ/libm.lib" \
             -o "bin/uefi/$name.efi"
@@ -2446,7 +2549,7 @@ build_uefi() {
 # routines as COFF objects. $1: the payload directory.
 build_sdk_payload() {
     local dir=$1 arch
-    # Only SDK programs have generated recovery marks. Use the same
+    # Generated recovery marks need the same
     # allocator snapshot layout in the reference and every target core.
     local CORE_FLAGS=("${CORE_FLAGS[@]}" -d ZERO_SDK)
     check_bflat
@@ -2920,7 +3023,11 @@ fi
 # (Not where the macos job links objects built elsewhere: they were built
 # with the generated sources already.)
 [ -n "${MAC_OBJECTS_PREBUILT:-}" ] || generate_sources "$@"
-[ -z "$generate_only" ] || exit 0
+if [ -n "$generate_only" ]; then
+    # CI compiles the macOS objects in a separate invocation.
+    if [ "$TARGET" = mac ]; then build_bitcode_tool; fi
+    exit 0
+fi
 
 case "$TARGET" in
     wasm)   output() { echo "bin/wasm/$1.wasm"; } ;;
@@ -3235,6 +3342,7 @@ case "$TARGET" in
         BFLAT_ARCH=arm64 run android "$@"
         ;;
     uefi)
+        build_bitcode_tool
         if ! UEFI_CLANG=$(find_dos_clang); then
             echo "Error: no clang that can compile for Windows targets. Install clang (Xcode's works)." >&2
             exit 1

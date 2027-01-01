@@ -18,8 +18,12 @@ Handlers don't run in these cases:
 | SDK 0.27.0 and earlier | the SDK couldn't do it yet |
 | a [native library](../guides/libraries/build-a-native-library.html) that another program loads | the SDK rewrites handlers only in executables |
 | a program with [GPU kernels](../guides/speed/run-code-on-the-gpu.html) (`ZeroGpu`), its ordinary code included | the SDK doesn't combine the two yet |
-| a program built with bflat directly, without the SDK | the same |
+| a program compiled by invoking bflat directly | bflat alone skips the exception rewriter |
 | a project with `ZeroExceptionHandling` set to `false` | you turned them off |
+
+The repository's `build.sh` runs the SDK's rewriter for C# samples with an explicit `try`.
+For example, `./build.sh FirstPort` followed by `./run.sh FirstPort try` catches the missing file.
+GPU samples and the low-level tests `Arena`, `Guards` and `Catches` keep the behavior described here.
 
 You can turn handlers off to make a program smaller, or because it needs something that they can't be combined
 with. Set the property in the project of the executable. It then counts for the Zero libraries it uses, too:
