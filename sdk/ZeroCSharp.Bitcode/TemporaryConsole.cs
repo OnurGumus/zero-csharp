@@ -18,7 +18,8 @@ static partial class TemporaryCheck
         return call.FullName == ConsoleReadLine ? fresh.Read() : default(Value);
     }
 
-    // The input and output buffers are static storage of a fixed size, and
+    // The input and output buffers are static storage of a fixed size (the
+    // output's of a thread, native memory: OutThreadsLeaf), and
     // what is kept between two reads is numbers. The line and its builder
     // are the only objects, so nothing made in the scope outlives it.
     // read() waits with the whole thread: no other fiber runs meanwhile.
@@ -68,5 +69,12 @@ static partial class TemporaryCheck
         : FromCore(call.DeclaringType) && call.FullName is
             "System.Void System.Text.StringBuilder::.ctor()" or
             "System.Text.StringBuilder System.Text.StringBuilder::Append(System.Char)" or
-            "System.String System.Object::ToString()";
+            "System.String System.Object::ToString()" || OutThreadsLeaf(call);
+
+    // A thread's own output buffer, in native memory (zerocore's
+    // OutThreads): these copy bytes into it and write it out.
+    static bool OutThreadsLeaf(MethodReference call) => FromCore(call.DeclaringType) && call.FullName is
+        "System.Boolean System.Runtime.OutThreads::get_Any()" or
+        "System.Void System.Runtime.OutThreads::Put(System.Byte)" or
+        "System.Void System.Runtime.OutThreads::Flush()";
 }

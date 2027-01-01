@@ -304,6 +304,7 @@ public static partial class Parallel
     [UnmanagedCallersOnly]
     static unsafe void* Worker(void* job)
     {
+        System.Runtime.OutThreads.Enter();
         unsafe { Work((Job*)job); }
 #if ZERO_DOTNET
         System.Runtime.Platform.EndThread(); // the scratch arena, as the thread's end does in zero mode
@@ -389,6 +390,7 @@ static class NativeThread
             if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()
                 && !OperatingSystem.IsAndroid() && !OperatingSystem.IsWindows())
                 return pthread_create(thread, null, start, argument);
+            Out.StartingThread();
             ulong* attributes = stackalloc ulong[16];
             if (pthread_attr_init(attributes) != 0)
                 return pthread_create(thread, null, start, argument);

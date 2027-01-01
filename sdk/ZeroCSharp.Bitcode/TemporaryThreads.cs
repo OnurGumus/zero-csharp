@@ -192,16 +192,17 @@ static partial class TemporaryCheck
         // The synchronous fallback runs before Done. With a pool, publish
         // only after Run, then unlink and free the job before completing it.
         Check(pool, "Run", "Start", "Run", "Done", "Queue");
-        Check(pool, "Queue", "AddWorker", "calloc", "FailFast", "CallsInto", "Push", "write", "Wait");
-        var work = Check(pool, "Work", "read", "TakeAll", "Reverse", "Run", "Push", "write");
+        Check(pool, "Queue", "Flush", "AddWorker", "calloc", "FailFast", "CallsInto", "Push", "write", "Wait");
+        var work = Check(pool, "Work", "Enter", "read", "TakeAll", "Reverse", "Run", "Flush", "Push", "write");
         Check("Fiber", "CheckCompletionPipe", "FailFast");
         var ready = Check(pool, "Ready", "CheckCompletionPipe", "read", "TakeAll", "Reverse", "free", "Done", "Wait");
         static bool Clears(Op[] code, string name) => code.Any(i => i.OpCode.Code == Code.Stfld &&
             i.Operand is FieldDefinition f && f.Name == name && i.Previous.OpCode.Code == Code.Ldnull &&
             i.Next.Next.Operand is MethodDefinition { Name: "free" });
         if (!work.Any(i => i.Operand is MethodDefinition { Name: "Run", DeclaringType.Name: "IThreadWork" } &&
-                i.Next.Next.Operand is FieldDefinition { Name: "Done" } &&
-                i.Next.Next.Next.Next.Operand is MethodDefinition { Name: "Push" }) || !Clears(ready, "Work"))
+                i.Next.Operand is MethodDefinition { FullName: "System.Void Out::Flush()" } &&
+                i.Next.Next.Next.Operand is FieldDefinition { Name: "Done" } &&
+                i.Next.Next.Next.Next.Next.Operand is MethodDefinition { Name: "Push" }) || !Clears(ready, "Work"))
             throw Invalid(pool);
 
         // A source has a second registration independent of the worker.

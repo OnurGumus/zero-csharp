@@ -204,6 +204,7 @@ SAMPLES=(
     Formats
     Parsing
     Decimals
+    ConsoleThreads
     Cultures
     Dates
     DateParsing
@@ -247,7 +248,7 @@ SAMPLES=(
 
 # As in build.sh: several exception tests also need fibers. The pure
 # Catch.Run tests work on both WASI and the browser page.
-NOT_WASM=" Fibers Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches ExceptionTraceOff ScratchCatches SmallFormatScope Network NetworkRaces FiberOrder Processes Catches SortingRoot Leaks "
+NOT_WASM=" Fibers ConsoleThreads Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches ExceptionTraceOff ScratchCatches SmallFormatScope Network NetworkRaces FiberOrder Processes Catches SortingRoot Leaks "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
 NOT_UEFI=" Directories Network NetworkRaces Processes Leaks Faults "

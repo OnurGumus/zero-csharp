@@ -373,6 +373,7 @@ static partial class TemporaryCheck
             "System.Runtime.ObjectAllocator" => call.Name is "Get" or "Set" or "AllocateFromHeap",
             "System.Runtime.InteropServices.NativeMemory" => call.Name is "Alloc" or "Free" or "Clear" or "Fill",
             "System.Runtime.Platform" => call.Name is "pthread_key_create" or "pthread_getspecific" or "pthread_setspecific",
+            "System.Runtime.OutThreads" => OutThreadsLeaf(call),
             "System.Runtime.CompilerCache" => call.Name == "ScopeOpened",
             "System.Runtime.LeakReport" => call.Name is "get_Enabled" or "Remove",
             "System.Threading.Volatile" => call.Name is "Read" or "Write",

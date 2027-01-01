@@ -34,6 +34,7 @@ CryptoErrors|RSA without a key|.NET's RSA.Create() makes a key when one is neede
 CryptoErrors|RSA private part|as above: .NET's RSA.Create() has a private key to export
 Network|(sample)|uses lib/'s own socket members (NetworkStream.Error, TryConnect), which .NET's sockets don't have
 Tasks|(sample)|tests lib/'s tasks: on .NET's, Task.Run is the thread pool, and a continuation that blocks in a fiber call stops the program
+ConsoleThreads|(sample)|tests Out's buffer for each thread that lib/ starts; here Task.RunOnThread is .NET's Task.Run, whose threads lib/ isn't told of, so Out.Write from several at once still shares one buffer (.NET's own Console doesn't)
 Keys|(sample)|.NET's Console refuses to read keys from redirected input
 SmallKeys|(sample)|as Keys
 Certificates|no growth|objects go to the GC's heap, not to arenas (AllocateObjectsHere has no effect)
