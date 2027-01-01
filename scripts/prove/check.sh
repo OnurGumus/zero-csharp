@@ -180,10 +180,10 @@ if [[ " ${PROVE_VARIANTS:-fsharp} " == *" fsharp "* ]] && { [ -z "$spec" ] || in
         $fsc --compiling-fslib --out:"$fs/FSharp.Core.dll" \
             "$core/prelude.fs" "$core/attrs.fs" "$core/core.fs" "$core/ops.fs" "$core/local.fs" \
             "$core/event.fs" "$core/seqcore.fs" "$core/seq.fs" "$core/collections.fs" "$core/map.fs" \
-            "$core/set.fs" "$core/string.fs" "$core/option.fs" "$core/lazy.fs" "$core/nativeptr.fs" "$core/span.fs" "$core/printf.fs"
+            "$core/set.fs" "$core/string.fs" "$core/option.fs" "$core/lazy.fs" "$core/nativeptr.fs" "$core/span.fs" "$core/identity.fs" "$core/dict.fs" "$core/printf.fs"
         $fsc --define:CONTRACTS_FULL -r:"$fs/FSharp.Core.dll" --out:"$fs/Helpers.dll" "$here/specs-fs/Helpers.fs"
         $fsc --define:CONTRACTS_FULL -r:"$fs/FSharp.Core.dll" -r:"$fs/Helpers.dll" --out:"$fs/Specs.dll" \
-            "$here/specs-fs/Contracts.fs" "$here/specs-fs/Records.fs" "$here/specs-fs/Heap.fs"
+            "$here/specs-fs/Contracts.fs" "$here/specs-fs/Records.fs" "$here/specs-fs/Heap.fs" "$here/specs-fs/NullChecks.fs"
     } > "$work/fs.log" 2>&1 || { cat "$work/fs.log"; exit 2; }
     echo "== F# (zerocore for host)"
     ran=$((ran + 1))

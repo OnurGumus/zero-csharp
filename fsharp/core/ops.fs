@@ -38,6 +38,61 @@ namespace Microsoft.FSharp.Core
         [<CompiledName("Not")>]
         let inline not (value: bool) = (# "ceq" value false : bool #)
 
+        [<CompiledName("IsNullV")>]
+        let inline isNullV (value : Nullable<'T>) = not value.HasValue
+
+        [<CompiledName("NonNull")>]
+        let inline nonNull (value : 'T | null when 'T : not null and 'T : not struct) =
+            match box value with
+            | null -> raise (NullReferenceException())
+            | _ -> (# "" value : 'T #)
+
+        [<CompiledName("NonNullV")>]
+        let inline nonNullV (value : Nullable<'T>) =
+            if value.HasValue then
+                value.Value
+            else
+                raise (NullReferenceException())
+
+        [<CompiledName("NonNullQuickPattern")>]
+        let inline (|NonNullQuick|) (value : 'T | null when 'T : not null and 'T : not struct) =
+            match box value with
+            | null -> raise (NullReferenceException())
+            | _ -> (# "" value : 'T #)
+
+        [<CompiledName("NonNullQuickValuePattern")>]
+        let inline (|NonNullQuickV|) (value : Nullable<'T>) =
+            if value.HasValue then value.Value
+            else raise (NullReferenceException())
+
+        [<CompiledName("WithNull")>]
+        let inline withNull (value : 'T when 'T : not null and 'T : not struct) = (# "" value : 'T | null #)
+
+        [<CompiledName("WithNullV")>]
+        let inline withNullV (value : 'T) : Nullable<'T> = Nullable<'T>(value)
+
+        [<CompiledName("NullV")>]
+        let inline nullV<'T when 'T : struct and 'T : (new : unit -> 'T) and 'T :> ValueType>  = Nullable<'T>()
+
+        [<CompiledName("NullArgCheck")>]
+        let inline nullArgCheck (argumentName:string) (value: 'T | null when 'T : not null and 'T : not struct) =
+            match value with
+            | null -> raise (ArgumentNullException(argumentName))
+            | _ ->  (# "" value : 'T #)
+
+        [<CompiledName("DefaultIfNull")>]
+        let inline defaultIfNull defaultValue (arg: 'T | null when 'T : not null and 'T : not struct) =
+            match arg with null -> defaultValue | _ -> (# "" arg : 'T #)
+
+        [<CompiledName("DefaultIfNullV")>]
+        let inline defaultIfNullV defaultValue (arg: Nullable<'T>) =
+            if arg.HasValue then arg.Value else defaultValue
+
+        let inline isNotNull<'T when 'T: null> (value: 'T) = not (isNull value)
+
+        let limitedHash<'T when 'T: equality> limit (value: 'T) =
+            LanguagePrimitives.HashCompare.LimitedGenericHashIntrinsic limit value
+
         let Failure message = Exception(message)
 
         [<CompiledName("FailurePattern")>]
@@ -872,6 +927,42 @@ namespace Microsoft.FSharp.Core
              (^T: (static member Tan : ^T -> ^T) (value))
              when ^T : float = (retype (Math.Tan(retype value : float)) : ^T)
              when ^T : float32 = (retype (# "conv.r4" (Math.Tan((# "conv.r8" value : float #))) : float32 #) : ^T)
+
+        [<CompiledName("Asin")>]
+        let inline asin (value: ^T) : ^T =
+             (^T: (static member Asin : ^T -> ^T) (value))
+             when ^T : float = (retype (Math.Asin(retype value : float)) : ^T)
+             when ^T : float32 = (retype (MathF.Asin(retype value : float32)) : ^T)
+
+        [<CompiledName("Acos")>]
+        let inline acos (value: ^T) : ^T =
+             (^T: (static member Acos : ^T -> ^T) (value))
+             when ^T : float = (retype (Math.Acos(retype value : float)) : ^T)
+             when ^T : float32 = (retype (MathF.Acos(retype value : float32)) : ^T)
+
+        [<CompiledName("Atan")>]
+        let inline atan (value: ^T) : ^T =
+             (^T: (static member Atan : ^T -> ^T) (value))
+             when ^T : float = (retype (Math.Atan(retype value : float)) : ^T)
+             when ^T : float32 = (retype (MathF.Atan(retype value : float32)) : ^T)
+
+        [<CompiledName("Sinh")>]
+        let inline sinh (value: ^T) : ^T =
+             (^T: (static member Sinh : ^T -> ^T) (value))
+             when ^T : float = (retype (Math.Sinh(retype value : float)) : ^T)
+             when ^T : float32 = (retype (MathF.Sinh(retype value : float32)) : ^T)
+
+        [<CompiledName("Cosh")>]
+        let inline cosh (value: ^T) : ^T =
+             (^T: (static member Cosh : ^T -> ^T) (value))
+             when ^T : float = (retype (Math.Cosh(retype value : float)) : ^T)
+             when ^T : float32 = (retype (MathF.Cosh(retype value : float32)) : ^T)
+
+        [<CompiledName("Tanh")>]
+        let inline tanh (value: ^T) : ^T =
+             (^T: (static member Tanh : ^T -> ^T) (value))
+             when ^T : float = (retype (Math.Tanh(retype value : float)) : ^T)
+             when ^T : float32 = (retype (MathF.Tanh(retype value : float32)) : ^T)
 
         [<CompiledName("Atan2")>]
         let inline atan2 (y: ^T) (x: ^T) : ^U =

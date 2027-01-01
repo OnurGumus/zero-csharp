@@ -116,7 +116,7 @@ namespace Microsoft.FSharp.Core
         module HashCompare =
             let PhysicalEqualityIntrinsic (x:'T) (y:'T) : bool when 'T : not struct = objEq (box x) (box y)
             let inline PhysicalEqualityFast (x:'T) (y:'T) : bool when 'T : not struct = PhysicalEqualityIntrinsic x y
-            let PhysicalHashIntrinsic (x: 'T) : int when 'T : not struct = (box x).GetHashCode()
+            let PhysicalHashIntrinsic (x: 'T) : int when 'T : not struct = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(box x)
             let inline PhysicalHashFast (x: 'T) = PhysicalHashIntrinsic x
 
             // Arrays' elements as objects, for the element types without a
@@ -297,7 +297,16 @@ namespace Microsoft.FSharp.Core
 
             let GenericHashIntrinsic input = GenericHashParamObj fsEqualityComparerUnlimitedHashingPER (box input)
             let GenericHashWithComparerIntrinsic<'T> (comp : IEqualityComparer) (input : 'T) : int = GenericHashParamObj comp (box input)
-            let LimitedGenericHashIntrinsic (limit:int) (input:'T) = GenericHashIntrinsic input
+            type private LimitedHasher(limit: int) =
+                let mutable remaining = limit
+                interface IEqualityComparer with
+                    member this.Equals(x, y) = GenericEqualityObj false this x y
+                    member this.GetHashCode(x) =
+                        remaining <- remaining - 1
+                        if remaining > 0 then GenericHashParamObj this x else -1
+
+            let LimitedGenericHashIntrinsic (limit:int) (input:'T) =
+                GenericHashParamObj (LimitedHasher(limit)) (box input)
 
             let inline HashChar (x:char) = (# "or" (# "shl" x 16 : int #) x : int #)
             let inline HashSByte (x:sbyte) = (# "xor" (# "shl" x 8 : int #) x : int #)
@@ -1045,6 +1054,34 @@ namespace Microsoft.FSharp.Collections
                         elif n = 0 then h
                         else nth t (n - 1)
                 nth l index
+        member l.GetReverseIndex(rank: int, offset: int) = l.Length - offset - 1
+
+        member l.GetSlice(startIndex: int option, endIndex: int option) =
+            let rec skip n xs =
+                match xs with
+                | _ :: tail when n > 0 -> skip (n - 1) tail
+                | _ -> xs
+            // As in ListCollector, link only the new nodes. Keep an open
+            // slice as a shared tail and allocate once per item otherwise.
+            let rec take n xs (last: 'T list) =
+                match xs with
+                | x :: tail when n > 0 ->
+                    let next = [x]
+                    last.( :: ).1 <- next
+                    take (n - 1) tail next
+                | _ -> ()
+            let start = match startIndex with Some i when i > 0 -> i | _ -> 0
+            match endIndex with
+            | None -> skip start l
+            | Some last when last < start -> []
+            | Some last ->
+                match skip start l with
+                | [] -> []
+                | x :: tail ->
+                    let first = [x]
+                    take (last - start) tail first
+                    first
+
         static member Empty : 'T list = []
         static member Cons(head,tail) : 'T list = head :: tail
 

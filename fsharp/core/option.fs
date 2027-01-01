@@ -94,6 +94,16 @@ namespace Microsoft.FSharp.Core
         [<CompiledName("ToList")>]
         let inline toList<'T> (option: 'T option) = match option with None -> [] | Some x -> [ x ]
 
+        [<CompiledName("OfNullable")>]
+        let inline ofNullable<'T when 'T: struct and 'T: (new: unit -> 'T) and 'T :> ValueType> (value: Nullable<'T>) =
+            if value.HasValue then Some(value.GetValueOrDefault()) else None
+
+        [<CompiledName("ToNullable")>]
+        let inline toNullable<'T when 'T: struct and 'T: (new: unit -> 'T) and 'T :> ValueType> (option: 'T option) =
+            match option with
+            | Some v -> Nullable<'T>(v)
+            | None -> Nullable<'T>()
+
         [<CompiledName("OfObj")>]
         let inline ofObj<'T when 'T: null> (value: 'T) = match value with null -> None | _ -> Some value
 
@@ -187,6 +197,16 @@ namespace Microsoft.FSharp.Core
 
         [<CompiledName("ToList")>]
         let inline toList<'T> (voption: 'T voption) = match voption with ValueNone -> [] | ValueSome x -> [ x ]
+
+        [<CompiledName("OfNullable")>]
+        let inline ofNullable<'T when 'T: struct and 'T: (new: unit -> 'T) and 'T :> ValueType> (value: Nullable<'T>) =
+            if value.HasValue then ValueSome(value.GetValueOrDefault()) else ValueNone
+
+        [<CompiledName("ToNullable")>]
+        let inline toNullable<'T when 'T: struct and 'T: (new: unit -> 'T) and 'T :> ValueType> (voption: 'T voption) =
+            match voption with
+            | ValueSome v -> Nullable<'T>(v)
+            | ValueNone -> Nullable<'T>()
 
         [<CompiledName("OfObj")>]
         let inline ofObj<'T when 'T: null> (value: 'T) = match value with null -> ValueNone | _ -> ValueSome value
