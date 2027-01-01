@@ -13,6 +13,7 @@ open FSharp.Compiler.Diagnostics
 open FSharp.Compiler.Interactive.Shell
 open FSharp.Compiler.Syntax
 open FSharp.Compiler.Text
+open FSharp.Compiler.Tokenization
 
 // Emit fully qualified calls so a local operator can't change the meaning.
 // Keep each let inside its branch. A spliced lambda evaluates its argument
@@ -80,6 +81,27 @@ let private render (root: Expr) =
         | body -> emit env body
     lambda [] root
 
+// FSI defines INTERACTIVE instead of COMPILED. Give it just the active
+// source selected with the target's symbols. Tokenize from the start of the
+// file so nested conditions, comments and multiline strings keep their context.
+// Blank lines in place to preserve the parser's ranges and diagnostic positions.
+let private generatorText defines file (source: string) =
+    if not (source.Contains("#if")) then SourceText.ofString source
+    else
+        let tokenizer = FSharpSourceTokenizer(defines, Some file, None)
+        let mutable state = FSharpTokenizerLexState.Initial
+        let lines = source.Split('\n')
+        for i = 0 to lines.Length - 1 do
+            let lexer = tokenizer.CreateLineTokenizer(lines.[i].TrimEnd('\r'))
+            let rec scan hide =
+                let token, next = lexer.ScanToken state
+                state <- next
+                match token with
+                | None -> hide
+                | Some t -> scan (hide || t.TokenName = "HASH_IF" || t.ColorClass = FSharpTokenColorKind.InactiveCode)
+            if scan false then lines.[i] <- String(' ', lines.[i].Length)
+        SourceText.ofString (String.concat "\n" lines)
+
 // Isolate files from one another. The expressions within a file share
 // earlier marked bindings, so a later quotation can splice them by name.
 let private session defines =
@@ -119,9 +141,9 @@ let rec private (|CompileQuotation|_|) = function
     // Keep the outer syntax in the target source so fsc checks annotations.
     | SynExpr.Paren(expr = inner)
     | SynExpr.Typed(expr = inner) -> (|CompileQuotation|_|) inner
-    | SynExpr.App(funcExpr = SynExpr.LongIdent(longDotId = name); argExpr = arg) as call
+    | SynExpr.App(funcExpr = (SynExpr.LongIdent(longDotId = name) as marker); argExpr = arg)
         when name.LongIdent |> List.map _.idText = ["ZeroQuotation"; "compile"] ->
-        Some (arg.Range, call.Range)
+        Some (marker.Range, arg.Range)
     | _ -> None
 
 // A capitalized value is parsed as a potentially qualified name. Accept
@@ -158,15 +180,21 @@ let private transform (checker: FSharpChecker) defines file =
     // Preserve __SOURCE_DIRECTORY__, source locations and the implicit file module.
     result.AppendLine(sprintf "# 1 \"%s\"" (file.Replace('\\', '/'))) |> ignore
     let mutable cursor = 0
-    let replace (host: Lazy<FsiEvaluationSession>) id arg (r: range) =
+    let input = lazy (generatorText options.ConditionalDefines file source)
+    let replace (r: range) (code: string) =
+        result.Append(source, cursor, offset r.Start - cursor).Append(code)
+              .Append('\n', r.EndLine - r.StartLine) |> ignore
+        cursor <- offset r.End
+    let expand (host: Lazy<FsiEvaluationSession>) id (marker: range) arg =
         try
-            match evaluate host.Value text id arg with
+            match evaluate host.Value input.Value id arg with
             | Error (line, col, msg) -> error line col msg
             | Ok code ->
-                result.Append(source, cursor, offset r.Start - cursor).Append(code)
-                      .Append('\n', r.EndLine - r.StartLine) |> ignore
-                cursor <- offset r.End
-        with ex -> error r.StartLine r.StartColumn ex.Message
+                // An #if between the marker and its argument can end after
+                // the argument. Leave the intervening directives intact.
+                replace marker "("
+                replace arg (code + ")")
+        with ex -> error marker.StartLine marker.StartColumn ex.Message
 
     let rec declarations decls =
         let host = lazy (session defines)
@@ -177,9 +205,9 @@ let private transform (checker: FSharpChecker) defines file =
                 | SynModuleDecl.Let(isRecursive = recursive; bindings = bindings) ->
                     for SynBinding(headPat = pat; expr = expr; isMutable = mut) in bindings do
                         match expr, pat with
-                        | CompileQuotation(arg, call), BindingName id
+                        | CompileQuotation(marker, arg), BindingName id
                             when not recursive && not mut && not failed ->
-                            replace host id arg call
+                            expand host id marker arg
                         | CompileQuotation _, _ when not failed ->
                             error expr.Range.StartLine expr.Range.StartColumn
                                 "Use a module binding: let name = ZeroQuotation.compile expression"

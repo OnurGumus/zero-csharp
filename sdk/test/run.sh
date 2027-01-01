@@ -5607,25 +5607,47 @@ let bad = (ZeroQuotation.compile <@ 123 @> : bool)' > "$dir/Kernel.fs"
     dir=$(fixture fsquotations fsquotations-top)
     sed -i.bak 's/Include="Program.fs"/Include="Program.fs" ZeroQuotations="true"/' "$dir/fsquotations.fsproj"
     cat > "$dir/Program.fs" <<'EOF'
-let it : int = ZeroQuotation.compile <@ 1 @>
+let compiled =
+    ZeroQuotation.compile (
+#if COMPILED
+        <@ 1 @>
+#else
+        <@ 100 @>
+#endif
+    )
+let it : int =
+    ZeroQuotation.compile (
+#if INTERACTIVE
+        <@ 200 @>
+#else
+        <@ %compiled @>
+#endif
+    )
+let delta =
+    ZeroQuotation.compile
+#if CHOICE
+        <@ 2 @>
+#else
+        <@ 3 @>
+#endif
 let F = ZeroQuotation.compile <@ fun x -> x + %it @>
 #if CHOICE
 let step : int -> int = ZeroQuotation.compile <@ fun x -> (%F) x @>
 #else
 let step = (ZeroQuotation.compile <@ fun x -> x - %it @> : int -> int)
 #endif
-Out.Line("result ", int64 (step (Kernel.run 1)))
+Out.Line("result ", int64 (step (Kernel.run 1) + delta))
 EOF
     if ! run_in "$dir" quotes-top build -c Release ||
-       [ "$("$(exe "$dir/bin/Release/$TFM/fsquotations")" | tr -d '\r')" != "result 39" ]; then
+       [ "$("$(exe "$dir/bin/Release/$TFM/fsquotations")" | tr -d '\r')" != "result 42" ]; then
         fail "$name" "top-level program with two marked files"; return
     fi
     # Only OtherFlags changes between builds. Both passes must switch branches.
     exe=$(exe "$dir/bin/Release/$TFM/fsquotations")
     if ! run_in "$dir" quotes-define build -c Release -p:OtherFlags=--define:CHOICE ||
-       [ "$("$exe" | tr -d '\r')" != "result 41" ] ||
+       [ "$("$exe" | tr -d '\r')" != "result 43" ] ||
        ! run_in "$dir" quotes-undefine build -c Release -p:OtherFlags=-d:OTHER ||
-       [ "$("$exe" | tr -d '\r')" != "result 39" ]; then
+       [ "$("$exe" | tr -d '\r')" != "result 42" ]; then
         fail "$name" "changing compiler definitions did not select the correct quotation"; return
     fi
     pass "$name"
