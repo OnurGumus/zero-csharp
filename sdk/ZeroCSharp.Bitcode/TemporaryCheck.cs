@@ -303,7 +303,7 @@ static partial class TemporaryCheck
             yield return op;
     }
 
-    static ParameterDefinition? LoadedParameter(MethodDefinition method, Op load)
+    internal static ParameterDefinition? LoadedParameter(MethodDefinition method, Op load)
     {
         if (load.OpCode.Code is Code.Ldarg or Code.Ldarg_S) return (ParameterDefinition)load.Operand;
         if (load.OpCode.Code is not (>= Code.Ldarg_0 and <= Code.Ldarg_3)) return null;
@@ -311,7 +311,7 @@ static partial class TemporaryCheck
         return index < 0 ? null : method.Parameters[index];
     }
 
-    static int Local(Op op) => op.OpCode.Code switch
+    internal static int Local(Op op) => op.OpCode.Code switch
     {
         Code.Ldloc_0 or Code.Stloc_0 => 0,
         Code.Ldloc_1 or Code.Stloc_1 => 1,

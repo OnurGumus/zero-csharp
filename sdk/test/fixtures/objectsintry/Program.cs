@@ -21,6 +21,11 @@ Hidden.ByReference(provider);
 Hidden.Aliased(provider);
 Hidden.AliasedGeneric(() => provider.CreateScope());
 Visible.Around(provider, true);
+Visible.BeforeFinally<string>(provider, true, "old");
+Visible.Earlier(provider);
+Visible.Inspect(provider);
+Visible.Overwrite(provider, false);
+Visible.Overwrite(provider, true);
 Visible.Early(provider, "early", true);
 await Visible.EarlyAsync(provider, "later");
 await Visible.Branches(provider, "branch", false);
@@ -324,6 +329,135 @@ static class Visible
         catch { Console.WriteLine($"{(string)s_kept} {(string)((Label)found).Text} {(string)row[0]}"); }
     }
 
+    static object Property { get; set; }
+    static object s_text;
+
+    interface IHolder { IServiceScope Scope { get; } }
+    sealed class Holder(IServiceScope scope) : IHolder { public IServiceScope Scope { get; } = scope; }
+    static IServiceScope s_current, s_fallback;
+    static IServiceScope Selected
+    {
+        get { return s_current ?? s_fallback; }
+    }
+
+    // Both the field-backed properties and the cast refer to the same earlier scope.
+    public static void Earlier(ServiceProvider provider)
+    {
+        object earlier = provider.CreateScope();
+        s_current = s_fallback = Current = (IServiceScope)earlier;
+        var holder = new Holder(Current);
+        try
+        {
+            Property = holder.Scope;
+            object selected = Selected;
+            if (selected != null) s_kept = selected;
+            object saved = Current;
+            if (saved != null) Property = saved;
+        }
+        finally
+        {
+            object copy = (IServiceScope)earlier;
+            if (copy != null) s_kept = copy;
+        }
+        if (!ReferenceEquals(Property, earlier) || !ReferenceEquals(s_kept, earlier))
+            throw new Exception("Lost the earlier scope");
+        Property = s_kept = s_current = s_fallback = Current = null;
+        ((IDisposable)earlier).Dispose();
+    }
+
+    // The using and lock introduce finally blocks outside the one that reads the row.
+    public static void BeforeFinally<T>(ServiceProvider provider, bool some, object text)
+    {
+        var all = new[] { provider.CreateScope() };
+        using var stream = new System.IO.MemoryStream();
+        var previous = new Wrapper(provider.CreateScope());
+        object single = provider.CreateScope();
+        using var scope = all[0];
+        var row = new object[1];
+        lock (row)
+        {
+            try
+            {
+                row[0] = some ? single : null;
+                s_kept = previous;
+                var session = new Wrapper(all[0]);
+                Property = new Wrapper(session.Scope);
+                s_text = (T)text;
+            }
+            finally
+            {
+                Console.WriteLine($"{((IServiceScope)row[0]).ServiceProvider != null} " +
+                    $"{((Wrapper)s_kept).Name} {((Wrapper)Property).Name} {(string)s_text}");
+            }
+        }
+        ((IDisposable)single).Dispose();
+        previous.Scope.Dispose();
+    }
+
+    static void Store(ref object kept, object inspect, object value)
+    {
+        // This helper has already been rewritten when Inspect is checked.
+        try
+        {
+            object copy = value;
+            if (inspect == null) throw new Exception();
+            kept = copy;
+        }
+        finally { s_text = "done"; }
+    }
+
+    public static void Inspect(ServiceProvider provider)
+    {
+        object kept = null;
+        try
+        {
+            object made = provider.CreateScope();
+            object other;
+            try { other = provider.CreateScope(); }
+            finally { other = "value"; }
+            Store(ref kept, made, other);
+            throw new Exception();
+        }
+        catch { Console.WriteLine(kept); }
+    }
+
+    // Neither a write followed by a throw nor a value overwritten on
+    // both exits from the cleanup reaches the field store.
+    public static void Overwrite(ServiceProvider provider, bool some)
+    {
+        object other = null;
+        try
+        {
+            try { other = provider.CreateScope(); }
+            finally
+            {
+                if (some) other = "yes";
+                else other = "no";
+            }
+            s_kept = other;
+            try { other = "before"; }
+            finally
+            {
+                try { s_text = "inside"; }
+                finally { other = provider.CreateScope(); }
+                other = "after";
+            }
+            s_kept = other;
+            try
+            {
+                if (some)
+                {
+                    other = provider.CreateScope();
+                    throw new Exception();
+                }
+                other = "safe";
+            }
+            finally { if (some) other = "also safe"; }
+            s_kept = other;
+        }
+        catch { }
+    }
+
     // The variable gets a scope only after it was stored.
     public static void Early(ServiceProvider provider, object value, bool some)
     {
@@ -368,12 +502,17 @@ static class Visible
         catch { Console.WriteLine((string)s_kept); }
     }
 
-    // T is a scope here, but going through a list of them stores none.
+    static bool ReadProvider<T>(ref readonly T scope) where T : IServiceScope => scope.ServiceProvider != null;
+    static bool HasProvider<T>(in T scope) where T : IServiceScope => scope.ServiceProvider != null;
+
+    // Neither passing a scope by readonly reference nor iterating the list saves it.
     public static void CloseAll<T>(List<T> all) where T : struct, IServiceScope
     {
         var array = all.ToArray();
+        var first = array[0];
         try
         {
+            if (!HasProvider(in first) || !ReadProvider(in first)) throw new Exception();
             array[0] = array[1];
             T? last = null;
             foreach (var scope in all) { last = scope; scope.Dispose(); }
