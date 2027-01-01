@@ -29,6 +29,13 @@ public static class SocketTestHooks
     // and before it takes the Catch.Run's record.
     public static delegate*<void> BetweenCloseSteps;
 
+    // Socket, at the end of a call on it, before it gives up the number.
+    public static delegate*<void> BeforeLeave;
+
+    // Socket, once the last call on it has left, before that call looks
+    // whether there is a number to close.
+    public static delegate*<void> AfterLastLeave;
+
     // Socket, given an address of another family than its own, before it looks
     // whether it's in dual mode: a Close from another thread can come now.
     public static delegate*<void> OtherFamily;

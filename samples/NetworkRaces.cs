@@ -550,7 +550,94 @@ public static class Program
         Section("Renew and Catch.Run's ownership");
     }
 
-    // ---- 8. Renew keeps a disabled linger's time ----
+    // ---- 8. Renew while a call on another thread uses the old number ----
+
+    static SocketError s_received;
+    static int s_left; // a call under test has left the socket
+
+    static void ReceiveOnAnotherThread(int fd)
+    {
+        if (Interlocked.Exchange(ref s_armed, 0) != 1)
+            return;
+        _ = Task.RunOnThread(() =>
+        {
+            Span<byte> buffer = stackalloc byte[16];
+            s_socket!.Receive(buffer, SocketFlags.None, out s_received);
+            Raise(ref s_closed);
+        });
+        for (int i = 0; i < 5000 && SocketTestHooks.Busy(s_socket!) == 0; i++)
+            Fiber.Sleep(1);
+        Fiber.Sleep(50); // it has the old number now, and waits on it
+        unsafe { SocketTestHooks.BeforeLeave = &TakeTheOldNumber; } // SAFETY: a static method
+    }
+
+    // In that call, before it leaves: a new socket gets the lowest number
+    // that is free, which the call's own mustn't be.
+    static void TakeTheOldNumber()
+    {
+        SocketTestHooks.BeforeLeave = null;
+        WaitFor(ref s_left, 5000);
+        s_other = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        s_otherNumber = (int)s_other.Handle;
+    }
+
+    // Renew looked once whether a call used the socket, then closed the old
+    // number. A call that entered in between went on with it: a number the
+    // system could have given to another socket by then.
+    static void RenewWhileReceiving()
+    {
+        s_socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        s_old = (int)s_socket.Handle;
+        Volatile.Write(ref s_closed, 0);
+        Volatile.Write(ref s_left, 1);
+        RenewAsAnotherReceives();
+        CheckRenewed("Renew while another thread receives");
+    }
+
+    static void RenewAsAnotherReceives()
+    {
+        unsafe { SocketTestHooks.AfterRenewCreate = &ReceiveOnAnotherThread; } // SAFETY: a static method
+        Volatile.Write(ref s_armed, 1);
+        SocketTestHooks.Renew(s_socket!);
+        SocketTestHooks.AfterRenewCreate = null;
+    }
+
+    // The same, and a third call: it was the last to leave when it did, and
+    // looks for a number to close only once Renew has left it one. The
+    // receive has that number by then.
+    static void RenewBetweenCalls()
+    {
+        s_socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        s_old = (int)s_socket.Handle;
+        Volatile.Write(ref s_closed, 0);
+        Volatile.Write(ref s_left, 0);
+        unsafe { SocketTestHooks.AfterLastLeave = &RenewInLeave; } // SAFETY: a static method
+        s_socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        Raise(ref s_left);
+        CheckRenewed("Renew while one call leaves and another receives");
+    }
+
+    static void RenewInLeave()
+    {
+        SocketTestHooks.AfterLastLeave = null;
+        RenewAsAnotherReceives();
+    }
+
+    static void CheckRenewed(string name)
+    {
+        bool ended = WaitFor(ref s_closed, 5000);
+        Check($"the call was woken ({s_received})", ended && s_received == SocketError.OperationAborted);
+        Check($"its number was still open ({s_old}, next {s_otherNumber})", s_otherNumber != s_old);
+        Check("the socket has its new number", (int)s_socket!.Handle >= 0 && (int)s_socket.Handle != s_old);
+        using var next = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        Check($"the old number was closed after the call ({s_old}, next {next.Handle})", (int)next.Handle == s_old);
+        SocketTestHooks.BeforeLeave = null;
+        s_other?.Dispose();
+        s_socket.Dispose();
+        Section(name);
+    }
+
+    // ---- 9. Renew keeps a disabled linger's time ----
 
     static void RenewKeepsLinger()
     {
@@ -569,7 +656,7 @@ public static class Program
         Section("Renew and the linger time");
     }
 
-    // ---- 9. Closed while it looks at an address of the other family ----
+    // ---- 10. Closed while it looks at an address of the other family ----
 
     static Socket? s_looking;
 
@@ -651,6 +738,8 @@ public static class Program
         RenewWhileTaken();
         RenewWhileClosing();
         RenewKeepsOwnership();
+        RenewWhileReceiving();
+        RenewBetweenCalls();
         RenewKeepsLinger();
         ClosedBeforeDualMode();
         CancelLookup();

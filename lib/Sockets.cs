@@ -176,6 +176,9 @@ public partial class Socket : IDisposable
     // number a Close left for the last of them to close (see Close).
     int _busy;
     int _closeLater = -1;
+    // The same for the number Renew replaced. -1: none; Renewing: a Renew is at work.
+    int _replaced = -1;
+    const int Renewing = -2;
     internal readonly ObjectHome Home = ObjectHome.Here(); // for what it makes on first use
 
     /// <summary>A socket for the family, type and protocol. Failing throws a SocketException.</summary>
@@ -493,6 +496,35 @@ public partial class Socket : IDisposable
     // else uses or is closing this one. Fails if no socket can be made.
     internal SocketError Renew()
     {
+        // One at a time, and not while a call still uses the number the last
+        // one replaced: there is room to remember one.
+        if (System.Threading.Interlocked.CompareExchange(ref _replaced, Renewing, -1) != -1)
+            return SocketError.Success;
+        SocketError error = Renew(out int replaced);
+        // A call on another thread may have entered since Renew looked, and
+        // use the old number. Then, as after a Close, it is woken and gives
+        // up, and the last such call closes the number (Leave). Closed here,
+        // the system could give the number to another socket, which that call
+        // would then read or write.
+        if (replaced >= 0)
+            Fiber.Closing.Add(replaced);
+        System.Threading.Interlocked.Exchange(ref _replaced, replaced);
+        if (replaced < 0)
+            return error;
+        if (System.Threading.Volatile.Read(ref _busy) == 0)
+        {
+            CloseReplaced();
+            return error;
+        }
+        SocketNative.WakeAll();
+        Fiber.CancelIO(replaced); // this thread's waiters wake at once
+        return error;
+    }
+
+    // replaced: the number the new socket took the place of, open still, or -1.
+    SocketError Renew(out int replaced)
+    {
+        replaced = -1;
         int old = Number;
         if (old < 0 || _bound || System.Threading.Volatile.Read(ref _busy) != 0 || System.Threading.Volatile.Read(ref _closeLater) >= 0)
             return SocketError.Success;
@@ -523,7 +555,7 @@ public partial class Socket : IDisposable
             SocketNative.CloseHandle(fd);
             return SocketError.Success;
         }
-        SocketNative.CloseHandle(old);
+        replaced = old;
         return SocketError.Success;
     }
 
@@ -713,9 +745,32 @@ public partial class Socket : IDisposable
     // Catch.Run asked.
     internal void Leave(Catch.Ticket used)
     {
+#if ZERO_TEST_HOOKS
+        if (SocketTestHooks.BeforeLeave != null)
+            unsafe { SocketTestHooks.BeforeLeave(); } // SAFETY: a test's static method
+#endif
         Catch.DoneUsing(used);
-        if (System.Threading.Interlocked.Decrement(ref _busy) == 0 && System.Threading.Volatile.Read(ref _closeLater) >= 0)
+        if (System.Threading.Interlocked.Decrement(ref _busy) != 0)
+            return;
+#if ZERO_TEST_HOOKS
+        if (SocketTestHooks.AfterLastLeave != null)
+            unsafe { SocketTestHooks.AfterLastLeave(); } // SAFETY: a test's static method
+#endif
+        // _busy again, once there is a number to close: a call may have begun
+        // since, before Close or Renew took the number away, and have it.
+        // One that begins after that can't, so the last of them closes it.
+        if (System.Threading.Volatile.Read(ref _closeLater) >= 0 && System.Threading.Volatile.Read(ref _busy) == 0)
             CloseNow();
+        if (System.Threading.Volatile.Read(ref _replaced) >= 0 && System.Threading.Volatile.Read(ref _busy) == 0)
+            CloseReplaced();
+    }
+
+    // Closes the number Renew replaced, once: by Renew or the last Leave.
+    void CloseReplaced()
+    {
+        int fd = System.Threading.Volatile.Read(ref _replaced);
+        if (fd >= 0 && System.Threading.Interlocked.CompareExchange(ref _replaced, -1, fd) == fd)
+            SocketNative.CloseHandle(fd);
     }
 
     void CloseNow()
