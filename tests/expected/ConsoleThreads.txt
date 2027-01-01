@@ -2,5 +2,6 @@
 PASS short lines
 PASS lines longer than the first buffer
 PASS lines of 5000 characters
-PASS standard error from several threads
+PASS standard error from two threads
+PASS a signal handler prints too
 Held back until the program ends.

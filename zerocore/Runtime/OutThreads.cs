@@ -43,6 +43,7 @@ namespace System.Runtime
             internal int Length;    // not written yet
             internal int Used;      // 1: a running thread's
             internal int ToError;   // 1: for standard error
+            internal int Busy;      // 1: Put or Flush is at work on it
         }
 
         // Room for a line; a longer one goes out in pieces. The system gives
@@ -54,6 +55,12 @@ namespace System.Runtime
         // its text goes. Each byte is written at once.
         private const int DirectError = 1;
 
+        // Busy is for a signal handler that prints on the thread it stopped: in
+        // the middle of Put or Flush it leaves the block alone, and its text
+        // goes out at once, as for a thread without a block. One thread sees
+        // its own steps in order, so Busy needs no Interlocked; Volatile keeps
+        // the compiler from moving Length's use out of it.
+
         private static int s_state;  // 0: no thread yet, 1: a thread is setting this up, 2: ready
         private static nuint s_key;  // the thread's Block
         private static nint s_first; // Block*
@@ -61,7 +68,8 @@ namespace System.Runtime
         // False at build time where there are no threads, so that those
         // targets have none of this.
         internal static bool Any => (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()
-            || OperatingSystem.IsAndroid() || OperatingSystem.IsWindows()) && s_state == 2;
+            || OperatingSystem.IsAndroid() || OperatingSystem.IsWindows())
+            && Volatile.Read(ref s_state) == 2; // and so s_key: a host's thread may be the one that asks
 
         // Before a thread is started, on the thread that starts it. What that
         // one has printed comes before anything the new one prints.
@@ -189,9 +197,21 @@ namespace System.Runtime
                     return;
                 }
                 Block* block = (Block*)mine;
-                if (block->Length == Capacity)
+                if (Volatile.Read(ref block->Busy) != 0)
+                {
+                    Platform.write(block->ToError != 0 ? 2 : 1, &b, 1);
+                    return;
+                }
+                Volatile.Write(ref block->Busy, 1);
+                int length = Volatile.Read(ref block->Length);
+                if (length == Capacity)
+                {
                     Write(block);
-                ((byte*)block->Bytes)[block->Length++] = b;
+                    length = 0;
+                }
+                ((byte*)block->Bytes)[length] = b;
+                Volatile.Write(ref block->Length, length + 1);
+                Volatile.Write(ref block->Busy, 0);
             }
         }
 
@@ -201,8 +221,15 @@ namespace System.Runtime
             {
                 // SAFETY: this thread's block, if it has one.
                 nint mine = (nint)Platform.pthread_getspecific(s_key);
-                if (mine > DirectError && ((Block*)mine)->Length != 0)
-                    Write((Block*)mine);
+                if (mine <= DirectError)
+                    return;
+                Block* block = (Block*)mine;
+                if (Volatile.Read(ref block->Busy) != 0)
+                    return; // what the handler stopped goes on with it
+                Volatile.Write(ref block->Busy, 1);
+                if (Volatile.Read(ref block->Length) != 0)
+                    Write(block);
+                Volatile.Write(ref block->Busy, 0);
             }
         }
 
@@ -213,10 +240,11 @@ namespace System.Runtime
                 // SAFETY: the bytes up to Length are filled.
                 byte* from = (byte*)block->Bytes;
                 int left = block->Length;
+                int to = block->ToError != 0 ? 2 : 1;
                 block->Length = 0;
                 while (left > 0)
                 {
-                    nint wrote = Platform.write(block->ToError != 0 ? 2 : 1, from, (nuint)left);
+                    nint wrote = Platform.write(to, from, (nuint)left);
                     if (wrote <= 0)
                         return;
                     from += wrote;
