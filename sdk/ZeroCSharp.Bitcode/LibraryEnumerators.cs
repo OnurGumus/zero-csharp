@@ -1,4 +1,4 @@
-// During SDK packaging, register the local held by a synchronous
+// For the SDK and handler-enabled samples, register the local held by a synchronous
 // foreach/use with the active recovery mark. Keep the original finally
 // for normal exits. Iterator state machines instead own their enumerators
 // across calls and are disposed by the consuming loop.
@@ -16,11 +16,19 @@ static class LibraryEnumerators
         string refs = Path.Combine(payload, "ref");
         string core = Path.Combine(refs, "System.Private.CoreLib.dll");
         string fs = Path.Combine(refs, "fsharp");
+        Rewrite(core, Directory.GetFiles(payload, "System.Private.CoreLib.dll", SearchOption.AllDirectories)
+            .Concat([Path.Combine(refs, "BflatLib.dll"), Path.Combine(fs, "FSharp.Core.dll")]));
+        File.Copy(core, Path.Combine(fs, "System.Runtime.dll"), true);
+        File.Copy(Path.Combine(fs, "FSharp.Core.dll"), Path.Combine(refs, "FSharp.Core.dll"), true);
+    }
+
+    public static void Rewrite(string core, IEnumerable<string> paths)
+    {
+        string refs = Path.GetDirectoryName(Path.GetFullPath(core))!;
         using var resolver = new DefaultAssemblyResolver();
         resolver.AddSearchDirectory(refs);
-        resolver.AddSearchDirectory(fs);
-        foreach (var path in Directory.GetFiles(payload, "System.Private.CoreLib.dll", SearchOption.AllDirectories)
-            .Concat([Path.Combine(refs, "BflatLib.dll"), Path.Combine(fs, "FSharp.Core.dll")]))
+        resolver.AddSearchDirectory(Path.Combine(refs, "fsharp"));
+        foreach (var path in paths.Distinct())
         {
             using var module = CompilerCaches.ReadWithSymbols(path, resolver);
             using var dependency = module.Name == "System.Private.CoreLib.dll" ? null : ModuleDefinition.ReadModule(core);
@@ -132,7 +140,5 @@ static class LibraryEnumerators
             CompilerCaches.WriteWithSymbols(module, path + ".new");
             File.Move(path + ".new", path, true);
         }
-        File.Copy(core, Path.Combine(fs, "System.Runtime.dll"), true);
-        File.Copy(Path.Combine(fs, "FSharp.Core.dll"), Path.Combine(refs, "FSharp.Core.dll"), true);
     }
 }

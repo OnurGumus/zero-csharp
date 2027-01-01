@@ -43,6 +43,7 @@ static class Program
         if (!Once(s => s.Count())) return 8;
         if (!Once(s => s.Select(x => x.Length).ToList())) return 9;
         if (!Once(s => s.Count(x => throw new FormatException()))) return 10;
+        if (!Once(s => s.Any(x => throw new FormatException()))) return 20;
         var first = new Rows();
         if (first.First() != "row" || first.Disposals != 1) return 11;
         // The inner Dispose throws. It must not run twice, and the

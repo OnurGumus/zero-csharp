@@ -29,8 +29,11 @@ BFLAT_EXTRA_FLAGS= ./build.sh --uefi Hello Files SmallHandlers
 test ! -e bin/tools/zero-bitcode
 export BFLAT_EXTRA_FLAGS='--define=DEMO --no-optimization'
 if command -v dotnet >/dev/null 2>&1; then
-    ./build.sh --uefi SmallHandlers
+    # Reuse the SDK's tests for library loops that must dispose on a throw.
+    cp sdk/test/fixtures/sequencecleanup/Program.cs samples/OrderedCollections.cs
+    ./build.sh --uefi SmallHandlers OrderedCollections
     ./run.sh --uefi SmallHandlers | diff -u tests/expected/SmallHandlers.txt -
+    ./run.sh --uefi OrderedCollections | grep -x PASS
 else
     if ./build.sh --uefi SmallHandlers >"$work/build.log" 2>&1; then
         echo "FAIL SmallHandlers built without the rewriter" >&2

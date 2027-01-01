@@ -89,6 +89,7 @@ static class Program
                zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR pico2|r4 QEMU.elf [BOARD.elf BOARD.uf2] [--arm DIR]
                zero-bitcode arm-ir FILE.ll...
                zero-bitcode library-enumerators PAYLOAD
+               zero-bitcode library-enumerators CORE.dll LIB.dll [TARGET-CORE.dll]
                zero-bitcode compiler-caches CORE.dll OUTDIR ASSEMBLY.dll...
                zero-bitcode temporary-contracts BflatLib.dll OUTPUT [DATA.dll SQLITE.dll POSTGRES.dll] [COMPRESSION.dll [HTTP.dll]] [MEMORYCACHE.dll] [LOGGING.dll]
                zero-bitcode check-temporary ASSEMBLY.dll... [--references REFERENCE.dll...]
@@ -261,6 +262,9 @@ static class Program
                         .Any(file => TemporaryCheck.Run(file, references: references) != 0) ? 1 : 0;
                 case "library-enumerators" when args.Length == 2:
                     LibraryEnumerators.Rewrite(args[1]);
+                    return 0;
+                case "library-enumerators" when args.Length is 3 or 4:
+                    LibraryEnumerators.Rewrite(args[1], args[1..]);
                     return 0;
                 case "compiler-caches":
                     CompilerCaches.Command(args[1..]);

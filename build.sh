@@ -1156,6 +1156,9 @@ handler_refs() {
         HANDLER_CORE=$HANDLER_DIR/${target#bin/}
         build_core "$HANDLER_CORE" -d ZERO_SDK "${HANDLER_FLAGS[@]}"
     fi
+    # Register library foreach loops for cleanup on a throw. Limit this
+    # pass to the fresh copies for this build, even if other targets exist.
+    zero_bitcode library-enumerators "$CORE" "$LIB" "$HANDLER_CORE"
     HANDLER_LIBS=()
     HANDLER_REFS=(-r "$LIB")
     for lib in "${LIB_REFS[@]:2}"; do
