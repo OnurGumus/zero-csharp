@@ -11,6 +11,10 @@
 #define INDIRECT
 #define KEPT
 #endif
+#if BOX_USING || BOX_HOLDER_ARRAY || BOX_FACTORY_ARRAY || BOX_SERVICE || BOX_INTERFACE
+#define INDIRECT
+#define KEPT
+#endif
 #if BOX_PARTIAL || BOX_DISPOSE || BOX_HELPER_FIELD || BOX_PROPERTY_ARRAY
 #define INDIRECT
 #define KEPT
@@ -57,7 +61,7 @@ sealed class Indirect
         }
     }
 #endif
-#if BOX_DISPOSE
+#if BOX_DISPOSE || BOX_USING
     sealed class Reader : IDisposable
     {
         public object[] Row = new object[1];
@@ -66,19 +70,32 @@ sealed class Indirect
 
     static void RecoverDispose(ServiceProvider provider)
     {
+#if BOX_USING
+        using var reader = new Reader();
+#else
         var reader = new Reader();
         try
+#endif
         {
             object made = provider.CreateScope();
             lock (reader) reader.Row[0] = provider != null ? made : null;
             throw new InvalidOperationException();
         }
+#if BOX_DISPOSE
         finally { reader.Dispose(); }
+#endif
     }
 #endif
 #if BOX_HELPER_FIELD
     void Save(ref object unused, object value) => _boxed = value;
 #endif
+#if BOX_SERVICE
+    static void Save(ref object kept, ServiceScope value) => kept = value;
+#elif BOX_INTERFACE
+    static void Save(ref object kept, IServiceScope value) => kept = value;
+#endif
+    sealed class Group(IServiceScope[] scopes) { public IServiceScope[] Scopes => scopes; }
+    static T[] OpenArray<T>(Func<T> open) => new[] { open() };
     static Func<IServiceProvider> s_read;
     static void Save(Func<IServiceProvider> read) => s_read = read;
     static Func<IServiceProvider> Identity(Func<IServiceProvider> read) => read;
@@ -186,8 +203,14 @@ sealed class Indirect
             if (made != null) _boxed = made;
 #elif BOX_CLEANUP
             RecoverFinally(provider);
-#elif BOX_DISPOSE
+#elif BOX_DISPOSE || BOX_USING
             RecoverDispose(provider);
+#elif BOX_INTERFACE || BOX_SERVICE
+            Save(ref _boxed, provider.CreateScope());
+#elif BOX_HOLDER_ARRAY
+            Property = new Group(Several(provider));
+#elif BOX_FACTORY_ARRAY
+            Property = OpenArray(() => provider.CreateScope());
 #elif BOX_HELPER_FIELD
             Save(ref s_boxed, provider.CreateScope());
 #elif BOX_PROPERTY_ARRAY
@@ -323,8 +346,10 @@ sealed class Indirect
         catch
 #endif
         {
-#if BOX_PROPERTY_ARRAY
+#if BOX_PROPERTY_ARRAY || BOX_FACTORY_ARRAY
             _ = ((IServiceScope[])Property)[0].ServiceProvider;
+#elif BOX_HOLDER_ARRAY
+            _ = ((Group)Property).Scopes[0].ServiceProvider;
 #elif BOX_PROPERTY
             _ = ((IServiceScope)Property).ServiceProvider;
 #elif SCOPE_FIELD

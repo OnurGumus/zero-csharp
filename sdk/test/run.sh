@@ -1576,7 +1576,8 @@ test_injection() {
                 BOX_OUT BOX_REF BOX_FINALLY BOX_PROPERTY BOX_SESSION BOX_RETRY BOX_GETTER \
                 BOX_INNER_FINALLY BOX_GENERIC_CAST BOX_TAKEN BOX_FORWARD BOX_ARRAY_WRAPPER \
                 BOX_RECAST BOX_RECAST_GETTER BOX_FRESH BOX_LAZY BOX_CLEANUP \
-                BOX_DISPOSE BOX_HELPER_FIELD BOX_PROPERTY_ARRAY BOX_CHAIN BOX_PARTIAL; do
+                BOX_DISPOSE BOX_HELPER_FIELD BOX_PROPERTY_ARRAY BOX_CHAIN BOX_PARTIAL \
+                BOX_USING BOX_HOLDER_ARRAY BOX_FACTORY_ARRAY BOX_INTERFACE BOX_SERVICE; do
         # Release keeps the values on the stack.
         case $kind in BOX_LOCAL|BOX_SETTER|BOX_BRANCH|BOX_BETWEEN|BOX_READ) app=Release ;; *) app=Debug ;; esac
         if run_in "$dir" "injection-$kind" build -c "$app" -p:Case="$kind" ||

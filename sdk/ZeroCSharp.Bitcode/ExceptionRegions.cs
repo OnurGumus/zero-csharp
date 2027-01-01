@@ -526,7 +526,9 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             try
             {
                 return method.Resolve()?.Parameters[index] is { IsIn: true, IsOut: false } parameter &&
-                    parameter.CustomAttributes.Any(a => a.AttributeType.FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute");
+                    parameter.CustomAttributes.Any(a => a.AttributeType.FullName is
+                        "System.Runtime.CompilerServices.IsReadOnlyAttribute" or
+                        "System.Runtime.CompilerServices.RequiresLocationAttribute");
             }
             catch (AssemblyResolutionException) { return false; }
         }
@@ -540,8 +542,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             return call.Parameters.Any(p =>
             {
                 var type = ParameterType(p.ParameterType, call);
-                return (HidesScope(type) || ConstrainedToScope(type)) && AnyScope(Argument(op, p.Index)) &&
-                    MayStoreArgument(op, p.Index);
+                return (HidesScope(type) || ServiceScope(type) || ServiceScopeInterface(type) || ConstrainedToScope(type)) &&
+                    AnyScope(Argument(op, p.Index)) && MayStoreArgument(op, p.Index);
             });
         }
 
@@ -573,8 +575,16 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 foreach (var use in body.Instructions)
                 {
                     var code = use.OpCode.Code;
-                    if (code is Code.Jmp or Code.Ldarga or Code.Ldarga_S or Code.Starg or Code.Starg_S) return true;
-                    if (code is Code.Ldloca or Code.Ldloca_S && copies.Contains(TemporaryCheck.Local(use))) return true;
+                    if (code is Code.Jmp or Code.Starg or Code.Starg_S) return true;
+                    // A struct receiver is passed by address even to read
+                    // scope.ServiceProvider. The provider is not the scope.
+                    if (code is Code.Ldarga or Code.Ldarga_S ||
+                        code is Code.Ldloca or Code.Ldloca_S && copies.Contains(TemporaryCheck.Local(use)))
+                    {
+                        if (!ReadsProvider(use.Next)) return true;
+                        continue;
+                    }
+                    if (ReadsProvider(use)) continue;
                     if (code is Code.Pop or Code.Dup or Code.Ceq or Code.Cgt_Un ||
                         use.OpCode.FlowControl == FlowControl.Cond_Branch) continue;
                     var input = stacks[use];
@@ -588,6 +598,10 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 }
             } while (copies.Count != count);
             return false;
+
+            static bool ReadsProvider(Op op) => op.OpCode.Code is Code.Call or Code.Callvirt &&
+                op.Operand is MethodReference { Name: "get_ServiceProvider", Parameters.Count: 0, DeclaringType: var owner } &&
+                (ServiceScope(owner) || ServiceScopeInterface(owner));
         }
 
         bool TakesObject(ParameterDefinition p, IMethodSignature call) => Runtime.serviceScope != null &&
@@ -719,8 +733,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     type = (TypeReference)value.Operand;
                     break;
                 // new Wrapper(provider.CreateScope()), or with a variable that gets its scope in the same try.
-                case Code.Newobj when arrays == 0:
-                    return ProtectedRange(value) is { } region && Opened(value, region);
+                case Code.Newobj:
+                    return ProtectedRange(value) is { } region && Opened(value, region, arrays);
                 case Code.Newarr or Code.Ldelema when arrays > 0:
                     type = (TypeReference)value.Operand;
                     arrays--;
@@ -798,7 +812,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     return NamesScope(value, arrays) &&
                         (Any(Makers(value), arrays) || Makers(value).Any(from => Made(from, region, [])));
                 case Code.Newobj:
-                    return ((IMethodSignature)value.Operand).Parameters.Any(p => Any(Argument(value, p.Index), 0));
+                    return ((IMethodSignature)value.Operand).Parameters.Any(p => Any(Argument(value, p.Index), arrays));
                 case Code.Ldelem_Ref or Code.Ldelem_Any:
                     return Any(Makers(value, 1), arrays + 1);
                 case Code.Ldloc or Code.Ldarg:
@@ -847,13 +861,18 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 !method.Parameters.Any(p => p.ParameterType is GenericInstanceType func &&
                     (func is { Namespace: "Microsoft.FSharp.Core", Name: "FSharpFunc`2" } ||
                         func.Namespace == "System" && func.Name.StartsWith("Func`", StringComparison.Ordinal)) &&
-                    func.GenericArguments[^1].FullName == method.ReturnType.FullName);
+                    Carries(method.ReturnType, func.GenericArguments[^1]));
+
+            // T[] OpenArray<T>(Func<T> open) invokes a factory for its elements.
+            static bool Carries(TypeReference result, TypeReference item) =>
+                result.FullName == item.FullName || result is ArrayType array && Carries(array.ElementType, item);
         }
 
         // Debug can spill the result of a field selection (a ?? b) to a
         // local and branch to a common return. Calls may create a new scope.
         static bool ReadsFields(MethodDefinition? method) =>
-            method is { IsGetter: true, HasBody: true, IsVirtual: false } &&
+            method is { IsGetter: true, HasBody: true } &&
+            (!method.IsVirtual || method.IsFinal || method.DeclaringType.IsSealed) &&
             method.Body.Instructions.All(op => op.OpCode.Code is
                 Code.Nop or Code.Ldarg_0 or Code.Ldfld or Code.Ldsfld or Code.Ret or Code.Ldnull or
                 Code.Dup or Code.Pop or Code.Br or Code.Br_S or Code.Brtrue or Code.Brtrue_S or
@@ -1001,12 +1020,18 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                         Last(Index(h.HandlerStart), Index(h.HandlerEnd)) == null) continue;
                     bool needsInput = false;
                     for (var op = h.HandlerStart; op != h.HandlerEnd; op = op.Next)
-                        if (op.OpCode == Endfinally)
+                        if (op.OpCode == Endfinally && !NestedExit(h, Index(op)))
                             needsInput |= Trace(Index(op), h.HandlerStart);
                     if (!needsInput) return true;
                 }
                 return false;
             }
+
+            // An inner endfinally resumes in the outer handler. Only the
+            // outer handler's own exits reach the destination of this leave.
+            bool NestedExit(ExceptionHandler outer, int end) => source.ExceptionHandlers.Any(h =>
+                h.HandlerType == ExceptionHandlerType.Finally && Index(h.HandlerStart) > Index(outer.HandlerStart) &&
+                Index(h.HandlerStart) <= end && end < Index(h.HandlerEnd));
 
             int? Last(int start, int end)
             {
@@ -1072,12 +1097,11 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             }
             return inner;
 
-            static bool CleanupOnly(ExceptionHandler h)
+            bool CleanupOnly(ExceptionHandler h)
             {
                 if (h.HandlerType != ExceptionHandlerType.Finally) return false;
-                // A reference using tests the same local for null before
-                // disposing it. An unconditional reader.Dispose() in a
-                // handwritten finally may observe a scope opened in its try.
+                // Even a compiler-generated using can run application code
+                // that reads a field or array written inside a nested lock.
                 var ops = new List<Op>();
                 for (var op = h.HandlerStart; op != h.HandlerEnd; op = op.Next)
                 {
@@ -1090,14 +1114,25 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                         { OpCode.Code: Code.Ldloc } load, var call, { OpCode.Code: Code.Endfinally } end]
                         when guard.Operand == end =>
                         call.Operand is MethodReference { Name: "Exit", DeclaringType.FullName: "System.Threading.Monitor" } ||
-                        test.Operand == load.Operand && Dispose(call),
-                    [{ OpCode.Code: Code.Ldloca }, { OpCode.Code: Code.Constrained }, var call,
-                        { OpCode.Code: Code.Endfinally }] => Dispose(call),
-                    [{ OpCode.Code: Code.Ldloca }, var call, { OpCode.Code: Code.Endfinally }] => Dispose(call),
+                        test.Operand == load.Operand && Dispose(load, call),
+                    [{ OpCode.Code: Code.Ldloca } load, { OpCode.Code: Code.Constrained }, var call,
+                        { OpCode.Code: Code.Endfinally }] => Dispose(load, call),
+                    [{ OpCode.Code: Code.Ldloca } load, var call, { OpCode.Code: Code.Endfinally }] => Dispose(load, call),
                     _ => false
                 };
 
-                static bool Dispose(Op op) => op.Operand is MethodReference { Name: "Dispose", Parameters.Count: 0 };
+                bool Dispose(Op load, Op call)
+                {
+                    if (call.Operand is not MethodReference { Name: "Dispose", Parameters.Count: 0 }) return false;
+                    var type = ((VariableDefinition)load.Operand).VariableType;
+                    if (ServiceScope(type)) return true;
+                    // A user subclass can override Dispose. Require a concrete
+                    // library allocation, not just a library-typed local.
+                    if (type.Scope.Name is not ("BflatLib" or "System.Private.CoreLib")) return false;
+                    return Stores[load.Operand].SelectMany(store => Makers(store)).ToArray() is [var value] &&
+                        value.OpCode == Newobj && value.Operand is MethodReference ctor &&
+                        ctor.DeclaringType.Scope.Name == type.Scope.Name;
+                }
             }
         }
 

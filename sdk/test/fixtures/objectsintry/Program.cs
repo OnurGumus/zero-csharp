@@ -332,6 +332,8 @@ static class Visible
     static object Property { get; set; }
     static object s_text;
 
+    interface IHolder { IServiceScope Scope { get; } }
+    sealed class Holder(IServiceScope scope) : IHolder { public IServiceScope Scope { get; } = scope; }
     static IServiceScope s_current, s_fallback;
     static IServiceScope Selected
     {
@@ -343,8 +345,10 @@ static class Visible
     {
         object earlier = provider.CreateScope();
         s_current = s_fallback = Current = (IServiceScope)earlier;
+        var holder = new Holder(Current);
         try
         {
+            Property = holder.Scope;
             object selected = Selected;
             if (selected != null) s_kept = selected;
             object saved = Current;
@@ -431,6 +435,14 @@ static class Visible
                 else other = "no";
             }
             s_kept = other;
+            try { other = "before"; }
+            finally
+            {
+                try { s_text = "inside"; }
+                finally { other = provider.CreateScope(); }
+                other = "after";
+            }
+            s_kept = other;
             try
             {
                 if (some)
@@ -490,6 +502,7 @@ static class Visible
         catch { Console.WriteLine((string)s_kept); }
     }
 
+    static bool ReadProvider<T>(ref readonly T scope) where T : IServiceScope => scope.ServiceProvider != null;
     static bool HasProvider<T>(in T scope) where T : IServiceScope => scope.ServiceProvider != null;
 
     // Neither passing a scope by readonly reference nor iterating the list saves it.
@@ -499,7 +512,7 @@ static class Visible
         var first = array[0];
         try
         {
-            if (!HasProvider(in first)) throw new Exception();
+            if (!HasProvider(in first) || !ReadProvider(in first)) throw new Exception();
             array[0] = array[1];
             T? last = null;
             foreach (var scope in all) { last = scope; scope.Dispose(); }
