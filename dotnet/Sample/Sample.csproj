@@ -18,7 +18,7 @@
          character code there, as zerocore's invariant culture does (with ICU,
          .NET's compares by language rules). The samples that name cultures
          need ICU, whose cultures zerocore's tables come from. -->
-    <InvariantGlobalization Condition="'$(Sample)' != 'Cultures' and '$(Sample)' != 'Locales' and '$(Sample)' != 'Sorting'">true</InvariantGlobalization>
+    <InvariantGlobalization Condition="'$(Sample)' != 'Cultures' and '$(Sample)' != 'CollationThreads' and '$(Sample)' != 'Locales' and '$(Sample)' != 'Sorting'">true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../samples/$(SampleFile).cs" />
