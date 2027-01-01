@@ -116,6 +116,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         }
     }
 
+    // Calls can refer to helpers already outlined by this pass.
+    readonly Dictionary<MethodDefinition, MethodBody> originalBodies = [];
     readonly MethodReference? finish = services != null ? Helper(module, lib, "Finish") : null;
     readonly TypeDefinition? serviceScope = services?.GetType("Microsoft.Extensions.DependencyInjection.ServiceScope");
     readonly MethodReference protect = Helper(module, lib, "Protect");
@@ -396,6 +398,7 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             method.DebugInformation.SequencePoints.Clear();
             method.DebugInformation.Scope = null;
             method.CustomDebugInformations.Clear();
+            if (Runtime.serviceScope != null) pass.originalBodies.Add(method, source);
             method.Body = new MethodBody(method) { InitLocals = true };
             var state = new VariableDefinition((TypeReference?)stateType ?? frame);
             method.Body.Variables.Add(state);
@@ -514,7 +517,19 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         bool ScopeByReference(IMethodSignature call) =>
             call.Parameters.Any(p => p.ParameterType is ByReferenceType byref &&
                 (ContainsScope(byref.ElementType, (call as MethodReference)?.DeclaringType, call) ||
-                 ConstrainedToScope(ParameterType(byref.ElementType, call))));
+                 ConstrainedToScope(ParameterType(byref.ElementType, call)) && !ReadOnly(call, p.Index)));
+
+        // A MemberRef does not carry the callee's parameter attributes.
+        static bool ReadOnly(IMethodSignature call, int index)
+        {
+            if (call is not MethodReference method) return false;
+            try
+            {
+                return method.Resolve()?.Parameters[index] is { IsIn: true, IsOut: false } parameter &&
+                    parameter.CustomAttributes.Any(a => a.AttributeType.FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute");
+            }
+            catch (AssemblyResolutionException) { return false; }
+        }
 
         // Interlocked.Exchange(ref _kept, provider.CreateScope()): an object argument
         // next to a reference to an object.
@@ -531,10 +546,9 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         }
 
         // Store(ref kept, inspect, value) can look at a scope without keeping it.
-        // Allow the call only if we can account for every use of its writable
-        // references. Forwarding a reference, aliasing it or an unknown source
-        // for the write all leave open that the scope gets through.
-        static bool MayStoreArgument(Op op, int argument)
+        // Follow the argument itself. A helper can keep it in a field or
+        // pass it to another method even if it never touches the reference.
+        bool MayStoreArgument(Op op, int argument)
         {
             if (op.Operand is not MethodReference call ||
                 call.DeclaringType.FullName == "System.Threading.Interlocked") return true;
@@ -544,42 +558,36 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             if (target is not { HasBody: true } ||
                 op.OpCode == Callvirt && target.IsVirtual && !target.IsFinal && !target.DeclaringType.IsSealed) return true;
 
-            var stacks = FindStacks(target.Body);
-            var visited = new HashSet<int>();
-            foreach (var use in target.Body.Instructions)
-            {
-                // A write to an argument could change what a later load supplies.
-                if (use.OpCode.Code is Code.Starg or Code.Starg_S or Code.Ldarga or Code.Ldarga_S or Code.Jmp) return true;
-                var top = stacks[use];
-                var input = top;
-                for (int i = 0; i < TemporaryCheck.Pops(use) && input != null; i++, input = input.Below)
-                {
-                    if (!input.Makers.Any(load => TemporaryCheck.LoadedParameter(target, load)?.ParameterType is ByReferenceType)) continue;
-                    if (use.OpCode.Code is Code.Ldind_Ref or Code.Ldobj or Code.Initobj or Code.Pop) continue;
-                    if (i != 1 || use.OpCode.Code is not (Code.Stind_Ref or Code.Stobj) ||
-                        top!.Makers.Any(MaySupply)) return true;
-                }
-            }
-            return false;
+            var body = pass.originalBodies.GetValueOrDefault(target, target.Body);
+            var stacks = FindStacks(body);
+            var copies = new HashSet<int>();
+            bool Supplies(Op load) => TemporaryCheck.LoadedParameter(target, load)?.Index == argument ||
+                copies.Contains(TemporaryCheck.Local(load));
 
-            // Debug can spill the value into a local. Check every assignment
-            // to it, including both arms of a branch. An alias can write too.
-            bool MaySupply(Op load)
+            // Revisit loads preceding a store on a loop back edge. A local
+            // copy is safe only if every use is itself an inspection.
+            int count;
+            do
             {
-                if (load.OpCode.Code is Code.Ldstr or Code.Ldnull) return false;
-                if (TemporaryCheck.LoadedParameter(target, load) is { } p) return p.Index == argument;
-                if (load.OpCode.Code is not (>= Code.Ldloc_0 and <= Code.Ldloc_3 or Code.Ldloc or Code.Ldloc_S)) return true;
-                int slot = TemporaryCheck.Local(load);
-                if (!visited.Add(slot)) return false;
-                foreach (var op in target.Body.Instructions)
+                count = copies.Count;
+                foreach (var use in body.Instructions)
                 {
-                    if (TemporaryCheck.Local(op) != slot) continue;
-                    if (op.OpCode.Code is Code.Ldloca or Code.Ldloca_S) return true;
-                    if (op.OpCode.Code is >= Code.Stloc_0 and <= Code.Stloc_3 or Code.Stloc or Code.Stloc_S &&
-                        stacks[op]?.Makers.Any(MaySupply) != false) return true;
+                    var code = use.OpCode.Code;
+                    if (code is Code.Jmp or Code.Ldarga or Code.Ldarga_S or Code.Starg or Code.Starg_S) return true;
+                    if (code is Code.Ldloca or Code.Ldloca_S && copies.Contains(TemporaryCheck.Local(use))) return true;
+                    if (code is Code.Pop or Code.Dup or Code.Ceq or Code.Cgt_Un ||
+                        use.OpCode.FlowControl == FlowControl.Cond_Branch) continue;
+                    var input = stacks[use];
+                    for (int i = TemporaryCheck.Pops(use); i > 0 && input != null; i--, input = input.Below)
+                    {
+                        if (!input.Makers.Any(Supplies)) continue;
+                        if (code is >= Code.Stloc_0 and <= Code.Stloc_3 or Code.Stloc or Code.Stloc_S)
+                            copies.Add(TemporaryCheck.Local(use));
+                        else return true;
+                    }
                 }
-                return false;
-            }
+            } while (copies.Count != count);
+            return false;
         }
 
         bool TakesObject(ParameterDefinition p, IMethodSignature call) => Runtime.serviceScope != null &&
@@ -661,7 +669,8 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
         // binding. An indexer's last argument is the value being stored.
         bool StoresProperty(Op op) => Runtime.serviceScope != null &&
             op.Operand is MethodReference { Name: ['s', 'e', 't', '_', ..], Parameters.Count: > 0 } &&
-            ProtectedRange(op) is { } region && Makers(op).Any(value => Opened(value, region));
+            ProtectedRange(op) is { } region &&
+            Makers(op).Any(value => Opened(value, region) || Opened(value, region, arrays: 1));
 
         bool AnyScope(IReadOnlyCollection<Op> values) =>
             values.Any(value => NamesScope(value) || NamesScope(value, 1) || HoldsScope(value));
@@ -831,18 +840,35 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                 if (type.Scope.Name is "System.Private.CoreLib" or "BflatLib" or "FSharp.Core" &&
                     (WrappedResult(method) || type.Name == "Nullable`1" ||
                         type.Namespace == "System.Collections.Generic" && method.Name is "get_Item" or "get_Current")) return true;
-                try { return OnlyLoads(method.Resolve()); }
+                try { return ReadsFields(method.Resolve()); }
                 catch (AssemblyResolutionException) { return false; }
             }
             return method.ReturnType.ContainsGenericParameter && method.Name is not ("GetResult" or "Invoke") &&
-                !method.Parameters.Any(p => p.ParameterType is GenericInstanceType { Namespace: "System" } func &&
-                    func.Name.StartsWith("Func`", StringComparison.Ordinal) && func.GenericArguments[^1].FullName == method.ReturnType.FullName);
+                !method.Parameters.Any(p => p.ParameterType is GenericInstanceType func &&
+                    (func is { Namespace: "Microsoft.FSharp.Core", Name: "FSharpFunc`2" } ||
+                        func.Namespace == "System" && func.Name.StartsWith("Func`", StringComparison.Ordinal)) &&
+                    func.GenericArguments[^1].FullName == method.ReturnType.FullName);
         }
+
+        // Debug can spill the result of a field selection (a ?? b) to a
+        // local and branch to a common return. Calls may create a new scope.
+        static bool ReadsFields(MethodDefinition? method) =>
+            method is { IsGetter: true, HasBody: true, IsVirtual: false } &&
+            method.Body.Instructions.All(op => op.OpCode.Code is
+                Code.Nop or Code.Ldarg_0 or Code.Ldfld or Code.Ldsfld or Code.Ret or Code.Ldnull or
+                Code.Dup or Code.Pop or Code.Br or Code.Br_S or Code.Brtrue or Code.Brtrue_S or
+                Code.Brfalse or Code.Brfalse_S or >= Code.Ldloc_0 and <= Code.Stloc_3 or
+                Code.Ldloc or Code.Ldloc_S or Code.Stloc or Code.Stloc_S);
 
         static bool Getter(Op call) => call.Operand is MethodReference { Name: ['g', 'e', 't', '_', ..] };
 
-        static bool ConstrainedToScope(TypeReference type) =>
-            type is GenericParameter { HasConstraints: true } own && own.Constraints.Any(c => ServiceScopeInterface(c.ConstraintType));
+        // Follow T : U, U : IServiceScope, without examining a container's
+        // type arguments. A List<T>.Enumerator is not itself a scope.
+        static bool ConstrainedToScope(TypeReference type, HashSet<GenericParameter>? seen = null)
+        {
+            if (type is not GenericParameter { HasConstraints: true } p || !(seen ??= []).Add(p)) return false;
+            return p.Constraints.Any(c => ServiceScopeInterface(c.ConstraintType) || ConstrainedToScope(c.ConstraintType, seen));
+        }
 
         // A reference local can hide a scope as an object or in a wrapper
         // of its own class. In an async method, locals are fields.
@@ -919,31 +945,52 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             var key = (from, Blocks[index], region);
             if (reaching.TryGetValue(key, out var found)) return found;
             reaching.Add(key, found = []);
-            var seen = new HashSet<int>();
-            var pending = new Stack<int>([Blocks[index]]);
-            while (pending.TryPop(out int block))
-            {
-                if (!seen.Add(block)) continue;
-                var first = source.Instructions[block];
-                if (block > 0 && FallsThrough(first.Previous)) Before(block - 1);
-                foreach (var jump in Jumps[first])
-                {
-                    int at = Index(jump);
-                    if (jump.OpCode != Leave || !OverwrittenInFinally(at, block)) Before(at);
-                }
-                // An exception can come from anywhere in the try.
-                foreach (var h in source.ExceptionHandlers)
-                    if (h.HandlerStart == first || h.FilterStart == first)
-                    {
-                        int start = Index(h.TryStart);
-                        found.UnionWith(all.Where(at => start <= at && at < Index(h.TryEnd)).Select(at => source.Instructions[at]));
-                        if (region.Contains(start)) pending.Push(start);
-                    }
-            }
+            Trace(index, null);
             return found;
 
-            // Work backwards through the cleanups a leave runs, outermost
-            // first. A write on every exit hides the value before the leave.
+            // On a normal leave, only paths through the cleanup that reach
+            // its entry without a write can use the value at that leave.
+            // The exceptional entries from elsewhere in the try do not
+            // resume at this leave's destination.
+            bool Trace(int at, Op? entry)
+            {
+                var seen = new HashSet<int>();
+                var pending = new Stack<int>();
+                if (entry == null) pending.Push(Blocks[at]);
+                else Before(at);
+                bool needsInput = false;
+                while (pending.TryPop(out int block))
+                {
+                    if (!seen.Add(block)) continue;
+                    var first = source.Instructions[block];
+                    if (first == entry) needsInput = true;
+                    else if (block > 0 && FallsThrough(first.Previous)) Before(block - 1);
+                    foreach (var jump in Jumps[first])
+                    {
+                        int origin = Index(jump);
+                        if (jump.OpCode != Leave || !OverwrittenInFinally(origin, block)) Before(origin);
+                    }
+                    if (first == entry) continue;
+                    // An exception can come from anywhere in the try.
+                    foreach (var h in source.ExceptionHandlers)
+                        if (h.HandlerStart == first || h.FilterStart == first)
+                        {
+                            int start = Index(h.TryStart);
+                            found.UnionWith(all.Where(i => start <= i && i < Index(h.TryEnd)).Select(i => source.Instructions[i]));
+                            if (region.Contains(start)) pending.Push(start);
+                        }
+                }
+                return needsInput;
+
+                void Before(int instruction)
+                {
+                    if (!region.Contains(instruction)) return;
+                    if (Last(Blocks[instruction], instruction + 1) is { } store) found.Add(source.Instructions[store]);
+                    else pending.Push(Blocks[instruction]);
+                }
+            }
+
+            // Work backwards through the cleanups a leave runs, outermost first.
             bool OverwrittenInFinally(int at, int target)
             {
                 foreach (var nested in regions)
@@ -952,15 +999,11 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
                     var h = nested.Handlers[0];
                     if (h.HandlerType != ExceptionHandlerType.Finally ||
                         Last(Index(h.HandlerStart), Index(h.HandlerEnd)) == null) continue;
-                    bool overwritten = true;
+                    bool needsInput = false;
                     for (var op = h.HandlerStart; op != h.HandlerEnd; op = op.Next)
                         if (op.OpCode == Endfinally)
-                        {
-                            int end = Index(op);
-                            if (Last(Blocks[end], end) == null) overwritten = false;
-                            Before(end);
-                        }
-                    if (overwritten) return true;
+                            needsInput |= Trace(Index(op), h.HandlerStart);
+                    if (!needsInput) return true;
                 }
                 return false;
             }
@@ -969,12 +1012,6 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             {
                 int i = all.FindLastIndex(at => at < end);
                 return i >= 0 && all[i] >= start ? all[i] : null;
-            }
-            void Before(int at)
-            {
-                if (!region.Contains(at)) return;
-                if (Last(Blocks[at], at + 1) is { } store) found.Add(source.Instructions[store]);
-                else pending.Push(Blocks[at]);
             }
         }
 
@@ -1038,13 +1075,29 @@ sealed class ExceptionRegions(ModuleDefinition module, ModuleDefinition core, Mo
             static bool CleanupOnly(ExceptionHandler h)
             {
                 if (h.HandlerType != ExceptionHandlerType.Finally) return false;
+                // A reference using tests the same local for null before
+                // disposing it. An unconditional reader.Dispose() in a
+                // handwritten finally may observe a scope opened in its try.
+                var ops = new List<Op>();
                 for (var op = h.HandlerStart; op != h.HandlerEnd; op = op.Next)
-                    if (op.OpCode.Code is not (Code.Nop or Code.Ldloc or Code.Ldloca or Code.Brfalse or
-                        Code.Constrained or Code.Endfinally) &&
-                        op.Operand is not MethodReference { Name: "Dispose", Parameters.Count: 0 } and
-                            not MethodReference { Name: "Exit", DeclaringType.FullName: "System.Threading.Monitor" })
-                        return false;
-                return true;
+                {
+                    if (op.OpCode != Nop) ops.Add(op);
+                    if (ops.Count > 5) return false;
+                }
+                return ops switch
+                {
+                    [{ OpCode.Code: Code.Ldloc } test, { OpCode.Code: Code.Brfalse } guard,
+                        { OpCode.Code: Code.Ldloc } load, var call, { OpCode.Code: Code.Endfinally } end]
+                        when guard.Operand == end =>
+                        call.Operand is MethodReference { Name: "Exit", DeclaringType.FullName: "System.Threading.Monitor" } ||
+                        test.Operand == load.Operand && Dispose(call),
+                    [{ OpCode.Code: Code.Ldloca }, { OpCode.Code: Code.Constrained }, var call,
+                        { OpCode.Code: Code.Endfinally }] => Dispose(call),
+                    [{ OpCode.Code: Code.Ldloca }, var call, { OpCode.Code: Code.Endfinally }] => Dispose(call),
+                    _ => false
+                };
+
+                static bool Dispose(Op op) => op.Operand is MethodReference { Name: "Dispose", Parameters.Count: 0 };
             }
         }
 

@@ -489,8 +489,8 @@ the scope. Follow these rules when a handler needs the scope:
   build even if the handler never reads the property.
 - **Return a new scope by value.** Passing a scope by `ref` or `out` can leave the caller with a
   closed scope if the helper throws. If you pass a scope as an `object` alongside a `ref object`,
-  the build checks whether the helper can write it through the reference. If the build cannot
-  inspect the helper, it rejects the call.
+  the build checks whether the helper can save it or pass it on. If the build cannot inspect
+  the helper, it rejects the call.
 - **Don't hide a `ServiceScope` in an `object`.** A helper that returns a scope as an `object` can
   hide it from the check. A `catch` can then close the scope before you use it. Accessing its
   `ServiceProvider` throws `ObjectDisposedException` and its services are gone.
