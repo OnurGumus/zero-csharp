@@ -21,6 +21,9 @@ Hidden.ByReference(provider);
 Hidden.Aliased(provider);
 Hidden.AliasedGeneric(() => provider.CreateScope());
 Visible.Around(provider, true);
+Visible.BeforeFinally<string>(provider, true, "old");
+Visible.Earlier(provider);
+Visible.Inspect(provider);
 Visible.Early(provider, "early", true);
 await Visible.EarlyAsync(provider, "later");
 await Visible.Branches(provider, "branch", false);
@@ -322,6 +325,81 @@ static class Visible
             throw new Exception();
         }
         catch { Console.WriteLine($"{(string)s_kept} {(string)((Label)found).Text} {(string)row[0]}"); }
+    }
+
+    static object Property { get; set; }
+    static object s_text;
+
+    // Both the field-backed property and the cast refer to the same older scope.
+    public static void Earlier(ServiceProvider provider)
+    {
+        object earlier = provider.CreateScope();
+        Current = (IServiceScope)earlier;
+        try
+        {
+            object saved = Current;
+            if (saved != null) Property = saved;
+        }
+        finally
+        {
+            object copy = (IServiceScope)earlier;
+            if (copy != null) s_kept = copy;
+        }
+        if (!ReferenceEquals(Property, earlier) || !ReferenceEquals(s_kept, earlier))
+            throw new Exception("Lost the earlier scope");
+        Property = s_kept = Current = null;
+        ((IDisposable)earlier).Dispose();
+    }
+
+    // The using and lock introduce finally blocks outside the one that reads the row.
+    public static void BeforeFinally<T>(ServiceProvider provider, bool some, object text)
+    {
+        var all = new[] { provider.CreateScope() };
+        using var stream = new System.IO.MemoryStream();
+        var previous = new Wrapper(provider.CreateScope());
+        object single = provider.CreateScope();
+        using var scope = all[0];
+        var row = new object[1];
+        lock (row)
+        {
+            try
+            {
+                row[0] = some ? single : null;
+                s_kept = previous;
+                var session = new Wrapper(all[0]);
+                Property = new Wrapper(session.Scope);
+                s_text = (T)text;
+            }
+            finally
+            {
+                Console.WriteLine($"{((IServiceScope)row[0]).ServiceProvider != null} " +
+                    $"{((Wrapper)s_kept).Name} {((Wrapper)Property).Name} {(string)s_text}");
+            }
+        }
+        ((IDisposable)single).Dispose();
+        previous.Scope.Dispose();
+    }
+
+    static void Store(ref object kept, object inspect, object value)
+    {
+        object copy = value;
+        if (inspect == null) throw new Exception();
+        kept = copy;
+    }
+
+    public static void Inspect(ServiceProvider provider)
+    {
+        object kept = null;
+        try
+        {
+            object made = provider.CreateScope();
+            object other;
+            try { other = provider.CreateScope(); }
+            finally { other = "value"; }
+            Store(ref kept, made, other);
+            throw new Exception();
+        }
+        catch { Console.WriteLine(kept); }
     }
 
     // The variable gets a scope only after it was stored.

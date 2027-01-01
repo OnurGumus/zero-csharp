@@ -1572,7 +1572,10 @@ test_injection() {
                 BOX_BRANCH BOX_BEFORE BOX_POINTER BOX_POINTED BOX_CLOSED BOX_MADE \
                 BOX_THROW BOX_BETWEEN BOX_JAGGED BOX_CAST BOX_ALIAS_IF BOX_ALIAS_CALL BOX_STEP_ALIAS \
                 BOX_WRAPPER BOX_WRAPPED BOX_HELD BOX_WHOLE BOX_CONDITION BOX_READ BOX_STEP_GENERIC BOX_CONSTRAINT \
-                BOX_TYPED BOX_ITEM BOX_FIRST BOX_LOCK BOX_PASSED BOX_DELEGATE BOX_RAW BOX_ALL; do
+                BOX_TYPED BOX_ITEM BOX_FIRST BOX_LOCK BOX_PASSED BOX_DELEGATE BOX_RAW BOX_ALL \
+                BOX_OUT BOX_REF BOX_FINALLY BOX_PROPERTY BOX_SESSION BOX_RETRY BOX_GETTER \
+                BOX_INNER_FINALLY BOX_GENERIC_CAST BOX_TAKEN BOX_FORWARD BOX_ARRAY_WRAPPER \
+                BOX_RECAST BOX_RECAST_GETTER BOX_FRESH BOX_LAZY BOX_CLEANUP; do
         # Release keeps the values on the stack.
         case $kind in BOX_LOCAL|BOX_SETTER|BOX_BRANCH|BOX_BETWEEN|BOX_READ) app=Release ;; *) app=Debug ;; esac
         if run_in "$dir" "injection-$kind" build -c "$app" -p:Case="$kind" ||
@@ -1622,6 +1625,15 @@ let refused (kept: obj[]) =
         failwith "after"
     with _ -> Console.WriteLine "handled"
 refused (Array.zeroCreate 1)
+#endif
+#if PROPERTY
+let mutable kept: obj = null
+let refused () =
+    try
+        kept <- provider.CreateScope()
+        failwith "after"
+    with _ -> Console.WriteLine(isNull (kept :?> IServiceScope).ServiceProvider)
+refused ()
 #endif
 #if TUPLE
 let openBoth () = (provider.CreateScope() :> IServiceScope), DateTime.Now.Year
@@ -1691,9 +1703,9 @@ let own (kept: IServiceScope[]) =
 own (Array.zeroCreate 2)
 EOF
     if ! run_in "$dir" injection-fsarray run || ! grep -q "after 55annANNTrue5" "$LOG" || ! grep -q "own scopes" "$LOG"; then fail "$name" "an F# array of objects in a try failed"; return; fi
-    for kind in BRANCH FLIPPED ELEMENT NAMED TUPLE OPTION; do
+    for kind in BRANCH FLIPPED ELEMENT NAMED TUPLE OPTION PROPERTY; do
         if run_in "$dir" "injection-fsarray-$kind" build -p:DefineConstants="$kind" || ! grep -q 'ZERO039.*refused.*ServiceScope' "$LOG"; then
-            fail "$name" "a scope from a branch went into an F# array ($kind)"; return
+            fail "$name" "an F# store of a scope was accepted ($kind)"; return
         fi
     done
     # The same in C#, which stores with another instruction.
