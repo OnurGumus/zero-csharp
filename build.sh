@@ -1086,16 +1086,17 @@ needs_handlers() {
     local name=$1 files=() result tool=bin/tools/zero-generate/zero-generate.dll
     shift
     while [ "$1" != -- ]; do files+=("$1"); shift; done
+    shift # -- separates the source paths from the compiler flags
     # Only parse candidates. Roslyn rules out comments and inactive code
     # (e.g. ArenaCopies has try blocks only under #if ZERO_DOTNET).
     grep -qw try "${files[@]}" || return 1
     if [ ! -f "$tool" ] || ! command -v dotnet >/dev/null 2>&1; then
         # A sample with just a line comment such as // docs:try needs no probe.
         grep -hw try "${files[@]}" | grep -v '^[[:space:]]*//' >/dev/null || return 1
-        check_without_sdk "$name" "${files[@]}" "$@"
+        check_without_sdk "$name" "${files[@]}" -- "$@"
         return 1
     fi
-    result=$(dotnet "$tool" --has-try "${files[@]}" "$@" "${CSHARP_FLAGS[@]}") || exit 1
+    result=$(dotnet "$tool" --has-try "${files[@]}" -- "$@" "${CSHARP_FLAGS[@]}") || exit 1
     [ "$result" = yes ]
 }
 
@@ -1196,12 +1197,13 @@ native_il_flags() {
     if [ -n "$optimize" ]; then NATIVE_IL_FLAGS+=("$optimize"); fi
 }
 
-# UEFI does not use zero-bitcode for traces. Prepare it on the host only
-# for programs that will use it inside the build container.
-prepare_uefi_handlers() {
+# UEFI and the split macOS build only need zero-bitcode for handlers.
+# Use the same OS, architecture and flags as the later native_inputs call.
+prepare_native_handlers() {
     local name sources=()
     command -v dotnet >/dev/null 2>&1 || return 0
-    native_il_flags UEFI "$BFLAT_ARCH"
+    native_il_flags "$1" "$2"
+    shift 2
     for name in "$@"; do
         # shellcheck disable=SC2207
         sources=($(sample_sources "$name"))
@@ -3094,7 +3096,7 @@ fi
 [ -n "${MAC_OBJECTS_PREBUILT:-}" ] || generate_sources "$@"
 if [ -n "$generate_only" ]; then
     # CI compiles the macOS objects in a separate invocation.
-    if [ "$TARGET" = mac ]; then build_bitcode_tool; fi
+    if [ "$TARGET" = mac ]; then prepare_native_handlers MACOS arm64 "$@"; fi
     exit 0
 fi
 
@@ -3411,7 +3413,7 @@ case "$TARGET" in
         BFLAT_ARCH=arm64 run android "$@"
         ;;
     uefi)
-        prepare_uefi_handlers "$@"
+        prepare_native_handlers UEFI "$BFLAT_ARCH" "$@"
         if ! UEFI_CLANG=$(find_dos_clang); then
             echo "Error: no clang that can compile for Windows targets. Install clang (Xcode's works)." >&2
             exit 1

@@ -23,6 +23,8 @@ cd "$work"
 } > samples/conditional.cs
 mv samples/conditional.cs samples/SmallHandlers.cs
 
+BFLAT_EXTRA_FLAGS= ./build.sh --generate --mac Hello Files SmallHandlers
+test ! -e bin/tools/zero-bitcode
 BFLAT_EXTRA_FLAGS= ./build.sh --uefi Hello Files SmallHandlers
 test ! -e bin/tools/zero-bitcode
 export BFLAT_EXTRA_FLAGS='--define=DEMO --no-optimization'
