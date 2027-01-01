@@ -149,6 +149,53 @@ public readonly partial struct BigInteger : INumber<BigInteger>, IComparable
         return new(a.Sign * b.Sign, result);
     }
 
+    public static BigInteger GreatestCommonDivisor(BigInteger left, BigInteger right)
+    {
+        left = Abs(left);
+        right = Abs(right);
+        while (!right.IsZero) (left, right) = (right, left % right);
+        return left;
+    }
+
+    public static BigInteger ModPow(BigInteger value, BigInteger exponent, BigInteger modulus)
+    {
+        if (exponent.Sign < 0) throw new ArgumentOutOfRangeException(nameof(exponent));
+        BigInteger result = One % modulus;
+        if (exponent.IsZero || result.IsZero) return result;
+        value %= modulus;
+        // Read the exponent once, without constructing successively smaller integers.
+        int size = exponent._length;
+        Span<uint> words = size <= 64 ? stackalloc uint[size] : new uint[size];
+        exponent.WriteWords(words);
+        int last = size - 1;
+        while (words[last] == 0) last--;
+        for (int i = 0; i <= last; i++)
+        {
+            uint word = words[i];
+            for (int bit = 0; bit < 32; bit++)
+            {
+                if ((word & 1) != 0) result = result * value % modulus;
+                word >>= 1;
+                if (i == last && word == 0) return result;
+                value = value * value % modulus;
+            }
+        }
+        return result;
+    }
+
+    public static double Log(BigInteger value) => Log(value, Math.E);
+    public static double Log10(BigInteger value) => Log(value, 10);
+    public static double Log(BigInteger value, double baseValue)
+    {
+        if (value.Sign < 0) return double.NaN;
+        if (value._length <= 2) return Math.Log(value.AsDouble(), baseValue);
+        // Keep the leading three limbs and apply the remaining scale in
+        // log space. Even a number too large for double has a finite log.
+        int i = value._length - 3;
+        double head = ((double)value._digits![i + 2] * Radix + value._digits[i + 1]) * Radix + value._digits[i];
+        return Math.Log(head, baseValue) + i * Math.Log(Radix, baseValue);
+    }
+
     public static BigInteger Pow(BigInteger value, int exponent)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(exponent);

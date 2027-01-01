@@ -480,16 +480,20 @@ That local might be a service. This can keep a scope open longer than necessary.
 still closes it at the end of its block. For predictable cleanup, open the scope **before** the
 `try` and dispose it after the last use of the service.
 
-The build checks one method at a time. It cannot protect a service saved in a field or obtained
-inside a helper that hides the scope. Follow these rules when a handler needs the scope:
+The build cannot protect every service saved in a field or obtained inside a helper that hides
+the scope. Follow these rules when a handler needs the scope:
 
-- **Keep the scope in a local variable.** Storing it in a field, an array or a struct inside the `try` gives
-  ZERO039, and so does passing it with `ref` or `out`, or using it through a `ref` variable. To open a scope in a
-  helper method, return it as the method's result.
-- **Don't hide a `ServiceScope` in an `object`.** The build doesn't refuse a field, a list, an `out object` argument
-  or an async method's variable that gets one from another method, nor one in an object of a class of yours, because
-  it can't tell. A `catch` closes that scope. Using it then throws an `ObjectDisposedException`, and services that
-  you took from it are gone.
+- **Keep the scope in a local variable.** When the build sees a scope opened in the `try` go into
+  a field, property, array or struct, it reports ZERO039. This includes assigning to an F# module's
+  mutable value and storing an object that wraps the scope. A property assignment can fail the
+  build even if the handler never reads the property.
+- **Return a new scope by value.** Passing a scope by `ref` or `out` can leave the caller with a
+  closed scope if the helper throws. If you pass a scope as an `object` alongside a `ref object`,
+  the build checks whether the helper can save it or pass it on. If the build cannot inspect
+  the helper, it rejects the call.
+- **Don't hide a `ServiceScope` in an `object`.** A helper that returns a scope as an `object` can
+  hide it from the check. A `catch` can then close the scope before you use it. Accessing its
+  `ServiceProvider` throws `ObjectDisposedException` and its services are gone.
 - **Don't let a lambda carry a `ServiceScope` out of the `try`.** The build refuses a helper that saves or returns
   such a lambda.
 - **Open `ObjectAllocator.Lasting()` and heap guards before the `try`** if the handler needs them.

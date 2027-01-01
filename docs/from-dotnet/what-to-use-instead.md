@@ -52,7 +52,7 @@ runs for a long time, put the work in a [temporary scope](../memory/temporary/te
 |---|---|---|
 | The garbage collector | Nothing, for a program that runs once and ends. A [temporary scope](../memory/temporary/temporary-scopes.html) for work that repeats | [Memory without a GC](../memory/index.html) |
 | `List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>`, `Stack<T>` | The same. In a loop, use one collection again, or make it inside a temporary scope | [Choose a collection](../memory/collections/choose-a-collection.html) |
-| `PriorityQueue<TElement, TPriority>` | Almost the same, in a newer build than SDK 0.27.0: there is no `Remove`. To keep the items in an arena, `ArenaPriorityQueue` | [Queues and priorities](../memory/collections/use-arena-collections.html#take-items-from-a-queue-a-stack-or-a-priority-queue) |
+| `PriorityQueue<TElement, TPriority>` | The general queue includes `Remove` and `UnorderedItems`. Use `ArenaPriorityQueue` for arena storage. | [Queues and priorities](../memory/collections/use-arena-collections.html#take-items-from-a-queue-a-stack-or-a-priority-queue) |
 | `LinkedList<T>` | The same, in a newer build than SDK 0.27.0. To keep the items in an arena, `ArenaLinkedList` | [A linked list](../memory/collections/link-and-remove-items.html#use-a-linked-list) |
 | `SortedDictionary`, `SortedSet<T>`, and the immutable, frozen and concurrent collections | Almost the same, in a newer build than SDK 0.27.0 | [What is different](what-works.html#same-types) |
 | LINQ (`System.Linq`) | The same, from SDK 0.22.0 on. It creates objects, so in a loop that runs often, start the query with `AsQuery()`, which creates none | [Query data](../memory/collections/query-data.html) |

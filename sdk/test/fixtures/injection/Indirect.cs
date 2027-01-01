@@ -1,3 +1,6 @@
+#if BOX_ARRAY_WRAPPER
+#define BOX_ARRAY
+#endif
 #if SCOPE_CAPTURE || SCOPE_SAVE || SCOPE_IDENTITY || SCOPE_FORWARD
 #define CALLBACK
 #endif
@@ -7,6 +10,21 @@
 #if BOX_BRANCH || BOX_BEFORE || BOX_POINTER || BOX_POINTED || BOX_CLOSED || BOX_MADE || BOX_THROW || BOX_BETWEEN || BOX_JAGGED || BOX_CAST || BOX_WRAPPER || BOX_WRAPPED || BOX_HELD || BOX_WHOLE || BOX_LOCK || BOX_PASSED || BOX_DELEGATE
 #define INDIRECT
 #define KEPT
+#endif
+#if BOX_USING || BOX_HOLDER_ARRAY || BOX_FACTORY_ARRAY || BOX_SERVICE || BOX_INTERFACE
+#define INDIRECT
+#define KEPT
+#endif
+#if BOX_PARTIAL || BOX_DISPOSE || BOX_HELPER_FIELD || BOX_PROPERTY_ARRAY
+#define INDIRECT
+#define KEPT
+#endif
+#if BOX_RECAST || BOX_RECAST_GETTER || BOX_FRESH || BOX_LAZY || BOX_CLEANUP || BOX_PROPERTY || BOX_SESSION || BOX_GETTER || BOX_RETRY || BOX_INNER_FINALLY || BOX_TAKEN || BOX_FORWARD
+#define INDIRECT
+#define KEPT
+#endif
+#if BOX_FINALLY
+#define BOX_CONDITION
 #endif
 #if BOX_ALIAS || BOX_ALIAS_IF || BOX_ALIAS_CALL
 #define INDIRECT
@@ -27,6 +45,57 @@ sealed class Indirect
     static object s_boxed;
     static ServiceScope s_field;
     static object Property { get; set; }
+#if BOX_FRESH
+    static ServiceProvider s_provider;
+    static ServiceScope Fresh => s_provider.CreateScope();
+#endif
+#if BOX_CLEANUP
+    // Finish runs this handler under its own recovery point.
+    void RecoverFinally(ServiceProvider provider)
+    {
+        try { throw new InvalidOperationException(); }
+        finally
+        {
+            object made = provider.CreateScope();
+            if (made != null) _boxed = made;
+        }
+    }
+#endif
+#if BOX_DISPOSE || BOX_USING
+    sealed class Reader : IDisposable
+    {
+        public object[] Row = new object[1];
+        public void Dispose() => _ = ((IServiceScope)Row[0]).ServiceProvider;
+    }
+
+    static void RecoverDispose(ServiceProvider provider)
+    {
+#if BOX_USING
+        using var reader = new Reader();
+#else
+        var reader = new Reader();
+        try
+#endif
+        {
+            object made = provider.CreateScope();
+            lock (reader) reader.Row[0] = provider != null ? made : null;
+            throw new InvalidOperationException();
+        }
+#if BOX_DISPOSE
+        finally { reader.Dispose(); }
+#endif
+    }
+#endif
+#if BOX_HELPER_FIELD
+    void Save(ref object unused, object value) => _boxed = value;
+#endif
+#if BOX_SERVICE
+    static void Save(ref object kept, ServiceScope value) => kept = value;
+#elif BOX_INTERFACE
+    static void Save(ref object kept, IServiceScope value) => kept = value;
+#endif
+    sealed class Group(IServiceScope[] scopes) { public IServiceScope[] Scopes => scopes; }
+    static T[] OpenArray<T>(Func<T> open) => new[] { open() };
     static Func<IServiceProvider> s_read;
     static void Save(Func<IServiceProvider> read) => s_read = read;
     static Func<IServiceProvider> Identity(Func<IServiceProvider> read) => read;
@@ -57,6 +126,9 @@ sealed class Indirect
     static void Put(ref object kept, object value) => kept = value;
     static IServiceScope Made(ServiceProvider provider) => provider.CreateScope();
 
+    class Session(ServiceScope scope) { public ServiceScope Scope => scope; }
+    static T Retry<T>(Func<T> open) => open();
+    static void Forward(ref object kept, object value) => Put(ref kept, value);
     static T Pass<T>(T value) => value;
     static object Hidden(ServiceProvider provider) => provider.CreateScope();
     static (IServiceScope, int) Both(ServiceProvider provider) => (provider.CreateScope(), 1);
@@ -114,6 +186,59 @@ sealed class Indirect
             object made = provider.CreateScope();
             Console.WriteLine(given == null ? "yes" : "no");
             s_boxed = made;
+#elif BOX_RECAST || BOX_RECAST_GETTER
+#if BOX_RECAST_GETTER
+            object made = new Session(provider.CreateScope()).Scope;
+#else
+            object made = provider.CreateScope();
+#endif
+            object copy = (IServiceScope)made;
+            if (copy != null) _boxed = copy;
+#elif BOX_FRESH
+            s_provider = provider;
+            object made = Fresh;
+            if (made != null) _boxed = made;
+#elif BOX_LAZY
+            object made = new Lazy<ServiceScope>(() => provider.CreateScope()).Value;
+            if (made != null) _boxed = made;
+#elif BOX_CLEANUP
+            RecoverFinally(provider);
+#elif BOX_DISPOSE || BOX_USING
+            RecoverDispose(provider);
+#elif BOX_INTERFACE || BOX_SERVICE
+            Save(ref _boxed, provider.CreateScope());
+#elif BOX_HOLDER_ARRAY
+            Property = new Group(Several(provider));
+#elif BOX_FACTORY_ARRAY
+            Property = OpenArray(() => provider.CreateScope());
+#elif BOX_HELPER_FIELD
+            Save(ref s_boxed, provider.CreateScope());
+#elif BOX_PROPERTY_ARRAY
+            Property = Several(provider);
+#elif BOX_PROPERTY
+            Property = provider.CreateScope();
+#elif BOX_SESSION
+            var session = new Wrapper(provider.CreateScope());
+            _boxed = session;
+#elif BOX_GETTER
+            var session = new Session(provider.CreateScope());
+            _boxed = new Wrapper(session.Scope);
+#elif BOX_RETRY
+            _boxed = new Wrapper(Retry(() => provider.CreateScope()));
+#elif BOX_TAKEN
+            _boxed = new Taker(Several(provider)[0]);
+#elif BOX_PARTIAL
+            object value = provider.CreateScope();
+            try { Console.WriteLine("work"); }
+            finally { if (given != null) value = "replaced"; }
+            _boxed = value;
+#elif BOX_INNER_FINALLY
+            object value;
+            try { Console.WriteLine("work"); }
+            finally { value = provider.CreateScope(); }
+            _boxed = value;
+#elif BOX_FORWARD
+            Forward(ref _boxed, provider.CreateScope());
 #elif BOX_WRAPPER
             _boxed = new Wrapper(provider.CreateScope());
 #elif BOX_WRAPPED
@@ -123,6 +248,8 @@ sealed class Indirect
             _boxed = new Taker(held);
 #elif BOX_WHOLE
             _boxed = Several(provider);
+#elif BOX_ARRAY_WRAPPER
+            scopes[0] = new Wrapper(provider.CreateScope());
 #elif BOX_CONDITION
             object opened = provider.CreateScope();
             Console.WriteLine("opened");
@@ -213,9 +340,19 @@ sealed class Indirect
 #endif
             throw new InvalidOperationException();
         }
+#if BOX_FINALLY
+        finally
+#else
         catch
+#endif
         {
-#if SCOPE_FIELD
+#if BOX_PROPERTY_ARRAY || BOX_FACTORY_ARRAY
+            _ = ((IServiceScope[])Property)[0].ServiceProvider;
+#elif BOX_HOLDER_ARRAY
+            _ = ((Group)Property).Scopes[0].ServiceProvider;
+#elif BOX_PROPERTY
+            _ = ((IServiceScope)Property).ServiceProvider;
+#elif SCOPE_FIELD
             _ = _field.ServiceProvider;
 #elif ALIAS
             _ = ((IServiceScope)other).ServiceProvider;
@@ -285,7 +422,7 @@ sealed class Indirect
     }
 }
 #endif
-#if BOX_CONSTRAINT
+#if BOX_CONSTRAINT || BOX_OUT || BOX_REF || BOX_CHAIN
 using System;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -293,12 +430,36 @@ using Microsoft.Extensions.DependencyInjection;
 sealed class Indirect
 {
     static IServiceScope s_kept;
+    static void Open<T>(Func<T> open, out T kept) => kept = open();
+    static void Replace<T>(Func<T> open, ref T kept) => kept = open();
+#if BOX_CHAIN
+    static void Recover<T, U>(Func<T> open) where T : U where U : IServiceScope
+#else
     static void Recover<T>(Func<T> open) where T : IServiceScope
+#endif
     {
+#if BOX_OUT || BOX_REF || BOX_CHAIN
+        T kept = default;
+        try
+        {
+#if BOX_OUT || BOX_CHAIN
+            Open(open, out kept);
+#else
+            Replace(open, ref kept);
+#endif
+            throw new InvalidOperationException();
+        }
+        catch { _ = kept.ServiceProvider; }
+#else
         try { s_kept = open(); throw new InvalidOperationException(); }
         catch { _ = s_kept.ServiceProvider; }
+#endif
     }
+#if BOX_CHAIN
+    public void Recover(ServiceProvider provider) => Recover<ServiceScope, IServiceScope>(() => provider.CreateScope());
+#else
     public void Recover(ServiceProvider provider) => Recover(() => provider.CreateScope());
+#endif
 }
 #endif
 #if BOX_STEP_GENERIC
@@ -353,5 +514,20 @@ sealed class Indirect
         open();
         _ = ((IServiceScope)kept).ServiceProvider;
     }
+}
+#endif
+#if BOX_GENERIC_CAST
+using System;
+using Microsoft.Extensions.DependencyInjection;
+
+sealed class Indirect
+{
+    static object s_kept;
+    static void Recover<T>(ServiceProvider provider)
+    {
+        try { s_kept = (T)(object)provider.CreateScope(); throw new InvalidOperationException(); }
+        catch { _ = ((IServiceScope)s_kept).ServiceProvider; }
+    }
+    public void Recover(ServiceProvider provider) => Recover<ServiceScope>(provider);
 }
 #endif

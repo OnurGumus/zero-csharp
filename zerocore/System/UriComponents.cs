@@ -205,11 +205,12 @@ public partial class Uri
         return DisplaySafe(value) ? (char)(c - 32) : c;
     }
 
-    private static bool SamePart(string a, string b)
+    private static bool SamePart(string a, string b) =>
+        a == b || (a.Length == b.Length && SamePrefix(a, b, a.Length));
+
+    private static bool SamePrefix(string a, string b, int length)
     {
-        if (a == b) return true;
-        if (a.Length != b.Length) return false;
-        for (int i = 0; i < a.Length; i++)
+        for (int i = 0; i < length; i++)
             if (IdentityChar(a, i) != IdentityChar(b, i)) return false;
         return true;
     }

@@ -1572,7 +1572,12 @@ test_injection() {
                 BOX_BRANCH BOX_BEFORE BOX_POINTER BOX_POINTED BOX_CLOSED BOX_MADE \
                 BOX_THROW BOX_BETWEEN BOX_JAGGED BOX_CAST BOX_ALIAS_IF BOX_ALIAS_CALL BOX_STEP_ALIAS \
                 BOX_WRAPPER BOX_WRAPPED BOX_HELD BOX_WHOLE BOX_CONDITION BOX_READ BOX_STEP_GENERIC BOX_CONSTRAINT \
-                BOX_TYPED BOX_ITEM BOX_FIRST BOX_LOCK BOX_PASSED BOX_DELEGATE BOX_RAW BOX_ALL; do
+                BOX_TYPED BOX_ITEM BOX_FIRST BOX_LOCK BOX_PASSED BOX_DELEGATE BOX_RAW BOX_ALL \
+                BOX_OUT BOX_REF BOX_FINALLY BOX_PROPERTY BOX_SESSION BOX_RETRY BOX_GETTER \
+                BOX_INNER_FINALLY BOX_GENERIC_CAST BOX_TAKEN BOX_FORWARD BOX_ARRAY_WRAPPER \
+                BOX_RECAST BOX_RECAST_GETTER BOX_FRESH BOX_LAZY BOX_CLEANUP \
+                BOX_DISPOSE BOX_HELPER_FIELD BOX_PROPERTY_ARRAY BOX_CHAIN BOX_PARTIAL \
+                BOX_USING BOX_HOLDER_ARRAY BOX_FACTORY_ARRAY BOX_INTERFACE BOX_SERVICE; do
         # Release keeps the values on the stack.
         case $kind in BOX_LOCAL|BOX_SETTER|BOX_BRANCH|BOX_BETWEEN|BOX_READ) app=Release ;; *) app=Debug ;; esac
         if run_in "$dir" "injection-$kind" build -c "$app" -p:Case="$kind" ||
@@ -1622,6 +1627,27 @@ let refused (kept: obj[]) =
         failwith "after"
     with _ -> Console.WriteLine "handled"
 refused (Array.zeroCreate 1)
+#endif
+#if RETRY
+let rec retry count (factory: unit -> 'T) =
+    try factory ()
+    with ex -> if count = 0 then raise ex else retry (count - 1) factory
+let mutable kept: obj = null
+let refused () =
+    try
+        kept <- box (retry 1 (fun () -> provider.CreateScope()))
+        failwith "after"
+    with _ -> Console.WriteLine(isNull (kept :?> IServiceScope).ServiceProvider)
+refused ()
+#endif
+#if PROPERTY
+let mutable kept: obj = null
+let refused () =
+    try
+        kept <- provider.CreateScope()
+        failwith "after"
+    with _ -> Console.WriteLine(isNull (kept :?> IServiceScope).ServiceProvider)
+refused ()
 #endif
 #if TUPLE
 let openBoth () = (provider.CreateScope() :> IServiceScope), DateTime.Now.Year
@@ -1691,9 +1717,9 @@ let own (kept: IServiceScope[]) =
 own (Array.zeroCreate 2)
 EOF
     if ! run_in "$dir" injection-fsarray run || ! grep -q "after 55annANNTrue5" "$LOG" || ! grep -q "own scopes" "$LOG"; then fail "$name" "an F# array of objects in a try failed"; return; fi
-    for kind in BRANCH FLIPPED ELEMENT NAMED TUPLE OPTION; do
+    for kind in BRANCH FLIPPED ELEMENT NAMED TUPLE OPTION PROPERTY RETRY; do
         if run_in "$dir" "injection-fsarray-$kind" build -p:DefineConstants="$kind" || ! grep -q 'ZERO039.*refused.*ServiceScope' "$LOG"; then
-            fail "$name" "a scope from a branch went into an F# array ($kind)"; return
+            fail "$name" "an F# store of a scope was accepted ($kind)"; return
         fi
     done
     # The same in C#, which stores with another instruction.
@@ -5452,6 +5478,9 @@ test_fsharp_enum_events() {
     fi
     pass "$name"
 }
+test_versions() { bcl_sample Versions "Version parsing and formatting"; }
+test_wide_integers() { bcl_sample WideIntegers "128-bit integer arithmetic"; }
+test_ordered_collections() { bcl_sample OrderedCollections "Ordered collections and priority queues"; }
 test_large_integers() { bcl_sample LargeIntegers "BigInteger arithmetic and arena rounds"; }
 test_fsharp_bigint() {
     local name="F# bigint literals, arithmetic and byte arrays" dir program opt
@@ -9023,7 +9052,8 @@ ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async t
     link_library link_library_passed_on link_library_newer_glibc sdl3 sdl3_windows
     native_library_name_with_spaces native_library_reference_kinds native_library_app_recipe native_library_bindings
     native_library_visual_studio
-    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_core_apis fsharp_shapes fsharp_generated_shapes csharp_shapes enum_events fsharp_enum_events large_integers fsharp_bigint concurrent_collections alternate_lookups frozen_collections immutable_collections immutable_sequences immutable_sorted_collections immutable_updates generic_numbers checked_numbers binary_data numeric_parsing numeric_formatting network_uris fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
+    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_shapes fsharp_generated_shapes csharp_shapes enum_events fsharp_enum_events versions wide_integers ordered_collections large_integers fsharp_bigint concurrent_collections alternate_lookups frozen_collections immutable_collections immutable_sequences immutable_sorted_collections immutable_updates generic_numbers checked_numbers binary_data numeric_parsing numeric_formatting network_uris fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
+    fsharp_core_apis
     reflection
     temporary_finally
     csharp_fsharp_library csharp_fsharp_library_bitcode
@@ -9770,6 +9800,17 @@ test_port_check() {
     for pattern in "Missing names or APIs (2)" "Program.cs(7," "CS0117" "Possible reflection (1)" "Exception handling differences (1)" "Program.cs(4," "Possible allocations in loops (1)"; do
         if ! grep -Fq "$pattern" "$LOG"; then fail "$name" "C# report missing $pattern"; return; fi
     done
+    echo 'Console.WriteLine(Environment.WorkingSet);' >> "$dir/cs/Program.cs"
+    echo 'Console.WriteLine("text".Normalize());' >> "$dir/cs/Program.cs"
+    cp "$dir/fs/App.fs" "$dir/fs/Original.txt"
+    printf '\nlet memory = System.Environment.WorkingSet\nlet normalized = "text".Normalize()\n' >> "$dir/fs/App.fs"
+    code=0; run_in "$dir" port-aggregate zero check --aggregate cs/App.csproj ./cs/App.csproj fs/App.fsproj --framework net10.0 || code=$?
+    if [ "$code" != 1 ] || ! grep -Fq "across 2 projects" "$LOG" ||
+        ! grep -Eq '^[ ]*2 +3 +Environment.WorkingSet$' "$LOG" ||
+        ! grep -Eq '^[ ]*2 +2 +string\.Normalize$' "$LOG"; then
+        fail "$name" "wrong per-project or per-site counts"; return
+    fi
+    mv "$dir/fs/Original.txt" "$dir/fs/App.fs"
     mv "$dir/cs/Handlers.txt" "$dir/cs/Program.cs"
     code=0; run_in "$dir" port-cs-handlers zero check cs/App.csproj || code=$?
     if [ "$code" != 1 ] || ! grep -Fq "Exception handling differences (9)" "$LOG" || ! grep -Fq "Program.cs(41," "$LOG" ||

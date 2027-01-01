@@ -303,7 +303,7 @@ static partial class TemporaryCheck
             yield return op;
     }
 
-    static ParameterDefinition? LoadedParameter(MethodDefinition method, Op load)
+    internal static ParameterDefinition? LoadedParameter(MethodDefinition method, Op load)
     {
         if (load.OpCode.Code is Code.Ldarg or Code.Ldarg_S) return (ParameterDefinition)load.Operand;
         if (load.OpCode.Code is not (>= Code.Ldarg_0 and <= Code.Ldarg_3)) return null;
@@ -311,7 +311,7 @@ static partial class TemporaryCheck
         return index < 0 ? null : method.Parameters[index];
     }
 
-    static int Local(Op op) => op.OpCode.Code switch
+    internal static int Local(Op op) => op.OpCode.Code switch
     {
         Code.Ldloc_0 or Code.Stloc_0 => 0,
         Code.Ldloc_1 or Code.Stloc_1 => 1,
@@ -1892,11 +1892,12 @@ static partial class TemporaryCheck
         call.DeclaringType.FullName == "System.Uri" && call.HasThis &&
         (call.Parameters.Count == 0 && call.Name is
             "get_OriginalString" or "get_IsAbsoluteUri" or "get_IsFile" or "get_IsUnc" or
-            "get_LocalPath" or "get_Scheme" or "get_Host" or
+            "get_LocalPath" or "get_Scheme" or "get_Host" or "get_IdnHost" or "IsWellFormedOriginalString" or
             "get_HostNameType" or "get_IsLoopback" or "get_DnsSafeHost" or "get_UserInfo" or
             "get_Port" or "get_IsDefaultPort" or "get_Authority" or "get_AbsolutePath" or
             "get_Query" or "get_Fragment" or "get_PathAndQuery" or "get_AbsoluteUri" ||
-         call.FullName == "System.String System.Uri::GetComponents(System.UriComponents,System.UriFormat)");
+         call.FullName is "System.String System.Uri::GetComponents(System.UriComponents,System.UriFormat)" or
+            "System.String System.Uri::GetLeftPart(System.UriPartial)" or "System.Boolean System.Uri::IsBaseOf(System.Uri)");
 
     static bool IsString(MethodReference call) =>
         call.DeclaringType.FullName == "System.String" &&
