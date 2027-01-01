@@ -18,11 +18,82 @@ message the build gives for each, and what to use instead.
 | Computation expressions, also your own | [below](#write-computation-expressions) |
 | `lazy`, `decimal`, `lock` | [below](#delay-a-value-with-lazy) |
 | `task`, `async`, `MailboxProcessor` | [F# async, tasks and agents](fsharp-async-and-agents.html) |
+| Typed quotations and splicing at build time | [below](#compile-quotations-at-build-time) |
 | Reflection, for types you name | [Use reflection](../guides/generated-code/use-reflection.html) |
 
 One difference applies to all of them. There is no garbage collector, so the objects these features make
 stay in memory until the program ends, unless you free them yourself.
 [Free memory in F#](fsharp-memory.html) explains when that matters and what to do.
+
+## Compile quotations at build time
+
+If a function always runs the same number of steps, you can build those
+steps into the function. The compiler on the build machine creates the
+quotation. The target gets ordinary F# code, even on the C64.
+
+In the project, opt in on the file that contains the quotations.
+
+```xml
+<Compile Include="Kernel.fs" ZeroQuotations="true" />
+```
+
+**Only enable this for code you trust.** The SDK runs the argument of each
+`ZeroQuotation.compile` binding on the build machine with the permissions of
+the build. Keep the generator deterministic. An incremental build tracks the
+source files and compilation symbols, so a change to an external file or an
+environment variable alone won't cause it to run again.
+
+In `Kernel.fs`, use a module-level `let` for each quotation. The expression
+between `<@` and `@>` describes code to run on the target. The `%` operator
+inserts an earlier quotation into a later one.
+
+<!-- sample: sdk/test/fixtures/fsquotations/Kernel.fs splice -->
+```fsharp no-check reason="ZeroQuotation.compile is expanded by the SDK test fsharp_quotations"
+module Kernel
+
+open System.Runtime.CompilerServices
+
+let step = ZeroQuotation.compile <@ fun x -> 3 * x + 1 @>
+
+[<MethodImpl(MethodImplOptions.NoInlining)>]
+let run =
+    ZeroQuotation.compile <@ fun x -> (%step) ((%step) ((%step) x)) @>
+```
+
+The target can call `run 1` and get `40`. It can also call `step 1` and get
+`4`. The attribute keeps `run` visible in the test program's symbol table.
+You can omit it in your own code.
+
+A generator can build a larger quotation. Here `repeat` runs during the
+build. The resulting function applies the step five times, so `five 1`
+returns `364`.
+
+<!-- sample: sdk/test/fixtures/fsquotations/Kernel.fs repeat -->
+```fsharp no-check reason="ZeroQuotation.compile is expanded by the SDK test fsharp_quotations"
+let five =
+    ZeroQuotation.compile (
+        let rec repeat n =
+            if n = 0 then <@ fun (x: int) -> x @>
+            else <@ fun x -> (%step) ((%(repeat (n - 1))) x) @>
+        repeat 5)
+```
+
+Within a generator you have F# Interactive, with
+`Microsoft.FSharp.Quotations` open, and earlier marked bindings in the same
+module and file. Put helper functions inside the argument to
+`ZeroQuotation.compile`. Other declarations and `open` directives in the
+file belong to the target. Pass runtime values as lambda arguments.
+
+The generated code supports `int` and `bool` values, functions of those
+types, local `let` bindings, direct application of spliced lambdas,
+`if`, comparisons, Boolean logic and unchecked `+`, `-` and `*`.
+[ZERO044](../reference/zero-messages.html) reports errors in the generator
+or unsupported expressions. You can inspect the generated file under
+`obj/Release/zero03/zero-quotations/` after a Release build.
+
+This syntax works with the Zero SDK, including `ZeroTarget=dotnet`.
+Design-time builds skip evaluation, so an editor may flag the marker.
+Zero mode has no runtime `Expr` objects or quotation evaluator.
 
 ## Print with printf
 

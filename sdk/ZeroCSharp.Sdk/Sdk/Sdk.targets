@@ -14,6 +14,7 @@
        compiled in. None of what follows about zerocore, bflat and native
        code applies; ZeroDotnet.targets has what does. -->
   <Import Project="ZeroDotnet.targets" Condition="'$(_ZeroDotnet)' == 'true'" />
+  <Import Project="ZeroQuotations.targets" Condition="'$(ZeroLanguage)' == 'FSharp'" />
 
   <PropertyGroup Condition="'$(_ZeroDotnet)' != 'true'">
     <ZeroRefDir>$(ZeroSdkRoot)payload/ref/</ZeroRefDir>

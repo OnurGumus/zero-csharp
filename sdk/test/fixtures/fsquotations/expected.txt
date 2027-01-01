@@ -1,0 +1,10 @@
+ZeroQuotation.compile <@ x @>
+result -41
+result -14
+result 13
+result 40
+result 67
+five 364
+difference 13
+clamp 14
+target 11

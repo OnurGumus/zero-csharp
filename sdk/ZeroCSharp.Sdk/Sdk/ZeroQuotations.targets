@@ -1,0 +1,44 @@
+<Project>
+  <!-- An explicit opt-in per file. The F# host evaluates the marked bindings
+       at build time. Never start it for a design-time build. -->
+  <Target Name="_ZeroPrepareQuotations" DependsOnTargets="FSharpSourceCodeCompileOrder">
+    <PropertyGroup>
+      <_ZeroQuoteDir>$(IntermediateOutputPath)zero-quotations/</_ZeroQuoteDir>
+      <_ZeroQuoteTool>$(ZeroSdkRoot)payload/tools/zero-fsshapes/zero-fsshapes.dll</_ZeroQuoteTool>
+      <_ZeroQuoteHost>$(DOTNET_HOST_PATH)</_ZeroQuoteHost>
+      <_ZeroQuoteHost Condition="'$(_ZeroQuoteHost)' == ''">dotnet</_ZeroQuoteHost>
+    </PropertyGroup>
+    <ItemGroup>
+      <!-- Preserve order, metadata and implicit module names. Files linked
+           from different directories may have the same name. -->
+      <_ZeroQuoteSource Include="@(Compile)">
+        <_ZeroQuotationPath>%(Identity)</_ZeroQuotationPath>
+      </_ZeroQuoteSource>
+      <_ZeroQuoteSource Condition="'%(_ZeroQuoteSource.ZeroQuotations)' == 'true'">
+        <_ZeroQuotationPath>$(_ZeroQuoteDir)$([MSBuild]::StableStringHash('%(FullPath)'))/%(Filename)%(Extension)</_ZeroQuotationPath>
+      </_ZeroQuoteSource>
+      <_ZeroQuoted Include="@(_ZeroQuoteSource->WithMetadataValue('ZeroQuotations', 'true'))" />
+      <_ZeroQuoteDefine Include="$(DefineConstants)" />
+      <_ZeroQuoteArg Include="@(_ZeroQuoteDefine->'--define:%(Identity)')" />
+      <_ZeroQuoteArg Include="@(_ZeroQuoted->'%(FullPath)|%(_ZeroQuotationPath)')" />
+    </ItemGroup>
+    <MakeDir Directories="$(_ZeroQuoteDir)" />
+    <WriteLinesToFile File="$(_ZeroQuoteDir)args.rsp" Lines="@(_ZeroQuoteArg)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <Target Name="_ZeroGenerateQuotations" DependsOnTargets="_ZeroPrepareQuotations"
+          Inputs="@(_ZeroQuoted);$(_ZeroQuoteDir)args.rsp;$(_ZeroQuoteTool);$(MSBuildThisFileFullPath)"
+          Outputs="@(_ZeroQuoted->'%(_ZeroQuotationPath)')">
+    <Exec Command="&quot;$(_ZeroQuoteHost)&quot; &quot;$(_ZeroQuoteTool)&quot; --quotations &quot;$(_ZeroQuoteDir)args.rsp&quot;" />
+  </Target>
+
+  <Target Name="ZeroFSharpQuotations" BeforeTargets="ZeroFSharpShapes;CoreCompile"
+          Condition="'$(DesignTimeBuild)' != 'true' and '@(Compile->WithMetadataValue('ZeroQuotations', 'true'))' != ''"
+          DependsOnTargets="_ZeroGenerateQuotations">
+    <ItemGroup>
+      <Compile Remove="@(Compile)" />
+      <Compile Include="@(_ZeroQuoteSource->'%(_ZeroQuotationPath)')" />
+      <FileWrites Include="$(_ZeroQuoteDir)args.rsp;@(_ZeroQuoted->'%(_ZeroQuotationPath)')" />
+    </ItemGroup>
+  </Target>
+</Project>

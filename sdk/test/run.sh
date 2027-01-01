@@ -5531,6 +5531,101 @@ test_fsharp_shapes() {
     pass "$name"
 }
 
+# Marked file followed by ordinary F#. Only the quoted bindings run on the
+# build host. Splicing, local scope and host failures all go through the SDK.
+test_fsharp_quotations() {
+    local name="F# compile-time quotations" dir exe gen stamp bad
+    can_build "$name" || return
+    dir=$(fixture fsquotations "fs quotations")
+    if ! run_in "$dir" quotes build -c Release; then fail "$name" "native build failed"; return; fi
+    exe=$(exe "$dir/bin/Release/$TFM/fsquotations")
+    if ! "$exe" > "$WORK/quotes.out" || ! same_output "$WORK/quotes.out" "$dir/expected.txt" "$WORK/quotes.diff"; then
+        fail "$name" "wrong native result"; return
+    fi
+    gen=$(find "$dir/obj/Release/$TFM/zero-quotations" -name Kernel.fs)
+    if [ ! -s "$gen" ]; then fail "$name" "no generated source"; return; fi
+    stamp=$(stat -c %Y "$gen" 2>/dev/null || stat -f %m "$gen")
+    sleep 1
+    if ! run_in "$dir" quotes-again build -c Release ||
+       [ "$stamp" != "$(stat -c %Y "$gen" 2>/dev/null || stat -f %m "$gen")" ]; then
+        fail "$name" "an unchanged build regenerated the file"; return
+    fi
+    if dotnet_target_usable; then
+        if ! run_in "$dir" quotes-net build -c Release -p:ZeroTarget=dotnet ||
+           ! dotnet "$dir/bin/Release/net11.0/fsquotations.dll" > "$WORK/quotes-net.out" ||
+           ! same_output "$WORK/quotes-net.out" "$dir/expected.txt" "$WORK/quotes-net.diff"; then
+            fail "$name" ".NET build or output"; return
+        fi
+    fi
+    sed 's/repeat 5)/repeat 4)/' "$ROOT/sdk/test/fixtures/fsquotations/Kernel.fs" > "$dir/Kernel.fs"
+    if ! run_in "$dir" quotes-changed build -c Release || ! "$exe" > "$WORK/quotes-changed.out" ||
+       ! grep -q 'five 121' "$WORK/quotes-changed.out"; then
+        fail "$name" "editing a quotation did not update the result"; return
+    fi
+    # A marked file is the only place build-time evaluation is enabled.
+    # Unmarked source is handed straight to fsc.
+    sed -i.bak 's/ ZeroQuotations="true"//' "$dir/fsquotations.fsproj"
+    if run_in "$dir" quotes-opt-out build -c Release -t:Rebuild || ! grep -q 'FS0039.*ZeroQuotation' "$LOG"; then
+        fail "$name" "unexpected processing of unmarked source"; return
+    fi
+    mv "$dir/fsquotations.fsproj.bak" "$dir/fsquotations.fsproj"
+    # Checked addition must never become unchecked addition. A misspelled
+    # host name, an untyped quotation and a target capture must also fail.
+    for bad in '<@ fun x -> Checked.(+) x 1 @>' '<@@ 1 @@>' '<@ missing @>' '<@ targetOnly @>' '<@ 1 / 2 @>'; do
+        printf 'module Kernel\nlet targetOnly = 1\nlet bad = ZeroQuotation.compile %s\n' "$bad" > "$dir/Kernel.fs"
+        if run_in "$dir" quotes-invalid build -c Release ||
+           ! grep -Eq 'Kernel.fs\(3,[0-9]+\): error ZERO044:' "$LOG"; then
+            fail "$name" "missing source diagnostic for $bad"; return
+        fi
+    done
+    cp "$ROOT/sdk/test/fixtures/fsquotations/Kernel.fs" "$dir/Kernel.fs"
+    # The last file in an executable can omit its module declaration.
+    # Two marked files retain their own scope and project order.
+    dir=$(fixture fsquotations fsquotations-top)
+    sed -i.bak 's/Include="Program.fs"/Include="Program.fs" ZeroQuotations="true"/' "$dir/fsquotations.fsproj"
+    cat > "$dir/Program.fs" <<'EOF'
+let step = ZeroQuotation.compile <@ fun x -> x - 1 @>
+Out.Line("result ", int64 (step (Kernel.run 1)))
+EOF
+    if ! run_in "$dir" quotes-top build -c Release ||
+       [ "$("$(exe "$dir/bin/Release/$TFM/fsquotations")" | tr -d '\r')" != "result 39" ]; then
+        fail "$name" "top-level program with two marked files"; return
+    fi
+    pass "$name"
+}
+
+test_fsharp_quotations_c64() {
+    local name="F# quotations on the C64" dir prg symbols
+    if ! c64_usable; then skip "$name" "this host doesn't build for the C64"; return; fi
+    dir=$(fixture fsquotations fsquotations-c64)
+    prg=$dir/bin/Release/$TFM/c64/fsquotations.prg
+    if ! run_in "$dir" quotes-hand build -c Release -p:ZeroTarget=c64 -p:Handwritten=true ||
+       ! cp "$prg" "$WORK/quotes-hand.prg" ||
+       ! run_in "$dir" quotes-c64 build -c Release -t:Rebuild -p:ZeroTarget=c64; then
+        fail "$name" "C64 build failed"; return
+    fi
+    echo "     C64: handwritten $(wc -c < "$WORK/quotes-hand.prg") bytes, quoted $(wc -c < "$prg") bytes"
+    if [ "$(wc -c < "$prg")" -gt "$(wc -c < "$WORK/quotes-hand.prg")" ]; then
+        fail "$name" "the quoted program grew"; return
+    fi
+    symbols=$(dotnet "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode/zero-bitcode.dll" tools llvm-mos)/bin/llvm-nm
+    symbols=$(exe "$symbols")
+    if ! "$symbols" "$prg.elf" | grep -q 'Kernel__run'; then fail "$name" "kernel folded away"; return; fi
+    if bash -c 'source ./env.sh && find_c64_emulator > /dev/null' 2>/dev/null; then
+        mkdir -p bin/c64
+        cp "$prg" bin/c64/FsQuotations.prg
+        cp "$prg.elf" bin/c64/FsQuotations.prg.elf
+        LOG=$WORK/quotes-vice.log
+        if ! c64/run.sh FsQuotations > "$WORK/quotes-vice.out" 2> "$LOG" ||
+           ! same_output "$WORK/quotes-vice.out" "$dir/expected.txt" "$WORK/quotes-vice.diff"; then
+            fail "$name" "VICE run or output"; return
+        fi
+    else
+        echo "     (no VICE: built, not run)"
+    fi
+    pass "$name"
+}
+
 # F# shapes written by zero-fsshapes (sdk/ZeroCSharp.FSharpShapes) for the
 # [<Shape>] types of Types.fs: records, unions that reach themselves, enums,
 # lists, options, arrays, tuples. Both ways fsc optimizes, on the C64 where
@@ -9025,7 +9120,7 @@ ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async t
     link_library link_library_passed_on link_library_newer_glibc sdl3 sdl3_windows
     native_library_name_with_spaces native_library_reference_kinds native_library_app_recipe native_library_bindings
     native_library_visual_studio
-    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_shapes fsharp_generated_shapes csharp_shapes enum_events fsharp_enum_events versions wide_integers ordered_collections large_integers fsharp_bigint concurrent_collections alternate_lookups frozen_collections immutable_collections immutable_sequences immutable_sorted_collections immutable_updates generic_numbers checked_numbers binary_data numeric_parsing numeric_formatting network_uris fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
+    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_shapes fsharp_generated_shapes fsharp_quotations fsharp_quotations_c64 csharp_shapes enum_events fsharp_enum_events versions wide_integers ordered_collections large_integers fsharp_bigint concurrent_collections alternate_lookups frozen_collections immutable_collections immutable_sequences immutable_sorted_collections immutable_updates generic_numbers checked_numbers binary_data numeric_parsing numeric_formatting network_uris fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
     reflection
     temporary_finally
     csharp_fsharp_library csharp_fsharp_library_bitcode

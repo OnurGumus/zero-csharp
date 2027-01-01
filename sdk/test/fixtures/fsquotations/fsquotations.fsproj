@@ -1,10 +1,10 @@
-<Project Sdk="ZeroCSharp.Sdk/0.30.0">
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="Kernel.fs" ZeroQuotations="true" Condition="'$(Handwritten)' != 'true'" />
     <Compile Include="Handwritten.fs" Condition="'$(Handwritten)' == 'true'" />
     <Compile Include="Program.fs" />
   </ItemGroup>
-  <Import Project="Quotations.targets" Condition="'$(Handwritten)' != 'true'" />
 </Project>

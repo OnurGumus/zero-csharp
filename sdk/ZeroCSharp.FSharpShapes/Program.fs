@@ -1,4 +1,5 @@
-// zero-fsshapes @args.rsp
+// zero-fsshapes @args.rsp for shapes, or --quotations args.rsp for
+// marked F# bindings (Quotations.fs). Both use the same compiler service.
 //
 // Type-checks an F# project with the F# compiler service and writes the
 // shapes (lib/Shapes.cs) of its [<Shape>] types, and of every type they
@@ -384,7 +385,8 @@ let run (argv: string list) =
 [<EntryPoint>]
 let main argv =
     match argv with
+    | [| "--quotations"; rsp |] -> Quotations.run (File.ReadAllLines rsp)
     | [| rsp |] when rsp.StartsWith "@" -> run (File.ReadAllLines(rsp.Substring 1) |> Array.toList)
     | _ ->
-        eprintfn "usage: zero-fsshapes @args.rsp"
+        eprintfn "usage: zero-fsshapes @args.rsp | --quotations args.rsp"
         2
