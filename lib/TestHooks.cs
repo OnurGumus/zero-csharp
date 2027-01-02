@@ -29,6 +29,10 @@ public static class SocketTestHooks
     // and before it takes the Catch.Run's record.
     public static delegate*<void> BetweenCloseSteps;
 
+    // Socket, once a call on it is counted and before it reads the
+    // Catch.Run's record.
+    public static delegate*<void> AfterCount;
+
     // Socket, at the end of a call on it, before it gives up the number.
     public static delegate*<void> BeforeLeave;
 

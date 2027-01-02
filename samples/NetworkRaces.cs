@@ -421,7 +421,8 @@ public static class Program
     // the old number, without asking whether a Catch.Run on another thread
     // had taken the old one meanwhile. It had: the number was closed already,
     // and by then another socket had it. Renew closed that one, and kept the
-    // new socket, which nothing would ever close.
+    // new socket, which nothing would ever close. Now the old number stays
+    // open until Renew is done with it, and both are closed.
     static void RenewWhileTaken()
     {
         Volatile.Write(ref s_reached, 0);
@@ -443,32 +444,34 @@ public static class Program
         Check("the socket was made", WaitFor(ref s_go, 5000));
         s_old = (int)s_socket!.Handle;
         Volatile.Write(ref s_go, 0);
-        unsafe { SocketTestHooks.AfterRenewCreate = &TakeAndReuseNumberAfterClose; } // SAFETY: a static method
+        unsafe { SocketTestHooks.AfterRenewCreate = &TakeAndMakeAnother; } // SAFETY: a static method
         Exception? failed = Catch.Run(() =>
         {
             SocketError error = SocketTestHooks.Renew(s_socket);
             SocketTestHooks.AfterRenewCreate = null;
             closing.Wait();
             Check($"Renew went on ({error})", error == SocketError.Success);
-            Check($"the closed number came again ({s_old}, {s_otherNumber})", s_otherNumber == s_old);
+            Check($"the old number was still open ({s_old}, {s_otherNumber})", s_otherNumber != s_old);
             Exception? bind = Catch.Run(() => s_other!.Bind(new IPEndPoint(IPAddress.Loopback, 0)));
             Check($"the other socket is still open ({bind?.Message})", bind == null);
             s_socket.Dispose(); // closed by the Catch.Run: nothing more to close
-            using var probe = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-            Check($"Renew's new socket was closed ({s_new}, next {probe.Handle})", (int)probe.Handle == s_new);
+            using var first = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            using var second = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            Check($"the old number was closed after it ({s_old}, next {first.Handle})", (int)first.Handle == s_old);
+            Check($"Renew's new socket was closed ({s_new}, next {second.Handle})", (int)second.Handle == s_new);
             s_other!.Dispose();
         });
         Check($"no call failed ({failed?.Message})", failed == null);
         Section("Renew while a Catch.Run takes the socket");
     }
 
-    static void TakeAndReuseNumberAfterClose(int fd)
+    static void TakeAndMakeAnother(int fd)
     {
         if (Interlocked.Exchange(ref s_armed, 0) != 1)
             return;
         s_new = fd;
         Raise(ref s_reached);               // the Catch.Run on the other thread throws
-        WaitFor(ref s_closed, 10000);       // and has closed the old socket
+        WaitFor(ref s_closed, 10000);       // and has given up the old socket
         s_other = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         s_otherNumber = (int)s_other.Handle;
     }
@@ -522,6 +525,137 @@ public static class Program
         Section("Renew while another thread closes the socket");
     }
 
+    static void CloseAndMakeAnother(int fd)
+    {
+        SocketTestHooks.AfterRenewCreate = null;
+        s_new = fd;
+        s_socket!.Close();
+        s_other = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        s_otherNumber = (int)s_other.Handle;
+    }
+
+    // A Close that is over before Renew copies the old socket's options
+    // closed the number, and Renew read those of whatever had it next.
+    static void CloseBeforeOptions()
+    {
+        s_socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        s_old = (int)s_socket.Handle;
+        unsafe { SocketTestHooks.AfterRenewCreate = &CloseAndMakeAnother; } // SAFETY: a static method
+        SocketError error = SocketTestHooks.Renew(s_socket);
+        Check($"Renew went on ({error})", error == SocketError.Success);
+        Check($"the socket stays closed ({s_socket.Handle})", s_socket.Handle < 0);
+        Check($"the old number was still open ({s_old}, {s_otherNumber})", s_otherNumber != s_old);
+        using var first = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        using var second = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        Check($"it was closed after Renew ({s_old}, next {first.Handle})", (int)first.Handle == s_old);
+        Check($"the new socket was closed ({s_new}, next {second.Handle})", (int)second.Handle == s_new);
+        s_other!.Dispose();
+        Section("Close before Renew copies the options");
+    }
+
+    static void BindAndLeave(int fd)
+    {
+        SocketTestHooks.AfterRenewCreate = null;
+        s_new = fd;
+        s_socket!.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+    }
+
+    // A Bind that began and ended while Renew made its new socket: no call
+    // used the old number any more, so Renew replaced it, and the socket had
+    // lost its address.
+    static void BindDuringRenew()
+    {
+        s_socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        s_old = (int)s_socket.Handle;
+        unsafe { SocketTestHooks.AfterRenewCreate = &BindAndLeave; } // SAFETY: a static method
+        SocketError error = SocketTestHooks.Renew(s_socket);
+        Check($"Renew went on ({error})", error == SocketError.Success);
+        Check($"the socket kept its number ({s_old}, now {s_socket.Handle})", (int)s_socket.Handle == s_old);
+        Check("and its address", ((IPEndPoint)s_socket.LocalEndPoint!).Port != 0);
+        Check("no call is counted any more", SocketTestHooks.Busy(s_socket) == 0);
+        using var next = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        Check($"the new socket was closed ({s_new}, next {next.Handle})", (int)next.Handle == s_new);
+        s_socket.Dispose();
+        Section("Bind while Renew makes its socket");
+    }
+
+    static void CloseAfterCount()
+    {
+        SocketTestHooks.AfterCount = null;
+        s_socket!.Close();
+        s_other = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        s_otherNumber = (int)s_other.Handle;
+    }
+
+    // The address and the options are read from a number that stays open,
+    // too: another socket could have it after a Close.
+    static void CloseDuringLookup()
+    {
+        s_socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        s_socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        int port = ((IPEndPoint)s_socket.LocalEndPoint!).Port;
+        s_old = s_otherNumber = (int)s_socket.Handle;
+        unsafe { SocketTestHooks.AfterCount = &CloseAfterCount; } // SAFETY: a static method
+        int read = ((IPEndPoint?)s_socket.LocalEndPoint)?.Port ?? -1;
+        SocketTestHooks.AfterCount = null;
+        Check($"the address is the socket's own ({port}, {read})", read == port);
+        Check($"its number was still open ({s_old}, {s_otherNumber})", s_otherNumber != s_old);
+        using var next = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        Check($"and was closed after it ({s_old}, next {next.Handle})", (int)next.Handle == s_old);
+        s_other?.Dispose();
+        Section("Close while the address is read");
+    }
+
+    static void CloseOnceCounted()
+    {
+        SocketTestHooks.AfterCount = null;
+        s_socket!.Close();
+    }
+
+    static void TakenDuringClose()
+    {
+        SocketTestHooks.BetweenCloseSteps = null;
+        Raise(ref s_reached);               // the Catch.Run on the other thread throws
+        WaitFor(ref s_closed, 10000);       // and has closed the socket
+        s_other = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        s_otherNumber = (int)s_other.Handle;
+    }
+
+    // A call is counted, then a Close finds that a Catch.Run has just taken
+    // the socket, and closed it. Close then forgot the record, so the call
+    // couldn't see that, and used the number: another socket's by now.
+    static void TakenOnceCounted()
+    {
+        Volatile.Write(ref s_reached, 0);
+        Volatile.Write(ref s_go, 0);
+        Volatile.Write(ref s_closed, 0);
+        Task closing = Task.RunOnThread(() =>
+        {
+            Catch.Run(() =>
+            {
+                s_socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+                Raise(ref s_go);
+                WaitFor(ref s_reached, 10000);
+                throw new IOException("closes the socket");
+            });
+            Raise(ref s_closed);
+        });
+        Check("the socket was made", WaitFor(ref s_go, 5000));
+        unsafe
+        {
+            SocketTestHooks.AfterCount = &CloseOnceCounted; // SAFETY: a static method
+            SocketTestHooks.BetweenCloseSteps = &TakenDuringClose; // SAFETY: a static method
+        }
+        s_old = (int)s_socket!.Handle;
+        int sent = s_socket.Send("x"u8, SocketFlags.None, out SocketError error);
+        closing.Wait();
+        Check($"another socket has the number ({s_old}, {s_otherNumber})", s_otherNumber == s_old);
+        Check($"the call says it's closed ({error}, {sent})", error == SocketError.OperationAborted && sent == 0);
+        Check("no call is counted any more", SocketTestHooks.Busy(s_socket) == 0);
+        s_other!.Dispose();
+        Section("Close and a Catch.Run as a call begins");
+    }
+
     // ---- 7. Renew keeps the socket where it was in Catch.Run's lists ----
 
     // A socket made outside a Catch.Run, or kept (Catch.Keep), isn't closed
@@ -559,13 +693,14 @@ public static class Program
     static void ReceiveOnAnotherThread()
     {
         Volatile.Write(ref s_closed, 0);
+        int others = SocketTestHooks.Busy(s_socket!); // a Renew under test
         _ = Task.RunOnThread(() =>
         {
             Span<byte> buffer = stackalloc byte[16];
             s_socket!.Receive(buffer, SocketFlags.None, out s_received);
             Raise(ref s_closed);
         });
-        for (int i = 0; i < 5000 && SocketTestHooks.Busy(s_socket!) == 0; i++)
+        for (int i = 0; i < 5000 && SocketTestHooks.Busy(s_socket!) == others; i++)
             Fiber.Sleep(1);
     }
 
@@ -739,6 +874,10 @@ public static class Program
         TakenWhileACallFinishes();
         RenewWhileTaken();
         RenewWhileClosing();
+        CloseBeforeOptions();
+        BindDuringRenew();
+        CloseDuringLookup();
+        TakenOnceCounted();
         RenewKeepsOwnership();
         RenewWhileReceiving();
         CloseBetweenCalls();

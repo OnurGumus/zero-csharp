@@ -214,7 +214,7 @@ static partial class TemporaryCheck
             Sockets + "SocketNative" => call.Name is "Create" or "CloseHandle" or "Abandon" or "accept" or "Prepare" or
                 "Wait" or "ConnectResult" or "connect" or "get_Errno" or "InProgress" or "WouldBlock" or
                 "Interrupted" or "LastError" or
-                "SetOption" or "WakeAll" or "Deadline" or "get_MSG_NOSIGNAL" or "sendto" or "recvfrom" or "Failed" or
+                "TrySetOption" or "WakeAll" or "Deadline" or "get_MSG_NOSIGNAL" or "sendto" or "recvfrom" or "Failed" or
                 "calloc" or "free" or "pthread_create" or "LookUp" or "RunLookup" or "LookupDone" or
                 "JoinLookup" or "LookupError" or "freeaddrinfo" or "get_BsdLookup" or "get_Mac" or "get_AF_INET6",
             "FileSystem" => call.FullName == $"System.Int32 FileSystem::ToC({CharSpanName},{WriteBytes})",
