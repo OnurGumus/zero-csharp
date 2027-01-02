@@ -18,62 +18,18 @@ The page calls the program you start the *child*.
 
 ## Run a program and read its output
 
-```csharp no-sample
-using System;
-using System.Diagnostics;
-
-ProcessTextOutput result =
-    Process.RunAndCaptureText("git", new[] { "--version" });
-
-Console.Write(result.StandardOutput);
-Console.WriteLine($"exit code {result.ExitStatus.ExitCode}");
-```
-
-```text
-git version 2.44.0
-exit code 0
-```
-
-`RunAndCaptureText` starts the program and waits until it ends. The result has three parts:
-
-- `StandardOutput` is the text the program printed.
-- `StandardError` is the text it printed as errors. Programs write their error messages to this
-  separate output.
-- `ExitStatus.ExitCode` is the number the program ended with. By convention 0 means success.
-
-`RunAndCaptureText` doesn't throw when the child fails, so check the exit code yourself:
-
-```csharp no-sample
-result = Process.RunAndCaptureText("git", new[] { "no-such-command" });
-if (result.ExitStatus.ExitCode != 0)
-    Console.Write($"git failed: {result.StandardError}");
-```
-
-```text
-git failed: git: 'no-such-command' is not a git command. See 'git --help'.
-```
-
-### Run a program without reading its output
-
-`Process.Run` also starts a program and waits. The child prints to the same terminal as your
-program, and you get back only a `ProcessExitStatus`, which has the `ExitCode`:
-
-```csharp no-sample
-ProcessExitStatus status = Process.Run("git", new[] { "--version" });
-```
-
-Pass `silent: true` to throw the child's output away.
+Import `System` and `System.Diagnostics`. Pass the program name and an
+array of arguments. `RunAndCaptureText` waits for the child to finish.
+Print both its regular output and its error messages while the strings
+are still alive, then return the exit code.
 
 ### Run a program again and again
 
-In a native Zero program, each call makes objects that stay in memory. For example,
-running `git --version` once on a Mac with SDK 0.27.0 left about 33 KB for
-`RunAndCaptureText` and 6 KB for `Run`. In a loop that adds up.
-
-**With a native SDK build newer than 0.27.0**, open a [temporary scope](../../memory/temporary/temporary-scopes.html)
-for each child. Print its output while the scope is open and return the exit code.
-The result, its strings and the buffers are freed together when the function returns.
-SDK 0.27.0 stops at these calls with `ZERO036`.
+Open a [temporary scope](../../memory/temporary/temporary-scopes.html) for
+each child. The scope frees its result, strings and buffers when the
+function returns. This requires a native SDK newer than 0.27.0. With
+0.27.0 these calls give `ZERO036`, so use an
+[object scope](../../memory/arenas/run-dotnet-code-in-an-arena.html).
 
 <!-- sample: sdk/test/fixtures/temporaryprocesses/Program.cs capture -->
 ```csharp
@@ -99,8 +55,17 @@ let showOutput (program: string) (args: string[]) =
     result.ExitStatus.ExitCode
 ```
 
-For example, call this function with `"git"` and an array containing `"--version"`.
-If you need only the exit code, discard both output streams.
+Call `ShowOutput` with `"git"` and an array containing `"--version"`.
+On a successful run, `StandardOutput` contains the version and the function
+returns `0`. Try `"no-such-command"` instead. Git writes a diagnostic to
+`StandardError` and exits with a nonzero code. Check that code yourself.
+A child reporting failure doesn't make `RunAndCaptureText` throw.
+
+### Run a program without reading its output
+
+`Process.Run` waits for the child and returns a `ProcessExitStatus`.
+Normally the child prints to your terminal. When you only want the exit
+code, pass `silent: true` to discard the output.
 
 <!-- sample: sdk/test/fixtures/temporaryprocesses/Program.cs run -->
 ```csharp
@@ -146,20 +111,9 @@ command line:
 In the string, spaces separate the arguments, double quotes keep words together, and a backslash
 before a quote makes it an ordinary character.
 
-This check from the `Processes` sample shows that the list keeps `a b` as one argument. The sample
-program starts itself (`s_self` is its own path). When its first argument is `echo`, it prints the
-others with a bar between them. `Check(name, condition)` states that the condition is true:
-
-<!-- sample: samples/Processes.cs capture -->
-```csharp
-// s_self is this program (Environment.ProcessPath): run with
-// "echo", it prints its other arguments between bars.
-ProcessTextOutput result =
-    Process.RunAndCaptureText(s_self, new[] { "echo", "a b", "c" });
-Check("output", result.StandardOutput == "a b|c\n");
-Check("no errors", result.StandardError == "");
-Check("exit code 0", result.ExitStatus.ExitCode == 0);
-```
+For example, pass `"a b"` and `"c"` as separate entries in the array
+given to `ShowOutput`. The child receives two arguments. The space in the
+first one stays there.
 
 ## Stop a program that takes too long
 
@@ -446,35 +400,10 @@ the `PATH` variable, as .NET does. On Windows the system function `CreateProcess
 
 Each of the calls that wait has an async form: `RunAsync`, `RunAndCaptureTextAsync`,
 `WaitForExitAsync`, `WaitForExitStatusAsync` and `ReadAllTextAsync`. While you `await` one, your
-other tasks go on. Here one task counts while a child sleeps for 300 milliseconds:
-
-<!-- sample: samples/Processes.cs async -->
-```csharp
-// A fiber that keeps counting while the child sleeps: waiting for a
-// program doesn't stop the others.
-int ticks = 0;
-bool done = false;
-Task counter = Task.Run(() =>
-{
-    while (!done)
-    {
-        ticks++;
-        Fiber.Sleep(10);
-    }
-});
-ProcessExitStatus status =
-    await Process.RunAsync(s_self, new[] { "sleep", "300" });
-done = true;
-await counter;
-```
-
-The sample checks that `ticks` is at least 5 at the end, so the counter really ran during the wait.
-
-One `RunAsync` left about 6 KB in the native SDK 0.27.0 example. A temporary scope
-cannot cross an `await`. For repeated runs, start **one task for the batch** and
-call [the synchronous helper](#run-a-program-again-and-again) once per child.
-Each call opens and closes its own scope on the worker. The loop stops at the first
-nonzero exit code. Import `System.Threading.Tasks` for `Task`.
+other tasks can run. A temporary scope can't cross an `await`. To run
+a batch, start one task and call [`RunOnce`](#run-a-program-without-reading-its-output)
+for each child. Each call closes its own scope before the next begins.
+The loop stops at the first nonzero exit code. Import `System.Threading.Tasks`.
 
 <!-- sample: sdk/test/fixtures/temporaryprocesses/Program.cs batch -->
 ```csharp
@@ -502,10 +431,8 @@ let startBatch (program: string) (args: string[]) count =
 Wait for the returned task outside the scope. The task and its callback live
 outside it too, so creating a new task for every child would still use more memory.
 
-In the first example, `Task.Run` starts the counter on a [fiber](../../reference/glossary.html#fiber): a small thread
-that the program switches itself. All fibers of the main thread take turns on it, and one that waits
-lets the others run. This is why the counter calls `Fiber.Sleep` and doesn't only loop.
-[Use fibers](../concurrency/use-fibers.html) explains fibers.
+`Task.Run` starts the batch on a [fiber](../concurrency/use-fibers.html).
+When a child makes that fiber wait, other fibers can run.
 
 You can pass a `CancellationToken` to the async forms. What happens when it is canceled differs:
 

@@ -1,0 +1,14 @@
+{"name":"Ada","born":1815,"tags":["math","poetry"]}
+Ada
+1816
+poetry
+Byron
+<?xml version="1.0" encoding="utf-16"?>
+<library>
+  <book id="7">
+    <title>Dune &amp; Children &lt;1&gt;</title>
+    <year>1965</year>
+  </book>
+</library>
+Dune: 1965
+1984: 1949

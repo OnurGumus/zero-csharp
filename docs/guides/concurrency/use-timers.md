@@ -24,42 +24,63 @@ code, so the two can share data without a lock.
 
 ## Repeat something in an async method
 
-`PeriodicTimer` is the simplest: a loop that waits for the next tick. This one ticks every 10
-milliseconds, and stops itself after three ticks:
+A `PeriodicTimer` lets you wait for each tick in a loop. Import `System`,
+`System.Threading` and `System.Threading.Tasks`. This function waits for
+three ticks at ten-millisecond intervals. Each successful wait returns
+`true`. Disposing the timer ends any pending wait with `false`.
 
-<!-- sample: samples/Tasks.cs periodic-async -->
+You can't keep `Temporary.Open()` across an `await`. For a fixed number of
+ticks, the simplest option is the [synchronous temporary scope](#repeat-short-timers)
+below. If you need `WaitForNextTickAsync`, use a synchronous caller with
+an [object scope](../../memory/arenas/run-dotnet-code-in-an-arena.html).
+Wait for the task to finish before releasing the timer and task together.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Reminders.cs period -->
 ```csharp
-// Ticks every 10 ms without a fiber of its own; Dispose ends the loop.
-using (var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(10)))
+static async Task<int> CountTicks()
 {
+    using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(10));
     int ticks = 0;
-    while (await timer.WaitForNextTickAsync())
-        if (++ticks == 3)
-            timer.Dispose();
-    Console.WriteLine($"ticks: {ticks}");
+    while (ticks < 3 && await timer.WaitForNextTickAsync())
+        ticks++;
+    return ticks;
+}
+
+static int RunTimer(Arena work)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: the timer is disposed and the task finishes here.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+        return CountTicks().Result;
 }
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Fibers.fs periodic-async -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Ticks every 10 ms without a fiber of its own; Dispose ends the loop.
-use timer = new PeriodicTimer(TimeSpan.FromMilliseconds(10.0))
-let mutable ticked = 0
-let mutable running = true
-while running do
-    let! tick = timer.WaitForNextTickAsync()
-    if tick then
-        ticked <- ticked + 1
-        if ticked = 3 then timer.Dispose()
-    else running <- false
-printfn "ticks: %d" ticked
+<!-- sample: sdk/test/fixtures/temporarydocs/Reminders.fs period -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+let countTicks () =
+    task {
+        use timer = new PeriodicTimer(TimeSpan.FromMilliseconds(10.0))
+        let mutable ticks = 0
+        let mutable running = true
+        while running && ticks < 3 do
+            let! tick = timer.WaitForNextTickAsync()
+            if tick then ticks <- ticks + 1
+            else running <- false
+        return ticks
+    }
+
+[<Safety "The timer is disposed and the task finishes here">]
+let runTimer (work: Arena) =
+    use scope = work.OpenObjectScope()
+    (countTicks ()).Result
 ```
 
-It prints `ticks: 3`. `WaitForNextTickAsync` gives `true` at each tick. After `Dispose` it gives
-`false`, and this ends the loop. Other async methods run between the ticks, and waiting for a tick
-[allocates nothing](async-memory.html), so such a loop can run for ever.
+`RunTimer` returns `3`. Other tasks can run between ticks. Keep the arena
+private to this work until the function returns. See the
+[caller below](#use-one-timer-again) for setup and cleanup.
 
 <a id="repeat-short-timers"></a>
 
@@ -148,49 +169,9 @@ releases its temporary objects. For a loop that runs indefinitely, keep the sing
 
 ## Call a handler at every tick
 
-`System.Timers.Timer` raises its `Elapsed` event every `Interval` milliseconds. This one ticks
-every 20 milliseconds, and its handler stops it at the fifth tick:
-
-<!-- sample: samples/Timers.cs timer -->
-```csharp
-// Fires every 20 ms, on a fiber of its own, until its handler
-// stops it. Fiber.Run returns once every timer has stopped.
-var timer = new Timer(20);
-int ticks = 0;
-timer.Elapsed += (sender, e) =>
-{
-    Console.WriteLine($"tick {++ticks}");
-    if (ticks == 5)
-        timer.Stop();
-};
-timer.Start();
-Fiber.Run();
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Fibers.fs timer -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Fires every 20 ms, on a fiber of its own, until its handler stops it.
-// Fiber.Run returns once every timer has stopped.
-let timer = new System.Timers.Timer(20.0)
-let ticks = ref 0
-timer.Elapsed.Add(fun _ ->
-    ticks.Value <- ticks.Value + 1
-    Console.Write("tick ")
-    Console.WriteLine(ticks.Value)
-    if ticks.Value = 5 then timer.Stop())
-timer.Start()
-Fiber.Run()
-```
-
-```text
-tick 1
-tick 2
-tick 3
-tick 4
-tick 5
-```
+`System.Timers.Timer` raises its `Elapsed` event every `Interval`
+milliseconds. In the [complete example below](#run-the-same-five-ticks-again)
+the handler counts five ticks, each 20 milliseconds apart, then stops the timer.
 
 `Start` only starts the clock. The ticks happen inside `Fiber.Run()`, which runs everything that
 is waiting on this thread. It returns when every timer has stopped and nothing else is left to do.
@@ -212,8 +193,9 @@ import both namespaces, write the full name.
 
 ### Run the same five ticks again
 
-The SDK refuses `System.Timers.Timer` inside `Temporary.Open()`. To avoid allocating
-a new timer and handler on every run, make one `FiveTicks` before the loop.
+The SDK refuses `System.Timers.Timer` inside `Temporary.Open()`. Create one
+`FiveTicks` before the loop. If you run many batches, put the timer and the
+loop in one [object scope per batch](#use-one-timer-again).
 Its constructor attaches the handler once. Each call to `Run()` resets the counter,
 restarts the timer and returns 5.
 
@@ -272,82 +254,98 @@ After warm-up, ten rounds left the heap the same size in both languages.
 
 ## Call a function once after a delay
 
-`System.Threading.Timer` takes a callback, a value for it, the time until the first call, and the
-time between later calls. `Timeout.Infinite` as the last value means that there are no later
-calls:
-
-```csharp no-sample
-using System;
-using System.Threading;
-
-var once = new Timer(
-    _ => Console.WriteLine("done"), null, 20, Timeout.Infinite);
-Fiber.Run();
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-open System.Threading
-
-let once =
-    new Timer((fun _ -> printfn "done"), null, 20, Timeout.Infinite)
-Fiber.Run()
-```
-
-It prints `done` after about 20 milliseconds. To stop a timer that hasn't fired, call
-`once.Change(Timeout.Infinite, Timeout.Infinite)`.
+`System.Threading.Timer` takes a callback, a value for it, the delay before
+the first call and the time between later calls. A period of `Timeout.Infinite`
+makes it a one-shot timer.
 
 <a id="use-one-timer-again"></a>
 
 ### Use one timer again
 
-Zero has no garbage collector, so a finished timer stays in memory until the program ends. If you make
-a new one for each reminder, each leaves about 90 bytes in C# and 140 in F#. Make one timer that
-doesn't run yet, and start it with `Change` each time you need it:
+SDK 0.30.0 rejects this timer callback in `Temporary.Open()` with `ZERO036`.
+Use an object scope for the whole batch. Create one timer with both times
+set to `Timeout.Infinite` so it starts idle. Each `Change` schedules one
+reminder, and `Fiber.Run` gives it a chance to fire before the next one.
 
-```csharp no-sample
-var reminder = new Timer(
-    _ => Console.WriteLine("done"), null,
-    Timeout.Infinite, Timeout.Infinite);
-
-void RemindIn(int milliseconds)
-    => reminder.Change(milliseconds, Timeout.Infinite);
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-open System
-open System.Threading
-
-let reminder =
-    new Timer((fun _ -> Console.WriteLine("done")), null,
-              Timeout.Infinite, Timeout.Infinite)
-
-let remindIn (milliseconds: int) =
-    reminder.Change(milliseconds, Timeout.Infinite) |> ignore
-```
-
-```csharp no-sample
-for (int i = 0; i < 3; i++)
+<!-- sample: sdk/test/fixtures/temporarydocs/Reminders.cs change -->
+```csharp
+static void Remind(Arena work, int count)
 {
-    RemindIn(20);
-    Fiber.Run();     // prints done
+    Arena.ObjectScope scope;
+    // SAFETY: all callbacks finish before we dispose the timer.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        using var timer = new Timer(
+            _ => Console.WriteLine("done"), null,
+            Timeout.Infinite, Timeout.Infinite);
+        for (int i = 0; i < count; i++)
+        {
+            timer.Change(20, Timeout.Infinite);
+            Fiber.Run();
+        }
+    }
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-for i in 1 .. 3 do
-    remindIn 20
-    Fiber.Run()     // prints done
+<!-- sample: sdk/test/fixtures/temporarydocs/Reminders.fs change -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+[<Safety "All callbacks finish before we dispose the timer">]
+let remind (work: Arena) (count: int) =
+    use scope = work.OpenObjectScope()
+    use timer =
+        new Timer((fun _ -> Console.WriteLine("done")), null,
+                  Timeout.Infinite, Timeout.Infinite)
+    for i in 1 .. count do
+        timer.Change(20, Timeout.Infinite) |> ignore
+        Fiber.Run()
 ```
 
-A hundred reminders leave nothing on the heap. One timer has one time: if you call `RemindIn` again
-before it fires, the old reminder is replaced. For several reminders at once, make as many timers as you
-need at the start.
+Put the functions from the [periodic timer](#repeat-something-in-an-async-method)
+and the reminder in the same file. This caller reuses one arena for the
+two functions, then destroys it. It prints `3` and three lines of `done`.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Reminders.cs run -->
+```csharp
+static void Run()
+{
+    Arena work = Arena.Create(16 * 1024);
+    try
+    {
+        Console.WriteLine(RunTimer(work));
+        Remind(work, 3);
+    }
+    finally
+    {
+        // SAFETY: both timers have stopped and their scopes have closed.
+        unsafe { work.Destroy(); }
+    }
+}
+
+Run();
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Reminders.fs run -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+[<Safety "Both timers have stopped and their scopes have closed">]
+let run () =
+    let work = Arena.Create(16un * 1024un)
+    try
+        Console.WriteLine(runTimer work)
+        remind work 3
+    finally
+        work.Destroy()
+
+run ()
+```
+
+Calling `Change` again before the timer fires replaces the pending reminder.
+To cancel it, set both times to `Timeout.Infinite`. For several independent
+reminders, create one timer per reminder.
 
 If a callback builds strings or other short-lived objects, open a
 [temporary scope inside the callback](use-fibers.html#free-what-a-fiber-makes).
@@ -438,5 +436,6 @@ This section is for people working on zero-csharp itself, not for SDK projects.
 - Timers are in `lib/Timers.cs` and `TimeProvider` in `lib/TimeProvider.cs`. `samples/Timers.cs`
   tests them, except for the `PeriodicTimer` loop, which is in `samples/Tasks.cs`. The F# examples
   are in `samples/Fibers.fs`.
+- `sdk/test/run.sh temporary_docs` checks the async timer and reminders in C# and F#.
 - `sdk/test/run.sh temporary_rounds` runs the short timer loops and the reusable event timer
   in C# and F# and checks heap use after warm-up.

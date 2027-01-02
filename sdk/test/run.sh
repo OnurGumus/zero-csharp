@@ -5880,18 +5880,34 @@ test_temporary_arena() {
 
 # Compile each complete program printed in the guides as the only source file.
 test_temporary_docs() {
-    local name="standalone guide examples" lang example expected project dir unsafe
+    local name="standalone guide examples" lang example expected project dir unsafe actual
     can_build "$name" || return
     for lang in cs fs; do
         project=${lang}temporary
-        for example in Receipt Group Orders OrdersAsync Tickets Labels Messages PrintOrder SendOrder Requests; do
+        for example in Receipt Group Orders OrdersAsync Tickets Labels Messages \
+                       Breakfast FileActions ChannelSum Documents Folders JsonLookup \
+                       Reminders PrintOrder SendOrder Requests; do
             unsafe=false
             case "$example" in
                 Orders) expected=2000 ;;
                 OrdersAsync) expected=4 ;;
                 Receipt) expected='Dish: Soup x 2' ;;
                 Tickets) expected=$'Ticket [Soup, Bread]\nTicket [Tea]\nDishes served: 3' ;;
-                Messages) unsafe=true; expected=$'naïve café\nsnow ☃ and a clef 𝄞\n32\n-1' ;;
+                Messages) unsafe=true; expected=$'naïve café\nsnow ☃ and a clef 𝄞\n32\n-1\n2\n2\n2\n0' ;;
+                Breakfast)
+                    expected=$'both created\ntea for table 4 started\ntoast for table 4 started\n'
+                    expected+=$'toast for table 4 ready\ntea for table 4 ready\nall done\n'
+                    expected+=$'tea for table 4 started\ntea for table 4 ready\n1\n2' ;;
+                Reminders) unsafe=true; expected=$'3\ndone\ndone\ndone' ;;
+                ChannelSum) unsafe=true; expected=$'55\n55' ;;
+                JsonLookup)
+                    unsafe=true
+                    expected=$'no date of death\nborn fits a byte: False\ndied 70\nborn fits a byte: True\n3' ;;
+                Documents) expected=$(tr -d '\r' < sdk/test/fixtures/temporarydocs/documents.txt) ;;
+                Folders)
+                    unsafe=true
+                    expected=$'logs/today.txt\nlogs/today.bak\ntoday.txt\ntoday\n.txt\nlogs\n2026\n0' ;;
+                FileActions) expected=$'volume=5\nvolume=7\nno such file or folder\n6\n-1' ;;
                 Labels) expected='pineapple needs 13 columns' ;;
                 PrintOrder) expected=$'APPLE: 3\nPEAR: 12' ;;
                 SendOrder) expected='Sent order 7: APPLE x 3' ;;
@@ -5900,16 +5916,33 @@ test_temporary_docs() {
             esac
             dir=$(fixture "$project" "docs-$example-$lang")
             cp "sdk/test/fixtures/temporarydocs/$example.$lang" "$dir/Program.$lang"
-            # Only the file example destroys an arena explicitly.
+            # Only examples that manage arenas need unsafe code.
             if ! run_in "$dir" "docs-$example-$lang" build -p:AllowUnsafeBlocks="$unsafe"; then
                 fail "$name" "$example.$lang failed to build"; return
             fi
             LOG="$dir/output.txt"
-            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")") ||
-               [ "$(tr -d '\r' < "$LOG")" != "$expected" ]; then
+            if ! (cd "$dir" && run_limited 30 "$LOG" "$(exe "bin/Debug/$TFM/$project")"); then
+                fail "$name" "$example.$lang failed to run"; return
+            fi
+            actual=$(tr -d '\r' < "$LOG")
+            if [ "$example" = Folders ]; then
+                actual=$(printf '%s' "$actual" | tr '\\' '/')
+            fi
+            # A busy host can delay the second cook until the tea is already due.
+            if [ "$example" = Breakfast ] && [ "$actual" != "$expected" ]; then
+                expected=${expected/$'toast for table 4 ready\ntea for table 4 ready'/$'tea for table 4 ready\ntoast for table 4 ready'}
+            fi
+            if [ "$actual" != "$expected" ]; then
                 fail "$name" "$example.$lang should print $expected"; return
             fi
         done
+        dir=$(fixture "$project" "docs-input-$lang")
+        cp "sdk/test/fixtures/temporarydocs/UserInput.$lang" "$dir/Program.$lang"
+        if ! run_in "$dir" "docs-input-$lang" build ||
+           ! printf 'Zq1234567890' | "$(exe "$dir/bin/Debug/$TFM/$project")" > "$dir/out" ||
+           [ "$(tr -d '\r' < "$dir/out")" != $'key  90 char   90 shift 1 alt 0 ctrl 0\n10' ]; then
+            fail "$name" "UserInput.$lang keys and bytes"; return
+        fi
         dir=$(fixture "$project" "docs-Quiz-$lang")
         cp "sdk/test/fixtures/temporarydocs/Quiz.$lang" "$dir/Program.$lang"
         if ! run_in "$dir" "docs-Quiz-$lang" build ||

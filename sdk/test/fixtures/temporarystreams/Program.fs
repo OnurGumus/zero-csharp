@@ -16,9 +16,9 @@ let countLines (path: string) =
 // docs:end
 
 // docs:edit
-let edit () =
+let edit (path: string) =
     use scope = Temporary.Open()
-    use file = new FileStream(Name, FileMode.Create)
+    use file = new FileStream(path, FileMode.Create)
     file.Write(ReadOnlySpan<byte>("0123456789"B))
     file.Position <- 4L
     file.Write(ReadOnlySpan<byte>("--"B))
@@ -28,9 +28,9 @@ let edit () =
 // docs:end
 
 // docs:append
-let addRecord (record: byte[]) =
+let addRecord (path: string) (record: byte[]) =
     use scope = Temporary.Open()
-    use file = new FileStream(Name, FileMode.Append)
+    use file = new FileStream(path, FileMode.Append)
     file.Write(ReadOnlySpan<byte>(record))
 // docs:end
 
@@ -91,14 +91,17 @@ let roundTrip (text: string) =
     use reader = new StreamReader(output, true)
     reader.ReadToEnd() = text
 
+// docs:first-byte
 let firstByte (path: string) =
     use scope = Temporary.Open()
     let mutable stream: FileStream = null
     let mutable error = FileError.None
-    if FileStream.TryOpen(path, FileMode.Open, FileAccess.Read, &stream, &error, 64) then
+    if FileStream.TryOpen(path, FileMode.Open, FileAccess.Read,
+                          &stream, &error, 64) then
         use file = stream
         file.ReadByte()
     else -1
+// docs:end
 
 #if OUTPUT
 let badOpen (path: string) =
@@ -184,10 +187,10 @@ let read ([<BorrowedMut>] outer: Stream) =
     reader.ReadLine() |> ignore
 #endif
 
-edit ()
+edit Name
 if File.ReadAllText(Name) <> "0123--6789" then exit 1
 let record = "one\n"B
-addRecord record
+addRecord Name record
 if File.ReadAllText(Name) <> "0123--6789one\n" then exit 5
 printLog Name
 let word = Array.zeroCreate<byte> 5
@@ -224,8 +227,8 @@ for i in 1 .. 10 do
     for j in 0 .. 15 do
         if room.[j] <> expectedRoom.[j] then exit 7
 for i in 1 .. 10 do
-    edit ()
-    addRecord record
+    edit Name
+    addRecord Name record
     printLog Name
 if GC.GetTotalAllocatedBytes() <> before then exit 4
 File.Delete(target) |> ignore

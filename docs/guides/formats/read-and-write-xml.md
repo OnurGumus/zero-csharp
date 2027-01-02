@@ -22,44 +22,53 @@ breaks the document. The writer takes care of that.
 
 ## Write
 
-You tell the writer what comes next: an element starts, an attribute, an element with a text in it, the
-element ends. This writes into a `StringBuilder`:
+Use `System`, `System.Text` and `System.Xml`. Open a temporary scope for
+one document, write the elements in order and print the result before the
+scope frees the builder. The writer escapes special characters in the title.
 
-<!-- sample: samples/XmlWriting.cs write -->
+<!-- sample: sdk/test/fixtures/temporarydocs/Documents.cs library -->
 ```csharp
-var text = new StringBuilder();
-var settings = new XmlWriterSettings { Indent = true, NewLineChars = "\n" };
-using (XmlWriter xml = XmlWriter.Create(text, settings))
+static void PrintLibrary(string title)
 {
-    xml.WriteStartElement("library");
-    xml.WriteStartElement("book");
-    xml.WriteAttributeString("id", "7");
-    xml.WriteElementString("title", "Dune & Children <1>");
-    xml.WriteElementString("year", "1965");
-    xml.WriteEndElement();
-    xml.WriteComment(" more to come ");
-    xml.WriteEndElement();
+    using var scope = Temporary.Open();
+    var text = new StringBuilder();
+    var settings = new XmlWriterSettings { Indent = true, NewLineChars = "\n" };
+    using (XmlWriter xml = XmlWriter.Create(text, settings))
+    {
+        xml.WriteStartElement("library");
+        xml.WriteStartElement("book");
+        xml.WriteAttributeString("id", "7");
+        xml.WriteElementString("title", title);
+        xml.WriteElementString("year", "1965");
+        xml.WriteEndElement();
+        xml.WriteEndElement();
+    }
+    Console.WriteLine(text.ToString());
 }
-Console.WriteLine(text);
+
+PrintLibrary("Dune & Children <1>");
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-let text = StringBuilder()
-let writeLibrary () =
+<!-- sample: sdk/test/fixtures/temporarydocs/Documents.fs library -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+let printLibrary (title: string) =
+    use scope = Temporary.Open()
+    let text = StringBuilder()
     let settings = XmlWriterSettings(Indent = true, NewLineChars = "\n")
     use xml = XmlWriter.Create(text, settings)
     xml.WriteStartElement("library")
     xml.WriteStartElement("book")
     xml.WriteAttributeString("id", "7")
-    xml.WriteElementString("title", "Dune & Children <1>")
+    xml.WriteElementString("title", title)
     xml.WriteElementString("year", "1965")
     xml.WriteEndElement()
-    xml.WriteComment(" more to come ")
     xml.WriteEndElement()
-writeLibrary ()
-printfn "%s" (text.ToString())
+    xml.Flush()
+    Console.WriteLine(text.ToString())
+
+printLibrary "Dune & Children <1>"
 ```
 
 ```text
@@ -69,7 +78,6 @@ printfn "%s" (text.ToString())
     <title>Dune &amp; Children &lt;1&gt;</title>
     <year>1965</year>
   </book>
-  <!-- more to come -->
 </library>
 ```
 
@@ -87,13 +95,14 @@ ends the program unless you [catch it](../../errors/recover-from-errors.html).
 
 ### Free what the writer made
 
-The writer, its settings and the text are objects. In [zero mode](../../reference/glossary.html#zero-mode) there is
-no garbage collector, and `Dispose` doesn't free memory, so they stay until the program ends. That is fine if you
-write one document. A program that writes one for each request or message must free them.
+Disposing the writer finishes the output. Closing the
+[temporary scope](../../memory/temporary/temporary-scopes.html) releases
+the writer, its settings, the builder and the finished string together.
+For calls the SDK can't check, such as `WriteComment` in SDK 0.30.0
+(`ZERO036`), use [an explicit arena](#use-an-explicit-arena).
 
-Open a [temporary scope](../../memory/temporary/temporary-scopes.html) for each book. Create the
-`StringBuilder`, settings and writer inside the function. Print the finished text before
-the scope closes. Then the buffers and text are freed together.
+To print a single `book` without the surrounding `library` or XML
+declaration, set `OmitXmlDeclaration` and leave indentation off.
 
 **The XML examples with `Temporary.Open()` need a newer build than SDK 0.27.0.**
 With 0.27.0, use [an explicit arena](#use-an-explicit-arena).
@@ -190,22 +199,9 @@ let printBook (work: Arena) (id: string) (title: string) =
     }   // the writer, its settings and the text are freed here
 ```
 
-Make the arena once, and pass it to every call:
-
-<!-- sample: samples/XmlWriting.cs free-use -->
-```csharp
-Arena work = Arena.Create(16 * 1024);
-PrintBook(work, "7", "Dune");
-PrintBook(work, "8", "Emma");
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-let work = Arena.Create(16un * 1024un)
-printBook work "7" "Dune"
-printBook work "8" "Emma"
-```
+Create an arena with `Arena.Create(16 * 1024)`. Pass it to the function
+with `"7"` and `"Dune"`, then with `"8"` and `"Emma"`. Destroy it in
+`finally` after the last call.
 
 ```text
 <book id="7"><title>Dune</title></book>
@@ -288,53 +284,15 @@ example reads this document, which is in the string `library`:
 </library>
 ```
 
-<!-- sample: samples/XmlReading.cs typed -->
-```csharp
-var settings = new XmlReaderSettings
-{
-    IgnoreWhitespace = true,
-    IgnoreComments = true,
-};
-using (var reader = XmlReader.Create(new StringReader(library), settings))
-{
-    reader.ReadToFollowing("book");
-    string? id = reader.GetAttribute("id");
-    string? format = reader.GetAttribute("format", "urn:media");
-    string? m = reader.LookupNamespace("m");
-    Console.WriteLine($"book {id}, format {format}, m is {m}");
-    reader.ReadStartElement("book");
-    string title = reader.ReadElementContentAsString();
-    int year = reader.ReadElementContentAsInt();
-    decimal price = reader.ReadElementContentAsDecimal();
-    bool inStock = reader.ReadElementContentAsBoolean();
-    Console.WriteLine($"{title}, {year}, {price}, {inStock}");
-    Console.WriteLine($"blurb: {reader.ReadElementContentAsString()}");
-    Console.WriteLine($"now on {Kind(reader.NodeType)} {reader.Name}");
-    reader.Skip();
-    Console.WriteLine($"after Skip: {Kind(reader.NodeType)} {reader.Name}");
-}
-```
+`ReadToFollowing("book")` finds the book. Read its attributes with
+`GetAttribute` before calling `ReadStartElement` to reach the children.
+With `IgnoreWhitespace` the reader skips the spaces between elements.
 
-```text
-book 7, format paper, m is urn:media
-Dune & Children <1> ☺, 1965, 9.50, True
-blurb: a <b>bold</b> story
-now on ProcessingInstruction index
-after Skip: Element m:cover
-```
-
-- The settings leave out the comments and the spaces between elements. Without `IgnoreWhitespace`, the
-  reader also stops at every line break between two elements.
-- `ReadToFollowing("book")` moves forward to the next `book` element. While the reader is on it, you can
-  get its attributes with `GetAttribute`.
-- `ReadStartElement` goes into the element, to its first child.
-- `ReadElementContentAsInt` and the similar calls read the text of an element as a type, and move behind
-  the element. They expect the elements in this order. If the order can change, look at `reader.Name`
-  first, or use an [`XDocument`](use-xml-documents.html).
-- `Skip` jumps over a piece with everything in it.
-
-`Kind` is a function in the sample that gives the name of a `NodeType`. It is there because some
-targets, such as microcontrollers, print an enum as its number.
+`ReadElementContentAsInt` reads the year and moves past its closing tag.
+You can continue with `ReadElementContentAsDecimal` for the price and
+`ReadElementContentAsBoolean` for the stock flag. Use `Skip` to pass over
+an entire subtree. If elements can come in any order, check `reader.Name`
+first or use an [`XDocument`](use-xml-documents.html).
 
 ### Read one book per call
 
@@ -391,65 +349,8 @@ To keep a string, use [an explicit arena](#use-an-explicit-arena) and `CopyOut`.
 ## Read every piece
 
 A **node** is what the reader calls one piece: the start of an element, its end, a text, a comment and
-so on. Each call to `Read()` moves to the next one, and returns false at the end. This loop prints all
-nodes of the same document, with the line and position of each:
-
-<!-- sample: samples/XmlReading.cs nodes -->
-```csharp
-using (XmlReader reader = XmlReader.Create(new StringReader(library)))
-{
-    var lines = (IXmlLineInfo)reader;
-    while (reader.Read())
-    {
-        string indent = new string(' ', reader.Depth * 2);
-        string value = reader.HasValue
-            ? " = \"" + Show(reader.Value) + "\"" : "";
-        string empty = reader.IsEmptyElement ? " (empty)" : "";
-        string at = $"{lines.LineNumber}:{lines.LinePosition}";
-        string kind = Kind(reader.NodeType);
-        string name = reader.Name;
-        Console.WriteLine($"{indent}{kind} {name}{value}{empty} at {at}");
-        bool element = reader.NodeType == XmlNodeType.Element;
-        if (element && reader.HasAttributes)
-        {
-            while (reader.MoveToNextAttribute())
-            {
-                // An attribute is one deeper than its element.
-                string inner = new string(' ', reader.Depth * 2);
-                string ns = reader.NamespaceURI;
-                Console.WriteLine($"{inner}@{reader.LocalName} prefix " +
-                    $"'{reader.Prefix}' ns '{ns}' = {reader.Value}");
-            }
-            reader.MoveToElement();
-        }
-    }
-    Console.WriteLine($"EOF {reader.EOF}");
-}
-```
-
-The output starts like this:
-
-```text
-XmlDeclaration xml = "version="1.0"" at 1:3
-Whitespace  = "\n" at 1:22
-Comment  = " the shelf " at 2:5
-Whitespace  = "\n" at 2:19
-Element library at 3:2
-  @m prefix 'xmlns' ns 'http://www.w3.org/2000/xmlns/' = urn:media
-  Whitespace  = "\n  " at 3:30
-  Element book at 4:4
-    @id prefix '' ns '' = 7
-    @format prefix 'm' ns 'urn:media' = paper
-...
-```
-
-Attributes aren't nodes of their own in this loop. You reach them from their element with
-`MoveToNextAttribute`, and go back to the element with `MoveToElement`. `Depth` tells you how many
-elements you are inside of. `Show` is another function of the sample. It prints a line break as `\n`.
-
-If you only need a count, each call to `Read()` gives you one more node. This version
-doesn't build a string for each line. It uses the same [temporary scope](#read-one-book-per-call)
-as the book reader.
+so on. Each successful `Read()` advances one node. This function counts
+nodes without formatting a separate string for each one.
 
 <!-- sample: sdk/test/fixtures/temporaryxml/Program.cs nodes -->
 ```csharp
@@ -464,8 +365,9 @@ static int CountNodes(string xml)
 ```
 
 For `<a><b/>text</a>` the count is four. The empty element `<b/>` is one node.
-For the full listing above, use [an explicit arena](#use-an-explicit-arena) to free the
-formatted strings after printing.
+Attributes don't count as separate nodes here. Visit them with
+`MoveToNextAttribute` and return to their element with `MoveToElement`.
+`Depth` tells you how many elements surround the current node.
 
 ## When the document is wrong
 
@@ -503,6 +405,7 @@ See also: [Read and write JSON piece by piece](read-and-write-json.html).
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
+- `sdk/test/run.sh temporary_docs` runs the opening example in both languages.
 - `sdk/test/fixtures/temporaryxml/` runs the temporary scope examples in C# and F#.
 - `samples/XmlWriting.cs` and `samples/XmlReading.cs` run the other C# examples.
 - Both types are made from .NET's own code. `scripts/xml-check` compares what they write and read, and the

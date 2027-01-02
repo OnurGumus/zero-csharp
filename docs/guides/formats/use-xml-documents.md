@@ -21,38 +21,53 @@ the whole document in memory, which matters for very large files.
 ## Look up values: XDocument
 
 `XDocument.Parse` reads the text. `Root` is the outermost element, `Elements("book")` gives its children
-with that name, and `Element("title")` gives the first such child:
+with that name, and `Element("title")` gives the first such child.
 
-<!-- sample: samples/XDocuments.cs parse -->
+Import `System` and `System.Xml.Linq`. F# also uses `System.Xml` for
+`XmlConvert`. Print the values before the temporary scope frees the tree.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Documents.cs books -->
 ```csharp
-XDocument doc = XDocument.Parse("""
+static void PrintBooks(string xml)
+{
+    using var scope = Temporary.Open();
+    XDocument doc = XDocument.Parse(xml);
+    foreach (XElement book in doc.Root!.Elements("book"))
+    {
+        string title = book.Element("title")!.Value;
+        int year = (int)book.Attribute("year")!;
+        Console.WriteLine($"{title}: {year}");
+    }
+}
+
+const string shelf = """
     <library>
       <book id="1" year="1965"><title>Dune</title></book>
       <book id="2" year="1949"><title>1984</title></book>
     </library>
-    """);
-foreach (XElement book in doc.Root!.Elements("book"))
-{
-    string title = book.Element("title")!.Value;
-    int year = (int)book.Attribute("year")!;
-    Console.WriteLine($"{title}: {year}");
-}
+    """;
+PrintBooks(shelf);
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-let doc =
-    XDocument.Parse("""
+<!-- sample: sdk/test/fixtures/temporarydocs/Documents.fs books -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+let printBooks (xml: string) =
+    use scope = Temporary.Open()
+    let doc = XDocument.Parse(xml)
+    for book in doc.Root.Elements("book") do
+        let title = book.Element("title").Value
+        let year = XmlConvert.ToInt32(book.Attribute("year").Value)
+        Console.WriteLine($"{title}: {year}")
+
+let shelf = """
     <library>
       <book id="1" year="1965"><title>Dune</title></book>
       <book id="2" year="1949"><title>1984</title></book>
     </library>
-    """)
-for book in doc.Root.Elements("book") do
-    let title = book.Element("title").Value
-    let year = int (book.Attribute("year").Value)
-    printfn "%s: %d" title year
+    """
+printBooks shelf
 ```
 
 ```text
@@ -85,9 +100,8 @@ The names in it belong to a **namespace**, and you have to include that:
 
 ### Free the document
 
-The program above reads one document and ends, so it needs nothing more. Most programs read many, one for each
-request or file. In [zero mode](../../reference/glossary.html#zero-mode) there is no garbage collector, so the whole
-tree of each document would stay in memory until the program ends.
+If you want a result that survives the tree, return a number such as
+the number of books that match a condition.
 
 Open a [temporary scope](../../memory/temporary/temporary-scopes.html) for each document. Count the
 books published before a given year and return the number. When the function returns,
@@ -177,25 +191,11 @@ let countBefore (work: Arena) (xml: string) (year: int) =
     }   // the document and its strings are freed here
 ```
 
-Make the arena once, and pass it to every call:
+Create the arena with `Arena.Create(16 * 1024)` and pass it to
+`CountBefore` with the shelf above and a cutoff of `1960`. Print the
+result and destroy the arena in `finally` after the last call.
 
-<!-- sample: samples/XDocuments.cs free-use -->
-```csharp
-Arena work = Arena.Create(16 * 1024);
-const string shelf =
-    "<library><book year='1965'/><book year='1949'/></library>";
-Console.WriteLine(CountBefore(work, shelf, 1960));
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-let work = Arena.Create(16un * 1024un)
-let shelf = "<library><book year='1965'/><book year='1949'/></library>"
-Console.WriteLine(countBefore work shelf 1960)
-```
-
-It prints `1`. Without the scope, each call of the C# function leaves about 11 KB, even for this small document. With
+The result is `1`. Without the scope, each call of the C# function leaves about 11 KB, even for this small document. With
 it, 100 calls leave nothing. The same works for `XmlDocument`.
 
 - The document can't leave the function, because its memory is gone then. A number can. To return a string, copy it
@@ -603,6 +603,7 @@ The 'b' start tag on line 1 position 5 does not match the end tag of 'a'. Line 1
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
+- `sdk/test/run.sh temporary_docs` runs the opening example in both languages.
 - `samples/XDocuments.cs` and `samples/XmlDocuments.cs` run the C# examples outside temporary scopes.
 - `sdk/test/fixtures/temporaryxdocument/` and `sdk/test/fixtures/temporarydom/` run the
   temporary scope examples in C# and F#.

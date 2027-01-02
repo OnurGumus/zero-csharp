@@ -10,7 +10,7 @@ memory, or when you want to change a few bytes in the middle of a file and leave
 For a small file that you want as a whole, `File.ReadAllText` and `File.WriteAllText` are simpler;
 see [Read and write files](read-and-write-files.html).
 
-The stream classes are in `System.IO`. The examples use `FileStream`, `MemoryStream`,
+Import `System` and `System.IO`. The examples use `FileStream`, `MemoryStream`,
 `StreamReader` and `StreamWriter`.
 
 ## Change two bytes in a file
@@ -25,19 +25,19 @@ A file contains `0123456789`, and we want to replace `4` and `5` with dashes. A 
  after        0 1 2 3 - - 6 7 8 9
 ```
 
-This function creates the file, changes it and reads the first six bytes back. `Name` is the
-file name, `"round.tmp"`. `FileMode.Create` replaces the file if it already exists.
+This function creates the file, changes it and reads the first six bytes back. Pass
+`"round.tmp"` as the path. `FileMode.Create` replaces the file if it already exists.
 
 **The stream examples with `Temporary.Open()` need a newer build than SDK 0.27.0.**
 For 0.27.0, see [how to use an object scope](#object-scope).
 
 <!-- sample: sdk/test/fixtures/temporarystreams/Program.cs edit -->
 ```csharp
-static void Edit()
+static void Edit(string path)
 {
     Span<byte> start = stackalloc byte[6];
     using var scope = Temporary.Open();
-    using var file = new FileStream(Name, FileMode.Create);
+    using var file = new FileStream(path, FileMode.Create);
     file.Write("0123456789"u8);
     file.Position = 4;
     file.Write("--"u8);
@@ -50,9 +50,9 @@ static void Edit()
 
 <!-- sample: sdk/test/fixtures/temporarystreams/Program.fs edit -->
 ```fsharp no-check reason="the temporary_streams SDK test builds and runs it"
-let edit () =
+let edit (path: string) =
     use scope = Temporary.Open()
-    use file = new FileStream(Name, FileMode.Create)
+    use file = new FileStream(path, FileMode.Create)
     file.Write(ReadOnlySpan<byte>("0123456789"B))
     file.Position <- 4L
     file.Write(ReadOnlySpan<byte>("--"B))
@@ -116,51 +116,48 @@ The second argument of `FileStream` says what to do if the file exists, or doesn
 When opening fails, the constructor throws, for example with `Could not find file
 '/home/ann/missing.txt'.` You can [catch that exception](../../errors/recover-from-errors.html). If a
 missing file is something you expect, `TryOpen` is simpler. It returns `false` and gives the reason
-as a `FileError`:
+as a `FileError`. This example returns `-1` if opening fails or the file
+is empty. For the file above it returns `48`, the byte for the digit `0`.
 
-<!-- sample: samples/Streams.cs modes -->
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.cs first-byte -->
 ```csharp
-// Append writes at the end; CreateNew won't replace a file. TryOpen
-// says why a file wouldn't open, rather than ending the program.
-using (var log = new FileStream(Log, FileMode.Append))
-    log.Write("one\n"u8);
-using (var log = new FileStream(Log, FileMode.Append))
-    log.Write("two\n"u8);
-bool opened = FileStream.TryOpen(Log, FileMode.CreateNew,
-    FileAccess.Write, out FileStream? stream, out FileError error);
-// opened is false, and error is FileError.AlreadyExists
+static int FirstByte(string path)
+{
+    using var scope = Temporary.Open();
+    if (!FileStream.TryOpen(path, FileMode.Open, FileAccess.Read,
+            out var stream, out _, 64)) return -1;
+    using (stream) return stream.ReadByte();
+}
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Streams.fs modes -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Append writes at the end; CreateNew won't replace a file. TryOpen says why
-// a file wouldn't open, rather than ending the program.
-do
-    use log = new FileStream(Log, FileMode.Append)
-    log.Write(ReadOnlySpan<byte>("one\n"B))
-do
-    use log = new FileStream(Log, FileMode.Append)
-    log.Write(ReadOnlySpan<byte>("two\n"B))
-let opened, _, error =
-    FileStream.TryOpen(Log, FileMode.CreateNew, FileAccess.Write)
-// opened is false, and error is FileError.AlreadyExists
+<!-- sample: sdk/test/fixtures/temporarystreams/Program.fs first-byte -->
+```fsharp no-check reason="the temporary_streams SDK test builds and runs it"
+let firstByte (path: string) =
+    use scope = Temporary.Open()
+    let mutable stream: FileStream = null
+    let mutable error = FileError.None
+    if FileStream.TryOpen(path, FileMode.Open, FileAccess.Read,
+                          &stream, &error, 64) then
+        use file = stream
+        file.ReadByte()
+    else -1
 ```
 
-Here the log file exists already, so `CreateNew` refuses to open it. The file still holds `one` and
-`two`, one on each line.
+SDK 0.30.0 can check this use of `TryOpen`. Keep the stream local, close
+it before the temporary scope ends and return only the byte value.
 
 If you write many records, keep the log open. Each new `FileStream` otherwise leaves
 about 4.2 KB in memory after `Dispose`. If you need to close the file between records,
-open a temporary scope for each append. Here `Name` is the path to the log.
+open a temporary scope for each append.
 
 <!-- sample: sdk/test/fixtures/temporarystreams/Program.cs append -->
 ```csharp
-static void AddRecord(ReadOnlySpan<byte> record)
+static void AddRecord(string path, ReadOnlySpan<byte> record)
 {
     using var scope = Temporary.Open();
-    using var file = new FileStream(Name, FileMode.Append);
+    using var file = new FileStream(path, FileMode.Append);
     file.Write(record);
 }
 ```
@@ -169,14 +166,13 @@ static void AddRecord(ReadOnlySpan<byte> record)
 
 <!-- sample: sdk/test/fixtures/temporarystreams/Program.fs append -->
 ```fsharp no-check reason="the temporary_streams SDK test builds and runs it"
-let addRecord (record: byte[]) =
+let addRecord (path: string) (record: byte[]) =
     use scope = Temporary.Open()
-    use file = new FileStream(Name, FileMode.Append)
+    use file = new FileStream(path, FileMode.Append)
     file.Write(ReadOnlySpan<byte>(record))
 ```
 
 The stream flushes the record and closes before the scope frees the buffer.
-Keep `TryOpen` outside this scope. The SDK can't check its output arguments.
 For a line of text, [`File.TryAppendAllText`](read-and-write-files.html#write-again-and-again)
 reports failure without allocating a stream.
 
@@ -571,26 +567,9 @@ let addRecord (work: Arena) (record: byte[]) =
     }
 ```
 
-The caller makes the arena once and passes it in:
-
-<!-- sample: samples/Streams.cs arena-use -->
-```csharp
-Arena work = Arena.Create(8 * 1024);   // made once
-for (int i = 0; i < 3; i++)
-    AddRecord(work, "saved\n"u8);
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Streams.fs arena-use -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let work = Arena.Create(8un * 1024un) // made once
-let record = "saved\n"B
-for _ in 1 .. 3 do
-    addRecord work record
-```
-
-The file then holds `saved` three times, and the calls left 0 bytes on the heap.
+Here `Name` is the path to the log. Create the arena once with
+`Arena.Create(8 * 1024)`. Call the function for each record and destroy
+the arena in `finally` after the last append.
 
 **Dispose the stream before the scope closes.** <span class="lang-text" data-lang="csharp">`using var file` does that here</span><span class="lang-text" data-lang="fsharp">`use file` does that here</span>,
 because the inner block ends first. If you forget it, the file loses the bytes that were still in the buffer.

@@ -376,17 +376,8 @@ its own work, and `await primes` waits for the result only when it is needed.
  await primes goes on  <------------------ returns 216816
 ```
 
-Now use `Task.Run` in place of `Task.RunOnThread`, and look at the difference:
-
-```csharp no-sample
-Task<int> primes = Task.Run(() => CountPrimes(3_000_000));
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-let primes = Task.Run(fun () -> countPrimes 3_000_000)
-```
+To see why a separate thread helps, replace `Task.RunOnThread` with
+`Task.Run` in the program above.
 
 The calculation then runs on your own thread. The first `Task.Delay` lets it start, and it doesn't
 stop until it is finished, so the first line appears only after the calculation is over.
@@ -477,29 +468,10 @@ Some C libraries start a thread of their own and call one of your functions on i
 done. You want to await that moment. `ThreadCompletionSource` gives you a task that any thread may
 complete.
 
-Create it on your own thread and await its `Task` there. The other thread calls `SetResult`. In
-this example `RunOnThread` plays the part of the library's thread:
-
-```csharp no-sample
-var source = new ThreadCompletionSource<int>();
-_ = Task.RunOnThread(() => source.SetResult(42));
-
-int answer = await source.Task;
-Console.WriteLine(answer);     // 42
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-let source = ThreadCompletionSource<int>()
-Task.RunOnThread(fun () -> source.SetResult(42)) |> ignore
-
-let! answer = source.Task
-printfn "%d" answer     // 42
-```
-
-The code after the `await` runs on your own thread. Receiving the number
-doesn't mean the worker has returned. It can still be inside `SetResult`.
+Create the source on your own thread and await its `Task` there. The
+worker calls `SetResult`. Execution resumes on your thread, but the worker
+could still be inside `SetResult`. Keep the source alive until the worker
+has returned.
 
 #### Free the source and the worker together
 

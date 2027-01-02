@@ -4,6 +4,32 @@ using System.Globalization;
 
 static class Program
 {
+    // docs:film
+    static void ShowFilm()
+    {
+        var start = new DateTime(2026, 12, 24, 22, 30, 0);
+        DateTime end = start.AddHours(3);
+        TimeSpan duration = end - start;
+        using var scope = Temporary.Open();
+        Console.WriteLine(end.ToString("yyyy-MM-dd HH:mm"));
+        Console.WriteLine(duration.ToString());
+    }
+    // docs:end
+
+    // docs:compare
+    static void CompareStarts()
+    {
+        var oslo = new DateTimeOffset(2026, 6, 1, 9, 0, 0,
+            TimeSpan.FromHours(2));
+        var tokyo = new DateTimeOffset(2026, 6, 1, 9, 0, 0,
+            TimeSpan.FromHours(9));
+        Console.WriteLine(tokyo < oslo);
+        TimeSpan gap = oslo - tokyo;
+        using var scope = Temporary.Open();
+        Console.WriteLine(gap.ToString());
+    }
+    // docs:end
+
     // docs:formats
     static void PrintDate(DateTime day, CultureInfo culture)
     {
@@ -123,6 +149,8 @@ static class Program
         long before = 0;
         for (int i = 0; i <= 100; i++)
         {
+            ShowFilm();
+            CompareStarts();
             CheckDates(day);
             PrintDate(day, german);
             PrintMeeting(meeting, due, start, length);
