@@ -182,11 +182,43 @@ namespace System.Threading.Tasks
         }
     }
 
+#if !ZERO_DOTNET
+    /// <summary>Options for creating tasks. Completion sources accept only
+    /// AttachedToParent and RunContinuationsAsynchronously.</summary>
+    [Flags]
+    public enum TaskCreationOptions
+    {
+        None = 0,
+        PreferFairness = 1,
+        LongRunning = 2,
+        AttachedToParent = 4,
+        DenyChildAttach = 8,
+        HideScheduler = 16,
+        RunContinuationsAsynchronously = 64
+    }
+#endif
+
     /// <summary>An operation that completes later: await it, or Wait for it.</summary>
     public partial class Task
     {
         bool _completed;
         bool _canceled;
+        // Fits beside the status flags. Continuations already go through the
+        // dispatcher, and a promise has no executing parent on this scheduler.
+        byte _creationOptions;
+
+        /// <summary>The options supplied when creating this task.</summary>
+        public TaskCreationOptions CreationOptions => (TaskCreationOptions)_creationOptions;
+
+        internal void SetPromiseOptions(TaskCreationOptions creationOptions)
+        {
+            const TaskCreationOptions allowed = TaskCreationOptions.AttachedToParent |
+                TaskCreationOptions.RunContinuationsAsynchronously;
+            if ((creationOptions & ~allowed) != 0)
+                throw new ArgumentOutOfRangeException(nameof(creationOptions));
+            _creationOptions = (byte)creationOptions;
+        }
+
         // Faulted: what the method threw. Canceled: the
         // OperationCanceledException, if one did the canceling.
         internal Exception? _exception;
@@ -850,6 +882,12 @@ namespace System.Threading.Tasks
     {
         readonly Task _task = new Task();
 
+        /// <summary>Creates a task that this source will complete.</summary>
+        public TaskCompletionSource() { }
+
+        /// <summary>Creates a promise with the requested task options.</summary>
+        public TaskCompletionSource(TaskCreationOptions creationOptions) => _task.SetPromiseOptions(creationOptions);
+
         // The thread that made it: only that one may complete it.
         readonly nint _thread = OwnThread.Current;
 
@@ -899,6 +937,12 @@ namespace System.Threading.Tasks
     public class TaskCompletionSource<TResult>
     {
         readonly Task<TResult> _task = new Task<TResult>();
+
+        /// <summary>Creates a task that this source will complete.</summary>
+        public TaskCompletionSource() { }
+
+        /// <summary>Creates a promise with the requested task options.</summary>
+        public TaskCompletionSource(TaskCreationOptions creationOptions) => _task.SetPromiseOptions(creationOptions);
 
         // The thread that made it: only that one may complete it.
         readonly nint _thread = OwnThread.Current;

@@ -164,17 +164,35 @@ namespace Microsoft.FSharp.Collections
                         ValueSome x
                     else ValueNone) e.Dispose)
 
+        // While opening the remaining sources the consumer does not yet
+        // have the combined enumerator to dispose. Register each successful
+        // open with the SDK recovery frame until ownership passes to it.
+        let inline private protect (e: IEnumerator<'T>) action =
+#if ZERO_SDK
+            let mutable entry = Unchecked.defaultof<System.Runtime.Enumeration>
+            System.Runtime.Enumeration.Enter(&entry, e)
+            let result = action ()
+            System.Runtime.Enumeration.Leave(&entry)
+            result
+#else
+            action ()
+#endif
+
+        let inline private acquire (source: seq<'T>) create =
+            let e = source.GetEnumerator()
+            protect e (fun () -> create e)
+
         [<CompiledName("Map2")>]
         let map2<'T1, 'T2, 'U> (mapping: 'T1 -> 'T2 -> 'U) (source1: seq<'T1>) (source2: seq<'T2>) : seq<'U> =
             checkNonNull "source1" source1
             checkNonNull "source2" source2
             IEnumerator.mkSeq (fun () ->
-                let e1 = source1.GetEnumerator()
-                let e2 = source2.GetEnumerator()
-                enumerator (fun () ->
-                    if e1.MoveNext() && e2.MoveNext() then
-                        ValueSome(mapping e1.Current e2.Current)
-                    else ValueNone) (fun () -> try e1.Dispose() finally e2.Dispose()))
+                acquire source1 (fun e1 ->
+                    let e2 = source2.GetEnumerator()
+                    enumerator (fun () ->
+                        if e1.MoveNext() && e2.MoveNext() then
+                            ValueSome(mapping e1.Current e2.Current)
+                        else ValueNone) (fun () -> try e1.Dispose() finally e2.Dispose())))
 
         [<CompiledName("Indexed")>]
         let indexed<'T> (source: seq<'T>) : seq<int * 'T> = mapi (fun i x -> i, x) source
@@ -984,3 +1002,172 @@ namespace Microsoft.FSharp.Collections
                         for r in 0 .. nrows - 1 do col.[r] <- rows.[r].[c]
                         result.[c] <- (col :> seq<'T>)
                     result :> seq<seq<'T>>)
+
+        [<CompiledName("MapIndexed2")>]
+        let mapi2<'T1,'T2,'U> (mapping: int -> 'T1 -> 'T2 -> 'U) source1 source2 =
+            checkNonNull "source1" source1
+            checkNonNull "source2" source2
+            delay (fun () ->
+                let mutable index = -1
+                map2 (fun x y ->
+                    index <- index + 1
+                    mapping index x y) source1 source2)
+
+        [<CompiledName("IterateIndexed2")>]
+        let iteri2<'T1,'T2> (action: int -> 'T1 -> 'T2 -> unit) source1 source2 =
+            let mutable i = 0
+            iter2 (fun x y -> action i x y; i <- i+1) source1 source2
+
+        [<CompiledName("Map3")>]
+        let map3<'T1,'T2,'T3,'U> (mapping: 'T1 -> 'T2 -> 'T3 -> 'U) (source1: seq<'T1>) (source2: seq<'T2>) (source3: seq<'T3>) =
+            checkNonNull "source1" source1
+            checkNonNull "source2" source2
+            checkNonNull "source3" source3
+            IEnumerator.mkSeq (fun () ->
+                acquire source1 (fun a ->
+                    acquire source2 (fun b ->
+                        let c = source3.GetEnumerator()
+                        enumerator (fun () ->
+                            let x = a.MoveNext()
+                            let y = b.MoveNext()
+                            let z = c.MoveNext()
+                            if x && y && z then ValueSome(mapping a.Current b.Current c.Current)
+                            else ValueNone)
+                            (fun () ->
+                                protect c (fun () ->
+                                    protect b a.Dispose
+                                    b.Dispose())
+                                c.Dispose()))))
+
+        [<CompiledName("FoldBack2")>]
+        let foldBack2<'T1,'T2,'State> (folder: 'T1 -> 'T2 -> 'State -> 'State) source1 source2 state =
+            foldBack (fun (x,y) s -> folder x y s) (zip source1 source2) state
+
+        [<CompiledName("ScanBack")>]
+        let scanBack<'T,'State> (folder: 'T -> 'State -> 'State) (source: seq<'T>) state =
+            checkNonNull "source" source
+            delay (fun () -> Array.scanBack folder (toArray source) state :> seq<_>)
+
+        [<CompiledName("MapFoldBack")>]
+        let mapFoldBack<'T,'State,'Result> (mapping: 'T -> 'State -> 'Result * 'State) (source: seq<'T>) state =
+            let result, acc = Array.mapFoldBack mapping (toArray source) state
+            readonly result, acc
+
+        [<CompiledName("Permute")>]
+        let permute<'T> indexMap (source: seq<'T>) =
+            checkNonNull "source" source
+            delay (fun () -> Array.permute indexMap (toArray source) :> seq<_>)
+
+        [<CompiledName("TryFindIndexBack")>]
+        let tryFindIndexBack<'T> predicate (source: seq<'T>) =
+            let items = toArray source
+            let mutable i = items.Length - 1
+            while i >= 0 && not (predicate items.[i]) do i <- i - 1
+            if i < 0 then None else Some i
+
+        [<CompiledName("FindIndexBack")>]
+        let findIndexBack<'T> predicate (source: seq<'T>) =
+            match tryFindIndexBack predicate source with
+            | Some i -> i
+            | None -> raise (KeyNotFoundException("An index satisfying the predicate was not found in the collection."))
+
+        // Adapted from dotnet/fsharp (MIT).
+        [<CompiledName("RemoveAt")>]
+        let removeAt<'T> (index: int) (source: seq<'T>) : seq<'T> =
+            if index < 0 then
+                invalidArg "index" "index must be within bounds of the array"
+
+            seq {
+                let mutable i = 0
+
+                for item in source do
+                    if i <> index then
+                        yield item
+
+                    i <- i + 1
+
+                if i <= index then
+                    invalidArg "index" "index must be within bounds of the array"
+            }
+
+        [<CompiledName("RemoveManyAt")>]
+        let removeManyAt<'T> (index: int) (count: int) (source: seq<'T>) : seq<'T> =
+            if index < 0 then
+                invalidArg "index" "index must be within bounds of the array"
+
+            seq {
+                let mutable i = 0
+
+                for item in source do
+                    if i < index || i >= index + count then
+                        yield item
+
+                    i <- i + 1
+
+                if i <= index then
+                    invalidArg "index" "index must be within bounds of the array"
+            }
+
+        [<CompiledName("UpdateAt")>]
+        let updateAt<'T> (index: int) (value: 'T) (source: seq<'T>) : seq<'T> =
+            if index < 0 then
+                invalidArg "index" "index must be within bounds of the array"
+
+            seq {
+                let mutable i = 0
+
+                for item in source do
+                    if i <> index then
+                        yield item
+                    else
+                        yield value
+
+                    i <- i + 1
+
+                if i <= index then
+                    invalidArg "index" "index must be within bounds of the array"
+            }
+
+        [<CompiledName("InsertAt")>]
+        let insertAt<'T> (index: int) (value: 'T) (source: seq<'T>) : seq<'T> =
+            if index < 0 then
+                invalidArg "index" "index must be within bounds of the array"
+
+            seq {
+                let mutable i = 0
+
+                for item in source do
+                    if i = index then
+                        yield value
+
+                    yield item
+                    i <- i + 1
+
+                if i = index then
+                    yield value
+
+                if i < index then
+                    invalidArg "index" "index must be within bounds of the array"
+            }
+
+        [<CompiledName("InsertManyAt")>]
+        let insertManyAt<'T> (index: int) (values: seq<'T>) (source: seq<'T>) : seq<'T> =
+            if index < 0 then
+                invalidArg "index" "index must be within bounds of the array"
+
+            seq {
+                let mutable i = 0
+
+                for item in source do
+                    if i = index then
+                        yield! values
+
+                    yield item
+                    i <- i + 1
+
+                if i = index then
+                    yield! values // support inserting at the end
+
+                if i < index then
+                    invalidArg "index" "index must be within bounds of the array"
+            }

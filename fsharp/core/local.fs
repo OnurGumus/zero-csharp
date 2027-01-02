@@ -1,6 +1,5 @@
 // Helpers the collection modules share: arrays without the Array module, a
-// growable buffer, a stable merge sort and a small hash table (zerocore has
-// no List<T> or Dictionary, and FSharp.Core doesn't reference lib/).
+// growable buffer, a stable merge sort and a small hash table.
 #nowarn "35" "42" "44" "3370"
 
 namespace Microsoft.FSharp.Primitives.Basics
@@ -23,6 +22,35 @@ namespace Microsoft.FSharp.Primitives.Basics
             result
 
         let copy<'T> (source: 'T array) = copyRange source 0 (length source)
+        let permute (indexMap: int -> int) (source: 'T array) =
+            let result = zeroCreateUnchecked source.Length
+            let seen = zeroCreateUnchecked<bool> source.Length
+            let invalid () = invalidArg "indexMap" "The function did not compute a permutation."
+            for i = 0 to source.Length - 1 do
+                let j = indexMap i
+                if j < 0 || j >= source.Length then invalid ()
+                result.[j] <- source.[i]
+                seen.[j] <- true
+            for flag in seen do
+                if not flag then invalid ()
+            result
+
+        let scanBack folder (source: 'T array) state =
+            let result = zeroCreateUnchecked (source.Length + 1)
+            result.[source.Length] <- state
+            for i = source.Length - 1 downto 0 do
+                result.[i] <- folder source.[i] result.[i + 1]
+            result
+
+        let mapFoldBack mapping (source: 'T array) state =
+            let result = zeroCreateUnchecked source.Length
+            let mutable acc = state
+            for i = source.Length - 1 downto 0 do
+                let x, next = mapping source.[i] acc
+                result.[i] <- x
+                acc <- next
+            result, acc
+
 
         // Stable: equal items keep their order (List.sort and Seq.sort promise it).
         let stableSortInPlace<'T> (cmp: 'T -> 'T -> int) (items: 'T array) =

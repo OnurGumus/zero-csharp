@@ -350,6 +350,15 @@ jobs:
           ZERO_PAYLOAD_PREBUILT=1 sdk/pack.sh
           # F# projects on ZeroTarget=dotnet need it (pack.sh leaves it out without the .NET SDK 11).
           ls sdk/feed/ZeroCSharp.Dotnet.[0-9]*.nupkg sdk/feed/ZeroCSharp.Dotnet.Net.[0-9]*.nupkg
+      - name: Compare FSharp.Core with the .NET 11 SDK
+        run: |
+          ref=sdk/ZeroCSharp.Sdk/payload/ref
+          dotnet fsi fsharp/check/ApiReport.fsx "$ref/fsharp" "$ref" > fsharp-api.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fsharp-api
+          path: fsharp-api.txt
+          if-no-files-found: error
       - name: Check compression and ZIP against .NET 11
         run: dotnet run --project sdk/test/compression-check/driver -c Release
       - uses: actions/upload-artifact@v4

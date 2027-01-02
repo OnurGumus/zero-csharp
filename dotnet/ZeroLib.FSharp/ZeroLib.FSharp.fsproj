@@ -24,6 +24,8 @@
     <Compile Include="../../fsharp/core/span.fs" />
     <Compile Include="../../fsharp/control/Control.fs" />
     <Compile Include="../../fsharp/control/Arena.fs" />
+    <Compile Include="../../fsharp/control/Collections.fs" />
+    <Compile Include="../../fsharp/control/Tasks.fs" />
   </ItemGroup>
   <!-- Packed as ZeroCSharp.Dotnet (sdk/pack.sh): with ZeroLib.dll from the C# project
        inside, and the macOS helper library as a native asset, so that any
