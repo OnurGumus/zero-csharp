@@ -448,6 +448,204 @@ public static class Program
         return 0;
     }
 
+    [System.Runtime.InteropServices.DllImport("libc")] static unsafe extern int pipe(int* fds);
+    [System.Runtime.InteropServices.DllImport("libc")] static unsafe extern nint write(int fd, void* buffer, nuint count);
+    [System.Runtime.InteropServices.DllImport("libc")] static unsafe extern int mkfifo(byte* path, int mode);
+    [System.Runtime.InteropServices.DllImport("libc")] static unsafe extern int close(int fd);
+    [System.Runtime.InteropServices.DllImport("libc")] static unsafe extern int dup(int fd);
+    [System.Runtime.InteropServices.DllImport("libc")] static unsafe extern int dup2(int from, int to);
+
+    // A pipe, by its name in /dev/fd: a file that isn't on a disk. Its writer
+    // stays open until CloseWriter, so a read waits for something to be written.
+    sealed class Pipe : IDisposable
+    {
+        readonly int[] _ends = new int[2];
+        public readonly bool Made;
+
+        // SAFETY (here and below): room for two; then the pipe's own ends, each closed once.
+        public Pipe()
+        {
+            unsafe { fixed (int* fds = _ends) Made = pipe(fds) == 0; }
+            if (!Made)
+                _ends[0] = _ends[1] = -1;
+        }
+
+        public FileStream Open(int bufferSize)
+            => new FileStream("/dev/fd/" + _ends[0], FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize);
+
+        // The letters a, b, c...
+        public void Send(int count)
+        {
+            unsafe
+            {
+                byte* bytes = stackalloc byte[8];
+                for (int i = 0; i < count; i++)
+                    bytes[i] = (byte)('a' + i);
+                write(_ends[1], bytes, (nuint)count);
+            }
+        }
+
+        // What still reads gets the end of the file.
+        public void CloseWriter()
+        {
+            if (_ends[1] >= 0)
+                Close(_ends[1]);
+            _ends[1] = -1;
+        }
+
+        public bool WriterClosed => _ends[1] < 0;
+
+        // A stream whose reads fail: its number becomes the writing end's.
+        public FileStream OpenBroken()
+        {
+            int number = Dup(_ends[0]); // the lowest free one, so the stream's in a moment
+            Close(number);
+            FileStream stream = Open(0);
+            Dup(_ends[1], number);
+            return stream;
+        }
+
+        static int Dup(int from, int to = -1)
+        {
+            // At build time, as in Close.
+            if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+                return -1;
+            unsafe { return to < 0 ? dup(from) : dup2(from, to); }
+        }
+
+        public void Dispose()
+        {
+            CloseWriter();
+            if (_ends[0] >= 0)
+                Close(_ends[0]);
+        }
+
+        static void Close(int end)
+        {
+            // At build time: UEFI has no close to link.
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+                unsafe { close(end); }
+        }
+    }
+
+    static async Task<bool> EndsSoon(Task task) => await Task.WhenAny(task, Task.Delay(10_000)) == task;
+
+    // What the read returned, or -1 if it didn't end by itself: then unblock
+    // makes it, so that the test goes on and says what failed.
+    static async Task<int> Soon(Task<int> read, Action unblock)
+    {
+        if (await EndsSoon(read))
+            return read.Result;
+        unblock();
+        await read;
+        return -1;
+    }
+
+    static async Task FilesOnPipes()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS() || !File.Exists("/dev/fd/0"))
+            return;
+        using var pipe = new Pipe();
+        Check("pipe", pipe.Made);
+        if (!pipe.Made)
+            return;
+        using FileStream input = pipe.Open(0), gate1 = pipe.Open(0), gate2 = pipe.Open(0);
+
+        // Four operations queued while the I/O thread waits in the first, or
+        // before it has looked. Each that is done must say so, whatever comes
+        // after it: the first read while the second waits, then the write
+        // while the last read does.
+        using (var file = new FileStream("TASKSA.TMP", FileMode.Create))
+        {
+            byte[] one = new byte[1];
+            Task first = gate1.ReadAsync(new byte[1]).AsTask(), second = gate2.ReadAsync(new byte[1]).AsTask();
+            Task wrote = file.WriteAsync(new byte[10_000]).AsTask();
+            Task<int> last = input.ReadAsync(one).AsTask();
+            pipe.Send(1);
+            bool said = await EndsSoon(first);
+            Check("a read is done while the next waits", said && !second.IsCompleted);
+            pipe.Send(1);
+            said = await EndsSoon(wrote);
+            Check("a write is done while a later read waits", said && !last.IsCompleted);
+            pipe.Send(1);
+            Check("the last read got its byte", await last == 1 && one[0] == 'a');
+        }
+        File.Delete("TASKSA.TMP");
+
+        // A read returns what has arrived, and doesn't wait for a full buffer:
+        // async, and then blocking.
+        byte[] big = new byte[100];
+        pipe.Send(5);
+        Check("ReadAsync returns what there is", await Soon(input.ReadAsync(big).AsTask(), pipe.CloseWriter) == 5 && big[4] == 'e');
+        pipe.Send(4);
+        Check("so does Read", await Soon(Task.RunOnThread(() => input.Read(big, 0, 100)), pipe.CloseWriter) == 4 && big[3] == 'd');
+
+        // A stream with a buffer takes no more from a pipe than it was asked
+        // for: the rest is there for another reader.
+        using FileStream buffered = pipe.Open(4096);
+        pipe.Send(3);
+        Check("a buffered stream reads one byte", await Soon(Task.RunOnThread(() => buffered.Read(big, 0, 1)), pipe.CloseWriter) == 1 && big[0] == 'a');
+        Check("and leaves the next", await Soon(buffered.ReadAsync(big.AsMemory(0, 1)).AsTask(), pipe.CloseWriter) == 1 && big[0] == 'b');
+        Check("for another reader", await Soon(input.ReadAsync(big).AsTask(), pipe.CloseWriter) == 1 && big[0] == 'c');
+        if (pipe.WriterClosed)
+            return; // one of them failed, and there is nothing more to read
+
+        // A read that fails isn't the end of the file.
+        using (FileStream broken = pipe.OpenBroken())
+        {
+            Check("a failed Read throws", Catch.Run(() => broken.Read(big, 0, 1)) is IOException);
+            Task<int> failed = broken.ReadAsync(big).AsTask();
+            await Task.WhenAny(failed);
+            Check("so does ReadAsync", failed.IsFaulted && (failed.Exception!.InnerException ?? failed.Exception) is IOException);
+            Check("and the stream can be used after", Catch.Run(() => broken.Flush()) == null);
+        }
+
+        // It has no position, and says so.
+        Check("a pipe can't seek", !input.CanSeek && !buffered.CanSeek);
+        Check("no Position", Catch.Run(() => _ = buffered.Position) is NotSupportedException);
+        Check("no Length", Catch.Run(() => _ = buffered.Length) is NotSupportedException);
+        Check("no Seek", Catch.Run(() => buffered.Seek(0, SeekOrigin.Begin)) is NotSupportedException);
+        pipe.Send(2);
+        using (var reader = new BinaryReader(buffered))
+            Check("PeekChar takes nothing", reader.PeekChar() == -1 && reader.ReadByte() == 'a' && reader.ReadByte() == 'b');
+
+        // A whole file, to its end, without a length to start from.
+        pipe.Send(6);
+        Task<byte[]> all = File.ReadAllBytesAsync(input.Name);
+        pipe.CloseWriter();
+        Check("ReadAllBytesAsync", (await all).Length == 6);
+
+        // Read from and written to, as a terminal is. What the first read
+        // left is still there for the next, and the write needs no position.
+        bool made = MakePipe("TASKSP.TMP\0"u8);
+        Check("mkfifo", made);
+        if (!made)
+            return; // perhaps a file of that name, which isn't this test's
+        Action fill = static () =>
+        {
+            using var more = new FileStream("TASKSP.TMP", FileMode.Open, FileAccess.Write, FileShare.Read, 0);
+            more.Write(new byte[8192]);
+        };
+        using (var both = new FileStream("TASKSP.TMP", FileMode.Open, FileAccess.ReadWrite))
+        {
+            both.Write("abcde"u8);
+            bool started = await Soon(Task.RunOnThread(() => both.Read(big, 0, 2)), fill) == 2 && big[1] == 'b';
+            both.Write("z"u8);
+            Check("a read, a write, a read", await Soon(Task.RunOnThread(() => both.Read(big, 0, 100)), fill) == 4 && started && big[0] == 'c' && big[3] == 'z');
+            await both.WriteAsync(new byte[] { 1, 2 });
+            Check("and async", await Soon(both.ReadAsync(big).AsTask(), fill) == 2 && big[1] == 2);
+        }
+        File.Delete("TASKSP.TMP");
+    }
+
+    static bool MakePipe(ReadOnlySpan<byte> name)
+    {
+        // At build time: DOS and UEFI have no mkfifo to link.
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+            return false;
+        unsafe { fixed (byte* path = name) return mkfifo(path, 0x180) == 0; } // SAFETY: ends in a zero
+    }
+
     static async Task<FileStream> OpenAndReturn()
     {
         var file = new FileStream("TASKSX.TMP", FileMode.Create);
@@ -2083,6 +2281,8 @@ public static class Program
             back = await File.ReadAllBytesAsync(name);
             Check("write after read", back.Length == data.Length && back[20] == 1 && back[22] == 3 && back[23] == data[23] && back[19] == data[19]);
             File.Remove(name);
+            if (!small)
+                await FilesOnPipes();
         }
         End("Files");
 

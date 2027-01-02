@@ -47,8 +47,8 @@ using System.Threading.Tasks;
 // the first. It runs the freads, fwrites and fflushes it's given, in order,
 // and wakes Fiber.Run when each is done. Two pipes connect them: Fiber.Run
 // writes a byte into one for each job it queues, and the I/O thread waits in
-// read on it; the I/O thread writes a byte into the other for each batch it
-// finishes, and Fiber.Run waits for that in poll, with the sockets and in
+// read on it; the I/O thread writes a byte into the other when it finishes a
+// job, and Fiber.Run waits for that in poll, with the sockets and in
 // place of a fiber (Fiber.IoWaiter). Jobs pass between them on two lock-free
 // lists. Where there are no pipes or threads (DOS, UEFI, microcontrollers,
 // WebAssembly), a job runs at once, blocking, on the calling thread.
@@ -66,9 +66,10 @@ sealed partial class FileThread : Fiber.IoWaiter
     [DllImport("libc")] static unsafe extern void free(void* memory);
 
     internal const int Read = 0, Write = 1, Flush = 2;
+    internal const int ReadArrived = 3; // File.ReadArrived
     const short POLLIN = 1;
 
-    // One fread, fwrite or fflush. The task is the waiting side's alone: the
+    // One fread, fwrite, fflush or read. The task is the waiting side's alone: the
     // I/O thread touches only the C fields.
     struct Job
     {
@@ -214,8 +215,7 @@ sealed partial class FileThread : Fiber.IoWaiter
             _outFirst = job;
             Arena.QueuedWork.s_fileJobs = &JobsInto;
             Push(ref _shared->Queued, job);
-            byte wake = 1;
-            write(_shared->WakeWrite, &wake, 1); // after the push: the I/O thread sees the job
+            Wake(_shared->WakeWrite); // after the push: the I/O thread sees the job
             _out++;
             if (!_waiting)
                 Wait();
@@ -318,11 +318,30 @@ sealed partial class FileThread : Fiber.IoWaiter
                     Job* job = jobs;
                     jobs = job->Next;
                     RunJob(job);
-                    Push(ref shared->Done, job);
+                    // Said at once, not after the last of these: the next may
+                    // wait for long (a pipe, a terminal), even for something
+                    // the program does once it hears of this one. One byte
+                    // for all that Fiber.Run finds there together, so the
+                    // pipe can't fill up.
+                    if (Push(ref shared->Done, job))
+                        Wake(shared->DoneWrite);
                 }
-                byte done = 1;
-                write(shared->DoneWrite, &done, 1);
             }
+        }
+    }
+
+    // One byte, for the other side's read or poll. It may be the only one for
+    // what is on the list now and comes later, so a signal that interrupts the
+    // write doesn't lose it.
+    static void Wake(int pipe)
+    {
+        unsafe
+        {
+            // SAFETY: one byte on this stack.
+            byte wake = 1;
+            while (write(pipe, &wake, 1) != 1)
+                if (*FileSystem.__errno_location() != 4) // EINTR
+                    Environment.FailFast("FileStream: couldn't wake the thread waiting for a file operation");
         }
     }
 
@@ -337,13 +356,15 @@ sealed partial class FileThread : Fiber.IoWaiter
             {
                 Read => (nint)fread(buffer, 1, length, job->Stream),
                 Write => (nint)fwrite(buffer, 1, length, job->Stream),
+                ReadArrived => global::File.ReadArrived(job->Stream, buffer, length),
                 _ => fflush(job->Stream),
             };
         }
     }
 
     // A lock-free list of jobs: Push from one thread, TakeAll from the other.
-    static void Push(ref long head, Job* job)
+    // Push returns whether the list was empty.
+    static bool Push(ref long head, Job* job)
     {
         unsafe
         {
@@ -355,6 +376,7 @@ sealed partial class FileThread : Fiber.IoWaiter
                 job->Next = (Job*)old;
             }
             while (Interlocked.CompareExchange(ref head, (long)job, old) != old);
+            return old == 0;
         }
     }
 
@@ -427,13 +449,18 @@ namespace System.IO
             }
             _read = true;
             int n;
-            if (_buffer == null || buffer.Length >= _buffer.Length)
+            if (_buffer == null || ReadsThrough(buffer.Length)) // null is in both, for the nullable analysis
             {
                 // A big read goes straight to the file.
 #if ZERO_DOTNET
                 using System.Buffers.MemoryHandle pinned2 = buffer.Pin(); // real .NET: the GC moves arrays; not this one, while the I/O thread writes to it
 #endif
-                n = await FileThread.RunAsync(FileThread.Read, _file, FileThread.Address(buffer), buffer.Length);
+                n = await FileThread.RunAsync(_arrives ? FileThread.ReadArrived : FileThread.Read, _file, FileThread.Address(buffer), buffer.Length);
+                if (n < 0)
+                {
+                    _busy = false; // the operation ends here, as in WriteOutAsync
+                    throw CantRead();
+                }
             }
             else
             {
@@ -563,7 +590,7 @@ public partial struct File
     {
         // Unbuffered (1): each read goes straight into the result.
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1);
-        long length = stream.Length;
+        long length = stream.CanSeek ? stream.Length : 0; // (a pipe has none)
         if (length > int.MaxValue)
             throw new IOException(string.Concat("File.ReadAllBytesAsync: '", path, "' is over 2 GB"));
         // Some files say 0 and have more (Linux's /proc): read until the end.
