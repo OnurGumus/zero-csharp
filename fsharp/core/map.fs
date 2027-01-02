@@ -808,6 +808,27 @@ type Map<[<EqualityConditionalOn>] 'Key, [<EqualityConditionalOn; ComparisonCond
         member _.GetEnumerator() =
             (MapTree.mkIEnumerator tree :> IEnumerator)
 
+    interface IDictionary<'Key, 'Value> with
+        member m.Item
+            with get x = m.[x]
+            and set _ _ = raise (NotSupportedException("Map values cannot be mutated."))
+
+        member m.Keys = m.Keys
+
+        member m.Values = m.Values
+
+        member m.Add(_, _) =
+            raise (NotSupportedException("Map values cannot be mutated."))
+
+        member m.ContainsKey k =
+            m.ContainsKey k
+
+        member m.TryGetValue(k, r) =
+            m.TryGetValue(k, &r)
+
+        member m.Remove _ =
+            raise (NotSupportedException("Map values cannot be mutated."))
+
     interface ICollection<KeyValuePair<'Key, 'Value>> with
         member _.Add _ =
             raise (NotSupportedException("Map values cannot be mutated."))
@@ -846,6 +867,21 @@ type Map<[<EqualityConditionalOn>] 'Key, [<EqualityConditionalOn; ComparisonCond
 
     interface IReadOnlyCollection<KeyValuePair<'Key, 'Value>> with
         member m.Count = m.Count
+
+    interface IReadOnlyDictionary<'Key, 'Value> with
+
+        member m.Item
+            with get key = m.[key]
+
+        member m.Keys = m.Keys :> IEnumerable<'Key>
+
+        member m.TryGetValue(key, value: byref<'Value>) =
+            m.TryGetValue(key, &value)
+
+        member m.Values = m.Values :> IEnumerable<'Value>
+
+        member m.ContainsKey key =
+            m.ContainsKey key
 
     override x.ToString() =
         match List.ofSeq (Seq.truncate 4 x) with

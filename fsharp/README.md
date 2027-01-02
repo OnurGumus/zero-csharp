@@ -4,10 +4,10 @@ What F# projects (`.fsproj` with `ZeroCSharp.Sdk`) compile against: a small FSha
 
 | Path | What |
 |---|---|
-| `core/` | FSharp.Core: the prelude and attributes (from dotnet/fsharp, MIT); `LanguagePrimitives` with structural equality, comparison and hashing through interfaces instead of reflection; `FSharpFunc` and closures; `Option`, `ValueOption`, `Result`, `Choice`, `Ref`, `list`; `MatchFailureException`, which an incomplete match raises (with .NET's message); `Operators`, with ranges of any numeric type and `char`, the math functions (`sqrt`, `round`, `sin`, `pown`, ...) and `decimal`; `seq { }`, list and array comprehensions (`seqcore.fs`: what the compiler calls for them); the `Seq`, `List`, `Array` and `String` modules; `Map` and `Set`; `lazy` (`lazy.fs`, over zerocore's `System.Lazy<T>`); the span helpers in `span.fs` and the format types printf uses |
-| `core/map.fs`, `core/set.fs` | dotnet/fsharp's own, made by `core/adapt-mapset.py` (edit that, not them): the AVL trees and modules as they are, without serialization, debugger views and `IDictionary` |
+| `core/` | FSharp.Core: the prelude and attributes (from dotnet/fsharp, MIT); `LanguagePrimitives` with structural equality, comparison and hashing through interfaces instead of reflection; `FSharpFunc` and closures; `Option`, `ValueOption`, `Result`, `Choice`, `Ref`, `list`; `MatchFailureException`, which an incomplete match raises (with .NET's message); `Operators`, with ranges of any numeric type and `char`, the math functions (`sqrt`, `round`, `sin`, `pown`, ...) and `decimal`; `seq { }`, list and array comprehensions (`seqcore.fs`: what the compiler calls for them); the collection modules, `dict`, `readOnlyDict`, `HashIdentity` and `ComparisonIdentity`; `Map` and `Set`; `lazy` (`lazy.fs`, over zerocore's `System.Lazy<T>`); the span helpers in `span.fs` and the format types printf uses |
+| `core/map.fs`, `core/set.fs` | dotnet/fsharp's own, made by `core/adapt-mapset.py` (edit that, not them): the AVL trees and modules as they are, without serialization and debugger views. Map retains both dictionary views |
 | `printf/` | `FSharp.Printf.dll`: `printf`, `printfn`, `eprintf`, `sprintf`, `Arena.Sprintf`, `failwithf`, `ksprintf` and the others |
-| `control/` | `FSharp.Control.dll` (in `ref/`, next to `BflatLib.dll`): `task`, `async`, `MailboxProcessor` (on lib's tasks and fibers), `lock` (on lib's `Monitor`), [`temporary { }`](../docs/memory/temporary/temporary-scopes.md) for synchronous SDK scopes, `arena frame { }` for an explicit arena |
+| `control/` | `FSharp.Control.dll` (in `ref/`, next to `BflatLib.dll`): `task`, `async`, `MailboxProcessor` (on lib's tasks and fibers), `Event`, `Observable`, random sampling and `Array.Parallel`, `lock` (on lib's `Monitor`), [`temporary { }`](../docs/memory/temporary/temporary-scopes.md) for synchronous SDK scopes, `arena frame { }` for an explicit arena |
 | `thoth/` | `Thoth.Json.dll` (in `ref/`): Thoth.Json.Core's decoders, encoders and codecs, made from its sources by `thoth/adapt-thoth.py` with the JSON type fixed (no generic virtual methods in zero mode), and `Thoth.Json.System.Text.Json`'s `Decode.fromString` and `Encode.toString` on lib's `JsonDocument` and `Utf8JsonWriter`. No `Uri`, `bigint` or enum decoders |
 | `shim/` | `System.Runtime.Extensions.dll` supplies the other tuple arities, `KeyValuePair`, `IList<T>`, `IAsyncResult`, `AsyncCallback` and compiler attributes. Pairs and the structural comparison interfaces live in zerocore so C# and F# share the same types. |
 
@@ -37,7 +37,52 @@ The SDK reports ZERO015 for a stack allocation inside a handler.
 types containing references. The address must be aligned for the destination
 type on targets that require alignment.
 
-Not there yet: `%A` (the compiler refuses it without reflection), `asin`/`acos`/`atan`/`sinh`/`cosh`/`tanh` (`Math.Asin` and the rest are there), `dict` and `Map`'s `IDictionary` view.
+## FSharp.Core coverage and compiler dependencies
+
+The [#641](https://github.com/OnurGumus/zero-csharp/issues/641) comparison
+program is [fscoreapis](../sdk/test/fixtures/fscoreapis/Program.fs). Run
+`sdk/test/run.sh fsharp_core_apis` for both optimization levels and, with
+SDK 11 installed, the two .NET library choices. The report below also covers
+members outside this program.
+
+`Random` and `Parallel` live in BflatLib. The compiler treats FSharp.Core
+as a framework assembly and cannot resolve a reference to BflatLib there.
+So FSharp.Control adds the random operations to `Array`, `List` and `Seq`,
+and provides `Array.Parallel`. On .NET with ZeroLib's types the random
+functions take ZeroLib's `Random`. The Net option uses the SDK modules.
+
+The remaining compiler and runtime work has separate costs.
+
+- The SDK 11 comparison still finds six missing names on `Async`.
+  `AwaitWaitHandle` and `AwaitIAsyncResult` need wait handles, which
+  zerocore lacks. `AsBeginEnd` and `FromBeginEnd` need a way to dispatch
+  external callbacks to the owning fiber scheduler. `SwitchToContext`
+  needs a synchronization context, and `SwitchToNewThread` would have to
+  move a running workflow between threads. See [Async and agents](../docs/fsharp/fsharp-async-and-agents.md)
+  for the supported operations.
+- With `--reflectionfree`, fsc rejects even `sprintf "%A" 1` with FS0741
+  before the formatter runs. Supporting this syntax needs a compiler change
+  or a build step that supplies printers for statically known types. The
+  existing generated shapes can provide record fields and union cases.
+- The compiler accepts the type `int[,]` but indexing requires
+  `OperatorIntrinsics.GetArray2D` (FS0039). Rectangular arrays need runtime
+  support for rank, bounds, allocation and indexed access before exposing
+  `Array2D`, `Array3D` and `Array4D`. Use jagged arrays in the meantime.
+- `<@ 1 + 2 @>` needs `Quotations.Expr` (FS0193) and `FSharpType` is
+  missing (FS0039). A first AOT subset could translate constants, parameters,
+  lambdas and calls to statically named methods at build time. Reject dynamic
+  quotation construction and evaluation. For reflection, generate field and
+  case names, tags and readers only for types named at build time, using the
+  SDK's [existing metadata generator](../sdk/test/fixtures/fsreflect/Program.fs).
+- `bigint` and `I` literals are covered by `fsharp_bigint`. The SDK checks
+  enum and delegate support with `fsharp_enum_events` and URIs with
+  `network_uris`. Shared BCL work is tracked in
+  [#640](https://github.com/OnurGumus/zero-csharp/issues/640).
+- For [#368](https://github.com/OnurGumus/zero-csharp/issues/368), keep the
+  distinction between SDK exception rewriting and a direct bflat build.
+  The SDK test `fsharp_catch` exercises the exception path.
+  Put handlers outside sequence expressions. A `finally` in a sequence
+  runs on disposal, including when a consumer stops early.
 
 `try ... with` and `try ... finally` work, with typed cases, `when` and `Failure`, in executables built with the SDK and in the Zero libraries they use ([Recover from errors](../docs/errors/recover-from-errors.md)). A program built with bflat directly skips them on a throw, except inside `async` and `task`, whose builders use `Catch.Run`. `Catch.result` returns an error as a value everywhere.
 
@@ -113,6 +158,32 @@ A C# zero project can reference an F# zero library through a project or a NuGet
 package. When a resolved library references FSharp.Core, the SDK supplies zero's
 F# assemblies to the C# compiler, bflat and NativeAOT-LLVM. This also lets C#
 call functions that return F# types such as `option<int>`.
+
+## Find missing FSharp.Core APIs
+
+The SDK workflow uploads `fsharp-api.txt` as the `fsharp-api` artifact.
+To compare a local payload with the SDK that runs F# Interactive, run
+
+```bash
+./build.sh --sdk-payload sdk/ZeroCSharp.Sdk/payload
+ref=sdk/ZeroCSharp.Sdk/payload/ref
+dotnet fsi fsharp/check/ApiReport.fsx "$ref/fsharp" "$ref" > fsharp-api.txt
+```
+
+[ApiReport.fsx](check/ApiReport.fsx) reads public F# names from FSharp.Core,
+FSharp.Control and FSharp.Printf. It skips compiler-generated members and
+helpers hidden by `CompilerMessage`. Each section lists missing names once
+in the count and shows every missing overload. For an existing name, compare
+the unmatched `SDK` signatures with the available `zero` signatures. For
+example, a missing optional timeout shows up even if the method exists.
+
+The comparison checks parameter and return types, currying, instance versus
+static members, and optional argument names. It ignores generic parameter
+names, constraints, nullability and required argument names.
+[TyparOrder.fsx](check/TyparOrder.fsx) checks explicit type argument order
+during the build. Gaps in the report do not fail CI. Compile and run the
+same example against both libraries to check whether a difference affects
+callers or changes the result.
 
 ## Module tables and build-time initialization
 

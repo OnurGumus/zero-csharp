@@ -5313,6 +5313,33 @@ test_fsharp_collections() {
     pass "$name"
 }
 
+# Use the same program with the SDK FSharp.Core and zero's three assemblies.
+test_fsharp_core_apis() {
+    local name="F# collections, events, tasks and cancellation" dir program opt types
+    can_build "$name" || return
+    dir=$(fixture fscoreapis)
+    for opt in true false; do
+        if ! run_in "$dir" fscoreapis build -t:Rebuild -p:Optimize=$opt; then
+            fail "$name" "build failed (Optimize=$opt)"; return
+        fi
+        program=$(exe "$dir/bin/Debug/$TFM/fscoreapis")
+        if ! "$program" > "$WORK/fscoreapis.out" ||
+           ! same_output "$WORK/fscoreapis.out" "$dir/expected.txt" "$WORK/fscoreapis.diff"; then
+            fail "$name" "unexpected output or exit status (Optimize=$opt)"; return
+        fi
+    done
+    if dotnet_target_usable; then
+        for types in Zero Net; do
+            if ! run_in "$dir" "fscoreapis-$types" build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=$types ||
+               ! dotnet "$dir/bin/Debug/net11.0/fscoreapis.dll" > "$WORK/fscoreapis.out" ||
+               ! same_output "$WORK/fscoreapis.out" "$dir/expected.txt" "$WORK/fscoreapis.diff"; then
+                fail "$name" ".NET comparison failed ($types)"; return
+            fi
+        done
+    fi
+    pass "$name"
+}
+
 test_reflection() {
     local name="C# and F# reflection" dir project program
     can_build "$name" || return
@@ -9179,7 +9206,10 @@ ALL_TESTS=(zero_prove temporary temporary_arena temporary_docs temporary_async t
     link_library link_library_passed_on link_library_newer_glibc sdl3 sdl3_windows
     native_library_name_with_spaces native_library_reference_kinds native_library_app_recipe native_library_bindings
     native_library_visual_studio
-    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_shapes fsharp_generated_shapes fsharp_quotations fsharp_quotations_c64 csharp_shapes enum_events fsharp_enum_events versions wide_integers ordered_collections large_integers fsharp_bigint concurrent_collections alternate_lookups frozen_collections immutable_collections immutable_sequences immutable_sorted_collections immutable_updates generic_numbers checked_numbers binary_data numeric_parsing numeric_formatting network_uris fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
+    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_shapes fsharp_generated_shapes csharp_shapes enum_events fsharp_enum_events versions wide_integers ordered_collections large_integers fsharp_bigint concurrent_collections alternate_lookups frozen_collections immutable_collections immutable_sequences immutable_sorted_collections immutable_updates generic_numbers checked_numbers binary_data numeric_parsing numeric_formatting network_uris fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
+    fsharp_core_apis
+    fsharp_quotations
+    fsharp_quotations_c64
     reflection
     temporary_finally
     csharp_fsharp_library csharp_fsharp_library_bitcode

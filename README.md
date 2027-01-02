@@ -213,6 +213,7 @@ Build the same project for another machine with `dotnet build -p:ZeroTarget=win-
 
 ## Samples
 
+- **[LeetCode 75](samples/LeetCode75/)** runs 75 C# solutions, each in its own temporary scope, with tests and separate proofs.
 - **[TodoMVC](web/TodoMvc/README.md)** pairs a WebAssembly page with a native HTTP server and SQLite in C# or F#.
 - **[C64Llm](samples/C64Llm/README.md)** tells stories in F# on a Commodore 64 with 512 KB of expansion RAM.
 - **[Quiz](https://onurgumus.github.io/zero-csharp/get-started/tutorial/index.html)** builds a command-line game one step at a time.

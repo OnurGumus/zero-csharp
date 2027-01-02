@@ -1,5 +1,12 @@
 # Checking Zero proofs
 
+Run `scripts/prove/nullable.sh` with DotNetProve 0.1.33 and the .NET 11 SDK to
+check zero's `Option` and `ValueOption` conversions for every nullable `int`,
+including a present zero, at both native widths. The prover only recognizes
+managed `System.Nullable`. The script compiles `fsharp/core/option.fs` in
+a separate namespace against .NET 11 to isolate the conversion logic.
+`sdk/test/run.sh fsharp_core_apis` exercises the zerocore representation.
+
 Run these commands from the repository root. The regular proof job uses the
 version in `scripts/prove/.config/dotnet-tools.json`. The host job also runs
 `MustThrow` and `ConcurrentProve` specs by name and requires a proof at both widths.
