@@ -225,6 +225,10 @@ static partial class TemporaryCheck
             "Fiber/Closing" => call.Name == "Add",
             "System.Threading.Interlocked" when FromCore(type) && call.FullName ==
                 "System.Int32 System.Threading.Interlocked::CompareExchange(System.Int32&,System.Int32,System.Int32)" => true,
+            // A socket's number and its count of calls, in one field.
+            "System.Threading.Interlocked" when FromCore(type) && call.FullName is
+                "System.Int64 System.Threading.Interlocked::CompareExchange(System.Int64&,System.Int64,System.Int64)" or
+                "System.Int64 System.Threading.Interlocked::Add(System.Int64&,System.Int64)" => true,
             "System.Threading.Interlocked" or "System.Threading.Volatile" => call.Name is "Increment" or "Decrement" or "Read" or "Exchange",
             "Fiber" => call.Name is "CancelIO" or "get_Id" or "Sleep",
             "System.Net.EndPoint" => call.Name is ".ctor" or "get_AddressFamily",
