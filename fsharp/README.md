@@ -127,6 +127,20 @@ open generic types, by-reference returns and pointer signatures are outside
 this pass. The C64, Commander X16 and microcontroller builds omit module
 initializers. On .NET the same source uses the runtime's own APIs.
 
+## Build-time quotations
+
+Set `ZeroQuotations="true"` on a trusted F# `Compile` item to enable
+[typed quotations and splices](../docs/fsharp/fsharp-features.md#compile-quotations-at-build-time).
+Before shape generation, `ZeroQuotations.targets` runs the SDK's F# compiler
+service tool on the file. It evaluates marked expressions with the host's
+FSharp.Core, then passes the generated source to fsc in the original order.
+The target's FSharp.Core needs no quotation types.
+
+Run `sdk/test/run.sh fsharp_quotations fsharp_quotations_c64` to check the
+generated functions. In the resulting `sdk/test/work/fsquotations-c64` project,
+`dotnet build -c Release -p:ZeroProve=true -p:ZeroTarget=c64` checks the
+arithmetic and scope contracts for the generated code.
+
 ## How a program is built
 
 1. fsc compiles the project against `ref/fsharp/` (zerocore as `System.Runtime.dll`, the shim, FSharp.Core) and `ref/` (`lib/`, with FSharp.Printf and FSharp.Control next to it), as C# projects compile against zerocore.
