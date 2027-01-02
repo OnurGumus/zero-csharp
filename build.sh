@@ -224,6 +224,7 @@ ALL_SAMPLES=(
     Parsing
     Decimals
     Cultures
+    CollationThreads
     Dates
     DateParsing
     Casing
@@ -269,7 +270,7 @@ ALL_SAMPLES=(
 # Modules for web pages rather than WASI programs: see build_wasm_ir. A program
 # in a folder of its own under web/ is one too.
 WEB_SAMPLES=" ZeroCounter "
-NOT_WASM=" Fibers Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches ExceptionTraceOff ScratchCatches SmallFormatScope Network NetworkRaces FiberOrder Processes Catches Https SortingRoot Leaks "
+NOT_WASM=" Fibers CollationThreads Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches ExceptionTraceOff ScratchCatches SmallFormatScope Network NetworkRaces FiberOrder Processes Catches Https SortingRoot Leaks "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(
     Gpu

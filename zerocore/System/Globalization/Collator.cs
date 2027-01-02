@@ -1,6 +1,7 @@
 #nullable enable annotations
 using System.Runtime;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace System.Globalization
 {
@@ -87,9 +88,13 @@ namespace System.Globalization
         // What Load and HanRank make is kept by this collator, which a cached
         // culture keeps for the rest of the program, and by statics: it is made
         // outside any object scope (Runtime/ObjectAllocator.cs, Lasting).
+        //
+        // A cached culture is every thread's, so two can load its collator at
+        // once. Each makes its own tables and stores only finished ones, which
+        // are equal: whichever stay, nobody sees one half made.
         private void Load()
         {
-            if (_loaded)
+            if (Volatile.Read(ref _loaded))
                 return;
             using (System.Runtime.ObjectAllocator.Lasting())
                 LoadTables();
@@ -115,14 +120,20 @@ namespace System.Globalization
                 ReadOnlySpan<byte> starts = CollationData.TailoringsStarts;
                 _tailoringStart = Read4(starts, (t - 1) * 4);
                 _tailoringLength = Read4(starts, t * 4) - _tailoringStart;
-                Index(Table(0), out _tailoringFirst, out _tailoringAt);
+                // Not with the fields as Index's out arguments: it would
+                // fill arrays another thread already searches. The first
+                // code points last: they are what the others look for.
+                Index(Table(0), out int[] first, out int[] at);
+                Volatile.Write(ref _tailoringAt, at);
+                Volatile.Write(ref _tailoringFirst, first);
             }
-            if (s_rootFirst == null)
+            if (Volatile.Read(ref s_rootFirst) == null)
             {
-                Index(CollationData.RootSequences, out int[] first, out s_rootAt);
-                s_rootFirst = first;
+                Index(CollationData.RootSequences, out int[] first, out int[] at);
+                Volatile.Write(ref s_rootAt, at);
+                Volatile.Write(ref s_rootFirst, first);
             }
-            _loaded = true;
+            Volatile.Write(ref _loaded, true);
         }
 
         private static ReadOnlySpan<byte> Blob(ReadOnlySpan<byte> all, ReadOnlySpan<byte> starts, int index)
