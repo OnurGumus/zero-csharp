@@ -215,8 +215,7 @@ sealed partial class FileThread : Fiber.IoWaiter
             _outFirst = job;
             Arena.QueuedWork.s_fileJobs = &JobsInto;
             Push(ref _shared->Queued, job);
-            byte wake = 1;
-            write(_shared->WakeWrite, &wake, 1); // after the push: the I/O thread sees the job
+            Wake(_shared->WakeWrite); // after the push: the I/O thread sees the job
             _out++;
             if (!_waiting)
                 Wait();
@@ -325,12 +324,24 @@ sealed partial class FileThread : Fiber.IoWaiter
                     // for all that Fiber.Run finds there together, so the
                     // pipe can't fill up.
                     if (Push(ref shared->Done, job))
-                    {
-                        byte done = 1;
-                        write(shared->DoneWrite, &done, 1);
-                    }
+                        Wake(shared->DoneWrite);
                 }
             }
+        }
+    }
+
+    // One byte, for the other side's read or poll. It may be the only one for
+    // what is on the list now and comes later, so a signal that interrupts the
+    // write doesn't lose it.
+    static void Wake(int pipe)
+    {
+        unsafe
+        {
+            // SAFETY: one byte on this stack.
+            byte wake = 1;
+            while (write(pipe, &wake, 1) != 1)
+                if (*FileSystem.__errno_location() != 4) // EINTR
+                    Environment.FailFast("FileStream: couldn't wake the thread waiting for a file operation");
         }
     }
 
@@ -574,7 +585,7 @@ public partial struct File
     {
         // Unbuffered (1): each read goes straight into the result.
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1);
-        long length = stream.Length;
+        long length = stream.CanSeek ? stream.Length : 0; // (a pipe has none)
         if (length > int.MaxValue)
             throw new IOException(string.Concat("File.ReadAllBytesAsync: '", path, "' is over 2 GB"));
         // Some files say 0 and have more (Linux's /proc): read until the end.

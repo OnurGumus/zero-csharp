@@ -738,7 +738,8 @@ public partial class FileStream : Stream
     bool _read;              // the file was last read, so a write must seek first (C's rule)
     bool _busy;              // an async operation is running (lib/FileAsync.cs)
     readonly bool _canRead, _canWrite;
-    readonly bool _arrives;  // a pipe or terminal: a read takes what is there (File.ReadArrived)
+    readonly bool _canSeek;  // not a pipe or a terminal, which have no position
+    readonly bool _arrives;  // one of those: a read takes what is there (File.ReadArrived)
     readonly long _appendStart = -1; // FileMode.Append: where the file ended when opened
 
     /// <summary>The path the file was opened with.</summary>
@@ -799,6 +800,7 @@ public partial class FileStream : Stream
             }
         }
         _file.Unbuffer();
+        _canSeek = _file.Position >= 0;
         _arrives = _canRead && _file.Arrives;
         if (bufferSize > 1)
             _buffer = new byte[bufferSize];
@@ -860,14 +862,14 @@ public partial class FileStream : Stream
     /// <inheritdoc/>
     public override bool CanWrite => _canWrite && IsOpen;
     /// <inheritdoc/>
-    public override bool CanSeek => IsOpen;
+    public override bool CanSeek => _canSeek && IsOpen;
 
     /// <inheritdoc/>
     public override long Length
     {
         get
         {
-            EnsureOpen();
+            EnsureSeekable();
             FlushWrites();
             return _file.Length;
         }
@@ -876,7 +878,7 @@ public partial class FileStream : Stream
     /// <inheritdoc/>
     public override long Position
     {
-        get { EnsureOpen(); return _file.Position + _writeLen - (_readLen - _readPos); }
+        get { EnsureSeekable(); return _file.Position + _writeLen - (_readLen - _readPos); }
         set => Seek(value, SeekOrigin.Begin);
     }
 
@@ -915,9 +917,10 @@ public partial class FileStream : Stream
     }
 
     // Whether a read goes straight to the file, and not through the buffer: a
-    // big one, and any of a terminal or pipe that is also written to. The
-    // buffer is for both, and there what was read ahead can't be read again.
-    bool ReadsThrough(int length) => _buffer == null || length >= _buffer.Length || _arrives && _canWrite;
+    // big one, and any of a pipe or terminal, as in .NET. What was read ahead
+    // there would be lost to another reader of it, and to this one after a
+    // write (the buffer is for both).
+    bool ReadsThrough(int length) => _buffer == null || length >= _buffer.Length || _arrives;
 
     int ReadFile(Span<byte> buffer) => _arrives ? _file.ReadArrived(buffer) : _file.Read(buffer);
 
@@ -1003,7 +1006,7 @@ public partial class FileStream : Stream
     /// <inheritdoc/>
     public override long Seek(long offset, SeekOrigin origin)
     {
-        EnsureOpen();
+        EnsureSeekable();
         long from = origin switch
         {
             SeekOrigin.Begin => 0,
@@ -1089,5 +1092,12 @@ public partial class FileStream : Stream
             throw new ObjectDisposedException("FileStream");
         if (_busy)
             throw new InvalidOperationException("FileStream: an async operation on it is still running (await it first)");
+    }
+
+    void EnsureSeekable()
+    {
+        EnsureOpen();
+        if (!_canSeek)
+            throw new NotSupportedException("Stream does not support seeking.");
     }
 }
