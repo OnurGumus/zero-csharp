@@ -19,6 +19,9 @@ namespace Microsoft.FSharp.Control
         inherit IDelegateEvent<'Delegate>
         inherit IObservable<'Args>
 
+    type Handler<'T> = delegate of sender: obj * args: 'T -> unit
+    type IEvent<'T> = IEvent<Handler<'T>, 'T>
+
     /// Add and Subscribe with a function, on any IObservable (an event, too).
     [<AutoOpen>]
     module CommonExtensions =

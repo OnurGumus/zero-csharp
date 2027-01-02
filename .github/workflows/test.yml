@@ -1135,6 +1135,11 @@ jobs:
         env:
           PROVE_VARIANTS: ${{ matrix.variant }}
         run: scripts/prove/check.sh
+      - name: Prove the F# conversion functions with .NET 11 Nullable
+        if: matrix.variant == 'fsharp'
+        run: |
+          dotnet tool install DotNetProve --version 0.1.33 --tool-path "$RUNNER_TEMP/nullable-proofs"
+          DOTNET_PROVE="$RUNNER_TEMP/nullable-proofs/dotnet-prove" scripts/prove/nullable.sh
       # The scalar helpers are target-independent. Mutate each once per
       # native width, using the newer CLI separately from the proof manifest.
       - name: Check proof strength at 32 and 64 bits

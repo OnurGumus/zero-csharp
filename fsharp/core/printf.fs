@@ -445,6 +445,14 @@ namespace Microsoft.FSharp.Core
         [<CompiledName("CreateSet")>]
         let set (elements: seq<'T>) = Microsoft.FSharp.Collections.Set<'T>(elements)
 
+        [<CompiledName("CreateDictionary")>]
+        let dict<'Key, 'T when 'Key: equality> (keyValuePairs: seq<'Key * 'T>) =
+            Dictionaries.create keyValuePairs :> System.Collections.Generic.IDictionary<'Key,'T>
+
+        [<CompiledName("CreateReadOnlyDictionary")>]
+        let readOnlyDict<'Key, 'T when 'Key: equality> (keyValuePairs: seq<'Key * 'T>) =
+            Dictionaries.create keyValuePairs :> System.Collections.Generic.IReadOnlyDictionary<'Key,'T>
+
         [<assembly: AutoOpen("Microsoft.FSharp")>]
         [<assembly: AutoOpen("Microsoft.FSharp.Core.LanguagePrimitives.IntrinsicOperators")>]
         [<assembly: AutoOpen("Microsoft.FSharp.Core")>]

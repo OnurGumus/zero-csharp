@@ -48,3 +48,4 @@ A test tries some inputs. The prover, DotNetProve, looks for any input that brea
 | Say which part of a program may use or change an object | [Check ownership and borrowing](prove/check-ownership.html) |
 | Look up a message of the prover | [Understand what the prover says](prove/prover-messages.html) |
 | See what is proved about the library itself | [What is proved about the SDK's libraries](prove/library-proofs.html) |
+| Compare tests and proofs for 75 C# algorithms | [LeetCode 75](../guides/leetcode-75.html) |

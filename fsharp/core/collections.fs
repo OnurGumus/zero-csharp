@@ -591,6 +591,105 @@ namespace Microsoft.FSharp.Collections
         [<CompiledName("Unfold")>]
         let unfold<'T, 'State> (generator: 'State -> ('T * 'State) option) (state: 'State) : 'T array = Seq.toArray (Seq.unfold generator state)
 
+
+        let private checkPair (a: 'T1 array) (b: 'T2 array) =
+            checkNonNull "array1" a
+            checkNonNull "array2" b
+            if a.Length <> b.Length then
+                invalidArg "array1" ("The arrays have different lengths.\narray1.Length = " +
+                                     string a.Length + ", array2.Length = " + string b.Length)
+
+        [<CompiledName("MapIndexed2")>]
+        let mapi2<'T1,'T2,'U> (mapping: int -> 'T1 -> 'T2 -> 'U) array1 array2 =
+            checkPair array1 array2
+            init array1.Length (fun i -> mapping i array1.[i] array2.[i])
+
+        [<CompiledName("IterateIndexed2")>]
+        let iteri2<'T1,'T2> (action: int -> 'T1 -> 'T2 -> unit) array1 array2 =
+            checkPair array1 array2
+            for i = 0 to array1.Length - 1 do action i array1.[i] array2.[i]
+
+        [<CompiledName("Map3")>]
+        let map3<'T1,'T2,'T3,'U> (mapping: 'T1 -> 'T2 -> 'T3 -> 'U) array1 array2 array3 =
+            checkNonNull "array1" array1
+            checkNonNull "array2" array2
+            checkNonNull "array3" array3
+            if array1.Length <> array2.Length || array1.Length <> array3.Length then
+                invalidArg "array1, array2, array3" ("The arrays have different lengths.\n array1.Length = " +
+                    string array1.Length + ", array2.Length = " + string array2.Length + ", array3.Length = " + string array3.Length)
+            init array1.Length (fun i -> mapping array1.[i] array2.[i] array3.[i])
+
+        [<CompiledName("FoldBack2")>]
+        let foldBack2<'T1,'T2,'State> (folder: 'T1 -> 'T2 -> 'State -> 'State) array1 array2 state =
+            checkPair array1 array2
+            let mutable acc = state
+            for i = array1.Length - 1 downto 0 do acc <- folder array1.[i] array2.[i] acc
+            acc
+
+        [<CompiledName("ScanBack")>]
+        let scanBack<'T,'State> (folder: 'T -> 'State -> 'State) array state =
+            checkNonNull "array" array
+            Microsoft.FSharp.Primitives.Basics.Array.scanBack folder array state
+
+        [<CompiledName("MapFoldBack")>]
+        let mapFoldBack<'T,'State,'Result> (mapping: 'T -> 'State -> 'Result * 'State) array state =
+            checkNonNull "array" array
+            Microsoft.FSharp.Primitives.Basics.Array.mapFoldBack mapping array state
+
+        [<CompiledName("Permute")>]
+        let permute<'T> indexMap (array: 'T array) =
+            checkNonNull "array" array
+            Microsoft.FSharp.Primitives.Basics.Array.permute indexMap array
+
+        [<CompiledName("PartitionWith")>]
+        let partitionWith<'T,'T1,'T2> (partitioner: 'T -> Choice<'T1,'T2>) array =
+            checkNonNull "array" array
+            let left, right = Buffer<'T1>(), Buffer<'T2>()
+            for x in array do
+                match partitioner x with
+                | Choice1Of2 y -> left.Add y
+                | Choice2Of2 y -> right.Add y
+            left.ToArray(), right.ToArray()
+
+        let private checkIndex index last =
+            if index < 0 || index > last then invalidArg "index" "index must be within bounds of the array"
+
+        [<CompiledName("RemoveManyAt")>]
+        let removeManyAt<'T> index count (source: 'T array) =
+            checkNonNull "source" source
+            let size = source.Length - count
+            checkIndex index size
+            if index > source.Length || index + count < 0 then invalidArg "index" "Invalid copy range."
+            let result = zeroCreate size
+            blit source 0 result 0 index
+            blit source (index + count) result index (size - index)
+            result
+
+        [<CompiledName("RemoveAt")>]
+        let removeAt<'T> index (source: 'T array) = removeManyAt index 1 source
+
+        [<CompiledName("UpdateAt")>]
+        let updateAt<'T> index value (source: 'T array) =
+            checkNonNull "source" source
+            checkIndex index (source.Length - 1)
+            let result = copy source
+            result.[index] <- value
+            result
+
+        [<CompiledName("InsertManyAt")>]
+        let insertManyAt<'T> index (values: seq<'T>) (source: 'T array) =
+            checkNonNull "source" source
+            checkIndex index source.Length
+            let extra = ofSeq values
+            let result = zeroCreate (Checked.(+) source.Length extra.Length)
+            blit source 0 result 0 index
+            blit extra 0 result index extra.Length
+            blit source index result (index + extra.Length) (source.Length - index)
+            result
+
+        [<CompiledName("InsertAt")>]
+        let insertAt<'T> index value (source: 'T array) = insertManyAt index [|value|] source
+
     [<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
     [<RequireQualifiedAccess>]
     module List =
@@ -1048,3 +1147,171 @@ namespace Microsoft.FSharp.Collections
 
         [<CompiledName("Unfold")>]
         let unfold<'T, 'State> (generator: 'State -> ('T * 'State) option) (state: 'State) : 'T list = Seq.toList (Seq.unfold generator state)
+
+        let private differentLengths a b =
+            let shorter, longer = if a < b then "list1", "list2" else "list2", "list1"
+            let delta = abs (a - b)
+            let units = if delta = 1 then " element" else " elements"
+            invalidArg shorter ("The lists had different lengths.\n" + shorter + " is " +
+                                string delta + units + " shorter than " + longer)
+
+        [<CompiledName("IterateIndexed2")>]
+        let iteri2<'T1,'T2> (action: int -> 'T1 -> 'T2 -> unit) (list1: 'T1 list) (list2: 'T2 list) =
+            let rec loop i xs ys =
+                match xs, ys with
+                | x::xt, y::yt -> action i x y; loop (i+1) xt yt
+                | [], [] -> ()
+                | _ -> differentLengths xs.Length ys.Length
+            loop 0 list1 list2
+
+        [<CompiledName("MapIndexed2")>]
+        let mapi2<'T1,'T2,'U> (mapping: int -> 'T1 -> 'T2 -> 'U) list1 list2 =
+            let mutable result = ListCollector<'U>()
+            iteri2 (fun i x y -> result.Add(mapping i x y)) list1 list2
+            result.Close()
+
+        [<CompiledName("FoldBack2")>]
+        let foldBack2<'T1,'T2,'State> (folder: 'T1 -> 'T2 -> 'State -> 'State) (list1: 'T1 list) (list2: 'T2 list) state =
+            if list1.Length <> list2.Length then differentLengths list1.Length list2.Length
+            Array.foldBack2 folder (toArray list1) (toArray list2) state
+
+        [<CompiledName("ScanBack")>]
+        let scanBack<'T,'State> (folder: 'T -> 'State -> 'State) list state =
+            Array.scanBack folder (toArray list) state |> ofArray
+
+        [<CompiledName("MapFoldBack")>]
+        let mapFoldBack<'T,'State,'Result> (mapping: 'T -> 'State -> 'Result * 'State) list state =
+            let result, acc = Array.mapFoldBack mapping (toArray list) state
+            ofArray result, acc
+
+        [<CompiledName("Permute")>]
+        let permute<'T> indexMap (list: 'T list) = toArray list |> Array.permute indexMap |> ofArray
+
+        [<CompiledName("PartitionWith")>]
+        let partitionWith<'T,'T1,'T2> (partitioner: 'T -> Choice<'T1,'T2>) (list: 'T list) =
+            let mutable left = ListCollector<'T1>()
+            let mutable right = ListCollector<'T2>()
+            for x in list do
+                match partitioner x with
+                | Choice1Of2 y -> left.Add y
+                | Choice2Of2 y -> right.Add y
+            left.Close(), right.Close()
+
+        [<CompiledName("TryFindIndexBack")>]
+        let tryFindIndexBack<'T> predicate (list: 'T list) = Array.tryFindIndexBack predicate (toArray list)
+
+        [<CompiledName("FindIndexBack")>]
+        let findIndexBack<'T> predicate (list: 'T list) = Seq.findIndexBack predicate list
+
+        // Adapted from dotnet/fsharp (MIT).
+        [<CompiledName("RemoveAt")>]
+        let removeAt<'T> (index: int) (source: 'T list) : 'T list =
+            if index < 0 then
+                invalidArg "index" "index must be within bounds of the list"
+
+            let mutable i = 0
+            let mutable coll = ListCollector()
+            let mutable curr = source
+
+            while i < index do // traverse and save the linked list until item to be removed
+                match curr with
+                | [] -> invalidArg "index" "index must be within bounds of the list"
+                | h :: t ->
+                    coll.Add(h)
+                    curr <- t
+
+                i <- i + 1
+
+            if curr.IsEmpty then
+                invalidArg "index" "index must be within bounds of the list"
+            else
+                coll.AddManyAndClose(curr.Tail) // when i = index, Head is the item which is ignored and Tail is the rest of the list
+
+        [<CompiledName("RemoveManyAt")>]
+        let removeManyAt<'T> (index: int) (count: int) (source: 'T list) : 'T list =
+            if index < 0 then
+                invalidArg "index" "index must be within bounds of the list"
+
+            let mutable i = 0
+            let mutable coll = ListCollector()
+            let mutable curr = source
+
+            while i < index + count do // traverse and save the linked list until the last item to be removed
+                match curr with
+                | [] -> invalidArg "index" "index must be within bounds of the list"
+                | h :: t ->
+                    if i < index then
+                        coll.Add(h) //items before index we keep
+
+                    curr <- t
+
+                i <- i + 1
+
+            coll.AddManyAndClose(curr) // when i = index + count, we keep the rest of the list
+
+        [<CompiledName("UpdateAt")>]
+        let updateAt<'T> (index: int) (value: 'T) (source: 'T list) : 'T list =
+            if index < 0 then
+                invalidArg "index" "index must be within bounds of the list"
+
+            let mutable i = 0
+            let mutable coll = ListCollector()
+            let mutable curr = source
+
+            while i < index do // Traverse and save the linked list until index
+                match curr with
+                | [] -> invalidArg "index" "index must be within bounds of the list"
+                | h :: t ->
+                    coll.Add(h)
+                    curr <- t
+
+                i <- i + 1
+
+            coll.Add(value) // add value instead of Head
+
+            if curr.IsEmpty then
+                invalidArg "index" "index must be within bounds of the list"
+            else
+                coll.AddManyAndClose(curr.Tail)
+
+        [<CompiledName("InsertAt")>]
+        let insertAt<'T> (index: int) (value: 'T) (source: 'T list) : 'T list =
+            if index < 0 then
+                invalidArg "index" "index must be within bounds of the list"
+
+            let mutable i = 0
+            let mutable coll = ListCollector()
+            let mutable curr = source
+
+            while i < index do // traverse and save the linked list until index
+                match curr with
+                | [] -> invalidArg "index" "index must be within bounds of the list"
+                | h :: t ->
+                    coll.Add(h)
+                    curr <- t
+
+                i <- i + 1
+
+            coll.Add(value)
+            coll.AddManyAndClose(curr) // insert item BEFORE the item at the index
+
+        [<CompiledName("InsertManyAt")>]
+        let insertManyAt<'T> (index: int) (values: seq<'T>) (source: 'T list) : 'T list =
+            if index < 0 then
+                invalidArg "index" "index must be within bounds of the list"
+
+            let mutable i = 0
+            let mutable coll = ListCollector()
+            let mutable curr = source
+
+            while i < index do // traverse and save the linked list until index
+                match curr with
+                | [] -> invalidArg "index" "index must be within bounds of the list"
+                | h :: t ->
+                    coll.Add(h)
+                    curr <- t
+
+                i <- i + 1
+
+            coll.AddMany(values) // insert values BEFORE the item at the index
+            coll.AddManyAndClose(curr)
