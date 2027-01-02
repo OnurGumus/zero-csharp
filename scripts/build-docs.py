@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
+from doc_leetcode import leetcode_guide
 from doc_samples import MARKER, regions
 from doc_sections import GENERATED, GROUPS, SECTIONS
 
@@ -41,6 +42,7 @@ SYNONYMS = [
     (r'F#|\bfsharp\b|\.fsproj\b', 'fsharp', ['f#', 'f sharp']),
     (r'C#|\bcsharp\b|\.csproj\b', 'csharp', ['c#', 'c sharp']),
     (r'\.NET\b|\bdotnet\b', 'dotnet', ['.net']),
+    (r'\bLeetCode 75\b', 'leetcode', ['leet code', 'leetcode75']),
     (r'WebAssembly|\bwasm\b|\bWASI\b', 'webassembly wasm wasi', ['web assembly']),
     (r'Commodore 64|\bC64\b', 'c64 commodore', ['commodore 64']),
     (r'Commander X16|\bX16\b|\bcx16\b', 'cx16 x16 commander', ['commander x16']),
@@ -384,8 +386,10 @@ def finish(pages):
             text = text.replace("new PagefindUI({ element: '#search-ui', showSubResults: true })",
                                 "new PagefindUI({ element: '#search-ui', showSubResults: true, "
                                 "processTerm: window.zeroSearchTerm })", 1)
-        # Where the page is, above its title, and the pages before and after it, below its text.
         address = page.relative_to(OUTPUT).as_posix()
+        if address == 'guides/leetcode-75.html':
+            text = leetcode_guide(text, ROOT, CONFIG['repoUrl'] + '/blob/master')
+        # Where the page is, above its title, and the pages before and after it, below its text.
         if address in listed and 'class="crumbs' not in text:
             text = re.sub(r'(<main\b[^>]*>.*?)(<h1\b)', lambda m: m[1] + breadcrumb(address, up) + m[2],
                           text, count=1, flags=re.S)

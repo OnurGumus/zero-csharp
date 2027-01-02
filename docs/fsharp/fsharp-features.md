@@ -110,6 +110,29 @@ apple, pear, plum
 pears: 4
 ```
 
+Use `dict` or `readOnlyDict` to look up values by key. The last value for a repeated key
+wins. A `Map` also implements `IDictionary` and `IReadOnlyDictionary`. Writing through
+the dictionary interface raises `NotSupportedException`. Choose `HashIdentity.Structural`
+to compare keys such as arrays by their contents or `HashIdentity.Reference` to compare
+objects by identity. `ComparisonIdentity.FromFunction` makes an ordering from a function.
+
+List slices include both endpoints. For `xs = [1; 2; 3; 4]`, `xs[1..2]` gives `[2; 3]`.
+With the preview language version, `xs[^0]` gives `4`. To change one position in a copy,
+use `updateAt`, `insertAt` or `removeAt`. The `Seq` versions read the source as you go.
+When `Seq.map2` or `Seq.map3` opens multiple sources in an SDK build and a later
+source fails to open, zero disposes the enumerators it already opened.
+
+Use `randomChoices` for draws with replacement and `randomSample` to draw different
+positions. Pass a seeded `System.Random` to the `With` versions for repeatable results,
+or supply numbers in `[0, 1)` to the `By` versions. `Array.randomShuffleInPlace` changes
+the input. `Array.Parallel` uses the library's [parallel loop](../guides/concurrency/use-threads.html#run-a-loop-on-every-processor)
+on targets with worker threads. Keep shared writes out of the callbacks.
+
+`Option.ofNullable` and `Option.toNullable` convert between a .NET nullable value
+and an option. `ValueOption` has the same pair. Use `defaultIfNull` for a fallback,
+or `nonNull` if a null is an error. The math functions include `asin`, `acos`, `atan`,
+`sinh`, `cosh` and `tanh`.
+
 Sequence expressions are lazy, as in .NET: each item is made when somebody asks for it. They can contain
 `yield!`, loops, `use` and `try ... finally`. The example has all of them:
 
@@ -247,11 +270,9 @@ printfn "%M" (List.average [ 1M; 2M; 4M ])
 | What | What happens | Use instead |
 |---|---|---|
 | `%A` in a format | Error FS0741 | `%O`, or print the fields yourself |
-| `dict` | Error FS0039: it isn't defined | `Dictionary`, `Map`, or the library's `Dict` ([Choose a collection](../memory/collections/choose-a-collection.html)) |
-| `Event<'T>`, to declare an event of your own | Error FS0039: it isn't defined. You can handle events from other types | A `ResizeArray` of functions that you call one after the other |
-| `Map` as an `IDictionary` | Not there | `Map`'s own functions |
-| `asin`, `acos`, `atan`, `sinh`, `cosh` and `tanh` | Error FS0039. The other math functions are there | `Math.Asin` and the rest |
-| `MailboxProcessor.Error`, `AggregateException` | Not there | Catch inside the agent's loop ([what differs from .NET](fsharp-async-and-agents.html#what-differs-from.net)) |
+| Rectangular arrays and `Array2D`, `Array3D`, `Array4D` | Indexing and the modules are unavailable | Use an array of arrays |
+| F# quotations and `FSharpType` | The compiler needs types that zero lacks | [Generate metadata for named types](../guides/generated-code/use-reflection.html) |
+| `AggregateException` | Waiting raises the exception itself | [Handle the exception](fsharp-async-and-agents.html#what-differs-from.net) |
 | `task`, `async` and `MailboxProcessor` on WebAssembly | Not there, because WebAssembly has no [fibers](../reference/glossary.html#fiber) | |
 | Casting an array of arrays, such as `string[][]` to `obj[][]` | Ends the program. `string[]` to `obj[]` works | |
 | Thoth.Json's `Uri`, `bigint` and enum codecs | Not there | |
@@ -284,5 +305,5 @@ You meet these only when you use the library's memory functions.
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-The examples are the SDK test projects `fsprintf`, `fscollections`, `fsbuilders` and `fsdecimal` in
+The examples are the SDK test projects `fsprintf`, `fscollections`, `fscoreapis`, `fsbuilders` and `fsdecimal` in
 `sdk/test/fixtures/`. Each has an `expected.txt` with what it prints, compared with .NET's F#.

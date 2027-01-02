@@ -15,7 +15,8 @@ first. Most guides also expect that you know how [memory](../memory/index.html) 
 [Files, processes and time](#files-processes-and-time) · [Network and security](#network-and-security) ·
 [Async, fibers and threads](#async-fibers-and-threads) · [Packages](#packages) ·
 [Make libraries and call C](#make-libraries-and-call-c) · [Reflection and generated code](#reflection-and-generated-code) ·
-[Speed, math and the GPU](#speed-math-and-the-gpu) · [ZeroScript](#zeroscript)
+[Speed, math and the GPU](#speed-math-and-the-gpu) · [ZeroScript](#zeroscript) ·
+[LeetCode 75](leetcode-75.html)
 
 ## Text
 
@@ -176,3 +177,8 @@ discounts.
 | Try a rule without making a project | [Run ZeroScript from the command line](zeroscript/command-line.html) |
 | Write rules with colors and error messages | [Edit rules in VS Code](zeroscript/vscode.html) |
 | Look up a word of the language | [ZeroScript language reference](zeroscript/language.html) |
+
+## Algorithms and data structures
+
+[LeetCode 75](leetcode-75.html) has 75 C# solutions grouped by topic. Open a problem to see
+the code and follow links to its tests and proof.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Makes map.fs and set.fs here from dotnet/fsharp's src/FSharp.Core/map.fs and
 # set.fs (MIT): drops what zero mode lacks (serialization, debugger views,
-# IDictionary, the span-based Set.Create, tracing) and SR's resource strings.
+# the span-based Set.Create, tracing) and SR's resource strings.
 # The AVL trees and the Map and Set modules are unchanged.
 #
 # Usage: adapt-mapset.py <dotnet/fsharp checkout>/src/FSharp.Core <out dir>
@@ -35,16 +35,10 @@ def drop_block(s, start, stop_before):
     j = s.index(stop_before, i)
     return s[:i] + s[j:]
 
-def drop_interface(s, header):
-    # An `interface X with` block at 4 spaces: up to the next line at 4 spaces
-    # or less that isn't blank.
-    i = s.index(header)
-    m = re.compile(r'\n(?=    \S|\S)').search(s, i + len(header))
-    return s[:i] + s[m.start() + 1:]
-
 def common(s):
     s = drop_ifdefs(s, 'TRACE_SETS_AND_MAPS')
     s = drop_ifdefs(s, 'NETSTANDARD2_1_OR_GREATER || NET')
+    s = drop_ifdefs(s, 'NETSTANDARD2_1_OR_GREATER')
     s = re.sub(r'SR\.GetString\(SR\.(\w+)\)', lambda m: '"%s"' % STRINGS[m.group(1)], s)
     s = re.sub(r'^\s*\[<NonSerialized>\]\n', '', s, flags=re.M)
     s = re.sub(r'^\s*\[<DebuggerTypeProxy\([^\n]*\n', '', s, flags=re.M)
@@ -211,8 +205,6 @@ def declare_typars(s, module, headers):
 m = common(open(os.path.join(src, 'map.fs')).read())
 m = m.replace('\nmodule MapTree =', '\nmodule internal MapTree =')
 m = m.replace("\n    (comparer: IComparer<'Key>, tree: MapTree<'Key, 'Value>) =", "\n    internal (comparer: IComparer<'Key>, tree: MapTree<'Key, 'Value>) =")
-m = drop_interface(m, '    interface IDictionary<\'Key, \'Value> with\n')
-m = drop_interface(m, '    interface IReadOnlyDictionary<\'Key, \'Value> with\n')
 m = drop_block(m, 'and [<Sealed>] MapDebugView', 'and KeyCollection')
 m = declare_typars(m, '\nmodule Map =', MAP_HEADERS)
 open(os.path.join(out, 'map.fs'), 'w').write('#nowarn "35" "42" "44" "3370"\n' + m)

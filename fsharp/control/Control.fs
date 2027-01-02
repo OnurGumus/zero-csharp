@@ -28,8 +28,8 @@
 // - What a task { } or a computation started with StartAsTask doesn't catch
 //   faults its task, as in .NET; awaiting it throws that again (lib's Task
 //   holds the exception itself, not an AggregateException). One started
-//   with Start or StartImmediate, or an agent's body, ends the program.
-//   RunSynchronously, StartChild and Parallel pass theirs on. There's no
+//   with Start or StartImmediate ends the program.
+//   RunSynchronously, StartChild and Parallel pass theirs on. Agents report faults via
 //   MailboxProcessor.Error.
 // - Async.Start, StartAsTask, StartChild and Parallel's computations run on
 //   the same thread as everything else, taking turns where they wait.
@@ -208,8 +208,8 @@ namespace Microsoft.FSharp.Control
         let bind (a: Async<'T>) (f: 'T -> Async<'U>) =
             make (fun c k -> a.Invoke(c, fun v -> c.Step(fun () -> (f v).Invoke(c, k))))
 
-        // Nothing waits for the computation (Start, StartImmediate, an
-        // agent): what it doesn't catch ends the program, as an async void
+        // Nothing waits for the computation (Start, StartImmediate).
+        // What it doesn't catch ends the program, as an async void
         // method's throw does in lib (and Async.Start's crashes .NET). It
         // can't go on out: lib runs each step on the dispatcher under a
         // Catch of its own, which would fault a task nobody looks at.
@@ -218,8 +218,7 @@ namespace Microsoft.FSharp.Control
 
         // Runs a now, until it first waits. failed gets what it throws and
         // doesn't catch.
-        let start (a: Async<'T>) (token: CancellationToken) (k: 'T -> unit) (canceled: unit -> unit) (failed: exn -> unit) =
-            let r = Runner()
+        let startOn (r: Runner) (a: Async<'T>) (token: CancellationToken) (k: 'T -> unit) (canceled: unit -> unit) (failed: exn -> unit) =
             r.Error <- failed
             if token.IsCancellationRequested then
                 canceled ()
@@ -229,6 +228,9 @@ namespace Microsoft.FSharp.Control
                 let before = Arena.CurrentAllocator()
                 r.Start(fun () -> a.Invoke(AsyncContext(token, r, canceled), k))
                 Arena.SetAllocator before
+
+        let start a token k canceled failed =
+            startOn (Runner()) a token k canceled failed
 
         // Starts a from the dispatcher, after the other fibers have run.
         let queue (a: Async<'T>) (token: CancellationToken) (k: 'T -> unit) (canceled: unit -> unit) (failed: exn -> unit) =
@@ -371,16 +373,29 @@ namespace Microsoft.FSharp.Control
         static member CancellationToken: Async<CancellationToken> = AsyncCode.make (fun c k -> k c.Token)
 
         /// Runs the computation and waits for its result. In a fiber, the
-        /// fiber waits; outside one, the fibers run until it's done. Ends the
-        /// program if it's canceled (OperationCanceledException in .NET).
-        /// Throws what the computation throws and doesn't catch.
-        static member RunSynchronously(computation: Async<'T>, ?cancellationToken: CancellationToken) : 'T =
+        /// fiber waits; outside one, the fibers run until it's done.
+        /// A caller-supplied cancelable token takes precedence over timeout.
+        static member RunSynchronously(computation: Async<'T>, ?timeout: int, ?cancellationToken: CancellationToken) : 'T =
             let token = defaultArg cancellationToken AsyncCode.defaultSource.Token
+            let milliseconds =
+                if cancellationToken.IsSome && token.CanBeCanceled then -1
+                else defaultArg timeout -1
+            if milliseconds < -1 then raise (ArgumentOutOfRangeException("millisecondsTimeout"))
             let outcome = AsyncCode.Outcome<'T>(Arena.CurrentAllocator())
-            AsyncCode.start computation token outcome.Succeed outcome.Cancel outcome.Fail
+            let start ct = AsyncCode.start computation ct outcome.Succeed outcome.Cancel outcome.Fail
+            if milliseconds = -1 then start token
+            else
+                // Cancel cooperatively and wait for finally blocks to run.
+                let deadline = CancellationTokenSource.CreateLinkedTokenSource(token, CancellationToken.None)
+                deadline.CancelAfter milliseconds
+                start deadline.Token
+                outcome.Task.Wait()
+                let expired = deadline.IsCancellationRequested && not token.IsCancellationRequested
+                deadline.Dispose()
+                if expired then raise (TimeoutException())
             let result = outcome.Task.Result
             if not (isNull outcome.Error) then raise outcome.Error
-            if outcome.Canceled then raise (OperationCanceledException())
+            if outcome.Canceled then raise (OperationCanceledException(token))
             result
 
         /// Starts the computation, to run when the program next waits.
@@ -395,9 +410,9 @@ namespace Microsoft.FSharp.Control
 
         /// Starts the computation, to run when the program next waits: a task
         /// with its result, canceled if it is.
-        static member StartAsTask(computation: Async<'T>, ?cancellationToken: CancellationToken) : Task<'T> =
+        static member StartAsTask(computation: Async<'T>, ?taskCreationOptions: TaskCreationOptions, ?cancellationToken: CancellationToken) : Task<'T> =
             let token = defaultArg cancellationToken AsyncCode.defaultSource.Token
-            let source = TaskCompletionSource<'T>()
+            let source = TaskCompletionSource<'T>(defaultArg taskCreationOptions TaskCreationOptions.None)
             AsyncCode.queue computation token (fun v -> source.SetResult v) (fun () -> source.SetCanceled()) (fun e -> source.TrySetException e |> ignore)
             source.Task
 
@@ -411,11 +426,36 @@ namespace Microsoft.FSharp.Control
 
         /// Starts the computation alongside this one (with its token); the
         /// result waits for it to finish.
-        static member StartChild(computation: Async<'T>) : Async<Async<'T>> =
+        static member StartChild(computation: Async<'T>, ?millisecondsTimeout: int) : Async<Async<'T>> =
             AsyncCode.make (fun c k ->
                 let outcome = AsyncCode.Outcome<'T>(c.Runner.Home)
-                AsyncCode.queue computation c.Token outcome.Succeed outcome.Cancel outcome.Fail
-                k outcome.Await)
+                match defaultArg millisecondsTimeout -1 with
+                | -1 ->
+                    AsyncCode.queue computation c.Token outcome.Succeed outcome.Cancel outcome.Fail
+                    k outcome.Await
+                | ms ->
+                    let child = CancellationTokenSource.CreateLinkedTokenSource(c.Token, CancellationToken.None)
+                    let finish complete value =
+                        child.Dispose()
+                        complete value
+                    AsyncCode.queue computation child.Token (finish outcome.Succeed) (finish outcome.Cancel) (finish outcome.Fail)
+                    // Start the clock when the parent waits, not when the
+                    // child starts. A zero timeout just polls for a result.
+                    k (AsyncCode.make (fun parent resume ->
+                        if outcome.Task.IsCompleted then outcome.Await.Invoke(parent, resume)
+                        elif ms = 0 then raise (TimeoutException())
+                        elif ms < -1 then raise (ArgumentOutOfRangeException("millisecondsTimeout"))
+                        else
+                            let timer = new CancellationTokenSource()
+                            let delay = Task.Delay(ms, timer.Token)
+                            let first = Task.WhenAny(outcome.Task, delay)
+                            parent.Await(first, fun () ->
+                                timer.Cancel()
+                                timer.Dispose()
+                                if obj.ReferenceEquals(first.Result, delay) then
+                                    child.Cancel()
+                                    parent.Await(outcome.Task, fun () -> raise (TimeoutException()))
+                                else outcome.Await.Invoke(parent, resume)))))
 
         /// Choice1Of2 with the result, or Choice2Of2 with what it threw.
         static member Catch(computation: Async<'T>) : Async<Choice<'T, exn>> =
@@ -449,7 +489,7 @@ namespace Microsoft.FSharp.Control
         /// Starts all the computations at once; their results in order, once
         /// all have finished. When one throws, the others are canceled and
         /// this throws that; canceled if one is.
-        static member Parallel(computations: seq<Async<'T>>) : Async<'T[]> =
+        static member private ParallelAll(computations: seq<Async<'T>>) : Async<'T[]> =
             AsyncCode.make (fun c k ->
                 let all = Seq.toArray computations
                 if all.Length = 0 then
@@ -464,6 +504,7 @@ namespace Microsoft.FSharp.Control
                     let finished () =
                         left.Value <- left.Value - 1
                         if left.Value = 0 then
+                            siblings.Dispose()
                             if not (isNull error.Value) then outcome.Fail error.Value
                             elif canceled.Value then outcome.Cancel()
                             else outcome.Succeed results
@@ -511,6 +552,185 @@ namespace Microsoft.FSharp.Control
                     (fun e -> once (); outcome.Fail e),
                     (fun _ -> once (); outcome.Cancel()))
                 outcome.Await.Invoke(c, k))
+
+        static member StartWithContinuations(computation: Async<'T>, continuation: 'T -> unit,
+                                             exceptionContinuation: exn -> unit,
+                                             cancellationContinuation: OperationCanceledException -> unit,
+                                             ?cancellationToken: CancellationToken) =
+            let token = defaultArg cancellationToken AsyncCode.defaultSource.Token
+            // Terminal callbacks run outside the workflow's error handler.
+            // In particular a throw from success must escape to the caller.
+            let runner = Runner()
+            let terminal callback value =
+                runner.Error <- Unchecked.defaultof<_>
+                callback value
+            AsyncCode.startOn runner computation token (terminal continuation)
+                (fun () -> terminal cancellationContinuation (OperationCanceledException token))
+                (terminal exceptionContinuation)
+
+        static member StartChildAsTask(computation: Async<'T>, ?taskCreationOptions: TaskCreationOptions) : Async<Task<'T>> =
+            AsyncCode.make (fun c k ->
+                k (Async.StartAsTask(computation, ?taskCreationOptions = taskCreationOptions, cancellationToken = c.Token)))
+
+        static member OnCancel(interruption: unit -> unit) : Async<IDisposable> =
+            AsyncCode.make (fun c k ->
+                k (c.Token.Register(Action(fun () -> Catch.Run(Action interruption) |> ignore)) :> IDisposable))
+
+        static member TryCancelled(computation: Async<'T>, compensation: OperationCanceledException -> unit) =
+            AsyncCode.make (fun c k ->
+                let cancel = c.OnCancel
+                let error = c.Runner.Error
+                let restore () =
+                    c.OnCancel <- cancel
+                    c.Runner.Error <- error
+                c.OnCancel <- (fun () ->
+                    restore ()
+                    Catch.Run(Action(fun () -> compensation (OperationCanceledException c.Token))) |> ignore
+                    cancel ())
+                c.Runner.Error <- (fun e -> restore (); error e)
+                computation.Invoke(c, fun result -> restore (); k result))
+
+        static member AwaitEvent(event: IEvent<'Delegate,'T>, ?cancelAction: unit -> unit) : Async<'T> =
+            AsyncCode.make (fun c k ->
+                // The producer may be an OS thread. It only claims and posts
+                // the result. Touch the subscription, token and runner here
+                // on the thread which owns the scheduler.
+                let signal = c.Runner.AtHome(fun () -> ThreadCompletionSource<'T>())
+                let mutable subscription: IDisposable = null
+                let mutable registration = Unchecked.defaultof<CancellationTokenRegistration>
+                let setupError = Catch.Run(Action(fun () ->
+                    // A producer may still hold a snapshot after cancellation
+                    // closes the current scope. Keep its observer with signal.
+                    subscription <- c.Runner.AtHome(fun () ->
+                        event.Subscribe(fun value -> signal.TrySetResult value |> ignore))
+                    registration <- c.Token.Register(Action(fun () -> signal.TrySetCanceled() |> ignore))))
+                // Even a failed Subscribe must release the inbox reservation.
+                if not (isNull setupError) then signal.TrySetCanceled() |> ignore
+                let resume () =
+                    registration.Dispose()
+                    if not (isNull subscription) then subscription.Dispose()
+                    if not (isNull setupError) then c.Runner.Fail setupError
+                    elif signal.Task.IsCanceled then
+                        match cancelAction with
+                        | Some cancel -> Catch.Run(Action cancel) |> ignore
+                        | None -> ()
+                        c.Cancel()
+                    else k signal.Task.Result
+                if signal.Task.IsCompleted then resume ()
+                else c.Runner.Await(signal.Task, resume))
+
+        /// A fiber scheduler runs these completions one at a time. Mark the
+        /// winner before requesting cancellation, which can run callbacks.
+        static member Choice(computations: seq<Async<'T option>>) : Async<'T option> =
+            AsyncCode.make (fun c k ->
+                let all = Seq.toArray computations
+                if all.Length = 0 then k None
+                else
+                    let group = CancellationTokenSource.CreateLinkedTokenSource(c.Token, CancellationToken.None)
+                    let result = AsyncCode.Outcome<'T option>(c.Runner.Home)
+                    let mutable left = all.Length
+                    // A losing child can be waiting for a task that ignores
+                    // cancellation. Its runner and finally blocks still need
+                    // the current arena. Delay publication until they finish.
+                    let scoped = Arena.Of(Arena.CurrentAllocator()).IsCreated
+                    let mutable winner = None
+                    let finish win complete =
+                        left <- left - 1
+                        if winner.IsNone && (win || left = 0) then
+                            winner <- Some complete
+                            group.Cancel()
+                            if not scoped then complete ()
+                        if left = 0 then
+                            group.Dispose()
+                            if scoped then winner.Value ()
+                    for child in all do
+                        AsyncCode.queue child group.Token
+                            (fun value -> finish value.IsSome (fun () -> result.Succeed value))
+                            (fun () -> finish true result.Cancel)
+                            (fun e -> finish true (fun () -> result.Fail e))
+                    result.Await.Invoke(c,k))
+
+        static member Await(task: Task<'T>) = Async.AwaitTask task
+        static member Await(task: Task) = Async.AwaitTask task
+        static member Await(task: ValueTask<'T>) = Async.AwaitTask(task.AsTask())
+        static member Await(task: ValueTask) = Async.AwaitTask(task.AsTask())
+
+        static member StartTaskImmediate(createTask: CancellationToken -> Task<'T>) =
+            AsyncCode.make (fun c k -> (Async.AwaitTask(createTask c.Token)).Invoke(c,k))
+
+        static member StartTaskImmediate(createTask: CancellationToken -> Task) =
+            AsyncCode.make (fun c k -> (Async.AwaitTask(createTask c.Token)).Invoke(c,k))
+
+        static member StartTaskImmediate(createTask: CancellationToken -> ValueTask<'T>) =
+            AsyncCode.make (fun c k -> (Async.Await(createTask c.Token)).Invoke(c,k))
+
+        static member StartTaskImmediate(createTask: CancellationToken -> ValueTask) =
+            AsyncCode.make (fun c k -> (Async.Await(createTask c.Token)).Invoke(c,k))
+
+        static member RunSynchronouslyImmediate(computation: Async<'T>, ?cancellationToken: CancellationToken) =
+            Async.RunSynchronously(computation, ?cancellationToken = cancellationToken)
+
+        static member Parallel(computations: seq<Async<'T>>) = Async.ParallelAll computations
+
+        static member Parallel(computations: seq<Async<'T>>, ?maxDegreeOfParallelism: int) : Async<'T[]> =
+            match maxDegreeOfParallelism with
+            | None -> Async.ParallelAll computations
+            | Some limit ->
+                if limit < 1 then invalidArg "maxDegreeOfParallelism" "The input must be positive."
+                AsyncCode.make (fun c k ->
+                    let all = Seq.toArray computations
+                    let results = Array.zeroCreate<'T> all.Length
+                    let mutable next = 0
+                    let rec work () =
+                        AsyncCode.make (fun worker done' ->
+                            if next = all.Length then done' ()
+                            else
+                                let index = next
+                                next <- index + 1
+                                all.[index].Invoke(worker, fun value ->
+                                    results.[index] <- value
+                                    worker.Step(fun () -> (work ()).Invoke(worker, done'))))
+                    let workers = Array.init (min limit all.Length) (fun _ -> work ())
+                    (Async.ParallelAll workers).Invoke(c, fun _ -> k results))
+
+    [<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
+    [<RequireQualifiedAccess>]
+    module Async =
+        [<CompiledName("Result")>]
+        let result<'T> (value: 'T) = AsyncCode.ret value
+
+        let empty = result ()
+
+        [<CompiledName("Bind")>]
+        let bind<'T,'U> (binder: 'T -> Async<'U>) (computation: Async<'T>) =
+            AsyncCode.bind computation binder
+
+        [<CompiledName("Map")>]
+        let map<'T,'U> (mapping: 'T -> 'U) (computation: Async<'T>) =
+            bind (mapping >> result) computation
+
+        [<CompiledName("Catch")>]
+        let catch<'T> (computation: Async<'T>) =
+            AsyncCode.tryWith (map Ok computation) (Error >> result)
+
+        [<CompiledName("CatchWith")>]
+        let catchWith<'T> (handler: exn -> 'T) (computation: Async<'T>) =
+            AsyncCode.tryWith computation (handler >> result)
+
+        [<CompiledName("Ignore")>]
+        let ignore<'T> (computation: Async<'T>) = Async.Ignore computation
+
+        [<CompiledName("ParallelLimit")>]
+        let parallelLimit<'T> maxDegreeOfParallelism (computations: seq<Async<'T>>) =
+            Async.Parallel(computations, maxDegreeOfParallelism)
+
+        [<CompiledName("ParallelDoLimit")>]
+        let parallelDoLimit maxDegreeOfParallelism (computations: seq<Async<unit>>) =
+            parallelLimit maxDegreeOfParallelism computations |> ignore
+
+        [<CompiledName("SequentialDo")>]
+        let sequentialDo (computations: seq<Async<unit>>) =
+            Async.Sequential computations |> ignore
 
     // ----------------------------------------------------------------- task
 
@@ -628,17 +848,6 @@ namespace Microsoft.FSharp.Control
                     if cond () then body r (fun () -> r.Step loop) else k ()
                 loop ())
 
-        member _.For(items: seq<'T>, body: 'T -> TaskCode<unit>) : TaskCode<unit> =
-            (fun r k ->
-                let e = items.GetEnumerator()
-                let rec loop () =
-                    if e.MoveNext() then
-                        (body e.Current) r (fun () -> r.Step loop)
-                    else
-                        e.Dispose()
-                        k ()
-                loop ())
-
         // As async's (AsyncCode.tryWith, tryFinally), without cancellation.
         member _.TryFinally(body: TaskCode<'T>, compensation: unit -> unit) : TaskCode<'T> =
             (fun r k ->
@@ -666,6 +875,12 @@ namespace Microsoft.FSharp.Control
 
         member b.Using(resource: 'R, body: 'R -> TaskCode<'T>) : TaskCode<'T> when 'R :> IDisposable =
             b.TryFinally(b.Delay(fun () -> body resource), fun () -> if not (isNull (box resource)) then resource.Dispose())
+
+        member b.For(items: seq<'T>, body: 'T -> TaskCode<unit>) : TaskCode<unit> =
+            (fun r k ->
+                let e = items.GetEnumerator()
+                let loop = b.While(e.MoveNext, b.Delay(fun () -> body e.Current))
+                b.TryFinally(loop, e.Dispose) r k)
 
         member _.Run(code: TaskCode<'T>) : Task<'T> =
             let source = TaskCompletionSource<'T>()
@@ -775,7 +990,10 @@ namespace Microsoft.FSharp.Control
     /// computation on this thread, so it takes turns with the rest of the
     /// program where it waits.
     [<Sealed>]
-    type MailboxProcessor<'Msg>(body: MailboxProcessor<'Msg> -> Async<unit>, ?cancellationToken: CancellationToken) =
+    type MailboxProcessor<'Msg>(body: MailboxProcessor<'Msg> -> Async<unit>, isThrowExceptionAfterDisposed: bool,
+                                ?cancellationToken: CancellationToken) =
+        let mutable disposed = false
+        let errors = Event<exn>()
         // The messages not yet taken, oldest first.
         let mutable first: Message<'Msg> = null
         let mutable last: Message<'Msg> = null
@@ -874,6 +1092,9 @@ namespace Microsoft.FSharp.Control
                 | Some v -> AsyncCode.ret v
                 | None -> raise (Exception(what + ": timed out")))
 
+        new(body, ?cancellationToken: CancellationToken) =
+            new MailboxProcessor<'Msg>(body, false, ?cancellationToken = cancellationToken)
+
         /// How long Receive, Scan and PostAndReply wait without a timeout of
         /// their own, in milliseconds (-1: forever, the default).
         member val DefaultTimeout = -1 with get, set
@@ -881,16 +1102,28 @@ namespace Microsoft.FSharp.Control
         /// How many messages wait to be taken.
         member _.CurrentQueueLength = count
 
-        /// Starts the body, to run when the program next waits.
+        /// Reports uncaught body exceptions. Cancellation is a separate exit.
+        [<CLIEvent>]
+        member _.Error = errors.Publish
+
+        member private x.Prepare() =
+            x.MarkStarted()
+            AsyncCode.make (fun c k -> (body x).Invoke(c, k))
+
         member x.Start() =
-            if started then invalidOp "The MailboxProcessor has already been started."
-            started <- true
-            AsyncCode.queue (body x) token ignore ignore AsyncCode.unhandled
+            AsyncCode.queue (x.Prepare()) token ignore ignore errors.Trigger
+
+        member x.StartImmediate() =
+            AsyncCode.start (x.Prepare()) token ignore ignore errors.Trigger
 
         /// Adds a message to the queue. One posted from inside Async.InArena
         /// must not be made in its arena, as the agent may take it later: a
         /// struct (copied) is fine, as is PostAndReply's.
-        member _.Post(message: 'Msg) =
+        member x.Post(message: 'Msg) =
+            if not disposed then x.Enqueue message
+            elif isThrowExceptionAfterDisposed then raise (ObjectDisposedException("Mailbox"))
+
+        member private _.Enqueue(message: 'Msg) =
             // Not through atHome: its closure would be an object per Post.
             let current = Arena.CurrentAllocator()
             Arena.SetAllocator home
@@ -1000,8 +1233,33 @@ namespace Microsoft.FSharp.Control
             agent.Start()
             agent
 
+        static member StartImmediate(body: MailboxProcessor<'Msg> -> Async<unit>, ?cancellationToken: CancellationToken) =
+            let agent = new MailboxProcessor<'Msg>(body, ?cancellationToken = cancellationToken)
+            agent.StartImmediate()
+            agent
+
+        static member Start(body: MailboxProcessor<'Msg> -> Async<unit>, isThrowExceptionAfterDisposed: bool,
+                            ?cancellationToken: CancellationToken) =
+            let agent = new MailboxProcessor<'Msg>(body, isThrowExceptionAfterDisposed, ?cancellationToken = cancellationToken)
+            agent.Start()
+            agent
+
+        static member StartImmediate(body: MailboxProcessor<'Msg> -> Async<unit>, isThrowExceptionAfterDisposed: bool,
+                                     ?cancellationToken: CancellationToken) =
+            let agent = new MailboxProcessor<'Msg>(body, isThrowExceptionAfterDisposed, ?cancellationToken = cancellationToken)
+            agent.StartImmediate()
+            agent
+
+        /// Drop queued messages. Cancellation of the body belongs to its token.
+        member _.Dispose() =
+            disposed <- true
+            first <- null
+            last <- null
+            spare <- null
+            count <- 0
+
         interface IDisposable with
-            member _.Dispose() = ()
+            member x.Dispose() = x.Dispose()
 
     /// The builders, as FSharp.Core names them.
     [<AutoOpen>]

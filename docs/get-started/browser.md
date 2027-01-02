@@ -18,6 +18,9 @@ arguments), or open **Standard input** and change what the program reads, then p
 If you don't know where to begin, try **Quiz**. It asks the same questions as the [tutorial](tutorial/index.html).
 Here it saves each mistake as a string. The tutorial saves the numbers and formats them at the end.
 
+Choose **LeetCode 75** to run all 75 problems. The source pane shows the test runner.
+Open the [LeetCode 75 guide](../guides/leetcode-75.html) to read each solution and find its proof.
+
 <div data-wasm-runner="../wasm/" class="not-prose wasm-runner">
   <div class="runner-picks" role="group" aria-label="Samples">
     <button type="button" data-sample="Llama" data-args="-n 200 -t 0.8 -s 7 -i &quot;The dragon&quot;" data-note="A language model of 260,000 parameters telling a story. Its weights are compiled into the 1.1 MB module. Change the length (-n), the seed (-s) or the start (-i).">Story model</button>
@@ -28,6 +31,7 @@ Here it saves each mistake as a string. The tutorial saves the numbers and forma
     <button type="button" data-sample="Core" data-note="Math, Interlocked, extension members and C# 15 unions.">C# 15</button>
     <button type="button" data-sample="LineSums" data-args="12,8,5 3,oops,4 9,2" data-note="Give each sum as a comma-separated argument. Try fixing oops. Each sum gets a temporary StringBuilder.">Strings</button>
     <button type="button" data-sample="OrderQueue" data-args="2 1 2 3" data-note="Queue tickets 1 to 3 in any order. Repeats count once. Each order gets a temporary list and dictionary.">Collections</button>
+    <button type="button" data-sample="LeetCode75" data-note="Run all 75 C# solutions with fixed inputs. A failure prints the problem number.">LeetCode 75</button>
     <button type="button" data-sample="Casts" data-note="Casts, is, as and type patterns.">Casts</button>
     <button type="button" data-sample="CountPrimes" data-args="10000 4" data-note="Count primes with Parallel.For, one part of the range per pass. Change the limit or the number of parts. WebAssembly in a page has one thread, so the loop runs on it.">Threads</button>
     <button type="button" data-sample="SmallTemporary" data-args="temporary-order" data-note="Closing the outer scope first stops the program. Clear the argument to run 1,000 rounds in the right order.">Guards</button>
