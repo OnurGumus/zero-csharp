@@ -196,8 +196,8 @@ freed too. In F#, `arena { }` has no `try ... with` of its own. Call a function 
 
 ### When a value may be missing
 
-Use `TryGetProperty` for an optional property and `TryGetByte` for a
-number that might be too large. A missing property or an out-of-range\nnumber gives `false`.
+`TryGetProperty` returns `false` when the optional property `died` is missing.
+`TryGetByte` returns `false` when the number is outside the range of a byte.
 The example assumes `born` is present and numeric.
 
 SDK 0.30.0 rejects these calls in `Temporary.Open()` with `ZERO036`.
