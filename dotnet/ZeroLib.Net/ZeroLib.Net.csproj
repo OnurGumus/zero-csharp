@@ -32,6 +32,7 @@
     <ProjectReference Include="../../sdk/ZeroCSharp.ThreadStatics/ZeroCSharp.ThreadStatics.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <!-- lib/ArenaGuard.cs passes signals on through it, as Faults.cs does. -->
     <Compile Include="../../zerocore/Runtime/SignalChain.cs" />
+    <Compile Include="../../zerocore/Runtime/OutThreads.cs" />
     <Compile Include="../Sample/ZeroStartup.cs" />
     <Compile Include="../ZeroLib/ProgramStartup.cs" />
     <PackageReference Include="System.Numerics.Tensors" Version="11.0.0" />

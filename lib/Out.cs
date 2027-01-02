@@ -5,12 +5,18 @@
 // and hands each line to libc write() in one call. Console.WriteLine
 // (lib/Console.cs) writes through it.
 //
+// Once a program starts a thread, each thread has a buffer of its own
+// (zerocore/Runtime/OutThreads.cs): lines from several threads come in any order, but
+// each comes whole. (A thread the program didn't start, a host's that calls
+// a library, has none: its text goes out as it's written, unbuffered.)
+//
 // Out.Line($"x = {x}, name = {name,-8}, ratio = {r:F2}") formats every hole
 // straight into the buffer: no string is built. See Fmt (lib/Str.cs) for the
 // format strings.
 
 #nullable enable annotations
 using System;
+using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -31,7 +37,18 @@ public static class Out
 
     // Whether Flush writes to standard error instead: set only while
     // Console.Error writes its text through this buffer (lib/Console.cs).
-    internal static bool s_toError;
+    static bool s_toError;
+    internal static bool ToError
+    {
+        get => OutThreads.Any ? OutThreads.ToError : s_toError;
+        set
+        {
+            if (OutThreads.Any)
+                OutThreads.ToError = value;
+            else
+                s_toError = value;
+        }
+    }
 
     public static void Write(ReadOnlySpan<char> text)
     {
@@ -154,8 +171,30 @@ public static class Out
         Line();
     }
 
+    // Before a thread is started (lib/Threads.cs).
+    internal static void StartingThread()
+    {
+        if (!OutThreads.Any)
+        {
+            Flush();
+            unsafe
+            {
+                // SAFETY: as in Put. For .NET, whose end of the program is
+                // told here that there is output (dotnet/ZeroCompat).
+                Environment.s_outBuffer = (byte*)Unsafe.AsPointer(ref s_buffer);
+                Environment.s_outLength = (int*)Unsafe.AsPointer(ref s_length);
+            }
+        }
+        OutThreads.Starting();
+    }
+
     public static void Flush()
     {
+        if (OutThreads.Any)
+        {
+            OutThreads.Flush();
+            return;
+        }
         if (s_length == 0)
             return;
 
@@ -174,6 +213,11 @@ public static class Out
     [MethodImpl(MethodImplOptions.NoInlining)]
     static void Put(byte b)
     {
+        if (OutThreads.Any)
+        {
+            OutThreads.Put(b);
+            return;
+        }
         if (s_length == Capacity)
             Flush();
         else if (s_length == 0)

@@ -223,6 +223,7 @@ ALL_SAMPLES=(
     Formats
     Parsing
     Decimals
+    ConsoleThreads
     Cultures
     Dates
     DateParsing
@@ -269,7 +270,7 @@ ALL_SAMPLES=(
 # Modules for web pages rather than WASI programs: see build_wasm_ir. A program
 # in a folder of its own under web/ is one too.
 WEB_SAMPLES=" ZeroCounter "
-NOT_WASM=" Fibers Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches ExceptionTraceOff ScratchCatches SmallFormatScope Network NetworkRaces FiberOrder Processes Catches Https SortingRoot Leaks "
+NOT_WASM=" Fibers ConsoleThreads Timers Tasks ScriptAsync AsyncLocals SmallFibers SmallChannels SmallScratch SmallCatches ExceptionTraceOff ScratchCatches SmallFormatScope Network NetworkRaces FiberOrder Processes Catches Https SortingRoot Leaks "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(
     Gpu
@@ -3037,7 +3038,7 @@ case "$TARGET" in
         # lib/'s own types (the default: dotnet/Faithful). With .NET's own
         # (ZeroDotnetTypes=Net) lib/ comes from the ZeroCSharp.Dotnet.Net
         # package, and a C# program compiles only compat-net/'s startup.
-        cp dotnet/ZeroCompat/Shims.cs dotnet/ZeroCompat/Fibers.cs dotnet/ZeroCompat/Additions.cs zerocore/Runtime/SignalChain.cs "$PAYLOAD_DIR/dotnet/compat/"
+        cp dotnet/ZeroCompat/Shims.cs dotnet/ZeroCompat/Fibers.cs dotnet/ZeroCompat/Additions.cs zerocore/Runtime/SignalChain.cs zerocore/Runtime/OutThreads.cs "$PAYLOAD_DIR/dotnet/compat/"
         cp dotnet/Faithful/CryptoBridge.cs dotnet/Faithful/TlsBridge.cs dotnet/Faithful/ZeroStartup.cs "$PAYLOAD_DIR/dotnet/compat-zero/"
         cp dotnet/Sample/ZeroStartup.cs dotnet/ZeroLib/ZeroLib.program.xml dotnet/ZeroLib/ZeroLib.Net.program.xml "$PAYLOAD_DIR/dotnet/compat-net/"
         # The warnings these files give are theirs to answer, not the

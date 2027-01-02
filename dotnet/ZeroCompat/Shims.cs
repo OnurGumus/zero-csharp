@@ -134,18 +134,23 @@ static class ZeroExit
     internal sealed class OutFirstWriter(System.IO.TextWriter inner) : System.IO.TextWriter
     {
         public override System.Text.Encoding Encoding => inner.Encoding;
-        public override void Write(char value) { WritePendingOutput(); inner.Write(value); }
-        public override void Write(char[] buffer, int index, int count) { WritePendingOutput(); inner.Write(buffer, index, count); }
-        public override void Write(ReadOnlySpan<char> buffer) { WritePendingOutput(); inner.Write(buffer); }
-        public override void Write(string? value) { WritePendingOutput(); inner.Write(value); }
-        public override void WriteLine() { WritePendingOutput(); inner.WriteLine(); }
-        public override void WriteLine(string? value) { WritePendingOutput(); inner.WriteLine(value); }
-        public override void Flush() { WritePendingOutput(); inner.Flush(); }
+        public override void Write(char value) { global::Out.Flush(); inner.Write(value); }
+        public override void Write(char[] buffer, int index, int count) { global::Out.Flush(); inner.Write(buffer, index, count); }
+        public override void Write(ReadOnlySpan<char> buffer) { global::Out.Flush(); inner.Write(buffer); }
+        public override void Write(string? value) { global::Out.Flush(); inner.Write(value); }
+        public override void WriteLine() { global::Out.Flush(); inner.WriteLine(); }
+        public override void WriteLine(string? value) { global::Out.Flush(); inner.WriteLine(value); }
+        public override void Flush() { global::Out.Flush(); inner.Flush(); }
     }
 #endif
 
     internal static void WritePendingOutput()
     {
+        if (System.Runtime.OutThreads.Any)
+        {
+            System.Runtime.OutThreads.Flush();
+            System.Runtime.OutThreads.FlushStarter();
+        }
         unsafe
         {
             // SAFETY: lib/Out.cs's buffer and length are statics of a struct
@@ -469,6 +474,7 @@ namespace System.Runtime
         }
 
         [DllImport("libc")] internal static unsafe extern nint write(int fd, void* buffer, nuint count);
+        [DllImport("libc")] internal static unsafe extern int* __errno_location();
 
         internal static unsafe void* pthread_getspecific(nuint key)
             => t_keyValues is { } values ? (void*)values.Values[(int)key] : null;

@@ -5,7 +5,8 @@ namespace System.Runtime
 {
     // The thread-local keys zerocore and lib/ make (Platform.pthread_key_create),
     // each the first time something needs one: Arena.Scratch, [ThreadStatic],
-    // the printf buffer, async locals, the optional heap guard, and
+    // the printf buffer, async locals, the optional heap guard, Out's buffer
+    // (OutThreads), and
     // ObjectAllocator's thread record (also used by static constructors
     // run at run time). A native library
     // (NativeLib=Shared) deletes them when it unloads (Delete, through
@@ -24,7 +25,7 @@ namespace System.Runtime
     // anyway; the owners don't check for it.
     internal static unsafe class ThreadKeys
     {
-        // zerocore and lib/ make six, including the printf buffer.
+        // zerocore and lib/ make seven, including the printf buffer.
         private const int Max = 8;
 
         private struct Made

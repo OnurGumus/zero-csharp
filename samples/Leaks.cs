@@ -623,6 +623,9 @@ public static class Program
         unsafe { s_buffer = (nint)NativeMemory.Alloc(256); } // SAFETY: kept until the end
         Arena kept = Arena.Create(name: "kept by Main");
         kept.Alloc(8);
+        // Each thread's output buffer (zerocore's OutThreads) stays for the
+        // next thread: not a leak of the program's.
+        System.Threading.Tasks.Task.RunOnThread(() => Console.Write("")).Wait();
 
         for (int i = 0; i < 3; i++)
             HandleRequest(i);

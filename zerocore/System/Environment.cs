@@ -233,6 +233,10 @@ namespace System
         // Writes what Out holds, once.
         internal static void WritePendingOutput()
         {
+#if !WASM
+            if (OutThreads.Any)
+                OutThreads.Flush();
+#endif
             int* length = s_outLength;
             if (length == null || *length <= 0)
                 return;

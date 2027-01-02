@@ -294,6 +294,7 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
         {
             // SAFETY: workers are _workers' first _count entries; the job is
             // the worker's from the push until it's on Done, then ours again.
+            Out.Flush(); // what this thread printed comes before what the work prints
             Worker* chosen = null, least = null;
             for (int i = 0; i < _count; i++)
             {
@@ -410,6 +411,7 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
             Worker* worker = (Worker*)argument;
             Shared* shared = worker->Shared;
             byte* bytes = stackalloc byte[64];
+            System.Runtime.OutThreads.Enter();
             while (true)
             {
                 nint got = read(worker->WakeRead, bytes, 64);
@@ -421,6 +423,7 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
                     Job* job = jobs;
                     jobs = job->Next;
                     job->Work.Run();
+                    Out.Flush(); // before whoever waits for it prints
                     Push(ref shared->Done, job);
                     byte done = 1;
                     write(shared->DoneWrite, &done, 1); // each as it's done

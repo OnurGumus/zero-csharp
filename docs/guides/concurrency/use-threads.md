@@ -231,7 +231,7 @@ You don't need to cut the work into equal parts. Steps are handed out a few at a
 thread that finishes early takes more. In one measurement on a Mac with 8 cores, a loop with
 uneven steps ran 6.5 times faster than a plain `for`.
 
-Don't write to the console from inside the loop. Output from several threads arrives in any order.
+Don't write to the console from inside the loop. Each line comes out whole, but lines from several threads arrive in any order.
 Save the results, as the first example does, and print them after the loop.
 
 <a id="run-a-query-on-every-processor"></a>

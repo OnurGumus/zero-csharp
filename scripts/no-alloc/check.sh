@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Reports code in zerocore, lib/ and libs/ that must not allocate or wait for
 # a lock (interrupt handlers, methods marked [NoAlloc] or [NoLock]) and does,
-# directly or through what it calls. See Program.cs for the rules,
+# directly or through what it calls. The same for the samples below whose
+# signal handlers print. See Program.cs for the rules,
 # allowed.txt for the exceptions and why each is fine.
 #
 # Usage:  scripts/no-alloc/check.sh [bin]   (default: bin, after ./build.sh)
@@ -96,10 +97,38 @@ done
     || { echo "no zerocore and lib/ in $bin: run ./build.sh first" >&2; exit 2; }
 [ -f "$bin/arm/System.Private.CoreLib.dll" ] \
     || { echo "no $bin/arm/System.Private.CoreLib.dll, where the handlers run: run ./build.sh --il first" >&2; exit 2; }
+# The samples with signal handlers, as IL: built outside the repository, as
+# NoAlloc is, against the desktops' zerocore and lib/.
+bin=$(cd "$bin" && pwd)
+mkdir "$work/samples"
+cat > "$work/samples/Handlers.csproj" <<PROJ
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>preview</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Optimize>true</Optimize>
+    <NoStdLib>true</NoStdLib>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$root/samples/ConsoleThreads.cs" />
+    <Reference Include="$bin/System.Private.CoreLib.dll" />
+    <Reference Include="$bin/BflatLib.dll" />
+  </ItemGroup>
+</Project>
+PROJ
+dotnet build "$work/samples" -c Release -o "$work/samples/out" -v quiet -nologo > "$work/samples.log" 2>&1 || { cat "$work/samples.log"; exit 2; }
 status=0
 for core in "$bin/System.Private.CoreLib.dll" "$bin/arm/System.Private.CoreLib.dll"; do
     echo "== $core"
+    samples=()
+    [ "$core" != "$bin/System.Private.CoreLib.dll" ] || samples=("$work/samples/out/Handlers.dll")
     dotnet "$work/out/NoAlloc.dll" "$here/allowed.txt" \
-        "$core" "$bin/BflatLib.dll" ${libs[@]+"${libs[@]}"} || status=$?
+        "$core" "$bin/BflatLib.dll" ${libs[@]+"${libs[@]}"} ${samples[@]+"${samples[@]}"} || status=$?
 done
 exit $status
