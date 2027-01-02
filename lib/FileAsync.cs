@@ -456,6 +456,11 @@ namespace System.IO
                 using System.Buffers.MemoryHandle pinned2 = buffer.Pin(); // real .NET: the GC moves arrays; not this one, while the I/O thread writes to it
 #endif
                 n = await FileThread.RunAsync(_arrives ? FileThread.ReadArrived : FileThread.Read, _file, FileThread.Address(buffer), buffer.Length);
+                if (n < 0)
+                {
+                    _busy = false; // the operation ends here, as in WriteOutAsync
+                    throw CantRead();
+                }
             }
             else
             {
@@ -463,7 +468,7 @@ namespace System.IO
 #if ZERO_DOTNET
                 using System.Buffers.MemoryHandle pinned3 = new Memory<byte>(_buffer).Pin(); // as above
 #endif
-                _readLen = await FileThread.RunAsync(_arrives ? FileThread.ReadArrived : FileThread.Read, _file, FileThread.Address(_buffer), _buffer.Length);
+                _readLen = await FileThread.RunAsync(FileThread.Read, _file, FileThread.Address(_buffer), _buffer.Length);
                 n = TakeReadAhead(buffer.Span);
             }
             _busy = false;

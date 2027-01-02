@@ -275,8 +275,9 @@ public partial struct File
         && Stream != 0 && Position < 0;
 
     // For such a file: waits until there is something, and reads what there
-    // is, up to length bytes; 0 at the end. Only after Unbuffer, and with no
-    // fread on the file: the C library then holds none of its bytes.
+    // is, up to length bytes; 0 at the end, -1 if that fails. Only after
+    // Unbuffer, and with no fread on the file: the C library then holds none
+    // of its bytes.
     internal static unsafe int ReadArrived(nint stream, void* buffer, nuint length)
     {
         // At build time, as in Arrives: the other systems' C libraries may not
@@ -290,7 +291,7 @@ public partial struct File
             do
                 n = UnixRead.read(UnixRead.fileno(stream), buffer, length);
             while (n < 0 && *FileSystem.__errno_location() == 4); // EINTR
-            return n < 0 ? 0 : (int)n; // a failed read ends the file, as with fread
+            return (int)n;
         }
     }
 

@@ -907,9 +907,12 @@ public partial class FileStream : Stream
         {
             // Nothing read ahead: a big read goes straight to the file.
             if (ReadsThrough(buffer.Length))
-                return ReadFile(buffer);
+            {
+                int n = _arrives ? _file.ReadArrived(buffer) : _file.Read(buffer);
+                return n >= 0 ? n : throw CantRead();
+            }
             _readPos = 0;
-            _readLen = ReadFile(_buffer);
+            _readLen = _file.Read(_buffer);
             if (_readLen == 0)
                 return 0;
         }
@@ -922,7 +925,7 @@ public partial class FileStream : Stream
     // write (the buffer is for both).
     bool ReadsThrough(int length) => _buffer == null || length >= _buffer.Length || _arrives;
 
-    int ReadFile(Span<byte> buffer) => _arrives ? _file.ReadArrived(buffer) : _file.Read(buffer);
+    IOException CantRead() => new IOException(string.Concat("FileStream: couldn't read '", Name, "'"));
 
     // Copies what was read ahead into buffer, as much as fits.
     int TakeReadAhead(Span<byte> buffer)
