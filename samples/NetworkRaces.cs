@@ -550,15 +550,15 @@ public static class Program
         Section("Renew and Catch.Run's ownership");
     }
 
-    // ---- 8. Renew while a call on another thread uses the old number ----
+    // ---- 8. Calls that begin while the number is being given up ----
 
     static SocketError s_received;
     static int s_left; // a call under test has left the socket
 
-    static void ReceiveOnAnotherThread(int fd)
+    // Returns once the receive has the socket's number.
+    static void ReceiveOnAnotherThread()
     {
-        if (Interlocked.Exchange(ref s_armed, 0) != 1)
-            return;
+        Volatile.Write(ref s_closed, 0);
         _ = Task.RunOnThread(() =>
         {
             Span<byte> buffer = stackalloc byte[16];
@@ -567,12 +567,42 @@ public static class Program
         });
         for (int i = 0; i < 5000 && SocketTestHooks.Busy(s_socket!) == 0; i++)
             Fiber.Sleep(1);
-        Fiber.Sleep(50); // it has the old number now, and waits on it
-        unsafe { SocketTestHooks.BeforeLeave = &TakeTheOldNumber; } // SAFETY: a static method
     }
 
-    // In that call, before it leaves: a new socket gets the lowest number
-    // that is free, which the call's own mustn't be.
+    static void ReceiveDuringRenew(int fd)
+    {
+        SocketTestHooks.AfterRenewCreate = null;
+        ReceiveOnAnotherThread();
+    }
+
+    // Renew looked once whether a call used the socket, then closed the old
+    // number. A call that began in between went on with it: a number the
+    // system could have given to another socket by then. Renew leaves the
+    // socket as it is now, and the call gets what is sent to it.
+    static void RenewWhileReceiving()
+    {
+        var peer = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        peer.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        s_socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp) { ReceiveTimeout = 5000 };
+        // Sending gives it a port (Windows receives on no socket without one);
+        // Bind would too, but Renew leaves a bound socket alone.
+        s_socket.SendTo("x"u8, peer.LocalEndPoint!);
+        int port = ((IPEndPoint)s_socket.LocalEndPoint!).Port;
+        s_old = (int)s_socket.Handle;
+        unsafe { SocketTestHooks.AfterRenewCreate = &ReceiveDuringRenew; } // SAFETY: a static method
+        SocketError renewed = SocketTestHooks.Renew(s_socket);
+        Check($"Renew went on ({renewed})", renewed == SocketError.Success);
+        Check($"the socket kept its number ({s_old}, now {s_socket.Handle})", (int)s_socket.Handle == s_old);
+        peer.SendTo("y"u8, new IPEndPoint(IPAddress.Loopback, port));
+        bool ended = WaitFor(ref s_closed, 10000);
+        Check($"the call got the datagram ({s_received})", ended && s_received == SocketError.Success);
+        s_socket.Dispose();
+        peer.Dispose();
+        Section("Renew while another thread receives");
+    }
+
+    // In the receive, before it leaves: a new socket gets the lowest number
+    // that is free, which the receive's own mustn't be.
     static void TakeTheOldNumber()
     {
         SocketTestHooks.BeforeLeave = null;
@@ -581,60 +611,32 @@ public static class Program
         s_otherNumber = (int)s_other.Handle;
     }
 
-    // Renew looked once whether a call used the socket, then closed the old
-    // number. A call that entered in between went on with it: a number the
-    // system could have given to another socket by then.
-    static void RenewWhileReceiving()
+    static void ReceiveThenClose()
     {
-        s_socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-        s_old = (int)s_socket.Handle;
-        Volatile.Write(ref s_closed, 0);
-        Volatile.Write(ref s_left, 1);
-        RenewAsAnotherReceives();
-        CheckRenewed("Renew while another thread receives");
+        SocketTestHooks.AfterLeave = null;
+        unsafe { SocketTestHooks.BeforeLeave = &TakeTheOldNumber; } // SAFETY: a static method
+        ReceiveOnAnotherThread();
+        s_socket!.Close();
     }
 
-    static void RenewAsAnotherReceives()
+    // Three calls: Bind was the only one when it left, and stops there. Then
+    // a receive begins, and a Close leaves it the number to close. Bind took
+    // that for its own to close when it went on, under the receive.
+    static void CloseBetweenCalls()
     {
-        unsafe { SocketTestHooks.AfterRenewCreate = &ReceiveOnAnotherThread; } // SAFETY: a static method
-        Volatile.Write(ref s_armed, 1);
-        SocketTestHooks.Renew(s_socket!);
-        SocketTestHooks.AfterRenewCreate = null;
-    }
-
-    // The same, and a third call: it was the last to leave when it did, and
-    // looks for a number to close only once Renew has left it one. The
-    // receive has that number by then.
-    static void RenewBetweenCalls()
-    {
-        s_socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        s_socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp) { ReceiveTimeout = 5000 };
         s_old = (int)s_socket.Handle;
-        Volatile.Write(ref s_closed, 0);
         Volatile.Write(ref s_left, 0);
-        unsafe { SocketTestHooks.AfterLastLeave = &RenewInLeave; } // SAFETY: a static method
+        unsafe { SocketTestHooks.AfterLeave = &ReceiveThenClose; } // SAFETY: a static method
         s_socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
         Raise(ref s_left);
-        CheckRenewed("Renew while one call leaves and another receives");
-    }
-
-    static void RenewInLeave()
-    {
-        SocketTestHooks.AfterLastLeave = null;
-        RenewAsAnotherReceives();
-    }
-
-    static void CheckRenewed(string name)
-    {
-        bool ended = WaitFor(ref s_closed, 5000);
-        Check($"the call was woken ({s_received})", ended && s_received == SocketError.OperationAborted);
+        bool ended = WaitFor(ref s_closed, 10000);
+        Check($"the receive was woken ({s_received})", ended && s_received == SocketError.OperationAborted);
         Check($"its number was still open ({s_old}, next {s_otherNumber})", s_otherNumber != s_old);
-        Check("the socket has its new number", (int)s_socket!.Handle >= 0 && (int)s_socket.Handle != s_old);
         using var next = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-        Check($"the old number was closed after the call ({s_old}, next {next.Handle})", (int)next.Handle == s_old);
-        SocketTestHooks.BeforeLeave = null;
+        Check($"the number was closed after it ({s_old}, next {next.Handle})", (int)next.Handle == s_old);
         s_other?.Dispose();
-        s_socket.Dispose();
-        Section(name);
+        Section("Close while one call leaves and another receives");
     }
 
     // ---- 9. Renew keeps a disabled linger's time ----
@@ -739,7 +741,7 @@ public static class Program
         RenewWhileClosing();
         RenewKeepsOwnership();
         RenewWhileReceiving();
-        RenewBetweenCalls();
+        CloseBetweenCalls();
         RenewKeepsLinger();
         ClosedBeforeDualMode();
         CancelLookup();

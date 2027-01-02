@@ -164,7 +164,12 @@ public class LingerOption
 /// </summary>
 public partial class Socket : IDisposable
 {
-    int _fd;
+    // The socket's number (the low half; -1 once closed), and how many calls
+    // use it right now, on any thread (the high half). In one field, so a
+    // call gets the number as it is counted: a number that no call is counted
+    // for, Close and Renew can close at once.
+    long _state;
+    const long OneCall = 1L << 32;
     bool _connected;
     Catch.Ticket _ticket;  // for a Catch.Run to close the socket after a throw
     int _receiveTimeout, _sendTimeout; // milliseconds; 0: none
@@ -172,13 +177,8 @@ public partial class Socket : IDisposable
     // What DualMode says, set there and by Bind. Kept here, because asking the system for it would
     // use the number while a Close on another thread may take it.
     bool _dualMode;
-    // Calls that use the socket's number right now, on any thread, and the
-    // number a Close left for the last of them to close (see Close).
-    int _busy;
+    // The number a Close left for the last call that uses it to close.
     int _closeLater = -1;
-    // The same for the number Renew replaced. -1: none; Renewing: a Renew is at work.
-    int _replaced = -1;
-    const int Renewing = -2;
     internal readonly ObjectHome Home = ObjectHome.Here(); // for what it makes on first use
 
     /// <summary>A socket for the family, type and protocol. Failing throws a SocketException.</summary>
@@ -196,19 +196,20 @@ public partial class Socket : IDisposable
     {
         if (!Catch.Reserve(out Catch.Reservation record))
             throw Catch.NoMemory();
-        SocketError error = SocketNative.Create(addressFamily, socketType, protocolType, out _fd);
+        SocketError error = SocketNative.Create(addressFamily, socketType, protocolType, out int fd);
         if (dual && error == SocketError.AddressFamilyNotSupported)
         {
             dual = false;
             addressFamily = AddressFamily.InterNetwork;
-            error = SocketNative.Create(addressFamily, socketType, protocolType, out _fd);
+            error = SocketNative.Create(addressFamily, socketType, protocolType, out fd);
         }
         if (error != SocketError.Success)
         {
             Catch.Release(record);
             throw new SocketException((int)error);
         }
-        unsafe { _ticket = Catch.Opened(_fd, &SocketNative.CloseHandle, &SocketNative.Abandon, record); } // SAFETY: CloseHandle closes a socket's number, Abandon only lists it
+        _state = (uint)fd;
+        unsafe { _ticket = Catch.Opened(fd, &SocketNative.CloseHandle, &SocketNative.Abandon, record); } // SAFETY: CloseHandle closes a socket's number, Abandon only lists it
         AddressFamily = addressFamily;
         SocketType = socketType;
         ProtocolType = protocolType == ProtocolType.Unspecified
@@ -222,10 +223,10 @@ public partial class Socket : IDisposable
     // A connection that the listener accepted.
     internal Socket(int fd, Socket listener)
     {
-        _fd = fd;
+        _state = (uint)fd;
         _connected = true;
         _dualMode = listener._dualMode;
-        unsafe { _ticket = Catch.Opened(_fd, &SocketNative.CloseHandle, &SocketNative.Abandon); } // SAFETY: CloseHandle closes a socket's number, Abandon only lists it
+        unsafe { _ticket = Catch.Opened(fd, &SocketNative.CloseHandle, &SocketNative.Abandon); } // SAFETY: CloseHandle closes a socket's number, Abandon only lists it
         AddressFamily = listener.AddressFamily;
         SocketType = listener.SocketType;
         ProtocolType = listener.ProtocolType;
@@ -243,10 +244,10 @@ public partial class Socket : IDisposable
     public bool Connected => _connected && Number >= 0;
 
     /// <summary>The address and port this end has: after Bind, Connect or Accept.</summary>
-    public EndPoint? LocalEndPoint => Number < 0 ? null : SocketNative.Name(_fd, peer: false);
+    public EndPoint? LocalEndPoint => Number is >= 0 and int fd ? SocketNative.Name(fd, peer: false) : null;
 
     /// <summary>The address and port of the other end, once connected.</summary>
-    public EndPoint? RemoteEndPoint => Number < 0 || !_connected ? null : SocketNative.Name(_fd, peer: true);
+    public EndPoint? RemoteEndPoint => Number is >= 0 and int fd && _connected ? SocketNative.Name(fd, peer: true) : null;
 
     /// <summary>Whether small writes go out at once (TCP_NODELAY), rather than gathered.</summary>
     public bool NoDelay
@@ -496,37 +497,8 @@ public partial class Socket : IDisposable
     // else uses or is closing this one. Fails if no socket can be made.
     internal SocketError Renew()
     {
-        // One at a time, and not while a call still uses the number the last
-        // one replaced: there is room to remember one.
-        if (System.Threading.Interlocked.CompareExchange(ref _replaced, Renewing, -1) != -1)
-            return SocketError.Success;
-        SocketError error = Renew(out int replaced);
-        // A call on another thread may have entered since Renew looked, and
-        // use the old number. Then, as after a Close, it is woken and gives
-        // up, and the last such call closes the number (Leave). Closed here,
-        // the system could give the number to another socket, which that call
-        // would then read or write.
-        if (replaced >= 0)
-            Fiber.Closing.Add(replaced);
-        System.Threading.Interlocked.Exchange(ref _replaced, replaced);
-        if (replaced < 0)
-            return error;
-        if (System.Threading.Volatile.Read(ref _busy) == 0)
-        {
-            CloseReplaced();
-            return error;
-        }
-        SocketNative.WakeAll();
-        Fiber.CancelIO(replaced); // this thread's waiters wake at once
-        return error;
-    }
-
-    // replaced: the number the new socket took the place of, open still, or -1.
-    SocketError Renew(out int replaced)
-    {
-        replaced = -1;
         int old = Number;
-        if (old < 0 || _bound || System.Threading.Volatile.Read(ref _busy) != 0 || System.Threading.Volatile.Read(ref _closeLater) >= 0)
+        if (old < 0 || _bound || System.Threading.Volatile.Read(ref _state) != (uint)old)
             return SocketError.Success;
         SocketError error = SocketNative.Create(AddressFamily, SocketType, ProtocolType, out int fd);
         if (error != SocketError.Success)
@@ -536,27 +508,18 @@ public partial class Socket : IDisposable
             unsafe { SocketTestHooks.AfterRenewCreate(fd); } // SAFETY: a test's static method
 #endif
         if (AddressFamily == AddressFamily.InterNetworkV6)
-            SocketNative.SetOption(fd, SocketNative.Option.V6Only, _dualMode ? 0 : 1);
-        SocketNative.CopyOptions(old, fd, SocketType == SocketType.Stream);
-        if (!Catch.Reopened(_ticket, fd))
-        {
-            // A Catch.Run (on another thread) took the old one to close
-            // meanwhile, so the socket is closed: the new number, maybe the
-            // old one given again, isn't needed.
-            SocketNative.CloseHandle(fd);
-            return SocketError.Success;
-        }
-        // Only if the socket still has the number read above: a Close on
-        // another thread that took it (it reads as closed, _fd -1) closes
-        // that number itself, and the new socket must not bring the socket
-        // back to life.
-        if (System.Threading.Interlocked.CompareExchange(ref _fd, fd, old) != old)
-        {
-            SocketNative.CloseHandle(fd);
-            return SocketError.Success;
-        }
-        replaced = old;
-        return SocketError.Success;
+            error = SocketNative.TrySetOption(fd, SocketNative.Option.V6Only, _dualMode ? 0 : 1);
+        if (error == SocketError.Success)
+            error = SocketNative.CopyOptions(old, fd, SocketType == SocketType.Stream);
+        // Only if the socket still has the number read above and no call uses
+        // it, and together with Catch.Run's record of it. Otherwise another
+        // thread closed the socket meanwhile (Close, or a Catch.Run), and
+        // closes the old number itself; or a call there began to use it, and
+        // goes on with it. The new number isn't needed then.
+        if (error != SocketError.Success || !Catch.Reopened(_ticket, fd, ref _state, (uint)old, (uint)fd))
+            old = fd;
+        SocketNative.CloseHandle(old);
+        return error;
     }
 
     /// <summary>Sends all of the bytes, waiting while the system's buffer is full. Failing throws a SocketException.</summary>
@@ -694,7 +657,7 @@ public partial class Socket : IDisposable
     {
         if (Number < 0)
             return;
-        int fd = System.Threading.Interlocked.Exchange(ref _fd, -1);
+        int fd = TakeNumber();
         if (fd < 0)
             return;
 #if ZERO_TEST_HOOKS
@@ -709,7 +672,7 @@ public partial class Socket : IDisposable
             return;
         Fiber.Closing.Add(fd);
         System.Threading.Interlocked.Exchange(ref _closeLater, fd);
-        if (System.Threading.Volatile.Read(ref _busy) == 0)
+        if (Calls == 0)
         {
             CloseNow();
             return;
@@ -724,15 +687,41 @@ public partial class Socket : IDisposable
     // closing to the last Leave (Catch.Using).
     internal int Enter(out Catch.Ticket used)
     {
-        System.Threading.Interlocked.Increment(ref _busy);
+        used = default;
+        long state = System.Threading.Volatile.Read(ref _state), seen;
+        while (true)
+        {
+            if ((int)state < 0)
+                return -1;
+            seen = System.Threading.Interlocked.CompareExchange(ref _state, state + OneCall, state);
+            if (seen == state)
+                break;
+            state = seen;
+        }
         used = _ticket;
-        int fd = Number;
-        if (fd >= 0 && Catch.Using(used))
-            return fd;
+        if (Catch.Using(used))
+            return (int)state;
         used = default;
         Leave(used);
         return -1;
     }
+
+    // Closes the socket for every call from now on, and returns the number it
+    // had, or -1 if it was closed. The calls that use the number stay counted.
+    int TakeNumber()
+    {
+        long state = System.Threading.Volatile.Read(ref _state);
+        while ((int)state >= 0)
+        {
+            long seen = System.Threading.Interlocked.CompareExchange(ref _state, state | uint.MaxValue, state);
+            if (seen == state)
+                return (int)state;
+            state = seen;
+        }
+        return -1;
+    }
+
+    int Calls => (int)(System.Threading.Volatile.Read(ref _state) >> 32);
 
     // Enter, for the calls that throw on a closed socket.
     int EnterOpen(out Catch.Ticket used)
@@ -750,27 +739,14 @@ public partial class Socket : IDisposable
             unsafe { SocketTestHooks.BeforeLeave(); } // SAFETY: a test's static method
 #endif
         Catch.DoneUsing(used);
-        if (System.Threading.Interlocked.Decrement(ref _busy) != 0)
-            return;
+        // Closed, and no call uses the number: none can begin to any more.
+        bool last = System.Threading.Interlocked.Add(ref _state, -OneCall) == uint.MaxValue;
 #if ZERO_TEST_HOOKS
-        if (SocketTestHooks.AfterLastLeave != null)
-            unsafe { SocketTestHooks.AfterLastLeave(); } // SAFETY: a test's static method
+        if (SocketTestHooks.AfterLeave != null)
+            unsafe { SocketTestHooks.AfterLeave(); } // SAFETY: a test's static method
 #endif
-        // _busy again, once there is a number to close: a call may have begun
-        // since, before Close or Renew took the number away, and have it.
-        // One that begins after that can't, so the last of them closes it.
-        if (System.Threading.Volatile.Read(ref _closeLater) >= 0 && System.Threading.Volatile.Read(ref _busy) == 0)
-            CloseNow();
-        if (System.Threading.Volatile.Read(ref _replaced) >= 0 && System.Threading.Volatile.Read(ref _busy) == 0)
-            CloseReplaced();
-    }
-
-    // Closes the number Renew replaced, once: by Renew or the last Leave.
-    void CloseReplaced()
-    {
-        int fd = System.Threading.Volatile.Read(ref _replaced);
-        if (fd >= 0 && System.Threading.Interlocked.CompareExchange(ref _replaced, -1, fd) == fd)
-            SocketNative.CloseHandle(fd);
+        if (last)
+            CloseNow(); // or Close does, if it's only about to ask for it
     }
 
     void CloseNow()
@@ -783,7 +759,7 @@ public partial class Socket : IDisposable
     /// <summary>Closes the socket.</summary>
     public void Dispose() => Close();
 
-    internal int Fd => Number >= 0 ? _fd : throw new ObjectDisposedException("Socket");
+    internal int Fd => Number is >= 0 and int fd ? fd : throw new ObjectDisposedException("Socket");
 
     // Catch.Keep: no Catch.Run closes the socket from here on.
     internal void KeepOpen() => Catch.Kept(_ticket);
@@ -795,12 +771,14 @@ public partial class Socket : IDisposable
     {
         get
         {
-            if (_fd >= 0 && Catch.ClosedByThrow(_ticket))
+            int fd = (int)System.Threading.Volatile.Read(ref _state);
+            if (fd >= 0 && Catch.ClosedByThrow(_ticket))
             {
-                _fd = -1;
+                TakeNumber();
                 _connected = false;
+                return -1;
             }
-            return _fd;
+            return fd;
         }
     }
 
@@ -2083,29 +2061,38 @@ static class SocketNative
 
     internal static void SetLinger(int fd, bool on, int seconds)
     {
+        SocketError error = TrySetLinger(fd, on, seconds);
+        if (error != SocketError.Success)
+            throw new SocketException((int)error);
+    }
+
+    static SocketError TrySetLinger(int fd, bool on, int seconds)
+    {
         long linger = 0;
         unsafe
         {
             // SAFETY: struct linger's 8 bytes, on the stack.
             ((int*)&linger)[0] = on ? 1 : 0;
             ((int*)&linger)[1] = seconds;
-            if (setsockopt(fd, SOL_SOCKET, SO_LINGER, &linger, 8) != 0)
-                throw new SocketException((int)LastError());
+            return setsockopt(fd, SOL_SOCKET, SO_LINGER, &linger, 8) == 0 ? SocketError.Success : LastError();
         }
     }
 
     // What Socket.Renew carries to the new socket: the options set
-    // through Socket's properties (but DualMode, which Socket keeps).
-    internal static void CopyOptions(int from, int to, bool stream)
+    // through Socket's properties (but DualMode, which Socket keeps). Returns
+    // what failed: the caller has the new socket to close.
+    internal static SocketError CopyOptions(int from, int to, bool stream)
     {
+        SocketError error = SocketError.Success;
         if (stream && GetOption(from, Option.NoDelay) != 0)
-            SetOption(to, Option.NoDelay, 1);
+            error = TrySetOption(to, Option.NoDelay, 1);
         if (!stream && GetOption(from, Option.Broadcast) != 0)
-            SetOption(to, Option.Broadcast, 1);
+            error = TrySetOption(to, Option.Broadcast, 1);
         // The time stays when linger is off (LingerOption(false, 30)).
         GetLinger(from, out bool on, out int seconds);
-        if (on || seconds != 0)
-            SetLinger(to, on, seconds);
+        if (error == SocketError.Success && (on || seconds != 0))
+            error = TrySetLinger(to, on, seconds);
+        return error;
     }
 
     internal static int GetOption(int fd, Option option)
@@ -2123,13 +2110,19 @@ static class SocketNative
 
     internal static void SetOption(int fd, Option option, int value)
     {
+        SocketError error = TrySetOption(fd, option, value);
+        if (error != SocketError.Success)
+            throw new SocketException((int)error);
+    }
+
+    internal static SocketError TrySetOption(int fd, Option option, int value)
+    {
         unsafe
         {
             // SAFETY: the C calls get memory on this stack (or from calloc), of
             // the sizes they are told, and keep none of it past the call.
             OptionOf(option, out int level, out int name);
-            if (setsockopt(fd, level, name, &value, 4) != 0)
-                throw new SocketException((int)LastError());
+            return setsockopt(fd, level, name, &value, 4) == 0 ? SocketError.Success : LastError();
         }
     }
 

@@ -32,9 +32,9 @@ public static class SocketTestHooks
     // Socket, at the end of a call on it, before it gives up the number.
     public static delegate*<void> BeforeLeave;
 
-    // Socket, once the last call on it has left, before that call looks
-    // whether there is a number to close.
-    public static delegate*<void> AfterLastLeave;
+    // Socket, once a call on it has given up the number, before it closes the
+    // number if that is left to it.
+    public static delegate*<void> AfterLeave;
 
     // Socket, given an address of another family than its own, before it looks
     // whether it's in dual mode: a Close from another thread can come now.
@@ -131,6 +131,6 @@ public static class SocketTestHooks
 
 public partial class Socket
 {
-    internal int BusyCalls => System.Threading.Volatile.Read(ref _busy);
+    internal int BusyCalls => Calls;
 }
 #endif
