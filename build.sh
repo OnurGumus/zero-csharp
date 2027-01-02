@@ -1170,10 +1170,19 @@ handler_refs() {
 }
 
 rewrite_handlers() {
-    local input=$1 output=$2
+    local input=$1 output=$2 args=("${HANDLER_LIBS[@]}")
     shift 2
+    # The rewriter inspects fields of external structs in protected code.
+    # Give its resolver the same extra references as build-il.
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --entry) args+=("$1") ;;
+            -r|--reference) args+=("$2"); shift ;;
+        esac
+        shift
+    done
     zero_bitcode reflect "$input" "$output" "$HANDLER_DIR/ref/Zero.Reflection.dll" \
-        --exceptions --no-reflection "$@" "${HANDLER_LIBS[@]}"
+        --exceptions --no-reflection "${args[@]}"
 }
 
 # The detector and build-il must see the same definitions as bflat build.
@@ -1230,11 +1239,14 @@ native_inputs() {
     if needs_handlers "$name" "${NATIVE_SOURCES[@]}" -- "${NATIVE_IL_FLAGS[@]}"; then
         handler_refs "$core" "$name"
         mkdir -p "$dir/input"
-        # shellcheck disable=SC2046
-        "$BFLAT_DIR/bflat" build-il "${NATIVE_SOURCES[@]}" "${LIB_REFS[@]}" $(sample_refs "$name") -r "$core" --stdlib:none \
+        local extra=()
+        # shellcheck disable=SC2207
+        extra=($(sample_refs "$name"))
+        "$BFLAT_DIR/bflat" build-il "${NATIVE_SOURCES[@]}" "${LIB_REFS[@]}" "${extra[@]}" -r "$core" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_IL_FLAGS[@]}" \
             -o "$dir/input/$name.Program.dll"
-        rewrite_handlers "$dir/input/$name.Program.dll" "$dir/$name.Program.dll" --entry
+        rewrite_handlers "$dir/input/$name.Program.dll" "$dir/$name.Program.dll" --entry \
+            "${NATIVE_IL_FLAGS[@]}" "${extra[@]}"
         if [ "$(cat "$dir/entry-mode.txt")" = wrapper ]; then
             NATIVE_INPUTS=("$dir/Entry.cs" -r "$dir/$name.Program.dll" "${HANDLER_REFS[@]}" -r "$HANDLER_CORE")
         fi
@@ -1400,7 +1412,7 @@ compile_bitcode() {
     fi
     "$BFLAT_DIR/bflat" build-il "${sources[@]}" "${LIB_REFS[@]}" "${extra[@]}" -r "$CORE" -O --stdlib:none "${CSHARP_FLAGS[@]}" "${defines[@]}" -o "$input"
     if [ "$input" != "$obj/$name.dll" ]; then
-        rewrite_handlers "$input" "$obj/$name.dll"
+        rewrite_handlers "$input" "$obj/$name.dll" "${extra[@]}"
         core=$HANDLER_CORE
         LIB_REFS=("${HANDLER_REFS[@]}")
     fi

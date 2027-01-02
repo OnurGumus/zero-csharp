@@ -15,7 +15,8 @@ cd "$work"
 # in the branch that defines DEMO.
 {
     echo '#if DEMO'
-    cat samples/SmallHandlers.cs
+    # A struct call inside try requires the rewriter to resolve its assembly.
+    sed 's/state = 1;/state = (int)new Geometry.Rect(1, 1).Area;/' samples/SmallHandlers.cs
     echo '#else'
     echo '/* try { } */'
     echo 'class Program { static void Main() => System.Console.WriteLine("try"); }'
@@ -27,7 +28,11 @@ BFLAT_EXTRA_FLAGS= ./build.sh --generate --mac Hello Files SmallHandlers
 test ! -e bin/tools/zero-bitcode
 BFLAT_EXTRA_FLAGS= ./build.sh --uefi Hello Files SmallHandlers
 test ! -e bin/tools/zero-bitcode
-export BFLAT_EXTRA_FLAGS='--define=DEMO --no-optimization'
+# Move Geometry out of the automatically referenced libraries. Only the
+# extra compiler flag tells this build where the assembly is.
+mv libs/Geometry bin/external
+mv bin/libs/Geometry.dll bin/external/
+export BFLAT_EXTRA_FLAGS='--define=DEMO --no-optimization --reference=bin/external/Geometry.dll'
 if command -v dotnet >/dev/null 2>&1; then
     # Reuse the SDK's tests for library loops that must dispose on a throw.
     cp sdk/test/fixtures/sequencecleanup/Program.cs samples/OrderedCollections.cs
