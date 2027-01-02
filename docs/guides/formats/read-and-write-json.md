@@ -22,73 +22,11 @@ All of these are in `System.Text.Json` and work as in .NET. In F#, you can also 
 
 ## Write
 
-You tell the writer what comes next: an object starts, a property with this name and value, an array
-starts, and so on. The writer adds the quotes, commas and brackets. The output goes to an
-`ArrayBufferWriter<byte>`, which is an array of bytes that grows, or to a `Stream`:
+Write each property in order. The writer supplies the punctuation, escapes
+special characters and checks that every value is in the right place.
+Use `System`, `System.Buffers`, `System.Text` and `System.Text.Json`.
 
-<!-- sample: samples/Json.cs write -->
-```csharp
-var output = new ArrayBufferWriter<byte>();
-using (var json = new Utf8JsonWriter(output))
-{
-    json.WriteStartObject();
-    json.WriteString("name", "Ada");
-    json.WriteNumber("born", 1815);
-    json.WriteStartArray("tags");
-    json.WriteStringValue("math");
-    json.WriteStringValue("poetry");
-    json.WriteEndArray();
-    json.WriteEndObject();
-} // Dispose hands the text to output
-Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan));
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-let output = ArrayBufferWriter<byte>()
-let writeAda () =
-    use json = new Utf8JsonWriter(output)
-    json.WriteStartObject()
-    json.WriteString("name", "Ada")
-    json.WriteNumber("born", 1815)
-    json.WriteStartArray("tags")
-    json.WriteStringValue("math")
-    json.WriteStringValue("poetry")
-    json.WriteEndArray()
-    json.WriteEndObject()
-writeAda ()
-printfn "%s" (Encoding.UTF8.GetString(output.WrittenSpan))
-```
-
-```text
-{"name":"Ada","born":1815,"tags":["math","poetry"]}
-```
-
-The types come from `System.Buffers`, `System.Text` and `System.Text.Json`.
-
-Look at where the `using` block ends. The writer collects its text first, and gives it to `output` only
-when you call `Flush` or `Dispose`. The end of the `using` block calls `Dispose`. If you read `output`
-earlier, it is empty.
-
-If a value contains a quote or another special character, the writer escapes it, so the result is
-always valid JSON. It also checks the order of your calls. A value in an object without a name, an end
-without a start, or a second value after the document is complete throws `InvalidOperationException`.
-
-### Free what the writer made
-
-The buffer, the writer and the text are objects. In [zero mode](../../reference/glossary.html#zero-mode) there is
-no garbage collector, and `Dispose` doesn't free memory, so they stay until the program ends. That is fine if you
-write one document. A program that writes one for each request or message must free them.
-
-Open a [temporary scope](../../memory/temporary/temporary-scopes.html) for each person. Make both the buffer
-and the writer inside it. If a buffer from outside grew here, it could keep an array that the
-scope is about to free.
-
-**The writer examples with `Temporary.Open()` need a newer build than SDK 0.27.0.**
-With 0.27.0, use [an explicit arena](#use-an-explicit-arena).
-
-<!-- sample: sdk/test/fixtures/temporaryjsonwriter/Program.cs person -->
+<!-- sample: sdk/test/fixtures/temporarydocs/Documents.cs person -->
 ```csharp
 static void PrintPerson(string name, int born)
 {
@@ -99,16 +37,22 @@ static void PrintPerson(string name, int born)
         json.WriteStartObject();
         json.WriteString("name", name);
         json.WriteNumber("born", born);
+        json.WriteStartArray("tags");
+        json.WriteStringValue("math");
+        json.WriteStringValue("poetry");
+        json.WriteEndArray();
         json.WriteEndObject();
     }
     Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan));
 }
+
+PrintPerson("Ada", 1815);
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: sdk/test/fixtures/temporaryjsonwriter/Program.fs person -->
-```fsharp no-check reason="the temporary_json_writer SDK test builds and runs it"
+<!-- sample: sdk/test/fixtures/temporarydocs/Documents.fs person -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
 let printPerson (name: string) (born: int) =
     use scope = Temporary.Open()
     let output = ArrayBufferWriter<byte>()
@@ -116,22 +60,40 @@ let printPerson (name: string) (born: int) =
     json.WriteStartObject()
     json.WriteString("name", name)
     json.WriteNumber("born", born)
+    json.WriteStartArray("tags")
+    json.WriteStringValue("math")
+    json.WriteStringValue("poetry")
+    json.WriteEndArray()
     json.WriteEndObject()
     json.Flush()
     Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan))
+
+printPerson "Ada" 1815
 ```
 
-Call the function with `"Ada"` and `1815`. It prints `{"name":"Ada","born":1815}`. The C# block
-calls `Dispose` before reading the bytes. In F#, `use` keeps the writer open until the end of
-the function, so call `Flush()` first.
+```text
+{"name":"Ada","born":1815,"tags":["math","poetry"]}
+```
 
-When the function returns, the scope frees the writer, the buffer and the string. You can
-return `output.WrittenCount` from a function that returns an integer. Keep `WrittenSpan` and
-the decoded string inside the scope.
+The `ArrayBufferWriter<byte>` grows as needed. The writer may still hold
+bytes when you finish the object. In C# the `using` block disposes the writer
+before you read the buffer. In F# the writer stays open until the function
+returns, so call `Flush()` first.
+
+### Free what the writer made
+
+Open a [temporary scope](../../memory/temporary/temporary-scopes.html) for
+each person. Create both the writer and the buffer inside it. A buffer from
+outside could keep an array the scope is about to free, so the SDK rejects
+that use with `ZERO036`. You can return a count such as `output.WrittenCount`.
+Use `WrittenSpan` and the decoded string before the scope closes.
+
+The writer examples with `Temporary.Open()` need a build newer than SDK
+0.27.0. With 0.27.0, use [an explicit arena](#use-an-explicit-arena).
 
 ### Use an explicit arena
 
-If you need to keep the finished text, you can copy it out of an
+If the caller needs the finished text, copy it out of an
 [object scope](../../memory/arenas/run-dotnet-code-in-an-arena.html). Give the function an arena to use
 again on the next call.
 
@@ -174,22 +136,9 @@ let printPerson (work: Arena) (name: string) (born: int) =
     }   // the buffer, the writer and the text are freed here
 ```
 
-Make the arena once, and pass it to every call:
-
-<!-- sample: samples/Json.cs free-use -->
-```csharp
-Arena work = Arena.Create(4096);
-PrintPerson(work, "Ada", 1815);
-PrintPerson(work, "Alan", 1912);
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-let work = Arena.Create(4096un)
-printPerson work "Ada" 1815
-printPerson work "Alan" 1912
-```
+Create one arena with `Arena.Create(4096)` before the loop. Pass it first
+with `"Ada"` and `1815`, then with `"Alan"` and `1912`. This version omits
+the tags. Destroy the arena in `finally` when both calls have finished.
 
 ```text
 {"name":"Ada","born":1815}
@@ -198,8 +147,9 @@ printPerson work "Alan" 1912
 
 Without the scope, each call of the C# function leaves about 850 bytes. With it, 100 calls leave nothing.
 
-- To return the text and not print it, copy it out of the scope: `return scope.CopyOut(text);` in C#, or
-  `return text` in F#, where `arena { }` makes the copy. Only the copy then stays in memory.
+- To keep the text, change the return type to a string and assign
+  `Encoding.UTF8.GetString(output.WrittenSpan)` to `text`. In C#, return
+  `scope.CopyOut(text)`. In F#, `return text` in `arena { }` makes the copy.
 - Calls that use the same arena must run one after another. Give each thread, and each task or fiber that
   can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
 
@@ -640,34 +590,8 @@ wrong type, see [the path to the property](serialize-json.html#when-the-json-doe
 ## Dates
 
 JSON has no type for dates. .NET writes them as strings in the ISO 8601 form, and so does the writer
-here. `GetDateTime` and `GetDateTimeOffset` read them back:
-
-<!-- sample: samples/Json.cs dates -->
-```csharp
-using (var json = new Utf8JsonWriter(output))
-{
-    json.WriteStartObject();
-    json.WriteString("utc",
-        new DateTime(2026, 12, 1, 9, 30, 0, DateTimeKind.Utc));
-    json.WriteString("istanbul", new DateTimeOffset(
-        2026, 12, 1, 12, 30, 0, 500, TimeSpan.FromHours(3)));
-    json.WriteEndObject();
-}
-// {"utc":"2026-12-01T09:30:00Z",
-//  "istanbul":"2026-12-01T12:30:00.5+03:00"}
-var reader = new Utf8JsonReader(output.WrittenSpan);
-reader.Read();
-reader.Read();
-reader.Read();
-DateTime utc = reader.GetDateTime();             // Kind: Utc
-reader.Read();
-reader.Read();
-DateTimeOffset there = reader.GetDateTimeOffset(); // +03:00
-```
-
-For many messages, give each write its own buffer. Pass the two dates to this function.
-The temporary scope frees the text after printing. To read dates from an existing message,
-use the reader above outside this scope.
+here. Pass a UTC `DateTime` and a `DateTimeOffset` to this function. Each
+call frees the buffer after printing.
 
 <!-- sample: sdk/test/fixtures/temporaryjsonwriter/Program.cs dates -->
 ```csharp
@@ -701,6 +625,10 @@ let printDates (utc: DateTime) (there: DateTimeOffset) =
     Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan))
 ```
 
+For example, the two properties might contain `"2026-12-01T09:30:00Z"`
+and `"2026-12-01T12:30:00.5+03:00"`. To read one back, move the reader
+to the string token and call `GetDateTime` or `GetDateTimeOffset`.
+
 The end of the text says which time zone is meant:
 
 | The text ends with | Written for | `GetDateTime` returns |
@@ -728,27 +656,9 @@ offset of more than 14 hours. `TryGetDateTime` returns false instead.
 
 ## Guids
 
-A `Guid` is written as a string with dashes, and `GetGuid` reads it back. `id` is a `Guid` made
-earlier:
-
-<!-- sample: samples/Json.cs guids -->
-```csharp
-using (var json = new Utf8JsonWriter(output))
-{
-    json.WriteStartObject();
-    json.WriteString("id", id);
-    json.WriteEndObject();
-}
-// {"id":"ca761232-ed42-11ce-bacd-00aa0057b223"}
-var reader = new Utf8JsonReader(output.WrittenSpan);
-reader.Read();
-reader.Read();
-reader.Read();
-Guid back = reader.GetGuid();
-```
-
-To write many IDs, pass each `Guid` to this function. It prints one object per call and
-frees the bytes before the next call.
+Pass a `Guid` to this function to print one object per call. The writer
+uses the standard form with dashes, such as
+`{"id":"ca761232-ed42-11ce-bacd-00aa0057b223"}`.
 
 <!-- sample: sdk/test/fixtures/temporaryjsonwriter/Program.cs id -->
 ```csharp
@@ -780,7 +690,8 @@ let printId (id: Guid) =
     Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan))
 ```
 
-There are three `Read()` calls because the third token is the value, after `{` and the name.
+To read this object back, call `Read()` three times to reach the value
+after `{` and the property name. Then call `GetGuid()`.
 
 `GetGuid` accepts only this form, in upper or lower case. A Guid in braces, or without dashes, throws
 `FormatException`. `TryGetGuid` returns false instead.
@@ -800,6 +711,7 @@ See also: [Read and write XML piece by piece](read-and-write-xml.html).
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
+- `sdk/test/run.sh temporary_docs` runs the opening example in both languages.
 - `sdk/test/run.sh temporary_json_reader` checks the C# and F# reader examples, malformed
   input and memory use across 100 calls after warmup.
 - `sdk/test/run.sh temporary_json` checks the C# and F# error locations and memory use

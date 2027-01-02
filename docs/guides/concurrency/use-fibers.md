@@ -38,127 +38,99 @@ that, [run a loop on every processor](use-threads.html#run-a-loop-on-every-proce
 
 ## Your first fibers
 
-Two dishes are prepared at the same time. The tea needs 30 milliseconds and the toast 10.
-`Fiber.Sleep` waits for that long, and stands for any wait, such as reading from a network
-connection:
+Tea takes 30 milliseconds and toast takes 10. Start a fiber for each dish
+and let the cooks wait at the same time. Each cook builds a label, uses
+it before and after the wait, then frees it.
 
-```csharp no-sample
+In a [new Zero project](../../get-started/install-with-dotnet.html), put
+this program in `Program.cs` or `Program.fs` and run it with `dotnet run`.
+The checked scopes in this guide work with SDK 0.30.0.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Breakfast.cs meal -->
+```csharp
 using System;
 
-Fiber.Spawn(("tea", 30), Cook);
-Fiber.Spawn(("toast", 10), Cook);
-Console.WriteLine("both created");
-Fiber.Run();
-Console.WriteLine("all done");
-
-static void Cook((string name, int milliseconds) dish)
-{
-    Console.WriteLine($"{dish.name}: started");
-    Fiber.Sleep(dish.milliseconds);
-    Console.WriteLine($"{dish.name}: ready");
-}
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-let cook (name: string, milliseconds: int) =
-    printfn "%s: started" name
-    Fiber.Sleep(int64 milliseconds)
-    printfn "%s: ready" name
-
-Fiber.Spawn(("tea", 30), cook) |> ignore
-Fiber.Spawn(("toast", 10), cook) |> ignore
-printfn "both created"
-Fiber.Run()
-printfn "all done"
-```
-
-It prints:
-
-```text
-both created
-tea: started
-toast: started
-toast: ready
-tea: ready
-all done
-```
-
-- `Fiber.Spawn(value, function)` creates a fiber that will call `function` with `value`. It
-  doesn't run yet, which is why `both created` comes first.
-- `Fiber.Run()` runs the fibers, and returns when all of them have ended.
-- `Fiber.Sleep` pauses only the fiber that calls it. While the tea waits, the toast starts, and it
-  is ready first.
-
-`Cook` is an ordinary function. It isn't `async`, and there is no `await` in it. It simply calls
-`Fiber.Sleep`, and the library switches to another fiber inside that call.
-
-<a id="free-what-a-fiber-makes"></a>
-
-### Free what a fiber makes
-
-A fiber gives its stack back when it ends, so in C# you can run the program above again and again
-without using more memory. But Zero has no garbage collector. If the fiber makes objects, such as a
-string, they stay in memory until the program ends.
-
-With a **newer build than SDK 0.27.0**, open a
-[temporary scope](../../memory/temporary/temporary-scopes.html) inside each fiber. Here the cook makes a
-label before going to sleep and uses it again after waking up.
-
-<!-- sample: sdk/test/fixtures/temporarywaits/Program.cs cook -->
-```csharp
 static void Cook(string name, int milliseconds)
 {
     using var scope = Temporary.Open();
     string label = name + " for table 4";
+    Console.WriteLine(label + " started");
     Fiber.Sleep(milliseconds);
-    Console.WriteLine(label + ": ready");
+    Console.WriteLine(label + " ready");
 }
-```
 
-<div class="fs-alt"></div>
-
-<!-- sample: sdk/test/fixtures/temporarywaits/Program.fs cook -->
-```fsharp no-check reason="the temporary_waits SDK test builds and runs it"
-let cook (name: string) (milliseconds: int) =
-    use scope = Temporary.Open()
-    let label = name + " for table 4"
-    Fiber.Sleep(int64 milliseconds)
-    Console.WriteLine(label + ": ready")
-```
-
-Each fiber gets its own temporary memory. While the tea is waiting, the toast can finish
-and free its label. The tea still has its own label when it wakes up.
-
-<!-- sample: sdk/test/fixtures/temporarywaits/Program.cs meal -->
-```csharp
 static void Meal()
 {
     Fiber.Spawn(30, static ms => Cook("tea", ms));
     Fiber.Spawn(10, static ms => Cook("toast", ms));
+    Console.WriteLine("both created");
     Fiber.Run();
+    Console.WriteLine("all done");
 }
+
+Meal();
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: sdk/test/fixtures/temporarywaits/Program.fs meal -->
-```fsharp no-check reason="the temporary_waits SDK test builds and runs it"
+<!-- sample: sdk/test/fixtures/temporarydocs/Breakfast.fs meal -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+open System
+
+let cook (name: string) (milliseconds: int) =
+    use scope = Temporary.Open()
+    let label = name + " for table 4"
+    Console.WriteLine(label + " started")
+    Fiber.Sleep(int64 milliseconds)
+    Console.WriteLine(label + " ready")
+
 let tea = Action<int>(cook "tea")
 let toast = Action<int>(cook "toast")
 
 let meal () =
     Fiber.Spawn(30, tea) |> ignore
     Fiber.Spawn(10, toast) |> ignore
+    Console.WriteLine("both created")
     Fiber.Run()
+    Console.WriteLine("all done")
+
+meal ()
 ```
 
-Call `Meal()` in C# or `meal ()` in F# to run both fibers. The F# version creates its two
-actions once so it can reuse them for every meal. The SDK checks that neither label leaves
-`Cook`. Each cook makes its own label. If several fibers need to share an object,
-[open a scope around the whole group](use-channels.html#free-the-pipeline) and let
-`Fiber.Run()` finish before closing it.
+A typical run looks like this.
+
+```text
+both created
+tea for table 4 started
+toast for table 4 started
+toast for table 4 ready
+tea for table 4 ready
+all done
+```
+
+- `Fiber.Spawn(value, function)` schedules the function with the value as
+  its argument. Neither cook runs until you call `Fiber.Run()`.
+- `Fiber.Sleep` pauses the current cook. While the tea waits, the toast
+  starts and usually finishes first.
+- `Fiber.Run()` returns when both cooks have finished. That's why
+  `all done` comes last.
+
+<a id="free-what-a-fiber-makes"></a>
+
+### Free what a fiber makes
+
+A fiber gives back its stack when it ends. In native Zero, ordinary
+objects such as the label can stay in memory until the program exits.
+Open a [temporary scope](../../memory/temporary/temporary-scopes.html)
+**inside the worker** to free them when the worker returns.
+
+Each cook has its own scope. Finishing the toast frees its label while
+the tea still needs its own. The SDK checks that the labels stay inside
+the workers. Call `Meal()` in C# or `meal ()` in F# to run the same
+two cooks again. The F# program creates its two actions once and reuses them.
+
+When several fibers need the same object, [open a scope around the whole
+group](#free-the-log-after-each-run) and keep it open through `Fiber.Run()`.
 
 For a wait you can stop early, [pass a token to `Fiber.Sleep`](cancel-work-and-set-timeouts.html#cancel-a-fibers-wait).
 If you manage [arenas](async-memory.html#wait-inside-an-object-scope) by hand, give each
@@ -166,139 +138,25 @@ fiber its own arena. Closing one scope in a shared arena can free objects anothe
 
 ## When a fiber gives up its turn
 
-A fiber keeps the thread until it waits. So what happens if it calculates instead of waiting? This
-function keeps the processor busy for a number of milliseconds, as a long calculation does.
-`Clock.Monotonic` is the time in nanoseconds:
-
-<!-- sample: samples/Fibers.cs busy -->
-```csharp
-// Busy for `milliseconds`, without yielding: as a blocking call would be.
-static void Busy(int milliseconds)
-{
-    long until = Clock.Monotonic + milliseconds * 1_000_000L;
-    while (Clock.Monotonic < until) { }
-}
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-let busy (milliseconds: int) =
-    let finish = Clock.Monotonic + int64 milliseconds * 1_000_000L
-    while Clock.Monotonic < finish do ()
-```
-
-Call it in place of `Fiber.Sleep` in the first program:
-
-```csharp no-sample
-static void Cook((string name, int milliseconds) dish)
-{
-    Console.WriteLine($"{dish.name}: started");
-    Busy(dish.milliseconds);
-    Console.WriteLine($"{dish.name}: ready");
-}
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-let cook (name: string, milliseconds: int) =
-    printfn "%s: started" name
-    busy milliseconds
-    printfn "%s: ready" name
-```
-
-The two dishes now print:
-
-```text
-tea: started
-tea: ready
-toast: started
-toast: ready
-```
-
-Now the toast can't even start before the tea is ready. This is the one rule that you have to
-remember: **a fiber that doesn't wait stops all the others.**
-
-A long calculation can give the others a turn by calling `Fiber.Yield()` now and then. It puts the
-fiber at the end of the line and runs the next one. Here three fibers add their number to a log
-three times, and yield after each time:
-
-<div class="lang-text" data-lang="csharp">
-
-The log is a small class with an array:
-
-<!-- sample: samples/Fibers.cs log -->
-```csharp
-public sealed class Log
-{
-    public int[] Entries = new int[64];
-    public int Count;
-    public void Add(int value) => Entries[Count++] = value;
-}
-```
-
-Each fiber gets two values, the log and its own number, as the parameter `s`:
-
-</div>
-
-<!-- sample: samples/Fibers.cs yield -->
-```csharp
-// Three fibers take turns: each logs its number and yields, so the
-// log interleaves them, in the order they were spawned.
-var log = new Log();
-for (int id = 1; id <= 3; id++)
-    Fiber.Spawn((log, id), static s =>
-    {
-        for (int round = 0; round < 3; round++)
-        {
-            s.log.Add(s.id);
-            Fiber.Yield();
-        }
-    });
-Fiber.Run();
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Fibers.fs yield -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Three fibers take turns: each logs its number and yields, so the log
-// interleaves them, in the order they were spawned.
-let log = ref ([]: int list)
-for id in 1 .. 3 do
-    Fiber.Spawn(id, fun id ->
-        for _ in 1 .. 3 do
-            log.Value <- id :: log.Value
-            Fiber.Yield()) |> ignore
-Fiber.Run()
-```
-
-The numbers are added in the order `1 2 3 1 2 3 1 2 3`. (The F# program puts each new number at
-the front of its list, so the list holds them in reverse.) Without `Fiber.Yield()` the order would
-be `1 1 1 2 2 2 3 3 3`, because each fiber would finish before the next one starts.
-
-```text
- fiber 1           fiber 2           fiber 3            log
- adds 1, yields                                         1
-                   adds 2, yields                       1 2
-                                     adds 3, yields     1 2 3
- adds 1, yields                                         1 2 3 1
-                   adds 2, yields                       1 2 3 1 2
- ...
-```
+A fiber keeps the thread until it waits, yields or finishes. Imagine replacing
+`Fiber.Sleep` in the cook with a calculation that takes just as long.
+The tea would finish before the toast could even start. The
+[watchdog example](#find-a-fiber-that-keeps-the-others-waiting) shows
+how to spot a calculation that holds the thread for too long.
 
 ### Free the log after each run
 
-In native Zero, running the example again creates another log. The F#
-list also allocates a cell for each entry. If you need the log later, keep
-one array and reset its count before the next run.
+A long calculation can give the other fibers a turn by calling
+`Fiber.Yield()`. It puts the current fiber at the end of the queue.
+Here three fibers take turns writing their numbers to one log.
 
-If you only need the log until you print it, give the three fibers one
-[temporary scope](../../memory/temporary/temporary-scopes.html). In SDK builds newer
-than 0.27.0, you can call `Fiber.Yield()` in the worker. Each worker takes
-a number when it starts and writes it three times. Nine entries fit in
-the shared array.
+Open the temporary scope in the function that **starts the fibers**.
+It owns the log, the nine entries and the action. All three workers
+finish before that function prints the log and returns.
+
+Use `System`. In C#, put the class and methods below inside your
+`Program` class and call `PrintTurns()` from `Main`. In F#, put the
+definitions in your module and call `printTurns ()` after them.
 
 <!-- sample: sdk/test/fixtures/temporarychannels/Program.cs turns -->
 ```csharp
@@ -364,15 +222,25 @@ let printTurns () =
     Console.WriteLine()
 ```
 
-Call `PrintTurns()` in C# or `printTurns ()` in F#. Each run prints
-`123123123`. The fibers share one thread, and each finishes writing its
-entry before it yields.
+Each worker takes its number when it starts. The workers share one
+thread, so each finishes writing an entry before another can start.
 
-Create the log and the worker before the first `Spawn`. Put the three
-calls to `Spawn` together and follow them with `Fiber.Run()`. The SDK
-checks that every fiber finishes before the scope can close. Print the
-log inside the scope so the array and the worker can be freed together
-on return.
+```text
+fiber 1          fiber 2          fiber 3          log
+write 1, yield                                     1
+                 write 2, yield                    12
+                                  write 3, yield   123
+write 1, yield                                     1231
+```
+
+Each run prints `123123123`. Remove `Fiber.Yield()` and each fiber
+finishes its three writes in one turn, giving `111222333`.
+
+Keep the three `Spawn` calls together and follow them immediately with
+`Fiber.Run()`. The SDK checks that the fibers finish before the scope
+closes. A lone `Spawn` inside a temporary scope fails with `ZERO036`
+because the fiber could outlive the log. If you need the log later,
+let the caller own it and reset its counters before reusing it.
 
 <a id="what-lets-the-other-fibers-run"></a>
 
@@ -397,27 +265,46 @@ If you need a call from the right column, move it to another thread with
 
 If one fiber doesn't give up its turn, you get no error. Timers fire late, connections get no
 answer, and the program just seems slow. To find the fiber, set a time limit while you test. This
-example lets a fiber run for at most 50 milliseconds without waiting, and then breaks that limit
-on purpose:
+example lets a fiber run for at most 50 milliseconds without waiting,
+then deliberately keeps the first fiber busy for 200 milliseconds.
+`Clock.Monotonic` counts nanoseconds. The loop works with numbers
+and needs no temporary memory.
 
-<!-- sample: samples/Fibers.cs fiber-hog -->
+<!-- sample: sdk/test/fixtures/temporarydocs/Breakfast.cs watchdog -->
 ```csharp
-Fiber.WatchdogMilliseconds = 50;
-Fiber.Spawn(200, static ms => Busy(ms));   // never yields for 200 ms
-Fiber.Spawn(10, static ms => Fiber.Sleep(ms));
-Fiber.Run();
+static void Busy(int milliseconds)
+{
+    long until = Clock.Monotonic + milliseconds * 1_000_000L;
+    while (Clock.Monotonic < until) { }
+}
+
+static void TestWatchdog()
+{
+    Fiber.WatchdogMilliseconds = 50;
+    Fiber.Spawn(200, Busy);
+    Fiber.Spawn(10, static ms => Fiber.Sleep(ms));
+    Fiber.Run();
+}
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-Fiber.WatchdogMilliseconds <- 50
-Fiber.Spawn(200, busy) |> ignore   // never yields for 200 ms
-Fiber.Spawn(10, fun ms -> Fiber.Sleep(int64 ms)) |> ignore
-Fiber.Run()
+<!-- sample: sdk/test/fixtures/temporarydocs/Breakfast.fs watchdog -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+let busy (milliseconds: int) =
+    let until = Clock.Monotonic + int64 milliseconds * 1_000_000L
+    while Clock.Monotonic < until do ()
+
+let testWatchdog () =
+    Fiber.WatchdogMilliseconds <- 50
+    Fiber.Spawn(200, busy) |> ignore
+    Fiber.Spawn(10, fun ms -> Fiber.Sleep(int64 ms)) |> ignore
+    Fiber.Run()
 ```
 
-`Busy` (`busy` in F#) is the function from above. The program stops and names the fiber:
+Run `TestWatchdog()` or `testWatchdog ()` after these definitions in a fresh
+program with `System` imported.
+The program stops and names the fiber. The elapsed time can vary.
 
 ```text
 Fiber 1 ran for 200 ms without yielding (Fiber.WatchdogMilliseconds is 50)
@@ -454,7 +341,7 @@ To do something at regular times, [use a timer](use-timers.html).
   then makes sure that the function uses only the value it was given. A function that also uses
   variables from around it works too, but it needs an extra object, and in [zero
   mode](../../reference/glossary.html#zero-mode) nothing frees that object by itself.
-- To give a fiber several values, put them in a tuple, as above, or in an object.
+- To give a fiber several values, put them in a tuple or in an object.
 - `Fiber.Spawn` copies the value into the memory of the new fiber, and needs no other memory than
   the fiber's own.
 - A fiber may start more fibers. `Fiber.Run` waits for them too.
@@ -521,19 +408,30 @@ and the program stops, if you start thousands of fibers, or if you write for a v
 
 ### Set the size
 
-`Fiber.Spawn` takes the size of the stack in bytes as its last argument:
+To give the tea cook a 32 KB stack, pass the size in bytes to
+`Fiber.Spawn`. Use the cook from [the first program](#take-turns)
+and call `MakeTea()` or `makeTea ()` instead of starting both dishes.
+The cook still opens its own temporary scope.
 
-```csharp no-sample
-Fiber.Spawn(("tea", 30), Cook, stackSize: 32 * 1024);
+<!-- sample: sdk/test/fixtures/temporarydocs/Breakfast.cs stack -->
+```csharp
+static void MakeTea()
+{
+    Fiber.Spawn(30, static ms => Cook("tea", ms), stackSize: 32 * 1024);
+    Fiber.Run();
+}
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-Fiber.Spawn(("tea", 30), cook, stackSize = 32 * 1024) |> ignore
+<!-- sample: sdk/test/fixtures/temporarydocs/Breakfast.fs stack -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+let makeTea () =
+    Fiber.Spawn(30, tea, stackSize = 32 * 1024) |> ignore
+    Fiber.Run()
 ```
 
-Without it, a fiber gets `Fiber.DefaultStackSize`. If you ask for less than `Fiber.MinStackSize`,
+If you omit `stackSize`, a fiber gets `Fiber.DefaultStackSize`. If you ask for less than `Fiber.MinStackSize`,
 it gets `MinStackSize`. Both depend on the machine:
 
 | Machine | `DefaultStackSize` | `MinStackSize` | Kept free below each stack |
@@ -547,7 +445,7 @@ What uses the stack? Mostly deep calls, a function that calls itself many times,
 which takes memory for an array directly from the stack. A fiber that does one of these needs
 more.
 
-A fiber gives its memory back when it ends.
+A fiber gives its stack back when it ends.
 
 ### When a stack is too small
 
@@ -616,71 +514,61 @@ that would not fit on a fiber's stack.
 
 Each fiber has scratch memory of its own. So a fiber may wait inside `Arena.Scratch`, and another
 fiber can't free or overwrite its memory in the meantime. In this example two fibers each fill 256
-numbers, let the other one run, and then check that their numbers are still there:
+numbers, let the other one run, and check that their numbers are still
+there. Pass the number directly to the worker. The only buffer comes
+from `Arena.Scratch`, which already limits its lifetime to the callback.
+There are no per-run objects to put in a separate temporary scope.
 
-<!-- sample: samples/Fibers.cs scratch -->
+<!-- sample: sdk/test/fixtures/temporarydocs/Breakfast.cs scratch -->
 ```csharp
-// Each fiber has its own Arena.Scratch arena, so a fiber can wait
-// inside Scratch: both fill a buffer, yield, and find their values
-// still there after the other has opened and closed a scope.
-var intact = new Log();
-for (int id = 1; id <= 2; id++)
-    Fiber.Spawn((intact, id),
-        static s => Arena.Scratch(s, FillYieldCheck));
-Fiber.Run();
+static void CheckBuffer(scoped ScratchScope scratch, int id)
+{
+    Span<int> numbers = scratch.AllocSpan<int>(256);
+    numbers.Fill(id);
+    Fiber.Yield();
+    foreach (int value in numbers)
+        if (value != id)
+        {
+            Console.WriteLine("buffer changed");
+            return;
+        }
+    Console.WriteLine(id);
+}
+
+static void CheckBuffers()
+{
+    for (int id = 1; id <= 2; id++)
+        Fiber.Spawn(id, static n => Arena.Scratch(n, CheckBuffer));
+    Fiber.Run();
+}
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Fibers.fs scratch -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Each fiber has its own Arena.Scratch arena, so a fiber can wait inside
-// Scratch: both fill a buffer, yield, and find their values still there
-// after the other has opened and closed a scope.
-let intact = ref ([]: int list)
-let clobber = ScratchAction(fun other -> other.AllocSpan<int>(256).Fill(-1))
-let fillYieldCheck =
+<!-- sample: sdk/test/fixtures/temporarydocs/Breakfast.fs scratch -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+let checkBuffer =
     ScratchActionIn<int>(fun scratch id ->
-        let mine = scratch.AllocSpan<int>(256)
-        mine.Fill(id)
+        let numbers = scratch.AllocSpan<int>(256)
+        numbers.Fill(id)
         Fiber.Yield()
-        Arena.Scratch(clobber)
-        Fiber.Yield()
-        let mutable ok = true
-        for value in mine do
-            ok <- ok && value = id
-        if ok then intact.Value <- id :: intact.Value)
-for id in 1 .. 2 do
-    Fiber.Spawn(id, fun id -> Arena.Scratch(id, fillYieldCheck)) |> ignore
-Fiber.Run()
+        let mutable intact = true
+        for value in numbers do
+            if value <> id then intact <- false
+        if intact then Console.WriteLine(id)
+        else Console.WriteLine("buffer changed"))
+
+let worker = Action<int>(fun id -> Arena.Scratch(id, checkBuffer))
+
+let checkBuffers () =
+    for id in 1 .. 2 do
+        Fiber.Spawn(id, worker) |> ignore
+    Fiber.Run()
 ```
 
-<div class="lang-text" data-lang="csharp">
-
-`FillYieldCheck` does the work. It even uses scratch memory a second time while its first piece is
-still in use:
-
-<!-- sample: samples/Fibers.cs scratch-body -->
-```csharp
-static void FillYieldCheck(
-    scoped ScratchScope scratch, (Log log, int id) s)
-{
-    Span<int> mine = scratch.AllocSpan<int>(256);
-    mine.Fill(s.id);
-    Fiber.Yield();
-    Arena.Scratch(static other => other.AllocSpan<int>(256).Fill(-1));
-    Fiber.Yield();
-    bool ok = true;
-    foreach (int value in mine)
-        ok &= value == s.id;
-    if (ok)
-        s.log.Add(s.id);
-}
-```
-
-</div>
-
-Both fibers find their numbers unchanged, and both add their id to the log.
+Call `CheckBuffers()` or `checkBuffers ()` with `System` imported. The
+program prints `1` and `2` on separate lines. If the buffers overlapped,
+the first fiber would print `buffer changed` when it resumed.
 
 - The scratch memory is created the first time a fiber uses it, and freed when the fiber ends.
 - `Arena.ScratchOnStack` takes the memory from the fiber's stack, and another form of
@@ -701,6 +589,11 @@ Both fibers find their numbers unchanged, and both add their id to the log.
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
+- `sdk/test/run.sh temporary_docs temporary_channels` checks the C# and F#
+  examples in `sdk/test/fixtures/temporarydocs/Breakfast.*` and
+  `sdk/test/fixtures/temporarychannels/Program.*`. The watchdog stops the program
+  on purpose. Pass `watchdog` to the Breakfast program to run that check after
+  the other examples. The busy fiber then has id 6.
 - Fibers are in `lib/Fibers.cs`. `samples/Fibers.cs` tests them in C# and `samples/Fibers.fs` in
   F#. `SmallFibers` tests them on machines that are too small for those samples.
 - `ZERO_FIBER_WATCHDOG=1 ./test.sh` runs every sample with `Fiber.WatchdogMilliseconds` at 200 ms.

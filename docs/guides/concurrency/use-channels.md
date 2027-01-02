@@ -28,11 +28,27 @@ All three work on **one thread**. To bring a result back from another thread, us
 
 ## Use a channel in async methods
 
-Import `System.Threading.Channels`. In this example one method writes the numbers 1 to 10 and then
-says that no more will come. The other method adds them up:
+One task writes the numbers 1 to 10. Another adds them up. The channel
+holds just two values, so `WriteAsync` waits whenever the reader falls
+behind. Start both tasks before waiting for either to finish. Otherwise
+the writer could fill the channel and wait forever for a reader.
 
-<!-- sample: samples/Tasks.cs channel-async -->
+<a id="free-the-channel"></a>
+
+### Free the channel and its tasks
+
+SDK 0.30.0 rejects `Channel.CreateBounded` in
+[`Temporary.Open()`](../../memory/temporary/temporary-scopes.html) with
+`ZERO036`. Use an [object scope](../../reference/glossary.html#object-scope)
+in a synchronous function. The two tasks can `await`, but the function that
+owns the scope must finish both tasks before it closes the scope.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/ChannelSum.cs file -->
 ```csharp
+using System;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+
 // Sends 1..10 and closes; the reader's await foreach ends there.
 static async Task Produce(Channel<int> channel)
 {
@@ -48,12 +64,48 @@ static async Task<int> Consume(Channel<int> channel)
         sum += value;
     return sum;
 }
+
+static int SumNumbers(Arena work)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: both tasks finish here and only their sum leaves.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        var channel = Channel.CreateBounded<int>(2);
+        Task writing = Produce(channel);
+        Task<int> reading = Consume(channel);
+        Task.WhenAll(writing, reading).Wait();
+        return reading.Result;
+    }
+}
+
+static void Run()
+{
+    Arena work = Arena.Create(16 * 1024);
+    try
+    {
+        for (int i = 0; i < 2; i++)
+            Console.WriteLine(SumNumbers(work));
+    }
+    finally
+    {
+        // SAFETY: the channel and its tasks are finished.
+        unsafe { work.Destroy(); }
+    }
+}
+
+Run();
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Fibers.fs channel-async -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
+<!-- sample: sdk/test/fixtures/temporarydocs/ChannelSum.fs file -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+open System
+open System.Threading.Channels
+open System.Threading.Tasks
+
 // Sends 1..10 and closes; the reader's loop ends there.
 let produce (channel: Channel<int>) =
     task {
@@ -73,115 +125,39 @@ let consume (channel: Channel<int>) =
             else more <- waiting
         return sum
     }
-```
 
-Start the writer, wait for the reader, and then wait for the writer too, so that an error in it
-isn't lost:
-
-```csharp no-sample
-Channel<int> channel = Channel.CreateBounded<int>(2);
-Task writing = Produce(channel);
-int sum = await Consume(channel);
-await writing;
-Console.WriteLine($"sum {sum}");
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-let channel = Channel.CreateBounded<int>(2)
-let writing = produce channel
-let! sum = consume channel
-do! writing
-printfn "sum %d" sum
-```
-
-It prints `sum 55`.
-
-- `CreateBounded<int>(2)` makes a channel with room for two values.
-- `WriteAsync` puts a value in, and waits while there is no room.
-- `Writer.Complete()` says that no more values will come. Without it, the reader would wait for
-  ever.
-- The reader's loop ends when the channel is completed and all its values have been read.
-
-<div class="lang-text" data-lang="fsharp">
-
-F# has no `await foreach` in `task { }`, so the loop is written out. `WaitToReadAsync` waits until
-there may be a value and gives `false` when the channel is completed and empty. `TryRead` then
-takes the value.
-
-</div>
-
-<a id="free-the-channel"></a>
-
-### Free the channel and its tasks
-
-A channel that lives as long as the program, with one reader and one writer that loop, uses no new
-memory for each value. But if you make a new channel for each piece of work, as in this example, the
-channel and the two tasks stay in memory each time: about 1,100 bytes in C# and 5,900 in F#. Zero has
-no garbage collector to free them.
-
-Then do the work in an ordinary function that opens an
-[object scope](../../reference/glossary.html#object-scope). While it is open, all new objects go into
-an [arena](../../reference/glossary.html#arena), a block of memory that the caller made
-before. When it closes, they are freed:
-
-```csharp no-sample
-static int SumNumbers(Arena work)
-{
-    Arena.ObjectScope scope;
-    // SAFETY: both tasks end in the block; only a number leaves it.
-    unsafe { scope = work.OpenObjectScope(); }
-    using (scope)
-    {
-        Channel<int> channel = Channel.CreateBounded<int>(2);
-        Task writing = Produce(channel);
-        Task<int> reading = Consume(channel);
-        Task.WhenAll(writing, reading).Wait();
-        return reading.Result;
-    }   // the channel and both tasks are freed here
-}
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-[<Safety "both tasks end in the scope; only a number leaves it">]
+[<Safety "Both tasks finish here and only their sum leaves">]
 let sumNumbers (work: Arena) =
-    arena work {
-        let channel = Channel.CreateBounded<int>(2)
-        let writing = produce channel
-        let reading = consume channel
-        Task.WhenAll(writing, reading :> Task).Wait()
-        return reading.Result
-    }   // the channel and both tasks are freed here
+    use scope = work.OpenObjectScope()
+    let channel = Channel.CreateBounded<int>(2)
+    let writing = produce channel
+    let reading = consume channel
+    Task.WhenAll(writing, reading :> Task).Wait()
+    reading.Result
+
+[<Safety "The channel and its tasks finish before the arena closes">]
+let run () =
+    let work = Arena.Create(16un * 1024un)
+    try
+        for i in 1 .. 2 do
+            Console.WriteLine(sumNumbers work)
+    finally
+        work.Destroy()
+
+run ()
 ```
 
-```csharp no-sample
-Arena work = Arena.Create(16 * 1024);     // once, before any loop
-Console.WriteLine($"sum {SumNumbers(work)}");     // sum 55
-```
+This prints `55` twice. `Writer.Complete()` signals that no more values
+will arrive. The reader finishes once it has taken every remaining value.
+In F#, `WaitToReadAsync` returns `false` at that point. Until then,
+`TryRead` takes the next available value.
 
-<div class="fs-alt"></div>
+`WhenAll(...).Wait()` keeps the channel and both tasks alive until the work
+finishes. Only the sum survives the scope. Reuse the arena for sequential
+calls. Concurrent callers need [separate arenas](async-memory.html#wait-inside-an-object-scope).
 
-```fsharp no-sample no-check reason="a zero program, built and run by hand with SDK 0.27.0"
-let work = Arena.Create(16un * 1024un)     // once, before any loop
-System.Console.Write("sum ")
-System.Console.WriteLine(sumNumbers work)     // sum 55
-```
-
-A hundred calls leave nothing on the heap.
-
-- Both tasks must end inside the scope. `WhenAll(...).Wait()` makes sure of that. A scope can't stay
-  open across an `await`.
-- Calls that use the same arena must run one after another, or the program crashes. Give each task,
-  fiber or thread that calls the function
-  [an arena of its own](async-memory.html#wait-inside-an-object-scope).
-- If the values are objects, such as strings, they are freed with the scope too.
-
-The SDK rejects this async `Channel<T>` example inside a
-[temporary scope](../../memory/temporary/temporary-scopes.html) with `ZERO036`. If you can run both ends
-on fibers, a newer build can [check the lifetime of an integer channel](#pass-values-through-channels).
+If both ends can run on fibers, the SDK can check a
+[`FiberChannel<int>` in a temporary scope](#pass-values-through-channels).
 
 ### Choose how far the writer can get ahead
 
@@ -563,4 +539,5 @@ This section is for people working on zero-csharp itself, not for SDK projects.
 - `Channel<T>` is in `lib/ChannelAsync.cs`. `FiberChannel<T>` and `Pipe` are in `lib/Fibers.cs`.
 - `samples/Tasks.cs` and `samples/Fibers.cs` test them in C#, and `samples/Fibers.fs` in F#.
   `SmallChannels` tests them on machines that are too small for those samples.
-- Run `sdk/test/run.sh temporary_channels` to test the checked pipelines and pipes in both languages.
+- Run `sdk/test/run.sh temporary_docs` for the async sum and
+  `sdk/test/run.sh temporary_channels` to test the checked pipelines and pipes in both languages.

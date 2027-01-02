@@ -22,11 +22,27 @@ through the text without building a document. The text itself still has to be in
 
 `JsonDocument.Parse` reads the text, and `RootElement` is the outermost value. `GetProperty` finds a
 property of an object, and `[1]` is the second element of an array. The type `JsonElement` stands for
-any value in the document, and calls such as `GetString` and `GetInt32` turn it into a .NET value:
+any value in the document, and calls such as `GetString` and `GetInt32` turn it into a .NET value.
 
-<!-- sample: samples/JsonDocuments.cs parse -->
+Import `System` and `System.Text.Json`. Use the document and any strings
+read from it inside the function.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Documents.cs profile -->
 ```csharp
-string text = """
+static void PrintProfile(string text)
+{
+    using var scope = Temporary.Open();
+    using var document = JsonDocument.Parse(text);
+    JsonElement root = document.RootElement;
+    Console.WriteLine(root.GetProperty("name").GetString());
+    Console.WriteLine(root.GetProperty("born").GetInt32() + 1);
+    JsonElement tags = root.GetProperty("tags");
+    Console.WriteLine(tags[1].GetString());
+    JsonElement parents = root.GetProperty("parents");
+    Console.WriteLine(parents.GetProperty("father").GetString());
+}
+
+const string profile = """
     {
       "name": "Ada",
       "born": 1815,
@@ -36,21 +52,25 @@ string text = """
       "parents": { "father": "Byron", "mother": null }
     }
     """;
-using JsonDocument document = JsonDocument.Parse(text);
-JsonElement root = document.RootElement;
-Console.WriteLine(root.GetProperty("name").GetString());
-Console.WriteLine(root.GetProperty("born").GetInt32() + 1);
-Console.WriteLine(root.GetProperty("tags")[1].GetString());
-JsonElement parents = root.GetProperty("parents");
-Console.WriteLine(parents.GetProperty("father").GetString());
+PrintProfile(profile);
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-open System.Text.Json
+<!-- sample: sdk/test/fixtures/temporarydocs/Documents.fs profile -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+let printProfile (text: string) =
+    use scope = Temporary.Open()
+    use document = JsonDocument.Parse(text)
+    let root = document.RootElement
+    Console.WriteLine(root.GetProperty("name").GetString())
+    Console.WriteLine(root.GetProperty("born").GetInt32() + 1)
+    let tags = root.GetProperty("tags")
+    Console.WriteLine(tags.[1].GetString())
+    let parents = root.GetProperty("parents")
+    Console.WriteLine(parents.GetProperty("father").GetString())
 
-let text = """
+let profile = """
     {
       "name": "Ada",
       "born": 1815,
@@ -60,13 +80,7 @@ let text = """
       "parents": { "father": "Byron", "mother": null }
     }
     """
-let document = JsonDocument.Parse(text)
-let root = document.RootElement
-printfn "%s" (root.GetProperty("name").GetString())
-printfn "%d" (root.GetProperty("born").GetInt32() + 1)
-printfn "%s" (root.GetProperty("tags").[1].GetString())
-let parents = root.GetProperty("parents")
-printfn "%s" (parents.GetProperty("father").GetString())
+printProfile profile
 ```
 
 ```text
@@ -76,18 +90,12 @@ poetry
 Byron
 ```
 
-The types are in `System.Text.Json`. You can ask for the same value again at any time and in any
-order, because the document stays in memory.
-
-In C#, `using` calls `Dispose` at the end of the block. After that you can't use the document or its
-elements any more: they throw `ObjectDisposedException`. It doesn't free their memory. The next section
-does.
-
 ### Free the document
 
-The program above reads one document and ends, so it needs nothing more. Most programs read many: one for
-each request, message or file. Zero has no garbage collector, so each document and each string from it
-would stay in memory until the program ends. Even a document with one name in it leaves about 340 bytes.
+You can look up properties in any order while the document is open.
+`Dispose` ends access to its elements. In zero mode the enclosing scope
+then releases the document and strings. To keep a number, read it before
+returning.
 
 Open a [temporary scope](../../memory/temporary/temporary-scopes.html) before parsing each order. This function
 prints the city while the document is alive and returns the order number. For
@@ -170,35 +178,9 @@ let city (work: Arena) (json: string) =
     }   // the document and its strings are freed here
 ```
 
-Make the arena once, before the loop:
-
-<!-- sample: samples/JsonDocuments.cs free-use -->
-```csharp
-Arena work = Arena.Create(16 * 1024);
-string[] orders =
-{
-    "{\"id\":7,\"address\":{\"city\":\"Oslo\"}}",
-    "{\"id\":8,\"address\":{\"city\":\"Rome\"}}",
-};
-foreach (string order in orders)
-    Console.WriteLine(City(work, order));
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-let work = Arena.Create(16un * 1024un)
-let orders =
-    [| """{"id":7,"address":{"city":"Oslo"}}"""
-       """{"id":8,"address":{"city":"Rome"}}""" |]
-for order in orders do
-    Console.WriteLine(city work order)
-```
-
-```text
-Oslo
-Rome
-```
+Create the arena once with `Arena.Create(16 * 1024)`. Pass it to `City`
+with each order and destroy it in `finally` after the last call. For
+`{"id":7,"address":{"city":"Oslo"}}` the caller gets a copy of `Oslo`.
 
 The document can't leave the function, because its memory is gone then. A number can. A string must be copied
 out first: `CopyOut` does that in C#, and `return` in F#. Only these copies stay in memory.
@@ -212,31 +194,58 @@ anything, such as the network, while the scope is open.
 bad JSON, put the [`try`](../../errors/recover-from-errors.html) inside the scope and not around it. The exception is then
 freed too. In F#, `arena { }` has no `try ... with` of its own. Call a function that has one.
 
-The other examples on this page are only parts of such a function. A ⚠️ below an example says so.
-
 ### When a value may be missing
 
-`GetProperty` throws `KeyNotFoundException` if the object doesn't have the property, and `GetInt32`
-throws `FormatException` if the number doesn't fit. You can
-[catch them](../../errors/recover-from-errors.html). For JSON from outside, it's simpler to use the calls that begin with
-`Try`. They return false instead:
+Use `TryGetProperty` for an optional property and `TryGetByte` for a
+number that might be too large. A missing property or an out-of-range\nnumber gives `false`.
+The example assumes `born` is present and numeric.
 
-<!-- sample: samples/JsonDocuments.cs try -->
+SDK 0.30.0 rejects these calls in `Temporary.Open()` with `ZERO036`.
+Use an object scope and pass the arena from the
+[caller below](#keep-one-value-and-drop-the-document).
+
+<!-- sample: sdk/test/fixtures/temporarydocs/JsonLookup.cs optional -->
 ```csharp
-if (root.TryGetProperty("died", out JsonElement died))
-    Console.WriteLine($"died {died.GetInt32()}");
-else
-    Console.WriteLine("no date of death");
-bool small = root.GetProperty("born").TryGetByte(out byte _);
-Console.WriteLine($"born fits a byte: {small}");
+static void PrintDates(Arena work, string json)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: all elements are used before the scope closes.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        using var doc = JsonDocument.Parse(json);
+        JsonElement root = doc.RootElement;
+        if (root.TryGetProperty("died", out JsonElement died))
+            Console.WriteLine($"died {died.GetInt32()}");
+        else
+            Console.WriteLine("no date of death");
+        bool small = root.GetProperty("born").TryGetByte(out _);
+        Console.WriteLine($"born fits a byte: {small}");
+    }
+}
 ```
 
-```text
-no date of death
-born fits a byte: False
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydocs/JsonLookup.fs optional -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+[<Safety "All elements are used before the scope closes">]
+let printDates (work: Arena) (json: string) =
+    use scope = work.OpenObjectScope()
+    use doc = JsonDocument.Parse(json)
+    let root = doc.RootElement
+    let mutable died = JsonElement()
+    if root.TryGetProperty("died", &died) then
+        Console.WriteLine($"died {died.GetInt32()}")
+    else
+        Console.WriteLine("no date of death")
+    let mutable value = 0uy
+    let small = root.GetProperty("born").TryGetByte(&value)
+    Console.WriteLine($"born fits a byte: {small}")
 ```
 
-A `byte` holds numbers up to 255, so 1815 doesn't fit.
+For `{"born":1815}` the function prints `no date of death` and
+`born fits a byte: False`. A byte holds numbers up to 255.
 
 ### Go through all properties or elements
 
@@ -357,21 +366,84 @@ count or a Boolean from the function.
 
 ### Keep one value and drop the document
 
-An element belongs to its document. If you need it after `Dispose`, make a copy with `Clone`:
+`Clone` copies the selected element into a second document. SDK 0.30.0
+can't check this call in `Temporary.Open()` (`ZERO036`), so use an
+object scope. The copy stays readable after the original document is
+disposed. Only the number survives the scope.
 
-<!-- sample: samples/JsonDocuments.cs clone -->
+<!-- sample: sdk/test/fixtures/temporarydocs/JsonLookup.cs clone -->
 ```csharp
-JsonElement kept;
-using (JsonDocument temporary = JsonDocument.Parse("[1, {\"a\": [2, 3]}]"))
-    kept = temporary.RootElement[1].Clone();
-Console.WriteLine(kept.GetProperty("a")[1].GetInt32());
+static int ReadCopy(Arena work, string json)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: both documents stay here. Only the number leaves.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        JsonElement kept;
+        using (var doc = JsonDocument.Parse(json))
+            kept = doc.RootElement[1].Clone();
+        return kept.GetProperty("a")[1].GetInt32();
+    }
+}
 ```
 
-It prints `3`.
+<div class="fs-alt"></div>
 
-`Clone` makes a second document. Both documents stay in memory after `Dispose`. If all you need
-is the number, read it before the scope closes. For the same input, `[1, {"a": [2, 3]}]`,
-this function returns `3` and frees the document on every call.
+<!-- sample: sdk/test/fixtures/temporarydocs/JsonLookup.fs clone -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+[<Safety "Both documents stay here. Only the number leaves">]
+let readCopy (work: Arena) (json: string) =
+    use scope = work.OpenObjectScope()
+    let kept =
+        use doc = JsonDocument.Parse(json)
+        doc.RootElement.[1].Clone()
+    kept.GetProperty("a").[1].GetInt32()
+```
+
+Here is the caller for both functions. It tries an absent and a present
+`died` property, then prints `3` from the copied element.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/JsonLookup.cs run -->
+```csharp
+static void Run()
+{
+    Arena work = Arena.Create(16 * 1024);
+    try
+    {
+        PrintDates(work, """{"born":1815}""");
+        PrintDates(work, """{"born":7,"died":70}""");
+        Console.WriteLine(ReadCopy(work, """[1, {"a": [2, 3]}]"""));
+    }
+    finally
+    {
+        // SAFETY: both functions have closed their scopes.
+        unsafe { work.Destroy(); }
+    }
+}
+
+Run();
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydocs/JsonLookup.fs run -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+[<Safety "Both functions close their scopes before the arena is destroyed">]
+let run () =
+    let work = Arena.Create(16un * 1024un)
+    try
+        printDates work """{"born":1815}"""
+        printDates work """{"born":7,"died":70}"""
+        Console.WriteLine(readCopy work """[1, {"a": [2, 3]}]""")
+    finally
+        work.Destroy()
+
+run ()
+```
+
+If you only need the number, read it directly inside `Temporary.Open()`.
+For the same input, `[1, {"a": [2, 3]}]`, this returns `3` without a copy.
 
 <!-- sample: sdk/test/fixtures/temporaryjson/Program.cs keep -->
 ```csharp
@@ -750,6 +822,7 @@ JSON into your own types.
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
+- `sdk/test/run.sh temporary_docs` runs the opening example in both languages.
 - `samples/JsonDocuments.cs` and `samples/JsonNodes.cs` run the C# examples outside temporary scopes.
 - `sdk/test/fixtures/temporaryjson/`, `sdk/test/fixtures/temporaryjsonviews/` and
   `sdk/test/fixtures/temporaryjsonnode/` run the temporary scope examples in C# and F#.

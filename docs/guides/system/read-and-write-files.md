@@ -12,19 +12,48 @@ with the same `File` class as in .NET. It also shows what to do when a file isn'
 
 ## Write two lines and read them back
 
-In a [new Zero project](../../get-started/install-with-dotnet.html), replace the contents of `Program.cs` or
-`Program.fs` with this program. **It replaces the file `messages.txt`** in the folder where you run it, so
-make sure that you don't have a file with that name there.
+**This program replaces `messages.txt` in the current folder.** Run it in
+a [new Zero project](../../get-started/install-with-dotnet.html) where you
+can safely create that file. Put the program in `Program.cs` or `Program.fs`.
+
+In native Zero, the array and strings from `File.ReadAllLines` need a
+place to live until you finish printing them. Prefer a
+[temporary scope](../../memory/temporary/temporary-scopes.html) when
+the SDK can check it, as in the [stream examples](#an-open-file).
+
+**SDK 0.30.0 reports `ZERO036` for `WriteAllText`, `AppendAllText` and
+`ReadAllLines` inside `Temporary.Open()`.** For these calls, use an
+[object scope](../../memory/arenas/run-dotnet-code-in-an-arena.html).
+You must make sure that nothing uses the lines after the scope closes.
 
 <!-- sample: sdk/test/fixtures/temporarydocs/Messages.cs write -->
 ```csharp
 using System;
 
-const string Path = "messages.txt";
-File.WriteAllText(Path, "naïve café\n");
-File.AppendAllText(Path, "snow ☃ and a clef 𝄞\n");
-foreach (string line in File.ReadAllLines(Path))
-    Console.WriteLine(line);
+static void PrintMessages(string path)
+{
+    Arena work = Arena.Create(4096);
+    try
+    {
+        Arena.ObjectScope scope;
+        // SAFETY: all the lines are printed before the scope closes.
+        unsafe { scope = work.OpenObjectScope(); }
+        using (scope)
+        {
+            File.WriteAllText(path, "naïve café\n");
+            File.AppendAllText(path, "snow ☃ and a clef 𝄞\n");
+            foreach (string line in File.ReadAllLines(path))
+                Console.WriteLine(line);
+        }
+    }
+    finally
+    {
+        // SAFETY: the scope has closed and nothing keeps the arena.
+        unsafe { work.Destroy(); }
+    }
+}
+
+PrintMessages("messages.txt");
 ```
 
 <div class="fs-alt"></div>
@@ -33,21 +62,35 @@ foreach (string line in File.ReadAllLines(Path))
 ```fsharp no-check reason="The temporary_docs SDK test builds and runs both programs"
 open System
 
-let Name = "messages.txt"
-File.WriteAllText(Name, "naïve café\n")
-File.AppendAllText(Name, "snow ☃ and a clef 𝄞\n")
-for line in File.ReadAllLines(Name) do
-    Console.WriteLine(line)
+[<Safety "The lines are printed before the scope and arena close">]
+let printMessages (path: string) =
+    let work = Arena.Create(4096un)
+    try
+        use scope = work.OpenObjectScope()
+        File.WriteAllText(path, "naïve café\n")
+        File.AppendAllText(path, "snow ☃ and a clef 𝄞\n")
+        for line in File.ReadAllLines(path) do
+            Console.WriteLine(line)
+    finally
+        work.Destroy()
+
+printMessages "messages.txt"
 ```
 
-Start it with `dotnet run`:
+The function opens the scope in an arena, a block of memory that starts
+at 4096 bytes and grows as needed. The scope releases the lines after
+printing. Then `finally` destroys the arena, even if a file operation fails.
+The safety comments in C# and the `Safety` attribute in F# explain why
+the objects can be freed at that point.
+
+Run `dotnet run` to see the two lines.
 
 ```text
 naïve café
 snow ☃ and a clef 𝄞
 ```
 
-The program makes three calls:
+The three file calls run in order.
 
 - `WriteAllText` creates the file. If the file is already there, its old contents are lost.
 - `AppendAllText` adds text at the end and keeps what was there. It also creates the file if there is none.
@@ -62,7 +105,7 @@ where you started the program.
 
 ## Choose the right call
 
-These methods read or write a whole file at once:
+Use these methods to work with a whole file at once.
 
 | What you want | Call |
 |---|---|
@@ -75,24 +118,9 @@ These methods read or write a whole file at once:
 | Find out whether a file is there | `File.Exists(path)` |
 | Delete a file | `File.Delete(path)` |
 
-There is no `File.WriteAllLines`. Join the lines yourself, and add the last line ending:
-
-```csharp no-sample
-string[] fruit = { "apple", "pear" };
-File.WriteAllText("fruit.txt", string.Join("\n", fruit) + "\n");
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-let fruit = [| "apple"; "pear" |]
-File.WriteAllText("fruit.txt", String.Join("\n", fruit) + "\n")
-```
-
-For a file you write often, you can avoid building one large string with
-`Join` and `+`. Write the lines one at a time and put the stream and writer
-in a [temporary scope](use-streams.html#read-and-write-text). The scoped
-examples on this page need a native SDK build newer than 0.27.0.
+There is no `File.WriteAllLines`. Write each line with a `StreamWriter`.
+This lets you use `Temporary.Open()` and avoids building one large
+string with `Join` and `+`. Import `System` and `System.IO`.
 
 <!-- sample: sdk/test/fixtures/temporarystreams/Program.cs write-lines -->
 ```csharp
@@ -120,7 +148,7 @@ let writeLines (path: string) (lines: string[]) =
         writer.Write("\n")
 ```
 
-Pass `"fruit.txt"` and the `fruit` array above. Writing `"\n"` explicitly
+Pass `"fruit.txt"` and an array containing `"apple"` and `"pear"`. Writing `"\n"` explicitly
 keeps the same line endings on every platform, including after the last
 item. The writer closes the file before the scope frees both buffers.
 
@@ -237,15 +265,14 @@ three
 The scopes free the writers, reader, streams and text after each call.
 If you are appending many lines in one call, keep the writer open for the
 whole loop or [add lines without a writer](#write-again-and-again).
-For SDK 0.27.0, use [an object scope](#where-the-strings-and-arrays-live).
 
 `using` in C# and `use` in F# are important here. The writer collects text in memory and writes it out in larger
 pieces. At the end of the `using` block it writes the rest and closes the file. Without that, the last lines can
 be missing. Closing the writer or the reader also closes the file under it.
 
 `ReadLine` returns `null` when there are no more lines. It creates a new string for each line. For a very large
-file, [read into one buffer](read-large-files.html#read-a-large-file-in-pieces) instead, because a native Zero program normally keeps every
-string until it ends. [Where the strings and arrays live](#where-the-strings-and-arrays-live) explains this.
+file, [read into one buffer](read-large-files.html#read-a-large-file-in-pieces) instead. Here the scope holds every line until
+the function returns. [Where the strings and arrays live](#where-the-strings-and-arrays-live) explains this.
 
 <a id="if-the-file-isnt-there"></a>
 <a id="when-something-goes-wrong"></a>
@@ -263,65 +290,82 @@ A call that fails throws the same exception as in .NET:
 
 The message contains the full path, for example `Could not find file '/home/ann/shop/settings.txt'.`
 
-Catch the ones you expect. This example reads its settings, and uses a default if there is no file yet. Any other
-problem isn't hidden: its exception passes the `catch` and ends the program.
+Suppose an optional UTF-8 settings file should default to `volume=5`.
+`File.ReadAllText` fails the temporary scope check in SDK 0.30.0.
+A `StreamReader` lets you use a checked scope and handle a missing file
+inside it. Import `System` and `System.IO`.
 
-```csharp no-sample
-using System;
-using System.IO;
-
-string settings;
-try
+<!-- sample: sdk/test/fixtures/temporarydocs/FileActions.cs settings -->
+```csharp
+static void ShowSettings(string path)
 {
-    settings = File.ReadAllText("settings.txt");
+    using var scope = Temporary.Open();
+    try
+    {
+        using var file = File.OpenRead(path);
+        using var reader = new StreamReader(file);
+        Console.WriteLine(reader.ReadToEnd());
+    }
+    catch (FileNotFoundException)
+    {
+        Console.WriteLine("volume=5");
+    }
 }
-catch (FileNotFoundException)
-{
-    settings = "volume=5";      // no file yet: use the default
-}
-Console.WriteLine(settings);
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="a zero program, built and run with the SDK by hand"
-open System
-open System.IO
-
-let settings =
-    try File.ReadAllText("settings.txt")
-    with :? FileNotFoundException -> "volume=5" // no file yet
-Console.WriteLine(settings)
+<!-- sample: sdk/test/fixtures/temporarydocs/FileActions.fs settings -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+let showSettings (path: string) =
+    use scope = Temporary.Open()
+    try
+        use file = File.OpenRead(path)
+        use reader = new StreamReader(file)
+        Console.WriteLine(reader.ReadToEnd())
+    with :? FileNotFoundException ->
+        Console.WriteLine("volume=5")
 ```
 
-The handler needs an SDK newer than 0.27.0. In older ones, [`catch` and `finally` never run](../../errors/without-catch-blocks.html).
-
-Without a file, this prints `volume=5`. [Recover from errors](../../errors/recover-from-errors.html) says more about
-exceptions.
+Call `ShowSettings("settings.txt")` or `showSettings "settings.txt"`.
+If the file is missing, the function prints `volume=5`. Otherwise it
+prints the text while it is still valid. Other errors pass to the caller.
+See [Recover from errors](../../errors/recover-from-errors.html).
 
 `File.Exists` before the read is shorter, but another program can delete the file between the two calls. Handle
 the exception if that can happen.
 
 ### Get true or false instead of an exception
 
-If you only want to know whether a write worked, use `TryWriteAllText`, `TryAppendAllText` or
-`TryWriteAllBytes`. They return `false` on failure and never throw. They also create no objects, so you can call them as often as you
-like:
+When you already have the path and the contents, `TryWriteAllText`,
+`TryAppendAllText` and `TryWriteAllBytes` can write them without creating
+objects. This function needs no scope. SDK 0.30.0 reports `ZERO036` if
+you wrap `TryWriteAllText` in a temporary scope. If you need to build
+the text first, [use a writer](#an-open-file) or create it in an
+[object scope](#when-you-need-the-whole-array).
 
-```csharp no-sample
-if (!File.TryWriteAllText("settings.txt", "volume=7"))
-    Console.WriteLine("not saved");
+<!-- sample: sdk/test/fixtures/temporarydocs/FileActions.cs save -->
+```csharp
+static bool SaveSettings(string path, string settings)
+{
+    return File.TryWriteAllText(path, settings);
+}
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-if not (File.TryWriteAllText("settings.txt", "volume=7")) then
-    Console.WriteLine("not saved")
+<!-- sample: sdk/test/fixtures/temporarydocs/FileActions.fs save -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+let saveSettings (path: string) (settings: string) =
+    File.TryWriteAllText(path, settings)
 ```
 
-There is a `TryReadAllText` too, but it needs one more argument: an [arena](../../reference/glossary.html#arena).
-An arena is a block of memory that you create, fill, and free with one call. The text of the file goes into it.
+Pass `"settings.txt"` and `"volume=7"`. A result of `false` means the
+write failed. On success, the settings example now prints `volume=7`.
+
+`TryReadAllText` takes an explicit arena for the returned text. SDK 0.30.0
+cannot check this call inside `Temporary.Open()`. You can release the
+arena as soon as you have the length. The text itself must stay in the arena.
 
 This function returns the length of a file's text, or -1 if it can't read the file. An empty file has the length
 0, so -1 can't be mistaken for one. Add it to the end of the first program on this page:
@@ -339,7 +383,7 @@ static int MessageLength(string path)
     return length;
 }
 
-Console.WriteLine(MessageLength(Path));
+Console.WriteLine(MessageLength("messages.txt"));
 Console.WriteLine(MessageLength("missing.txt"));
 ```
 
@@ -357,7 +401,7 @@ let messageLength (path: string) =
     arena.Destroy()
     length
 
-Console.WriteLine(messageLength Name)
+Console.WriteLine(messageLength "messages.txt")
 Console.WriteLine(messageLength "missing.txt")
 ```
 
@@ -387,121 +431,129 @@ To learn *why* something failed without an exception, use the calls that return 
 
 ## Read the same file again and again
 
-A native Zero program has no garbage collector. The strings and arrays that `ReadAllText`, `ReadAllLines` and
-`ReadAllBytes` create stay in memory until the program ends. If you read a file once at the start, this doesn't
-matter. If you read it every second, the program grows with every read. Reading a file with three short lines uses
-about 620 bytes each time (measured with `ReadAllLines` and SDK 0.27.0 on a Mac).
+A native Zero program has no garbage collector. If you read the same file
+every second without freeing the results, memory use grows with every read.
 
-For a **UTF-8 file**, you can [count the lines with a `StreamReader`](use-streams.html#free-each-stream)
-inside `Temporary.Open()` with a newer build than SDK 0.27.0. The strings stay in
-memory until the function returns. Then the scope frees them along with the reader
-and the stream.
-
-For UTF-16 or UTF-32 files with a byte order mark, use `ReadAllLines` in the
-object scope below. This `StreamReader` reads only UTF-8 and can miscount lines
-in those files.
+For a UTF-8 file, use a [stream reader in a temporary scope](use-streams.html#free-each-stream)
+when you only need to count the lines. The function returns the count and
+frees the reader, stream and strings together. If you need bytes,
+`File.ReadAllBytes` also works inside a temporary scope.
 
 ### When you need the whole array
 
-For `ReadAllLines`, or on SDK 0.27.0, read inside an **object scope**. While the
-scope is open, new objects go into an arena. When it closes, they are all freed,
-and the next round uses the same memory.
+Use `File.ReadAllLines` when you need the array or when the file has a
+UTF-16 or UTF-32 byte order mark. Zero's `StreamReader` reads only UTF-8.
+The SDK cannot check `ReadAllLines` in a temporary scope (`ZERO036`),
+so give each read its own object scope.
 
-```csharp no-sample
-using System;
-using System.IO;
+Add these functions and the call to the first program. Create the arena
+once, outside the loop. Each read reuses its memory.
 
-File.WriteAllText("words.txt", "one\ntwo\nthree\n");
-Arena fileArena = Arena.Create(4096);
-for (int round = 1; round <= 3; round++)
-    Console.WriteLine(CountLines(fileArena, "words.txt"));
-Console.WriteLine($"Arena bytes in use: {fileArena.Used}");
-
-static int CountLines(Arena arena, string path)
+<!-- sample: sdk/test/fixtures/temporarydocs/Messages.cs count -->
+```csharp
+static int CountLines(Arena work, string path)
 {
     Arena.ObjectScope scope;
-    // SAFETY: only the count leaves the block.
-    unsafe { scope = arena.OpenObjectScope(); }
+    // SAFETY: only the count leaves the scope.
+    unsafe { scope = work.OpenObjectScope(); }
     using (scope)
     {
         string[] lines = File.ReadAllLines(path);
         return lines.Length;
-    }   // the array and its strings are freed here
+    }
 }
+
+static void Repeat(string path)
+{
+    Arena work = Arena.Create(4096);
+    try
+    {
+        for (int i = 0; i < 3; i++)
+            Console.WriteLine(CountLines(work, path));
+        Console.WriteLine(work.Used);
+    }
+    finally
+    {
+        // SAFETY: every call to CountLines has finished.
+        unsafe { work.Destroy(); }
+    }
+}
+
+Repeat("messages.txt");
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-open System
-open System.IO
+<!-- sample: sdk/test/fixtures/temporarydocs/Messages.fs count -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+[<Safety "Only the count leaves the scope">]
+let countLines (work: Arena) (path: string) =
+    use scope = work.OpenObjectScope()
+    let lines = File.ReadAllLines(path)
+    lines.Length
 
-[<Safety "only the count leaves the scope">]
-let countLines (workspace: Arena) (path: string) =
-    arena workspace {
-        let lines = File.ReadAllLines(path)
-        return lines.Length
-    }   // the array and its strings are freed here
+[<Safety "Every call to countLines finishes before the arena closes">]
+let repeat (path: string) =
+    let work = Arena.Create(4096un)
+    try
+        for i in 1 .. 3 do
+            Console.WriteLine(countLines work path)
+        Console.WriteLine(work.Used)
+    finally
+        work.Destroy()
 
-File.WriteAllText("words.txt", "one\ntwo\nthree\n")
-let fileArena = Arena.Create(4096un)
-for round in 1 .. 3 do
-    Console.WriteLine(countLines fileArena "words.txt")
-printfn "Arena bytes in use: %d" fileArena.Used
+repeat "messages.txt"
 ```
+
+The last four lines show the two messages counted three times, then
+the number of bytes still in use in the arena.
 
 ```text
-3
-3
-3
-Arena bytes in use: 0
+2
+2
+2
+0
 ```
 
-Do everything that needs the lines inside the scope, and let only the result out. Here that is a number. To take a
-string out, you have to copy it first. [Run ordinary .NET code in an
-arena](../../memory/arenas/run-dotnet-code-in-an-arena.html) shows how.
-
-The caller makes the arena once and passes it in. Calls that use the same arena must run one after another. Give each
-thread, and each task or fiber that can wait in the middle, [an arena of its own](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
-
-An exception should not leave the scope, because some memory then stays after each error. If the file may be missing, use
-`TryReadAllText`, as `MessageLength` [above](#get-true-or-false-instead-of-an-exception) does. It never throws, and it frees
-everything too.
-
-The SDK still [refuses a temporary scope](../../memory/temporary/temporary-scopes.html#when-the-sdk-refuses-a-scope)
-around `ReadAllText`, `ReadAllLines`, `ReadAllBytes`, `Directory.GetFiles` or
-`Directory.GetDirectories` with `ZERO036`. If you read the file once, you can
-open a temporary scope afterwards for each pass over the text.
+Only a number leaves the scope. To keep a string, [copy it out before
+closing the scope](../../memory/arenas/run-dotnet-code-in-an-arena.html).
+Give each thread or fiber that can pause mid-read
+[its own arena](../concurrency/protect-shared-data.html#give-each-thread-its-own-arena).
+If missing files are common, [use `TryReadAllText`](#get-true-or-false-instead-of-an-exception)
+to avoid allocating an exception on each failed read.
 
 ### Write again and again
 
-Writing leaves something behind too. `WriteAllText` and `AppendAllText` make strings with the full path of the file, for
-their error messages. That was about 500 bytes per call for a path of 75 characters (SDK 0.27.0, on a Mac).
+When the caller already has the message, append it and the line ending
+separately. This avoids creating a new string for `message + "\n"` on
+every call.
 
-`TryWriteAllText`, `TryAppendAllText` and `TryWriteAllBytes` create nothing. So a program that runs for long can write its
-log like this:
-
-```csharp no-sample
-static void Log(string message)
+<!-- sample: sdk/test/fixtures/temporarydocs/FileActions.cs log -->
+```csharp
+static bool Log(string path, string message)
 {
-    if (!File.TryAppendAllText("log.txt", message)
-        || !File.TryAppendAllText("log.txt", "\n"))
-        Console.WriteLine("Can't write the log.");
+    return File.TryAppendAllText(path, message)
+        && File.TryAppendAllText(path, "\n");
 }
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-let log (message: string) =
-    if not (File.TryAppendAllText("log.txt", message)
-            && File.TryAppendAllText("log.txt", "\n")) then
-        Console.WriteLine("Can't write the log.")
+<!-- sample: sdk/test/fixtures/temporarydocs/FileActions.fs log -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+let log (path: string) (message: string) =
+    File.TryAppendAllText(path, message)
+    && File.TryAppendAllText(path, "\n")
 ```
 
-100 calls of `Log("three")` left 0 bytes behind. The two calls write the message and the line ending separately, because
-`message + "\n"` would make a new string each time. A message that you build with `+` or `$"..."` is a new string too.
-Build it inside an object scope, and call `Log` there.
+Pass `"log.txt"` and `"three"`. A result of `false` means one of the
+two writes failed. The first write may already have appended the message.
+
+`TryAppendAllText` and `TryWriteAllText` need no scope for existing strings.
+SDK 0.30.0 rejects those calls inside a temporary scope. To build a fresh
+message on each call, use [a writer inside a temporary scope](#an-open-file)
+or build the message and call this function inside an
+[object scope](#when-you-need-the-whole-array).
 
 ## How text is stored in the file
 
@@ -523,7 +575,7 @@ If one of these stops your build, use the replacement:
 |---|---|
 | `new StreamReader(path)`, `new StreamWriter(path)` | open the file first, [as above](#write-or-read-one-line-at-a-time) |
 | `File.ReadLines` | a `StreamReader` and `ReadLine`, or `File.ReadAllLines` for a small file |
-| `File.WriteAllLines`, `File.AppendAllLines` | `string.Join` and `WriteAllText` or `AppendAllText`, [as above](#choose-the-right-call) |
+| `File.WriteAllLines`, `File.AppendAllLines` | [write the lines with a `StreamWriter`](#choose-the-right-call) |
 | `File.ReadAllLinesAsync` | `File.ReadAllTextAsync`, and then `Split` |
 | `File.Open(path, mode)` | `new FileStream(path, mode)` |
 | `File.OpenWrite(path)` | `new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write)` |
@@ -583,64 +635,16 @@ without an exception.
 
 ### Copy a file, then rename the copy
 
-This program makes a folder `work` with one file in it. It copies the file, and then renames the copy:
-
-```csharp no-sample
-using System;
-using System.IO;
-
-Directory.CreateDirectory("work");
-File.WriteAllText("work/notes.txt", "notes\n");
-
-File.Copy("work/notes.txt", "work/copy.txt", overwrite: true);
-File.Move("work/copy.txt", "work/old.txt", overwrite: true);
-
-Console.WriteLine(File.Exists("work/copy.txt"));
-Console.WriteLine(File.Exists("work/old.txt"));
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-open System
-open System.IO
-
-Directory.CreateDirectory("work") |> ignore
-File.WriteAllText("work/notes.txt", "notes\n")
-
-File.Copy("work/notes.txt", "work/copy.txt", overwrite = true)
-File.Move("work/copy.txt", "work/old.txt", overwrite = true)
-
-Console.WriteLine(File.Exists("work/copy.txt"))
-Console.WriteLine(File.Exists("work/old.txt"))
-```
-
-```text
-False
-True
-```
-
-`Copy` leaves the first file where it is. `Move` gives a file a new name, a new folder, or both, so `copy.txt` is
-gone afterwards.
-
-**Without `overwrite`, neither call replaces a file.** If the target is already there, they throw an
-`IOException`, for example `The file '/home/ann/work/copy.txt' already exists.` This protects you from losing a file
-by accident. The program above passes `overwrite`, so that you can run it twice.
-
-The new folder must exist already. `Copy` and `Move` don't create it. If you move a file to another disk, the
-library copies it and then deletes the first one.
+Create a folder named `work`. Call [the line writer](#choose-the-right-call)
+with `"work/notes.txt"` and an array containing just `"notes"`. That gives
+you six UTF-8 bytes, including the final newline. Import `System` and `System.IO`.
 
 <a id="build-the-paths"></a>
 
 #### Build the paths inside the loop
 
-If you process many folders, building three paths for each folder leaves
-three strings in memory. Make them in a
-[temporary scope](../../memory/temporary/temporary-scopes-newer.html) so they go away
-after each call. The files stay on disk.
-
-This and the other temporary examples in this part need a newer build
-than SDK 0.27.0. Use `System` and `System.IO`.
+For each folder, build the paths in a temporary scope. The strings
+go away when the function returns. The files stay on disk.
 
 <!-- sample: sdk/test/fixtures/temporaryfileops/Program.cs archive -->
 ```csharp
@@ -664,27 +668,21 @@ let copyAndRename (folder: string) =
     File.Move(copy, folder + "/old.txt", overwrite = true)
 ```
 
-Call `CopyAndRename("work")` in C# or `copyAndRename "work"` in F# after
-creating the folder and writing `notes.txt`. Both calls replace existing
-files. Leave out `overwrite` if you want an existing destination to stop
-the operation. For a failure you expect, you can
-[ask for a `FileError`](#copy-move-and-delete-files-when-something-goes-wrong) or
-[catch the error inside the scope](../../errors/recover-from-errors.html#free-the-memory-of-each-try).
+Call `CopyAndRename("work")` in C# or `copyAndRename "work"` in F#.
+The original `notes.txt` stays in place. Its copy starts as `copy.txt`
+and ends as `old.txt`. If you move a file to another disk, the
+library copies it and then deletes the first one.
+
+**Both calls replace existing destinations.** Leave out `overwrite` to
+get an `IOException` if the destination already exists. Neither call
+creates a missing folder. You can [ask for a `FileError`](#copy-move-and-delete-files-when-something-goes-wrong)
+or [catch the error inside the scope](../../errors/recover-from-errors.html#free-the-memory-of-each-try).
 
 ### Delete a file
 
-```csharp no-sample
-File.Delete("work/old.txt");
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-File.Delete("work/old.txt")
-```
-
-If you already have the path, pass it directly. If you build it for each
-folder, put the new string in the same kind of scope as before.
+Pass the same folder to this function to delete `old.txt`. It frees the
+path string on return. If you already have the path, pass it directly
+to `File.Delete`.
 
 <!-- sample: sdk/test/fixtures/temporaryfileops/Program.cs delete -->
 ```csharp
@@ -708,49 +706,13 @@ If the file isn't there, nothing happens, so you don't have to check first. If t
 `DirectoryNotFoundException`. `File.Delete` can't delete a directory. Use
 [`Directory.Delete`](work-with-paths-and-directories.html#create-and-delete-directories) for that.
 
+<a id="free-the-details"></a>
+<a id="print-details-for-many-files"></a>
+
 ### Find out a file's size and date
 
-Make a `FileInfo` with the name of the file, and read its properties:
-
-```csharp no-sample
-var info = new FileInfo("work/notes.txt");
-Console.WriteLine($"{info.Name}: {info.Length} bytes");
-Console.WriteLine(info.LastWriteTimeUtc.ToString("yyyy-MM-dd HH:mm"));
-```
-
-<div class="fs-alt"></div>
-
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-let info = FileInfo("work/notes.txt")
-printfn "%s: %d bytes" info.Name info.Length
-printfn "%s" (info.LastWriteTimeUtc.ToString("yyyy-MM-dd HH:mm"))
-```
-
-```text
-notes.txt: 6 bytes
-2026-12-22 06:42
-```
-
-**A `FileInfo` caches the file status.** Reading `Name` only uses the path.
-The first read of `Exists`, `Length` or the last write time asks the system
-for the status. If you read a length of 6 and then append five bytes,
-`info.Length` still gives 6. Call `info.Refresh()` and it gives 11.
-
-The same applies after a move. If `info.Exists` was true before the move,
-it stays true until you refresh it. `File.Exists` checks the path anew
-each time.
-
-For a file that isn't there, `Exists` is `false` and `Length` throws a `FileNotFoundException`.
-`LastWriteTimeUtc` doesn't throw. It returns the first day of 1601, as in .NET, so check `Exists` before you use the
-date.
-
-<a id="free-the-details"></a>
-
-#### Print details for many files
-
-Each `FileInfo` holds the file name and its full path. Formatting the
-date creates another string. Print the strings inside the scope and
-return the length, which is just a number.
+Create a `FileInfo` in a temporary scope. Print the name and formatted
+date while they are valid, and return only the file length.
 
 <!-- sample: sdk/test/fixtures/temporaryfileops/Program.cs info -->
 ```csharp
@@ -782,10 +744,25 @@ let showInfo (path: string) =
         info.Length
 ```
 
-For `work/notes.txt`, this prints the same two lines as above and returns
-6. For a missing file it prints nothing and returns -1. The SDK checks
-that the `FileInfo`, its `Name` and `FullName`, and the formatted date
-stay inside the scope. Create the `FileInfo` there too.
+Pass `"work/notes.txt"` to `ShowInfo` or `showInfo`. For the six-byte file
+the function returns 6 and prints two lines. The time will vary.
+
+```text
+notes.txt: 6 bytes
+2026-12-22 06:42
+```
+
+For a missing file the function prints nothing and returns -1.
+Reading `Length` without checking `Exists` would throw a
+`FileNotFoundException`. For a missing file `LastWriteTimeUtc` returns
+the first day of 1601.
+
+**A `FileInfo` caches the file status.** Reading `Name` only uses the
+path. The first read of `Exists`, `Length` or the last write time asks
+the system for the status. If you read a length of 6 and then append
+five bytes, `info.Length` still gives 6. Call `info.Refresh()` and it
+gives 11. The same applies after a move. `File.Exists` checks the path
+anew each time.
 
 <div class="lang-text" data-lang="fsharp">
 
@@ -805,31 +782,36 @@ A call that fails throws an exception, and you can [catch it](../../errors/recov
 failure, you can also avoid the exception: a second version of these calls returns a `FileError`.
 
 You choose this version by passing the first path as a **span**, which is a view of text that already exists. That is
-what `AsSpan()` makes. In this example the folder `backup` doesn't exist:
+what `AsSpan()` makes. The caller supplies both paths, so the function
+can report the error without creating a path string or an exception.
 
-```csharp no-sample
-FileError error =
-    File.Copy("work/notes.txt".AsSpan(), "backup/notes.txt");
-if (error == FileError.None)
-    Console.WriteLine("copied");
-else if (error == FileError.NotFound)
-    Console.WriteLine("no such file or folder");
-else
-    Console.WriteLine("not copied");
+<!-- sample: sdk/test/fixtures/temporarydocs/FileActions.cs reason -->
+```csharp
+static void ReportCopy(string path, string copy)
+{
+    FileError error = File.Copy(path.AsSpan(), copy);
+    if (error == FileError.None)
+        Console.WriteLine("copied");
+    else if (error == FileError.NotFound)
+        Console.WriteLine("no such file or folder");
+    else
+        Console.WriteLine("not copied");
+}
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
-match File.Copy("work/notes.txt".AsSpan(), "backup/notes.txt") with
-| FileError.None -> Console.WriteLine("copied")
-| FileError.NotFound -> Console.WriteLine("no such file or folder")
-| _ -> Console.WriteLine("not copied")
+<!-- sample: sdk/test/fixtures/temporarydocs/FileActions.fs reason -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+let reportCopy (path: string) (copy: string) =
+    match File.Copy(path.AsSpan(), copy) with
+    | FileError.None -> Console.WriteLine("copied")
+    | FileError.NotFound -> Console.WriteLine("no such file or folder")
+    | _ -> Console.WriteLine("not copied")
 ```
 
-```text
-no such file or folder
-```
+Pass `"work/notes.txt"` and `"backup/notes.txt"`. If the folder `backup`
+doesn't exist, the function prints `no such file or folder`.
 
 These are the possible values:
 
@@ -870,25 +852,23 @@ When the caller already has both paths, pass them straight to the file
 operations. The span overloads return the reason for failure without
 creating an exception.
 
-This function copies a file and returns its size, or -1 if that didn't work:
+This function returns the size of the copied file, or -1 on failure.
 
-```csharp no-sample
+<!-- sample: sdk/test/fixtures/temporarydocs/FileActions.cs backup -->
+```csharp
 static long Backup(string path, string copy)
 {
     if (File.GetInfo(path, out FileStatus status) != FileError.None)
         return -1;
-    FileError error =
-        File.Copy(path.AsSpan(), copy, overwrite: true);
+    FileError error = File.Copy(path.AsSpan(), copy, overwrite: true);
     return error == FileError.None ? status.Length : -1;
 }
-
-Console.WriteLine(Backup("work/notes.txt", "work/notes.bak"));
-Console.WriteLine(Backup("work/missing.txt", "work/missing.bak"));
 ```
 
 <div class="fs-alt"></div>
 
-```fsharp no-sample no-check reason="run by hand with SDK 0.27.0"
+<!-- sample: sdk/test/fixtures/temporarydocs/FileActions.fs backup -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
 let backup (path: string) (copy: string) =
     let mutable status = FileStatus()
     if File.GetInfo(path, &status) <> FileError.None then
@@ -897,15 +877,11 @@ let backup (path: string) (copy: string) =
         match File.Copy(path.AsSpan(), copy, overwrite = true) with
         | FileError.None -> status.Length
         | _ -> -1L
-
-Console.WriteLine(backup "work/notes.txt" "work/notes.bak")
-Console.WriteLine(backup "work/missing.txt" "work/missing.bak")
 ```
 
-```text
-6
--1
-```
+With the six-byte file, pass `"work/notes.txt"` and `"work/notes.bak"`
+to get 6. Pass `"work/missing.txt"` and `"work/missing.bak"` to get -1
+when the source is missing.
 
 With paths supplied by the caller, 100 calls left 0 bytes behind.
 On a Mac with a newer build than SDK 0.27.0, successful calls to
@@ -938,10 +914,9 @@ See also the [`File` reference](../../reference/library/file.html).
 
 This section is for people working on zero-csharp itself, not for SDK projects.
 
-This section is for people working on zero-csharp itself.
-
 - The code is in `lib/File.cs`, and in `lib/TextStreams.cs` for the readers and writers. Run
-  `sdk/test/run.sh temporary_docs` for the first example and `MessageLength`.
+  `sdk/test/run.sh temporary_docs` for `Messages` and `FileActions`, and
+  `sdk/test/run.sh temporary_streams` for the readers and writers.
 - The C functions come from `dos/runtime.c`, `efi/machine.c` and `cx16/runtime.c` on DOS, UEFI
   and the Commander X16. On the microcontrollers picolibc's go through `arm/semihost.c` to the
   host. A program built for a real Pico 2 (`arm/rp2350.c`) has no files.
@@ -950,8 +925,7 @@ This section is for people working on zero-csharp itself.
   UTF-16.
 - `./run.sh --wasm` runs wasmtime with `--dir=.`, as `dotnet run` does.
 
-This section is for people working on zero-csharp itself. The code is in `lib/File.cs` and
-`lib/FileSystemInfo.cs`. `samples/Directories.cs` and `samples/Files.fs` test these calls.
+File status comes from `lib/FileSystemInfo.cs`. `samples/Directories.cs` and `samples/Files.fs` test these calls.
 `sdk/test/run.sh temporary_file_operations` runs the temporary examples
 with optimization on and off, including overwrite failures and a check
 that `Refresh()` notices a move.

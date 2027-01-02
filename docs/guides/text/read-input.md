@@ -19,37 +19,46 @@ Two related tasks have pages of their own:
 ## Read a line
 
 `Console.ReadLine()` waits for the user to press Enter and returns the line as a string.
-`Console.Read()` returns one character. This example uses both:
+Import `System` and call this function once for each answer. It returns
+`false` when the input ends. A [temporary scope](../../memory/temporary/temporary-scopes.html)
+frees the line, its trimmed copy and the greeting when the function returns.
 
-<!-- sample: samples/Keys.cs read -->
+<!-- sample: sdk/test/fixtures/temporaryconsole/Program.cs ask -->
 ```csharp
-Console.Write("Your name? ");
-string? name = Console.ReadLine();
-Console.WriteLine($"Hello, {name}.");
-int c = Console.Read();
-Console.WriteLine($"Read: {(char)c}");
+static bool Greet()
+{
+    using var scope = Temporary.Open();
+    Console.Write("Your name? ");
+    string? name = Console.ReadLine();
+    if (name == null) return false;
+    Console.WriteLine($"Hello, {name.Trim()}!");
+    return true;
+}
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Keys.fs read -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-Console.Write("Your name? ")
-let name = Console.ReadLine()
-printfn "Hello, %s." name
-let c = Console.Read()
-printfn "Read: %c" (char c)
+<!-- sample: sdk/test/fixtures/temporaryconsole/Program.fs ask -->
+```fsharp no-check reason="the temporary_console SDK test builds and runs it"
+let greet () =
+    use scope = Temporary.Open()
+    Console.Write("Your name? ")
+    let name = Console.ReadLine()
+    if isNull name then false
+    else
+        Console.WriteLine("Hello, " + name.Trim() + "!")
+        true
 ```
 
-Give it two lines of input, `Ada` and `x`, from a file. It prints:
+Give it two lines of input, `Ada` and `x`, from a file. One call prints
+the greeting and leaves the second line for the next read.
 
 ```text
-Your name? Hello, Ada.
-Read: x
+Your name? Hello, Ada!
 ```
 
-The answers aren't in the output because the terminal shows only what somebody types into it, and
-here nobody did.
+`Console.Read()` reads a single character. If you call it after the
+greeting, it reads `x`.
 
 Every line of input ends with a **line ending**, which is what the Enter key sends. `ReadLine`
 reads the line ending too, but leaves it out of the string. That is why the `Read` after it returns
@@ -72,11 +81,10 @@ that in every loop that reads input, because otherwise the loop never stops.
 
 ## Read many lines without using more memory
 
-Each `Console.ReadLine()` creates a new string. In .NET the garbage collector removes strings you
-no longer use. A program built in [zero mode](../../reference/glossary.html#zero-mode) has no
-garbage collector, so by default every string stays in memory until the program ends. For a few
-answers that doesn't matter. A program that reads lines for hours should not create a string for
-each one.
+Each `Console.ReadLine()` creates a string. In
+[zero mode](../../reference/glossary.html#zero-mode), use a temporary scope
+per line as above to free it promptly. For a long stream of input you can
+also avoid creating the string in the first place.
 
 The library's [`In`](../../reference/library/in.html) class solves this. You make one buffer, which is a
 fixed space for some characters, and `In.ReadLine(buffer)` puts each line into it. The next line is
@@ -242,29 +250,36 @@ The tutorial builds a whole quiz on this loop, starting at
 
 Some input isn't text, for example an image that another program sends. `In.Read` fills a span with
 bytes exactly as they arrive. It returns how many bytes it put there, and 0 at the end of the input.
-This loop reads everything in pieces of 7 bytes. `Take` stands for whatever you do with a byte:
+Pass a reusable buffer to this function. It returns the number of bytes read,
+or `-1` for an empty buffer. For example, a seven-byte buffer takes at least
+two reads to count ten bytes. The function creates no strings or arrays.
 
-<!-- sample: samples/Pipe.cs read -->
+<!-- sample: sdk/test/fixtures/temporarydocs/UserInput.cs bytes -->
 ```csharp
-Span<byte> chunk = stackalloc byte[7];
-int count;
-while ((count = In.Read(chunk)) > 0)
+static long CountBytes(Span<byte> chunk)
 {
-    for (int i = 0; i < count; i++)
-        Take(chunk[i]);
+    if (chunk.IsEmpty) return -1;
+    long total = 0;
+    int count;
+    while ((count = In.Read(chunk)) > 0)
+        total += count;
+    return total;
 }
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Pipe.fs read -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let chunk: byte[] = Array.zeroCreate 7
-let mutable count = In.Read(Span<byte>(chunk))
-while count > 0 do
-    for i in 0 .. count - 1 do
-        take chunk[i]
-    count <- In.Read(Span<byte>(chunk))
+<!-- sample: sdk/test/fixtures/temporarydocs/UserInput.fs bytes -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+let countBytes (chunk: Span<byte>) =
+    if chunk.IsEmpty then -1L
+    else
+        let mutable total = 0L
+        let mutable count = In.Read(chunk)
+        while count > 0 do
+            total <- total + int64 count
+            count <- In.Read(chunk)
+        total
 ```
 
 `In.Read` may return fewer bytes than the span can hold although more are still to come. So don't
@@ -304,40 +319,67 @@ A menu should react when the user presses `q`, without waiting for Enter. `Conso
 do that, because it returns only after Enter. `Console.ReadKey` returns as soon as a key is pressed.
 It works as in .NET, and it works on every target.
 
-This loop prints what it learns about each key, until the user presses `q`:
+Call `ReadKeys` to print each key until the user presses `q`. The SDK
+can't check `ConsoleKeyInfo.Modifiers` inside `Temporary.Open()` in 0.30.0
+(`ZERO036`). Read the values first, then open a temporary scope for the
+formatted output of just one key.
 
-<!-- sample: samples/Keys.cs readkey -->
+<!-- sample: sdk/test/fixtures/temporarydocs/UserInput.cs keys -->
 ```csharp
-while (true)
+static int Has(ConsoleKeyInfo key, ConsoleModifiers modifier)
 {
-    ConsoleKeyInfo key = Console.ReadKey(intercept: true);
-    if (key.KeyChar == 'q')
-        break;
-    Console.WriteLine($"key {(int)key.Key,3} char {(int)key.KeyChar,4} "
-        + $"shift {Has(key, ConsoleModifiers.Shift)} "
-        + $"alt {Has(key, ConsoleModifiers.Alt)} "
-        + $"ctrl {Has(key, ConsoleModifiers.Control)}");
+    return (key.Modifiers & modifier) != 0 ? 1 : 0;
+}
+
+static void PrintKey(ConsoleKeyInfo key)
+{
+    int shift = Has(key, ConsoleModifiers.Shift);
+    int alt = Has(key, ConsoleModifiers.Alt);
+    int ctrl = Has(key, ConsoleModifiers.Control);
+    int code = (int)key.Key;
+    int character = key.KeyChar;
+    using var scope = Temporary.Open();
+    Console.Write($"key {code,3} char {character,4} ");
+    Console.WriteLine($"shift {shift} alt {alt} ctrl {ctrl}");
+}
+
+static void ReadKeys()
+{
+    while (true)
+    {
+        ConsoleKeyInfo key = Console.ReadKey(intercept: true);
+        if (key.KeyChar == 'q') return;
+        PrintKey(key);
+    }
 }
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Keys.fs readkey -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-let rec readKeys () =
-    let key = Console.ReadKey(true)
-    if key.KeyChar <> 'q' then
-        printfn "key %3d char %4d shift %d alt %d ctrl %d"
-            (int key.Key) (int key.KeyChar)
-            (has key ConsoleModifiers.Shift) (has key ConsoleModifiers.Alt)
-            (has key ConsoleModifiers.Control)
-        readKeys ()
-readKeys ()
+<!-- sample: sdk/test/fixtures/temporarydocs/UserInput.fs keys -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+let has (key: ConsoleKeyInfo) (modifier: ConsoleModifiers) =
+    if key.Modifiers &&& modifier <> enum 0 then 1 else 0
+
+let printKey (key: ConsoleKeyInfo) =
+    let shift = has key ConsoleModifiers.Shift
+    let alt = has key ConsoleModifiers.Alt
+    let ctrl = has key ConsoleModifiers.Control
+    let code = int key.Key
+    let character = int key.KeyChar
+    use scope = Temporary.Open()
+    Console.Write($"key {code,3} char {character,4} ")
+    Console.WriteLine($"shift {shift} alt {alt} ctrl {ctrl}")
+
+let readKeys () =
+    let mutable key = Console.ReadKey(true)
+    while key.KeyChar <> 'q' do
+        printKey key
+        key <- Console.ReadKey(true)
 ```
 
-`Has` (`has` in F#) is a small function in the sample. It returns 1 if Shift, Alt or Control was
-held down with the key, by looking at `key.Modifiers`. Press Shift+Z, the Up arrow and F1, and the
-loop prints:
+`Has` returns 1 for each modifier held down with the key. Press Shift+Z,
+the Up arrow and F1 to get these lines.
 
 ```text
 key  90 char   90 shift 1 alt 0 ctrl 0
@@ -402,5 +444,5 @@ This section is for people working on zero-csharp itself, not for SDK projects.
 - Input from a file works with every target's flag: `./run.sh --wasm Quiz < answers.txt`,
   `./run.sh --dos Quiz < answers.txt`.
 
-- The example is in `samples/Keys.cs` and `samples/Keys.fs`. `test.sh` gives it its keys from
-  `tests/input/Keys.txt`.
+- `sdk/test/run.sh temporary_console` checks the greeting in C# and F#.
+- `sdk/test/run.sh temporary_docs` checks the key loop and byte count in `UserInput.cs` and `UserInput.fs`.

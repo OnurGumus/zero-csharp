@@ -1,6 +1,26 @@
 open System
 open System.Globalization
 
+// docs:film
+let showFilm () =
+    let start = DateTime(2026, 12, 24, 22, 30, 0)
+    let finish = start.AddHours(3.0)
+    let duration = finish - start
+    use scope = Temporary.Open()
+    Console.WriteLine(finish.ToString("yyyy-MM-dd HH:mm"))
+    Console.WriteLine(duration.ToString())
+// docs:end
+
+// docs:compare
+let compareStarts () =
+    let oslo = DateTimeOffset(2026, 6, 1, 9, 0, 0, TimeSpan.FromHours(2.0))
+    let tokyo = DateTimeOffset(2026, 6, 1, 9, 0, 0, TimeSpan.FromHours(9.0))
+    Console.WriteLine(DateTimeOffset.Compare(tokyo, oslo) < 0)
+    let gap = oslo - tokyo
+    use scope = Temporary.Open()
+    Console.WriteLine(gap.ToString())
+// docs:end
+
 // docs:formats
 let printDate (day: DateTime) (culture: CultureInfo) =
     use scope = Temporary.Open()
@@ -96,6 +116,8 @@ let main _ =
     let now = CalendarTime.FromUnixMilliseconds(1772719629045L)
     let mutable before = 0L
     for i in 0 .. 100 do
+        showFilm ()
+        compareStarts ()
         printDate day german
         printMeeting meeting due start length
         printCustom day rules

@@ -16,11 +16,35 @@ To measure how long some code takes, see [Measure how long something takes](#mea
 
 A film starts on 24 December at 22:30 and lasts three hours. When does it end?
 
-```csharp no-sample
-var start = new DateTime(2026, 12, 24, 22, 30, 0);
-DateTime end = start.AddHours(3);
-Console.WriteLine($"{end:yyyy-MM-dd HH:mm}");
-Console.WriteLine($"{end - start}");
+Import `System` and call this function. The date arithmetic uses values.
+Open a [temporary scope](../../memory/temporary/temporary-scopes-newer.html)
+for the two strings created by `ToString`. They are freed when the function
+returns. The scoped examples on this page need a native SDK newer than 0.27.0.
+
+<!-- sample: sdk/test/fixtures/temporarydates/Program.cs film -->
+```csharp
+static void ShowFilm()
+{
+    var start = new DateTime(2026, 12, 24, 22, 30, 0);
+    DateTime end = start.AddHours(3);
+    TimeSpan duration = end - start;
+    using var scope = Temporary.Open();
+    Console.WriteLine(end.ToString("yyyy-MM-dd HH:mm"));
+    Console.WriteLine(duration.ToString());
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydates/Program.fs film -->
+```fsharp no-check reason="the temporary_dates SDK test builds and runs it"
+let showFilm () =
+    let start = DateTime(2026, 12, 24, 22, 30, 0)
+    let finish = start.AddHours(3.0)
+    let duration = finish - start
+    use scope = Temporary.Open()
+    Console.WriteLine(finish.ToString("yyyy-MM-dd HH:mm"))
+    Console.WriteLine(duration.ToString())
 ```
 
 ```text
@@ -32,9 +56,8 @@ Console.WriteLine($"{end - start}");
 `TimeSpan`, which is a length of time. There is also `AddDays`, `AddMonths` and so on. If the day
 doesn't exist in the new month, `AddMonths` moves it back: 31 January plus one month is 28 February.
 
-These types are small values (structs), not objects, so calculating with them uses no extra memory. `Console.WriteLine($"...")`
-prints them without creating a string. `Console.WriteLine(end - start)` would create one, 62 bytes that stay in memory until
-the program ends.
+If you need the end time in another function, return the `DateTime` value.
+It does not depend on the strings used to display it.
 
 ## Choose the right type
 
@@ -62,11 +85,32 @@ Why not `DateTime` for the order? 09:00 in Oslo and 09:00 in Tokyo are two diffe
 `DateTime` stores only the 09:00. A `DateTimeOffset` also stores the distance from UTC, the
 world's reference time, so you can compare the two:
 
-```csharp no-sample
-var oslo = new DateTimeOffset(2026, 6, 1, 9, 0, 0, TimeSpan.FromHours(2));
-var tokyo = new DateTimeOffset(2026, 6, 1, 9, 0, 0, TimeSpan.FromHours(9));
-Console.WriteLine(tokyo < oslo);
-Console.WriteLine($"{oslo - tokyo}");
+<!-- sample: sdk/test/fixtures/temporarydates/Program.cs compare -->
+```csharp
+static void CompareStarts()
+{
+    var oslo = new DateTimeOffset(2026, 6, 1, 9, 0, 0,
+        TimeSpan.FromHours(2));
+    var tokyo = new DateTimeOffset(2026, 6, 1, 9, 0, 0,
+        TimeSpan.FromHours(9));
+    Console.WriteLine(tokyo < oslo);
+    TimeSpan gap = oslo - tokyo;
+    using var scope = Temporary.Open();
+    Console.WriteLine(gap.ToString());
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydates/Program.fs compare -->
+```fsharp no-check reason="the temporary_dates SDK test builds and runs it"
+let compareStarts () =
+    let oslo = DateTimeOffset(2026, 6, 1, 9, 0, 0, TimeSpan.FromHours(2.0))
+    let tokyo = DateTimeOffset(2026, 6, 1, 9, 0, 0, TimeSpan.FromHours(9.0))
+    Console.WriteLine(DateTimeOffset.Compare(tokyo, oslo) < 0)
+    let gap = oslo - tokyo
+    use scope = Temporary.Open()
+    Console.WriteLine(gap.ToString())
 ```
 
 ```text
@@ -74,36 +118,34 @@ True
 07:00:00
 ```
 
+The Tokyo start is seven hours earlier. In F#, the typed
+`DateTimeOffset.Compare` avoids the extra allocations made by the generic
+comparison in this loop on SDK 0.30.0.
+
 For an appointment in the future, save the time zone too. A country can change its distance from
 UTC before the day comes.
 
 ## Print a date
 
-Put the format after a colon inside `$"..."`, or pass it to `ToString`. Both .NET's one-letter
-formats and your own patterns work. In the examples below, `t` is 5 March 2026, 14:07:09 and 45
-milliseconds. `Is(name, actual, expected)` is the sample's own check that the second value equals
-the third, so the last text on each line is what you get:
+Pass a format to `ToString` or put it after the colon in an interpolated
+string. For 5 March 2026 at 14:07:09 and 45 milliseconds, these are the
+results with the invariant culture.
 
-<!-- sample: samples/Dates.cs formats -->
-```csharp
-Is("round trip", t.ToString("o"), "2026-03-05T14:07:09.0450000");
-Is("sortable", t.ToString("s"), "2026-03-05T14:07:09");
-Is("RFC 1123", t.ToString("R"), "Thu, 05 Mar 2026 14:07:09 GMT");
-Is("short date", t.ToString("d"), "03/05/2026");
-Is("long date", t.ToString("D"), "Thursday, 05 March 2026");
-Is("custom", t.ToString("yyyy-MM-dd HH:mm:ss.fff"), "2026-03-05 14:07:09.045");
-Is("names and 12 hours", t.ToString("dddd d MMMM, h:mm tt"),
-    "Thursday 5 March, 2:07 PM");
-Is("literals", t.ToString("'at' HH\\h"), "at 14h");
-```
+| Format | Text |
+|---|---|
+| `o` | `2026-03-05T14:07:09.0450000` |
+| `s` | `2026-03-05T14:07:09` |
+| `R` | `Thu, 05 Mar 2026 14:07:09 GMT` |
+| `d` | `03/05/2026` |
+| `D` | `Thursday, 05 March 2026` |
+| `yyyy-MM-dd HH:mm:ss.fff` | `2026-03-05 14:07:09.045` |
+| `dddd d MMMM, h:mm tt` | `Thursday 5 March, 2:07 PM` |
+| `'at' HH\h` | `at 14h` |
 
 ### Print dates in a loop
 
-Each `ToString` creates a string. When you need it only for one call,
-open a [temporary scope](../../memory/temporary/temporary-scopes-newer.html) inside
-the function that prints it. The scope frees the strings when the
-function returns. The scoped examples here need a native SDK build
-newer than 0.27.0.
+Open one temporary scope per date. A single scope around the loop would
+retain every formatted string until the loop ended.
 
 A program starts with the invariant culture, which uses English names.
 To print the long date in German, look up the
@@ -281,80 +323,24 @@ JSON's own rules and keeps a trailing `Z` as UTC.
 
 ## More with each type
 
-The following pieces come from the `Dates` sample. `Check(name, condition)` states that the
-condition is true, and `Is` compares two texts as before.
-
-**`DateTime`.** `DateTimeKind.Utc` marks the date as UTC:
-
-<!-- sample: samples/Dates.cs build -->
-```csharp
-DateTime landing = new DateTime(1969, 7, 20, 20, 17, 40, DateTimeKind.Utc);
-Check("parts", landing.Year == 1969 && landing.Month == 7
-    && landing.Day == 20 && landing.Hour == 20 && landing.Minute == 17);
-Check("day of the week", landing.DayOfWeek == DayOfWeek.Sunday);
-Check("day of the year", landing.DayOfYear == 201);
-Check("Kind", landing.Kind == DateTimeKind.Utc);
-
-DateTime later = landing.AddDays(1.5).AddMonths(6);
-Is("AddDays, AddMonths", later.ToString("o"), "1970-01-22T08:17:40.0000000Z");
-TimeSpan between = new DateTime(2026, 1, 1) - new DateTime(2000, 1, 1);
-Check("subtracting gives a TimeSpan", between.Days == 9497);
-```
-
-A result outside the years 1 to 9999 throws `ArgumentOutOfRangeException`.
-
-**`DateTimeOffset`.** Two values are equal when they are the same moment, even if their offsets
-differ:
-
-<!-- sample: samples/Dates.cs offsets -->
-```csharp
-DateTimeOffset meeting =
-    new DateTimeOffset(2026, 6, 1, 9, 0, 0, TimeSpan.FromHours(3));
-Is("with its offset", meeting.ToString("o"),
-    "2026-06-01T09:00:00.0000000+03:00");
-Is("the same instant in UTC", meeting.ToUniversalTime().ToString("o"),
-    "2026-06-01T06:00:00.0000000+00:00");
-Check("equal across offsets",
-    meeting == meeting.ToOffset(TimeSpan.FromHours(-5)));
-Check("Unix seconds", meeting.ToUnixTimeSeconds() == 1780293600
-    && DateTimeOffset.FromUnixTimeSeconds(1780293600) == meeting);
-```
-
-**`DateOnly` and `TimeOnly`.** Adding hours to a `TimeOnly` can go past midnight. `wrappedDays`
-tells you how many times it did:
-
-<!-- sample: samples/Dates.cs dateonly -->
-```csharp
-DateOnly due = new DateOnly(2026, 12, 24);
-Is("a date", due.ToString("o"), "2026-12-24");
-Check("days between",
-    due.DayNumber - new DateOnly(2026, 11, 28).DayNumber == 26);
-TimeOnly start = new TimeOnly(22, 30);
-TimeOnly end = start.Add(TimeSpan.FromHours(3), out int wrappedDays);
-Check("wraps past midnight", end == new TimeOnly(1, 30) && wrappedDays == 1);
-Check("IsBetween across midnight", new TimeOnly(23, 0).IsBetween(start, end));
-```
-
-**`TimeSpan`.** `FromHours(1, 30)` takes whole numbers and is exact. `FromHours(1.5)` takes a
-`double` and cuts off anything smaller than 100 nanoseconds. Both are as in .NET:
-
-<!-- sample: samples/Dates.cs timespan -->
-```csharp
-TimeSpan span = new TimeSpan(1, 2, 3, 4, 500);
-Is("constant", span.ToString(), "1.02:03:04.5000000");
-Is("general", span.ToString("g"), "1:2:03:04.5");
-Is("custom", span.ToString("hh\\:mm\\:ss"), "02:03:04");
-Check("exact from integers",
-    TimeSpan.FromHours(1, 30) == TimeSpan.FromMinutes(90));
-Check("multiply", span * 2 == new TimeSpan(2, 4, 6, 9));
-```
+- **`DateTime`** stores a date and time. `DateTimeKind.Utc` marks a UTC
+  value. Arithmetic outside years 1 through 9999 throws
+  `ArgumentOutOfRangeException`.
+- **`DateTimeOffset`** values are equal when they represent the same instant.
+  For example, 09:00 at +03:00 is 06:00 UTC. `ToUnixTimeSeconds` counts
+  seconds from the start of 1970 UTC.
+- **`DateOnly`** gives you a `DayNumber`. Subtract two day numbers to count
+  days between dates.
+- **`TimeOnly`** wraps at midnight. Adding three hours to 22:30 gives 01:30.
+  The `Add` overload with an `out` parameter reports one day crossed.
+- **`TimeSpan`** measures duration. `TimeSpan.FromHours(1, 30)` gives exactly
+  90 minutes. The `double` overload drops fractions smaller than 100 nanoseconds.
 
 ### Print a meeting time and a duration
 
-The calculations above work on values. Only the formatted strings need
-to be freed. Use the same scope for the strings you need together.
-Pass `meeting`, `due` and `start` from the examples above and a duration
-of three hours, `TimeSpan.FromHours(3)`.
+Use one scope for the strings you print together. For the output below,
+pass a meeting on 1 June 2026 at 09:00 with an offset of +03:00, a due date
+of 24 December 2026, a start time of 22:30 and a duration of three hours.
 
 <!-- sample: sdk/test/fixtures/temporarydates/Program.cs times -->
 ```csharp
@@ -405,26 +391,11 @@ database of the others, so asking for one by name throws `TimeZoneNotFoundExcept
 The time zone ID 'Asia/Tokyo' was not found on the local computer.
 ```
 
-You can make a zone with a fixed distance from UTC yourself. It can't have daylight saving time:
-
-<!-- sample: samples/Dates.cs zones -->
-```csharp
-TimeZoneInfo india = TimeZoneInfo.CreateCustomTimeZone(
-    "India", new TimeSpan(5, 30, 0), "India", "India Standard Time");
-DateTime noonUtc = new DateTime(2026, 1, 15, 12, 0, 0, DateTimeKind.Utc);
-Is("to a zone", TimeZoneInfo.ConvertTime(noonUtc, india).ToString("o"),
-    "2026-01-15T17:30:00.0000000");
-DateTime inIndia = new DateTime(2026, 1, 15, 17, 30, 0);
-Check("and back",
-    TimeZoneInfo.ConvertTimeToUtc(inIndia, india) == noonUtc);
-
-TimeSpan local = TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow);
-Check("Now is UtcNow plus the local offset",
-    Math.Abs((DateTime.Now - DateTime.UtcNow - local).TotalSeconds) < 2);
-```
-
-A time zone is an object of 64 bytes. Create it once and keep it, for example in a `static readonly` field. Converting a date
-with it creates nothing.
+For a fixed offset, create one `TimeZoneInfo` with `CreateCustomTimeZone`
+and reuse it. For example, with an offset of `TimeSpan.FromMinutes(330)`,
+`TimeZoneInfo.ConvertTime` converts noon UTC to 17:30 in India.
+`ConvertTimeToUtc` takes you back to noon. The conversions work on values.
+A fixed offset has no daylight saving rules.
 
 Where the program gets the local time zone:
 

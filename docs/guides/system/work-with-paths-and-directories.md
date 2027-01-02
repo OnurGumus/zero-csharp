@@ -13,20 +13,48 @@ list and delete directories with `Directory`. Both classes work as they do in .N
 
 ## Build the name of a backup file
 
-Say you want to save a copy of `logs/2026/today.txt` next to it, as `today.bak`. One call gives you
-the new path:
+Suppose you want to save a backup next to a log file. Join the folder and file
+name, remove redundant path segments, then replace the extension with `.bak`.
+Import `System` and `System.IO`.
 
-```csharp no-sample
-string original = "logs/2026/today.txt";
-string backup = Path.ChangeExtension(original, ".bak");
-Console.WriteLine(backup);
+SDK 0.30.0 rejects these `Path.Combine`, `Normalize` and `ChangeExtension`
+calls inside [`Temporary.Open()`](../../memory/temporary/temporary-scopes.html)
+with `ZERO036`. Use an [object scope](../../reference/glossary.html#object-scope)
+instead. The [caller](#run-the-examples) owns the arena. Print both paths
+before the scope frees the strings.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Folders.cs paths -->
+```csharp
+static void ShowPaths(Arena work, string folder, string name)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: all three strings are printed or used here.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        string path = Path.Combine(folder, name);
+        string clean = Path.Normalize(path);
+        Console.WriteLine(clean);
+        Console.WriteLine(Path.ChangeExtension(clean, ".bak"));
+    }
+}
 ```
 
-```text
-logs/2026/today.bak
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Folders.fs paths -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+[<Safety "All three strings are printed or used here">]
+let showPaths (work: Arena) (folder: string) (name: string) =
+    use scope = work.OpenObjectScope()
+    let path = Path.Combine(folder, name)
+    let clean = Path.Normalize(path)
+    Console.WriteLine(clean)
+    Console.WriteLine(Path.ChangeExtension(clean, ".bak"))
 ```
 
-In both languages, start the file with `using System.IO;` or `open System.IO`.
+With `logs/./old/..` and `today.txt` this prints `logs/today.txt` and
+`logs/today.bak` on Linux and macOS.
 
 Pass `null` instead of `".bak"` to remove the extension. An empty string removes the letters but
 keeps the dot: `b.txt` becomes `b.`.
@@ -43,38 +71,31 @@ A path has a directory, a name and an extension:
                 ----   GetExtension
 ```
 
-<!-- sample: samples/Paths.cs parts -->
+Pass a `ReadOnlySpan<char>` to get views into the original path. There's no
+new string to free. For `logs/today.txt` this prints `today.txt`, `today`,
+`.txt` and `logs` on separate lines. The string overloads return strings.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Folders.cs parts -->
 ```csharp
-// The parts of a path are slices of it: nothing is allocated.
-ReadOnlySpan<char> path = "logs/2026/today.txt";
-ReadOnlySpan<char> name = Path.GetFileName(path);      // today.txt
-ReadOnlySpan<char> stem =
-    Path.GetFileNameWithoutExtension(path);             // today
-ReadOnlySpan<char> extension = Path.GetExtension(path); // .txt
-ReadOnlySpan<char> folder = Path.GetDirectoryName(path); // logs/2026
+static void PrintParts(ReadOnlySpan<char> path)
+{
+    Console.Out.WriteLine(Path.GetFileName(path));
+    Console.Out.WriteLine(Path.GetFileNameWithoutExtension(path));
+    Console.Out.WriteLine(Path.GetExtension(path));
+    Console.Out.WriteLine(Path.GetDirectoryName(path));
+}
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Files.fs parts -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// A string path gives string results.
-let parts (path: string) =
-    let name: string = Path.GetFileName(path)
-    let stem = Path.GetFileNameWithoutExtension(path)
-    let extension = Path.GetExtension(path)
-    let folder = Path.GetDirectoryName(path)
-    name = "today.txt" && stem = "today"
-    && extension = ".txt" && folder = Path.Combine("logs", "2026")
+<!-- sample: sdk/test/fixtures/temporarydocs/Folders.fs parts -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+let printParts (path: ReadOnlySpan<char>) =
+    Console.Out.WriteLine(Path.GetFileName(path))
+    Console.Out.WriteLine(Path.GetFileNameWithoutExtension(path))
+    Console.Out.WriteLine(Path.GetExtension(path))
+    Console.Out.WriteLine(Path.GetDirectoryName(path))
 ```
-
-<div class="lang-text" data-lang="csharp">
-
-The path in this example is a `ReadOnlySpan<char>`: a view of text that already exists. The results
-are views of parts of that same text, so no new strings are made. If you pass a `string`, you get
-strings back.
-
-</div>
 
 A few cases that are easy to get wrong. They are the same in .NET:
 
@@ -87,50 +108,15 @@ A few cases that are easy to get wrong. They are the same in .NET:
 
 ## Join and tidy paths
 
-Use `Path.Combine` to put a name after a directory. It adds the separator (`/` or `\`) that the
-system uses:
-
-<!-- sample: samples/Paths.cs combine -->
-```csharp
-// Combine puts the system's separator between two paths, unless the
-// first ends with one; a rooted second path replaces the first.
-string log = Path.Combine("logs", "today.txt"); // logs/today.txt
-string other = Path.Combine("logs", "/tmp/x");   // /tmp/x
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Files.fs combine -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Combine puts the system's separator between two paths, unless the first
-// ends with one; a rooted second path replaces the first.
-let log = Path.Combine("logs", "today.txt") // logs/today.txt
-let other = Path.Combine("logs", "/tmp/x")   // /tmp/x
-```
-
-Look at the second line. `/tmp/x` is a **rooted** path: it starts at the top of the disk, not in the
+`Path.Combine` adds the system's separator between the parts when needed.
+For example, `/tmp/x` is a **rooted** path: it starts at the top of the disk, not in the
 current directory. `Combine` then ignores the first part. If the second part comes from a user, that
 may not be what you want. `Path.Join` keeps both parts: `Path.Join("a", "/b")` is `a/b`.
 
 `Combine` and `Join` accept two or three parts.
 
-`Normalize` cleans up a path that contains `.` (this directory) or `..` (the directory above):
-
-<!-- sample: samples/Paths.cs normalize -->
-```csharp
-// Normalize tidies a path from its text: "." goes, ".." takes the name
-// before it away, and separators become the system's.
-string tidy = Path.Normalize("logs/./old/../today.txt"); // logs/today.txt
-```
-
-<div class="fs-alt"></div>
-
-<!-- sample: samples/Files.fs normalize -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Normalize tidies a path from its text: "." goes, ".." takes the name
-// before it away, and separators become the system's.
-let tidy = Path.Normalize("logs/./old/../today.txt") // logs/today.txt
-```
+`Normalize` removes `.` (this directory) and resolves `..` (the directory
+above). In the backup example, `old/..` cancels out.
 
 `Normalize` works on the text only. If `link` is a symbolic link, a file that points to another
 place on the disk, then `link/..` can be a different directory from the one `Normalize` gives.
@@ -151,66 +137,105 @@ doesn't check that you can write there.
 
 ## Create and delete directories
 
-`Directory.CreateDirectory` creates a directory, and any directories above it that are missing:
+Call `Directory.CreateDirectory` with `logs/2026` to make both directories
+if they are missing. The SDK can't check this call in `Temporary.Open()`
+(`ZERO036`), so keep the result and its name in an object scope.
 
-<!-- sample: samples/Directories.cs create -->
+<!-- sample: sdk/test/fixtures/temporarydocs/Folders.cs create -->
 ```csharp
-// Missing parent directories are created too.
-DirectoryInfo logs = Directory.CreateDirectory("dirs.tmp/logs/2026");
+static void MakeFolder(Arena work, string path)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: the DirectoryInfo and its name stay in the scope.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        DirectoryInfo folder = Directory.CreateDirectory(path);
+        Console.WriteLine(folder.Name);
+    }
+}
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Files.fs create -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Missing parent directories are created too.
-let logs = Directory.CreateDirectory("dirs.tmp/logs/2026")
+<!-- sample: sdk/test/fixtures/temporarydocs/Folders.fs create -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+[<Safety "The DirectoryInfo and its name stay in the scope">]
+let makeFolder (work: Arena) (path: string) =
+    use scope = work.OpenObjectScope()
+    let folder = Directory.CreateDirectory(path)
+    Console.WriteLine(folder.Name)
 ```
 
 It returns a `DirectoryInfo`. Its `Name` is `2026`, its `FullName` is the absolute path and its
 `Parent` is the directory above. If the directory exists already, that is fine and nothing changes.
 
-`Directory.Delete` normally deletes only an empty directory. Ask for `recursive` to delete the
-contents as well:
+To remove an empty directory, pass a span to `Directory.Delete`. The result
+is a `FileError` value. No object scope is needed. For example, trying to
+remove `logs` while it still contains `2026` returns `FileError.NotEmpty`.
 
-<!-- sample: samples/Directories.cs delete -->
+<!-- sample: sdk/test/fixtures/temporarydocs/Folders.cs delete -->
 ```csharp
-// Delete with recursive: true deletes everything inside first.
-Directory.Delete("dirs.tmp", recursive: true);
+static FileError RemoveEmpty(string path)
+{
+    return Directory.Delete(path.AsSpan());
+}
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Files.fs delete -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Delete with recursive = true deletes everything inside first.
-Directory.Delete("dirs.tmp", recursive = true)
+<!-- sample: sdk/test/fixtures/temporarydocs/Folders.fs delete -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+let removeEmpty (path: string) =
+    Directory.Delete(path.AsSpan())
 ```
 
-If there is a symbolic link inside, the link is deleted and the place it points to is left alone.
+Only request recursive deletion if you also want to delete the contents.
+A symbolic link inside the directory is removed without deleting its target.
 
 `Directory.Move(from, to)` renames a directory, or moves it to another place on the same file
 system. `Directory.Exists` is true only for a directory, and `File.Exists` only for a file.
 
 ## List a directory
 
-`Directory.GetFiles` returns the files in a directory, and `GetDirectories` the directories in it:
+`Directory.GetFiles` returns file paths and `GetDirectories` returns directory
+paths. The SDK can't check either call in `Temporary.Open()` (`ZERO036`).
+Use an object scope to release the array and strings after printing each
+file name. Only the number of files leaves the scope.
 
-```csharp no-sample
-foreach (string file in Directory.GetFiles("logs"))
-    Console.WriteLine(file);
+<!-- sample: sdk/test/fixtures/temporarydocs/Folders.cs list -->
+```csharp
+static int ListFiles(Arena work, string path)
+{
+    Arena.ObjectScope scope;
+    // SAFETY: only the count leaves the scope.
+    unsafe { scope = work.OpenObjectScope(); }
+    using (scope)
+    {
+        string[] files = Directory.GetFiles(path);
+        foreach (string file in files)
+            Console.WriteLine(Path.GetFileName(file));
+        return files.Length;
+    }
+}
 ```
 
-With two files in `logs`, this prints, for example:
+<div class="fs-alt"></div>
 
-```text
-logs/two.txt
-logs/one.txt
+<!-- sample: sdk/test/fixtures/temporarydocs/Folders.fs list -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+[<Safety "Only the count leaves the scope">]
+let listFiles (work: Arena) (path: string) =
+    use scope = work.OpenObjectScope()
+    let files = Directory.GetFiles(path)
+    for file in files do
+        Console.WriteLine(Path.GetFileName(file))
+    files.Length
 ```
 
 Three things to know about the result:
 
-- Each path starts with what you passed in, here `logs`. Pass an absolute path to get absolute
+- Each path starts with what you passed in, such as `logs/2026`. Pass an absolute path to get absolute
   paths.
 - The order is whatever the system gives. Sort the array if the order matters.
 - Only this directory is listed, not the directories inside it.
@@ -218,69 +243,110 @@ Three things to know about the result:
 `GetFiles` creates an array and a string for every file. `EnumerateFiles` and `EnumerateDirectories`
 create no array and give you one path at a time.
 
+### Run the examples
+
+Put the functions above in one file and add this caller. Each call finishes
+before the next one uses the arena. The `finally` block releases the arena
+even if a file operation fails. In a fresh working directory the last two
+lines are `2026` and `0` because the new folder is empty.
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Folders.cs run -->
+```csharp
+static void Run()
+{
+    Arena work = Arena.Create(4096);
+    try
+    {
+        ShowPaths(work, "logs/./old/..", "today.txt");
+        PrintParts("logs/today.txt");
+        MakeFolder(work, "logs/2026");
+        Console.WriteLine(ListFiles(work, "logs/2026"));
+    }
+    finally
+    {
+        // SAFETY: all calls using the arena have finished.
+        unsafe { work.Destroy(); }
+    }
+}
+
+Run();
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/temporarydocs/Folders.fs run -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+[<Safety "All calls using the arena finish before it is destroyed">]
+let run () =
+    let work = Arena.Create(4096un)
+    try
+        showPaths work "logs/./old/.." "today.txt"
+        printParts ("logs/today.txt".AsSpan())
+        makeFolder work "logs/2026"
+        Console.WriteLine(listFiles work "logs/2026")
+    finally
+        work.Destroy()
+
+run ()
+```
+
 ### List a large directory without creating strings
 
-A native Zero program has no garbage collector, so the strings from `GetFiles` normally stay in
-memory until the program ends. That matters if you list a directory again and again, or if it holds
-very many files. `Directory.Enumerate` reads one entry at a time and reuses the same memory for each
-name.
+`Directory.Enumerate` reuses one buffer for the names. This function counts
+regular files, skipping directories and links. Check `Error` on the same
+enumerator that called `MoveNext` so a read error halfway through returns
+`-1` instead of a partial count.
 
-This example counts files and directories, and looks for a file called `snö☃.txt`. The sample
-created `dirs.tmp` with two files and one directory in it:
-
-<!-- sample: samples/Directories.cs enumerate -->
+<!-- sample: sdk/test/fixtures/temporarydocs/Folders.cs enumerate -->
 ```csharp
-// Enumerate lists a directory for foreach: each entry's name (a span,
-// good until the next entry) and kind, without "." and "..".
-int files = 0, folders = 0;
-bool sawSnow = false;
-DirectoryEntries entries = Directory.Enumerate("dirs.tmp");
-foreach (DirectoryEntry entry in entries)
+static int CountFiles(string path)
 {
-    if (entry.IsDirectory)
-        folders++;
-    else if (entry.IsFile)
-        files++;
-    sawSnow |= entry.Name.SequenceEqual("snö☃.txt".AsSpan());
+    int count = 0;
+    DirectoryEntries entries = Directory.Enumerate(path);
+    try
+    {
+        while (entries.MoveNext())
+            if (entries.Current.IsFile) count++;
+        return entries.Error == FileError.None ? count : -1;
+    }
+    finally
+    {
+        entries.Dispose();
+    }
 }
 ```
 
 <div class="fs-alt"></div>
 
-<!-- sample: samples/Files.fs enumerate -->
-```fsharp no-check reason="a zero program: the SDK tests build and run it"
-// Enumerate lists a directory for a for loop: each entry's name (a span,
-// good until the next entry) and kind, without "." and "..".
-let mutable files = 0
-let mutable folders = 0
-let mutable sawSnow = false
-for entry in Directory.Enumerate("dirs.tmp") do
-    if entry.IsDirectory then folders <- folders + 1
-    elif entry.IsFile then files <- files + 1
-    sawSnow <- sawSnow || entry.Name.SequenceEqual("snö☃.txt".AsSpan())
+<!-- sample: sdk/test/fixtures/temporarydocs/Folders.fs enumerate -->
+```fsharp no-check reason="the temporary_docs SDK test builds and runs it"
+let countFiles (path: string) =
+    let mutable count = 0
+    let mutable entries = Directory.Enumerate(path)
+    try
+        while entries.MoveNext() do
+            if entries.Current.IsFile then count <- count + 1
+        if entries.Error = FileError.None then count else -1
+    finally
+        entries.Dispose()
 ```
 
-At the end, `files` is 2, `folders` is 1 and `sawSnow` is `true`.
-
-`entry.Name` is only valid until the loop goes to the next entry, because the next name is written
-over it. To keep a name, make a string from it. `Path.Combine("dirs.tmp", entry.Name)` in C# gives
+`entries.Current.Name` is only valid until the next `MoveNext` because the
+next name overwrites it. To keep a name, make a string from it.
+`Path.Combine(path, entries.Current.Name)` in C# gives
 the whole path as a new string. `Str.ToArenaString` puts the string in an
 [arena](../../reference/glossary.html#arena), a block of memory that you free yourself.
 
 `IsFile`, `IsDirectory` and `IsSymbolicLink` tell you what an entry is. A symbolic link to a
 directory counts as a link, not as a directory.
 
-`foreach` (or `for` in F#) closes the directory at the end. If you call `Enumerate` without looping
-over the result, call `Dispose` on it yourself.
-
-You can't use `GetFiles` or `GetDirectories` inside a
-[temporary scope](../../reference/glossary.html#temporary-scope) (`Temporary.Open()`), because the
-SDK can't check these calls. See
-[Read and write files](read-and-write-files.html#list-a-directory).
+When you call `MoveNext` yourself, close the directory in `finally`.
+A `foreach` loop (`for` in F#) takes ownership of the enumerator and
+closes it for you.
 
 ## When something goes wrong
 
-The methods that take a string throw, as in .NET. [Catch the exception](../../errors/recover-from-errors.html)
+The string overloads of `GetFiles`, `Delete`, `CreateDirectory` and `Move` throw on failure. [Catch the exception](../../errors/recover-from-errors.html)
 if your program should go on. If nothing catches it, the program ends.
 
 | Mistake | Exception |
@@ -290,18 +356,10 @@ if your program should go on. If nothing catches it, the program ends.
 | creating a directory where a file has that name | `IOException`: `The file '...' already exists.` |
 | moving a directory to a name that is taken | `IOException`: `The file '...' already exists.` |
 
-If you expect a failure, you can also get it as a value. Pass the path as a span, and `Delete`,
-`CreateDirectory`, `Move` and `SetCurrentDirectory` return a `FileError` and don't throw:
-
-```csharp no-sample
-FileError error = Directory.Delete("logs".AsSpan());
-if (error == FileError.NotEmpty)
-    Console.WriteLine("logs still has files in it");
-```
-
-`Directory.Enumerate` doesn't throw either. If it can't read the directory, the loop runs zero times
-and the `Error` property of what it returned says why: `NotFound`, `NotADirectory` or
-`AccessDenied`.
+To handle expected failures as values, use the span overloads of `Delete`,
+`CreateDirectory`, `Move` and `SetCurrentDirectory`. They return a `FileError`,
+as in `RemoveEmpty` above. `Directory.Enumerate` reports failures such as
+`NotFound`, `NotADirectory` or `AccessDenied` through `Error`.
 
 ## The current directory
 
@@ -334,6 +392,6 @@ See also: [Read and write files](read-and-write-files.html), and the
 
 ## In the zero-csharp repository
 
-This section is for people working on zero-csharp itself, not for SDK projects. The examples come
-from `samples/Paths.cs`, `samples/Directories.cs` and `samples/Files.fs`. `./run.sh --wasm` gives
-the program access to the directory you run it from.
+Run `sdk/test/run.sh temporary_docs` to test `Folders.cs` and `Folders.fs`
+in `sdk/test/fixtures/temporarydocs/`. For the repository samples,
+`./run.sh --wasm` gives the program access to the directory you run it from.

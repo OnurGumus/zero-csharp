@@ -20,11 +20,11 @@ static class Program
     // docs:end
 
     // docs:edit
-    static void Edit()
+    static void Edit(string path)
     {
         Span<byte> start = stackalloc byte[6];
         using var scope = Temporary.Open();
-        using var file = new FileStream(Name, FileMode.Create);
+        using var file = new FileStream(path, FileMode.Create);
         file.Write("0123456789"u8);
         file.Position = 4;
         file.Write("--"u8);
@@ -34,10 +34,10 @@ static class Program
     // docs:end
 
     // docs:append
-    static void AddRecord(ReadOnlySpan<byte> record)
+    static void AddRecord(string path, ReadOnlySpan<byte> record)
     {
         using var scope = Temporary.Open();
-        using var file = new FileStream(Name, FileMode.Append);
+        using var file = new FileStream(path, FileMode.Append);
         file.Write(record);
     }
     // docs:end
@@ -112,6 +112,7 @@ static class Program
         return reader.ReadToEnd() == text;
     }
 
+    // docs:first-byte
     static int FirstByte(string path)
     {
         using var scope = Temporary.Open();
@@ -119,6 +120,7 @@ static class Program
                 out var stream, out _, 64)) return -1;
         using (stream) return stream.ReadByte();
     }
+    // docs:end
 
 #if OUTPUT
     static FileStream? BadOpen(string path)
@@ -254,10 +256,10 @@ static class Program
         Read(outer, false);
         return outer.Saved.Length;
 #else
-        Edit();
+        Edit(Name);
         if (FirstByte(Name) != 48 || FirstByte("missing.tmp") != -1) return 12;
         if (File.ReadAllText(Name) != "0123--6789") return 1;
-        AddRecord("one\n"u8);
+        AddRecord(Name, "one\n"u8);
         if (File.ReadAllText(Name) != "0123--6789one\n") return 5;
         PrintLog(Name);
         byte[] word = new byte[5];
@@ -292,8 +294,8 @@ static class Program
         }
         for (int i = 0; i < 10; i++)
         {
-            Edit();
-            AddRecord("one\n"u8);
+            Edit(Name);
+            AddRecord(Name, "one\n"u8);
             PrintLog(Name);
         }
         if (GC.GetTotalAllocatedBytes() != before) return 4;
