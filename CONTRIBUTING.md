@@ -50,7 +50,7 @@ Windows) are untested and still use zerolib instead of zerocore.
 
 ## How build.sh builds
 
-`zerocore/` and `lib/` are each compiled once into an IL assembly, and each sample references them:
+The basic build compiles `zerocore/` and `lib/` to IL and references them from each sample.
 
 ```bash
 F="--langversion preview --compiler-feature updated-memory-safety-rules"
@@ -71,6 +71,17 @@ way into `bin/libs/<folder>.dll` and referenced by every sample.
 - A library and the programs using it must be built against the same core library.
 - The core library must be named `System.Private.CoreLib`, and builds against it need `--no-reflection`
   and an `-i` for each `[DllImport]` library. [`zerocore/README.md`](zerocore/README.md) explains why.
+
+For a C# sample with an explicit `try`, `build.sh` also runs the SDK's exception rewriter
+(`sdk/ZeroCSharp.Bitcode`, requires the .NET SDK 10 or newer). Try
+`./build.sh FirstPort` and `./run.sh FirstPort try`. On desktop targets bflat compiles a small
+entry point that calls the rewritten assembly. NativeAOT-LLVM takes the rewritten IL directly.
+
+The rewriter needs a matching runtime. `bin/handlers/` holds the `ZERO_SDK` builds of zerocore
+and BflatLib, along with copies of the libraries with their handlers rewritten. Samples with
+only implicit cleanup from `foreach` or `using` keep the smaller runtime. GPU programs and
+the `Arena`, `Guards` and `Catches` tests use raw bflat semantics. Calling bflat directly also skips
+the rewrite. See [exception handling](docs/errors/without-catch-blocks.md).
 
 On top of that, `build.sh` passes `-Os --no-pie` and strips Tiny, gives Simd, Kernels and Llama
 `-m x86-64-v3` (x64) or `-m dotprod` (arm64), since zero mode has no run-time CPU detection, and links

@@ -1540,6 +1540,15 @@ public static class Program
         Check("async void", s_voidCount == 2);
         End("Odds and ends");
 
+        await CancellationAndTimers(small, runDidntWait);
+        await ExceptionsAndThreads(small);
+        return s_failures;
+    }
+
+    // Each step shares the dispatcher's stack with the methods it calls.
+    // Keep the generated cleanup handlers out of the step that recurses.
+    static async Task CancellationAndTimers(bool small, bool runDidntWait)
+    {
         // docs:cancel
         // A delay of 10 s, canceled after 20 ms: SuppressThrowing makes the
         // await return (a plain await would end the program).
@@ -1550,7 +1559,7 @@ public static class Program
             Console.WriteLine($"canceled: {pause.IsCanceled}");
         }
         // docs:end
-        start = Clock.Monotonic;
+        long start = Clock.Monotonic;
         using (var cts = new CancellationTokenSource(20))
         {
             Task pause = Task.Delay(10_000, cts.Token);
@@ -1877,7 +1886,11 @@ public static class Program
             Check("AsTask of a reused task is a copy", await kept && await timer.WaitForNextTickAsync());
         }
         End("No allocation per wait");
+    }
 
+    static async Task ExceptionsAndThreads(bool small)
+    {
+        long start;
         // A throw in an async method faults its task; awaiting throws it again.
         Task late = FailLate("late");
         Check("a throw after an await doesn't happen at the call", !late.IsCompleted);
@@ -2218,7 +2231,5 @@ public static class Program
         Out.Line($"  {perYield} ns per await Task.Yield, {perSyncCall} ns per call of an async method that doesn't wait");
         Check("total", total == rounds * (rounds + 1) / 2);
         End("Cost");
-
-        return s_failures;
     }
 }

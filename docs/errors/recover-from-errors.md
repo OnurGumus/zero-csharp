@@ -557,5 +557,6 @@ This section is for people working on zero-csharp itself, not for SDK projects.
 
 The rewriter is `sdk/ZeroCSharp.Bitcode/ExceptionRegions.cs`, its runtime part `lib/ExceptionRegion.cs`, and the
 jump itself zerocore's `Runtime/Catch.cs`. The examples on this page are `sdk/test/fixtures/cserrors` and
-`fserrors` (`sdk/test/run.sh exception_examples`). `samples/` is built by bflat directly, without the rewriter, so
-the samples use `Catch.Run`.
+`fserrors` (`sdk/test/run.sh exception_examples`). For C# samples with an explicit `try`, `build.sh` runs the
+same rewriter. `./build.sh SmallHandlers` and `./run.sh SmallHandlers` test a typed `catch` and `finally`.
+[GPU samples and three low-level tests](without-catch-blocks.html) keep the direct bflat behavior.

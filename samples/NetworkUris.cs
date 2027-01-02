@@ -6,8 +6,6 @@ public static class Program
 {
     public static int Main()
     {
-        // The groups use nested scopes and Catch.Run callbacks, which the SDK
-        // cannot yet verify inside Temporary.Open().
         // Reuse one explicit arena so the cases also fit on the R4.
         var scratch = Arena.Create();
         int status = CheckGroups(scratch);
@@ -127,12 +125,12 @@ public static class Program
         if (idn.GetComponents(UriComponents.NormalizedHost, UriFormat.UriEscaped)
             != "bücher.example") return false;
         var relative = new Uri("a%2Fb c", UriKind.Relative);
-        return relative.GetComponents(UriComponents.SerializationInfoString,
-                UriFormat.UriEscaped) == "a%2Fb%20c" &&
-            Catch.Run(() => relative.GetComponents(UriComponents.Path,
-                UriFormat.Unescaped)) is InvalidOperationException &&
-            Catch.Run(() => u.GetComponents(UriComponents.Path,
-                (UriFormat)4)) is ArgumentOutOfRangeException;
+        if (relative.GetComponents(UriComponents.SerializationInfoString,
+                UriFormat.UriEscaped) != "a%2Fb%20c") return false;
+        try { relative.GetComponents(UriComponents.Path, UriFormat.Unescaped); return false; }
+        catch (InvalidOperationException) { }
+        try { u.GetComponents(UriComponents.Path, (UriFormat)4); return false; }
+        catch (ArgumentOutOfRangeException) { return true; }
     }
 
     static bool SameScheme()
@@ -157,12 +155,14 @@ public static class Program
         if (path.IsAbsoluteUri || path.OriginalString != "../c%2Fd%20x?z#f" ||
             new Uri(origin, path).AbsoluteUri != target.AbsoluteUri) return false;
         var other = new Uri("https://h:444/a");
+        try { path.MakeRelativeUri(origin); return false; }
+        catch (InvalidOperationException) { }
+        try { origin.MakeRelativeUri(null!); return false; }
+        catch (ArgumentNullException) { }
         return object.ReferenceEquals(other, origin.MakeRelativeUri(other)) &&
             origin.MakeRelativeUri(new Uri("https://h/a/b/")).OriginalString == "./" &&
             origin.MakeRelativeUri(new Uri("https://h/a/b/x:y")).OriginalString == "./x:y" &&
-            origin.MakeRelativeUri(origin).OriginalString == "?q#old" &&
-            Catch.Run(() => path.MakeRelativeUri(origin)) is InvalidOperationException &&
-            Catch.Run(() => origin.MakeRelativeUri(null!)) is ArgumentNullException;
+            origin.MakeRelativeUri(origin).OriginalString == "?q#old";
     }
 
     static bool Identity()
@@ -308,6 +308,10 @@ public static class Program
     static bool PortsAndNulls()
     {
         var there = new Uri("ldap://host/a");
+        try { _ = new Uri(there, (Uri)null!); return false; }
+        catch (ArgumentNullException) { }
+        try { _ = new Uri(null!, there); return false; }
+        catch (ArgumentNullException) { }
         return there.Port == 389 && there == new Uri("ldap://host:389/a") &&
             new Uri("net.tcp://host:808/a").AbsoluteUri == "net.tcp://host/a" &&
             new Uri("ssh://host/a").Port == -1 &&
@@ -319,9 +323,7 @@ public static class Program
             new Uri(there, "\u2003").AbsolutePath == "/%E2%80%83" &&
             // A private-use character shows in a query, not in a path.
             new Uri("https://h/\ue000?\ue000").ToString() ==
-                "https://h/%EE%80%80?\ue000" &&
-            Catch.Run(() => new Uri(there, (Uri)null!)) is ArgumentNullException &&
-            Catch.Run(() => new Uri(null!, there)) is ArgumentNullException;
+                "https://h/%EE%80%80?\ue000";
     }
 
     static bool Builder()
@@ -357,8 +359,9 @@ public static class Program
         if (!b.Uri.IsLoopback ||
             b.Uri.AbsoluteUri != "https://a%40b:x%2Fy@localhost/a%20b#new")
             return false;
-        return Catch.Run(() => b.Host = "bad/host") is ArgumentException &&
-            Catch.Run(() => new UriBuilder(b.Scheme, b.Host, b.Port, b.Path, "bad"))
-                is ArgumentException;
+        try { b.Host = "bad/host"; return false; }
+        catch (ArgumentException) { }
+        try { _ = new UriBuilder(b.Scheme, b.Host, b.Port, b.Path, "bad"); return false; }
+        catch (ArgumentException) { return true; }
     }
 }

@@ -51,8 +51,11 @@ public static class Program
         Check($"{text} is 0x{expected:X4}, got 0x{BitConverter.HalfToUInt16Bits(value):X4}", BitConverter.HalfToUInt16Bits(value) == expected);
 
     // Whether body throws a TException with this message.
-    static bool Throws<TException>(Action body, string message) where TException : Exception =>
-        Catch.Run(body) is TException e && e.Message == message;
+    static bool Throws<TException>(Action body, string message) where TException : Exception
+    {
+        try { body(); return false; }
+        catch (TException e) { return e.Message == message; }
+    }
 
     // Text the optimizer can't see through.
     static bool s_never;
@@ -73,12 +76,18 @@ public static class Program
     static T Read<T>(string text) where T : IParsable<T> => T.Parse(text, null);
     static T Read<T>(ReadOnlySpan<char> text) where T : ISpanParsable<T> => T.Parse(text, null);
 
+    static bool RejectsNullString()
+    {
+        try { Read<string>(null!); return false; }
+        catch (ArgumentNullException e) { return e.ParamName == "s"; }
+    }
+
     public static int Main()
     {
         if (!Read<bool>(" \tTrUe\0") || Read<bool>("FALSE".AsSpan()) ||
             bool.TryParse("yes", out _) || bool.TryParse(null, out _) ||
             Read<string>("word") != "word" || Read<string>("abc".AsSpan(1)) != "bc" ||
-            Catch.Run(() => Read<string>(null!)) is not ArgumentNullException { ParamName: "s" }) return 1;
+            !RejectsNullString()) return 1;
         s_never = false;
 
         // docs:integers

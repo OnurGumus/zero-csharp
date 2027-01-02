@@ -7,16 +7,35 @@ public static class Program
     static T FromBytes<T>(ReadOnlySpan<byte> text) where T : IUtf8SpanParsable<T> =>
         T.Parse(text, null);
 
-    static bool Errors() =>
-        Catch.Run(() => Version.Parse((string)null!)) is ArgumentNullException { ParamName: "input" } &&
-        Catch.Run(() => Version.Parse("x.2.3.4.5")) is ArgumentException { ParamName: "input" } &&
-        Catch.Run(() => Version.Parse("1.bad")) is FormatException
-            { Message: "The input string '1.bad' was not in a correct format." } &&
-        Catch.Run(() => Version.Parse("1.2147483648"u8)) is OverflowException &&
-        Catch.Run(() => new Version("1.2.-1")) is ArgumentOutOfRangeException { ParamName: "build" } &&
-        Catch.Run(() => new Version(0, 0, 1, -1)) is ArgumentOutOfRangeException { ParamName: "revision" } &&
-        Catch.Run(() => new Version(0, 1).ToString(3)) is ArgumentException { ParamName: "fieldCount" } &&
-        Catch.Run(() => new Version().CompareTo("1.0")) is ArgumentException { ParamName: "version" };
+    static bool Errors()
+    {
+        try { Version.Parse((string)null!); return false; }
+        catch (ArgumentNullException e) { if (e.ParamName != "input") return false; }
+
+        try { Version.Parse("x.2.3.4.5"); return false; }
+        catch (ArgumentException e) { if (e.ParamName != "input") return false; }
+
+        try { Version.Parse("1.bad"); return false; }
+        catch (FormatException e)
+        {
+            if (e.Message != "The input string '1.bad' was not in a correct format.") return false;
+        }
+
+        try { Version.Parse("1.2147483648"u8); return false; }
+        catch (OverflowException) { }
+
+        try { _ = new Version("1.2.-1"); return false; }
+        catch (ArgumentOutOfRangeException e) { if (e.ParamName != "build") return false; }
+
+        try { _ = new Version(0, 0, 1, -1); return false; }
+        catch (ArgumentOutOfRangeException e) { if (e.ParamName != "revision") return false; }
+
+        try { new Version(0, 1).ToString(3); return false; }
+        catch (ArgumentException e) { if (e.ParamName != "fieldCount") return false; }
+
+        try { new Version().CompareTo("1.0"); return false; }
+        catch (ArgumentException e) { return e.ParamName == "version"; }
+    }
 
     public static int Main()
     {
