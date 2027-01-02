@@ -1230,27 +1230,30 @@ public static partial class Catch
         => Tracker.s_instance is Tracker tracker ? tracker.NoMemory() : new OutOfMemoryException();
 
     /// <summary>
-    /// The owner has put a new handle in place of the old one (a socket
-    /// renewed between connects): the record, if it's still the owner's,
-    /// closes that one now. The record stays where it was (its Catch.Run's
-    /// list, or none after Catch.Keep). False if a Catch.Run has taken the
-    /// record (the socket is closed): the new handle is then the owner's to
-    /// close.
+    /// The owner puts a new handle in place of the old one (a socket renewed
+    /// between connects): its own state goes from <paramref name="old"/> to
+    /// <paramref name="renewed"/>, and the record closes the new handle from
+    /// now on, in one step for any Catch.Run. The record stays where it was
+    /// (its Catch.Run's list, or none after Catch.Keep). False, with nothing
+    /// changed, if the state isn't <paramref name="old"/> any more or a
+    /// Catch.Run has taken the record (the socket is closed): the new handle
+    /// is then the owner's to close, and the old one isn't.
     /// </summary>
-    internal static bool Reopened(Ticket ticket, nint value)
+    internal static bool Reopened(Ticket ticket, nint value, ref long state, long old, long renewed)
     {
         unsafe
         {
             // SAFETY: a record is never freed; changed under the lock.
             OpenHandle* handle = ticket.Handle;
             if (handle == null)
-                return true;
+                return Interlocked.CompareExchange(ref state, renewed, old) == old;
             Lock();
-            bool mine = handle->Uses == ticket.Uses;
-            if (mine)
+            bool done = handle->Uses == ticket.Uses
+                && Interlocked.CompareExchange(ref state, renewed, old) == old;
+            if (done)
                 handle->Value = value;
             Unlock();
-            return mine;
+            return done;
         }
     }
 

@@ -216,7 +216,7 @@ static partial class TemporaryCheck
             Sockets + "SocketNative" => call.Name is "Create" or "CloseHandle" or "Abandon" or "accept" or "Prepare" or
                 "Wait" or "ConnectResult" or "connect" or "get_Errno" or "InProgress" or "WouldBlock" or
                 "Interrupted" or "LastError" or
-                "SetOption" or "WakeAll" or "Deadline" or "get_MSG_NOSIGNAL" or "sendto" or "recvfrom" or "Failed" or
+                "TrySetOption" or "WakeAll" or "Deadline" or "get_MSG_NOSIGNAL" or "sendto" or "recvfrom" or "Failed" or
                 "calloc" or "free" or "pthread_create" or "LookUp" or "RunLookup" or "LookupDone" or
                 "JoinLookup" or "LookupError" or "freeaddrinfo" or "get_BsdLookup" or "get_Mac" or "get_AF_INET6",
             "FileSystem" => call.FullName == $"System.Int32 FileSystem::ToC({CharSpanName},{WriteBytes})",
@@ -227,6 +227,10 @@ static partial class TemporaryCheck
             "Fiber/Closing" => call.Name == "Add",
             "System.Threading.Interlocked" when FromCore(type) && call.FullName ==
                 "System.Int32 System.Threading.Interlocked::CompareExchange(System.Int32&,System.Int32,System.Int32)" => true,
+            // A socket's number and its count of calls, in one field.
+            "System.Threading.Interlocked" when FromCore(type) && call.FullName is
+                "System.Int64 System.Threading.Interlocked::CompareExchange(System.Int64&,System.Int64,System.Int64)" or
+                "System.Int64 System.Threading.Interlocked::Add(System.Int64&,System.Int64)" => true,
             "System.Threading.Interlocked" or "System.Threading.Volatile" => call.Name is "Increment" or "Decrement" or "Read" or "Exchange",
             "Fiber" => call.Name is "CancelIO" or "get_Id" or "Sleep",
             "System.Net.EndPoint" => call.Name is ".ctor" or "get_AddressFamily",
