@@ -145,25 +145,49 @@ public static class Program
     [DllImport("libc")] static unsafe extern int siginterrupt(int number, int on);
     [DllImport("libc")] static unsafe extern int pipe(int* fds);
     [DllImport("libc")] static unsafe extern nint read(int fd, void* buffer, nuint count);
+    [DllImport("libc")] static unsafe extern int pthread_sigmask(int how, long* set, long* old);
 
     const int Signaled = 2000;
-    static int s_signals;
+    static int s_signals; // only Main's thread changes it: see Mask
+
+    // The timer's signal goes to any thread of the process that doesn't block
+    // it. Main blocks it before it starts one, which each inherits, and lets
+    // it through only for itself, from Alarm to Calm. So the handler runs
+    // inside what Main does, and is done when Main goes on.
+    static void Mask(bool block)
+    {
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+            unsafe
+            {
+                // SAFETY: as long as the longest sigset_t (glibc's, 128
+                // bytes), used during the call. A signal's bit is its number - 1.
+                long* set = stackalloc long[16];
+                for (int i = 0; i < 16; i++)
+                    set[i] = 0;
+                set[0] = 1L << (Alarms - 1);
+                // SIG_BLOCK and SIG_UNBLOCK: 0 and 1, and 1 and 2 on macOS.
+                pthread_sigmask((block ? 0 : 1) + (OperatingSystem.IsMacOS() ? 1 : 0), set, null);
+            }
+    }
 
     // The handlers end it themselves: where a write is slow, the next signal
     // is there before one returns, and the program would never get its turn.
+    [NoAlloc, NoLock]
     static void Counted()
     {
         if (++s_signals == Signaled)
             Stop();
     }
 
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly, NoAlloc, NoLock]
     static void Alarm(int number)
     {
         Counted();
         Out.Line("ss");
     }
 
+    // Not marked: scripts/no-alloc can't follow the virtual call. The two
+    // methods it runs, Counted and Console.Error's own WriteLine, are.
     [UnmanagedCallersOnly]
     static void AlarmToError(int number)
     {
@@ -171,7 +195,7 @@ public static class Program
         Console.Error.WriteLine("ss");
     }
 
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly, NoAlloc, NoLock]
     static void Count(int number) => Counted();
 
     const int Alarms = 14; // SIGALRM
@@ -187,6 +211,7 @@ public static class Program
             signal(Alarms, (nint)handler);
             setitimer(0, every, null);
         }
+        Mask(block: false);
     }
 
     static void Stop()
@@ -202,7 +227,8 @@ public static class Program
     static void Calm()
     {
         Stop();
-        unsafe { signal(Alarms, 1); } // SAFETY: SIG_IGN
+        Mask(block: true);
+        unsafe { signal(Alarms, 1); } // SAFETY: SIG_IGN, which drops one that waits
     }
 
     static long CountOf(ReadOnlySpan<byte> text, byte letter)
@@ -242,8 +268,10 @@ public static class Program
     }
 
     // The same on standard error: the line it stopped goes on there, and not
-    // to standard output.
-    static void SignalsToError()
+    // to standard output. Before the program starts a thread there is one
+    // buffer for both, which a handler may empty twice: then only where the
+    // text went counts.
+    static void SignalsToError(string name, bool threads)
     {
         bool ok = true;
 #if !ZERO_DOTNET
@@ -259,12 +287,12 @@ public static class Program
             ReadOnlySpan<byte> text = Back(2, error, ErrorName);
             int strayed = Back(1, console, Name).Length;
             long a = CountOf(text, (byte)'a'), s = CountOf(text, (byte)'s');
-            ok = strayed == 0 && a == 20 * lines && s == 2 * s_signals && s_signals > 0;
+            ok = strayed == 0 && s_signals > 0 && (!threads || a == 20 * lines && s == 2 * s_signals);
             if (!ok)
                 Console.WriteLine($"  {lines} lines and {s_signals} signals: {a} a, {s} s, {strayed} bytes on standard output");
         }
 #endif
-        Check("and to standard error", ok);
+        Check(name, ok);
     }
 
     // A signal that ends a write which waits for room in a pipe: the line
@@ -290,11 +318,14 @@ public static class Program
                 console = dup(1);
                 dup2(ends[1], 1);
                 close(ends[1]);
-                siginterrupt(Alarms, 1);
-                Alarm(&Count);
-                siginterrupt(Alarms, 1); // signal turned it off
             }
             Task<long> reader = Task.RunOnThread(() => ReadSlowly(from));
+            unsafe
+            {
+                // SAFETY: a static method, and numbers.
+                Alarm(&Count);
+                siginterrupt(Alarms, 1); // after signal, which turns it off
+            }
             for (int i = 0; i < 10 * Lines; i++)
                 Out.Line("aaaaaaaaaaaaaaaaaaaa");
             Calm();
@@ -361,13 +392,17 @@ public static class Program
 
     public static int Main()
     {
+#if !ZERO_DOTNET
+        Mask(block: true);
+#endif
+        SignalsToError("a signal handler prints to standard error, before any thread", threads: false);
         Order();
         TwoThreads("short lines", 20);
         TwoThreads("lines longer than the first buffer", 1000);
         TwoThreads("lines of 5000 characters", 5000);
         StandardError();
         Signals();
-        SignalsToError();
+        SignalsToError("and to standard error", threads: true);
         InterruptedWrites();
         Out.Write("Held back until the program ends.\n");
         return s_failures;

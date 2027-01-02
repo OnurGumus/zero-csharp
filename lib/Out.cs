@@ -40,7 +40,7 @@ public static class Out
     static bool s_toError;
     internal static bool ToError
     {
-        get => OutThreads.Any && OutThreads.ToError;
+        get => OutThreads.Any ? OutThreads.ToError : s_toError;
         set
         {
             if (OutThreads.Any)

@@ -264,6 +264,7 @@ namespace System
             public override void Write(string? value) => Send(value, false);
             public override void Write(char[] buffer, int index, int count) => Send(new ReadOnlySpan<char>(buffer, index, count), false);
             public override void WriteLine() => Send(default, true);
+            [NoAlloc, NoLock] // a signal handler may print an error
             public override void WriteLine(string? value) => Send(value, true);
             public override void WriteLine(ReadOnlySpan<char> buffer) => Send(buffer, true);
 
@@ -290,7 +291,7 @@ namespace System
                 if (paired > 0)
                     ToError(pair.Slice(0, paired), default, default); // alone: U+FFFD
                 if (text.Length > 0 || line)
-                    ToError(text, line ? NewLine : default, default);
+                    ToError(text, line ? base.NewLine : default, default); // base: no dispatch, so the check sees it
             }
         }
 
