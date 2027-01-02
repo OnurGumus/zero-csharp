@@ -40,10 +40,11 @@ public static class Out
     static bool s_toError;
     internal static bool ToError
     {
+        get => OutThreads.Any && OutThreads.ToError;
         set
         {
             if (OutThreads.Any)
-                OutThreads.ToError(value);
+                OutThreads.ToError = value;
             else
                 s_toError = value;
         }

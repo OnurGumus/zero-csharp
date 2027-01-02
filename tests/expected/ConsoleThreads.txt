@@ -4,4 +4,6 @@ PASS lines longer than the first buffer
 PASS lines of 5000 characters
 PASS standard error from two threads
 PASS a signal handler prints too
+PASS and to standard error
+PASS a signal interrupts a write
 Held back until the program ends.

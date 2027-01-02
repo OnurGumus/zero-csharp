@@ -142,14 +142,76 @@ public static class Program
 #if !ZERO_DOTNET // .NET can't run C# in a signal handler
     [DllImport("libc")] static unsafe extern nint signal(int number, nint handler);
     [DllImport("libc")] static unsafe extern int setitimer(int which, long* value, long* old);
+    [DllImport("libc")] static unsafe extern int siginterrupt(int number, int on);
+    [DllImport("libc")] static unsafe extern int pipe(int* fds);
+    [DllImport("libc")] static unsafe extern nint read(int fd, void* buffer, nuint count);
 
+    const int Signaled = 2000;
     static int s_signals;
+
+    // The handlers end it themselves: where a write is slow, the next signal
+    // is there before one returns, and the program would never get its turn.
+    static void Counted()
+    {
+        if (++s_signals == Signaled)
+            Stop();
+    }
 
     [UnmanagedCallersOnly]
     static void Alarm(int number)
     {
-        s_signals++;
+        Counted();
         Out.Line("ss");
+    }
+
+    [UnmanagedCallersOnly]
+    static void AlarmToError(int number)
+    {
+        Counted();
+        Console.Error.WriteLine("ss");
+    }
+
+    [UnmanagedCallersOnly]
+    static void Count(int number) => Counted();
+
+    const int Alarms = 14; // SIGALRM
+
+    // The handler runs every 50 microseconds, 2000 times or until Calm.
+    static unsafe void Alarm(delegate* unmanaged<int, void> handler)
+    {
+        unsafe
+        {
+            // SAFETY: two timevals (seconds, microseconds), used during the call.
+            long* every = stackalloc long[4] { 0, 50, 0, 50 };
+            s_signals = 0;
+            signal(Alarms, (nint)handler);
+            setitimer(0, every, null);
+        }
+    }
+
+    static void Stop()
+    {
+        unsafe
+        {
+            // SAFETY: as in Alarm.
+            long* never = stackalloc long[4] { 0, 0, 0, 0 };
+            setitimer(0, never, null);
+        }
+    }
+
+    static void Calm()
+    {
+        Stop();
+        unsafe { signal(Alarms, 1); } // SAFETY: SIG_IGN
+    }
+
+    static long CountOf(ReadOnlySpan<byte> text, byte letter)
+    {
+        long n = 0;
+        foreach (byte b in text)
+            if (b == letter)
+                n++;
+        return n;
     }
 #endif
 
@@ -163,28 +225,14 @@ public static class Program
         {
             Out.Flush();
             int console = Redirect(1, Name);
-            const int Alarms = 14; // SIGALRM
             long lines = 0;
-            unsafe
-            {
-                // SAFETY: two timevals (seconds, microseconds), used during the call.
-                long* every = stackalloc long[4] { 0, 50, 0, 50 };
-                long* never = stackalloc long[4] { 0, 0, 0, 0 };
-                signal(Alarms, (nint)(delegate* unmanaged<int, void>)&Alarm);
-                setitimer(0, every, null);
-                for (; System.Threading.Volatile.Read(ref s_signals) < 2000 && lines < 3_000_000; lines++)
-                    Out.Line("aaaaaaaaaaaaaaaaaaaa");
-                setitimer(0, never, null);
-                signal(Alarms, 1); // SIG_IGN
-            }
+            unsafe { Alarm(&Alarm); } // SAFETY: a static method
+            for (; System.Threading.Volatile.Read(ref s_signals) < Signaled; lines++)
+                Out.Line("aaaaaaaaaaaaaaaaaaaa");
+            Calm();
             Out.Flush();
-            long a = 0, s = 0, ends = 0;
-            foreach (byte b in Back(1, console, Name))
-            {
-                if (b == 'a') a++;
-                else if (b == 's') s++;
-                else if (b == '\n') ends++;
-            }
+            ReadOnlySpan<byte> text = Back(1, console, Name);
+            long a = CountOf(text, (byte)'a'), s = CountOf(text, (byte)'s'), ends = CountOf(text, (byte)'\n');
             ok = a == 20 * lines && s == 2 * s_signals && ends == lines + s_signals && s_signals > 0;
             if (!ok)
                 Console.WriteLine($"  {lines} lines and {s_signals} signals: {a} a, {s} s, {ends} line ends");
@@ -192,6 +240,98 @@ public static class Program
 #endif
         Check("a signal handler prints too", ok);
     }
+
+    // The same on standard error: the line it stopped goes on there, and not
+    // to standard output.
+    static void SignalsToError()
+    {
+        bool ok = true;
+#if !ZERO_DOTNET
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        {
+            Out.Flush();
+            int console = Redirect(1, Name), error = Redirect(2, ErrorName);
+            long lines = 0;
+            unsafe { Alarm(&AlarmToError); } // SAFETY: a static method
+            for (; System.Threading.Volatile.Read(ref s_signals) < Signaled; lines++)
+                Console.Error.WriteLine("aaaaaaaaaaaaaaaaaaaa");
+            Calm();
+            ReadOnlySpan<byte> text = Back(2, error, ErrorName);
+            int strayed = Back(1, console, Name).Length;
+            long a = CountOf(text, (byte)'a'), s = CountOf(text, (byte)'s');
+            ok = strayed == 0 && a == 20 * lines && s == 2 * s_signals && s_signals > 0;
+            if (!ok)
+                Console.WriteLine($"  {lines} lines and {s_signals} signals: {a} a, {s} s, {strayed} bytes on standard output");
+        }
+#endif
+        Check("and to standard error", ok);
+    }
+
+    // A signal that ends a write which waits for room in a pipe: the line
+    // still comes, whole.
+    static void InterruptedWrites()
+    {
+        bool ok = true;
+#if !ZERO_DOTNET
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        {
+            Out.Flush();
+            int from, console;
+            unsafe
+            {
+                // SAFETY: room for two; numbers only after that.
+                int* ends = stackalloc int[2];
+                if (pipe(ends) != 0)
+                {
+                    Check("a signal interrupts a write", false);
+                    return;
+                }
+                from = ends[0];
+                console = dup(1);
+                dup2(ends[1], 1);
+                close(ends[1]);
+                siginterrupt(Alarms, 1);
+                Alarm(&Count);
+                siginterrupt(Alarms, 1); // signal turned it off
+            }
+            Task<long> reader = Task.RunOnThread(() => ReadSlowly(from));
+            for (int i = 0; i < 10 * Lines; i++)
+                Out.Line("aaaaaaaaaaaaaaaaaaaa");
+            Calm();
+            // SAFETY: as in Redirect. The reader gets the end of the pipe.
+            unsafe { dup2(console, 1); close(console); }
+            long got = reader.Result;
+            unsafe { close(from); } // SAFETY: the reader is done
+            ok = got == 21 * 10 * Lines && s_signals > 0;
+            if (!ok)
+                Console.WriteLine($"  {got} bytes of {21 * 10 * Lines}, {s_signals} signals");
+        }
+#endif
+        Check("a signal interrupts a write", ok);
+    }
+
+#if !ZERO_DOTNET
+    // Everything up to the end of the pipe, which is full most of the time.
+    static long ReadSlowly(int from)
+    {
+        unsafe
+        {
+            // SAFETY: read writes at most the 1000 bytes there are.
+            byte* bytes = stackalloc byte[1000];
+            long all = 0;
+            while (true)
+            {
+                nint n = read(from, bytes, 1000);
+                if (n > 0)
+                    all += n;
+                else if (n == 0)
+                    return all;
+                for (int i = 0; i < 2000; i++)
+                    System.Threading.Volatile.Read(ref s_failures); // takes its time
+            }
+        }
+    }
+#endif
 
     // A new empty file, as a descriptor: creat's arguments are the same everywhere.
     [DllImport("libc")] static unsafe extern int creat(byte* path, int mode);
@@ -227,6 +367,8 @@ public static class Program
         TwoThreads("lines of 5000 characters", 5000);
         StandardError();
         Signals();
+        SignalsToError();
+        InterruptedWrites();
         Out.Write("Held back until the program ends.\n");
         return s_failures;
     }

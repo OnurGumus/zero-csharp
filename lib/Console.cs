@@ -207,12 +207,13 @@ namespace System
         static void ToError(ReadOnlySpan<char> text, ReadOnlySpan<char> end, ReadOnlySpan<byte> utf8)
         {
             global::Out.Flush();
+            bool was = global::Out.ToError; // true in a signal handler that stopped this
             global::Out.ToError = true;
             global::Out.Write(text);
             global::Out.Write(end);
             global::Out.WriteUtf8(utf8);
             global::Out.Flush();
-            global::Out.ToError = false;
+            global::Out.ToError = was;
         }
 
         // Console.Error and Console.Out write whole numbers as Console.WriteLine

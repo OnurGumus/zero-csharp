@@ -474,6 +474,7 @@ namespace System.Runtime
         }
 
         [DllImport("libc")] internal static unsafe extern nint write(int fd, void* buffer, nuint count);
+        [DllImport("libc")] internal static unsafe extern int* __errno_location();
 
         internal static unsafe void* pthread_getspecific(nuint key)
             => t_keyValues is { } values ? (void*)values.Values[(int)key] : null;

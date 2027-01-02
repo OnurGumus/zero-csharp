@@ -34,7 +34,7 @@ namespace System.Runtime
         internal static void Enter() { }
         internal static void Put(byte b) { }
         internal static void Flush() { }
-        internal static void ToError(bool value) { }
+        internal static bool ToError { get => false; set { } }
 #else
         private struct Block
         {
@@ -59,7 +59,26 @@ namespace System.Runtime
         // the middle of Put or Flush it leaves the block alone, and its text
         // goes out at once, as for a thread without a block. One thread sees
         // its own steps in order, so Busy needs no Interlocked; Volatile keeps
-        // the compiler from moving Length's use out of it.
+        // the compiler from moving Length's use out of it. On .NET no C# runs
+        // in a handler, but another thread may have the block for a moment
+        // (FlushStarter): there this waits for it.
+        private static unsafe bool Take(Block* block)
+        {
+            unsafe
+            {
+                // SAFETY: blocks are never freed.
+#if ZERO_DOTNET
+                while (Interlocked.CompareExchange(ref block->Busy, 1, 0) != 0)
+                    Thread.SpinWait(20);
+                return true;
+#else
+                if (Volatile.Read(ref block->Busy) != 0)
+                    return false;
+                Volatile.Write(ref block->Busy, 1);
+                return true;
+#endif
+            }
+        }
 
         private static int s_state;  // 0: no thread yet, 1: a thread is setting this up, 2: ready
         private static nuint s_key;  // the thread's Block
@@ -103,13 +122,27 @@ namespace System.Runtime
         // rule, has left.
         private static nint s_starter; // Block*
 
+        // That thread may still print, if another one called Environment.Exit.
+        // So this takes its block as it does, between two bytes, but gives up
+        // if the thread has it all along: it waits in a write, maybe for good.
         internal static void FlushStarter()
         {
             unsafe
             {
                 // SAFETY: blocks are never freed.
-                if (s_starter != 0)
-                    Write((Block*)s_starter);
+                Block* block = (Block*)s_starter;
+                if (block == null)
+                    return;
+                for (int i = 0; i < 1000; i++)
+                {
+                    if (Interlocked.CompareExchange(ref block->Busy, 1, 0) == 0)
+                    {
+                        Write(block);
+                        Volatile.Write(ref block->Busy, 0);
+                        return;
+                    }
+                    Thread.SpinWait(20);
+                }
             }
         }
 #endif
@@ -172,16 +205,29 @@ namespace System.Runtime
             }
         }
 
-        internal static void ToError(bool value)
+        // Whether this thread's text is for standard error.
+        internal static bool ToError
         {
-            unsafe
+            get
             {
-                // SAFETY: this thread's block, if it has one.
-                nint mine = (nint)Platform.pthread_getspecific(s_key);
-                if (mine > DirectError)
-                    ((Block*)mine)->ToError = value ? 1 : 0;
-                else
-                    Platform.pthread_setspecific(s_key, (void*)(nint)(value ? DirectError : 0));
+                unsafe
+                {
+                    // SAFETY: this thread's block, if it has one.
+                    nint mine = (nint)Platform.pthread_getspecific(s_key);
+                    return mine > DirectError ? ((Block*)mine)->ToError != 0 : mine == DirectError;
+                }
+            }
+            set
+            {
+                unsafe
+                {
+                    // SAFETY: as above.
+                    nint mine = (nint)Platform.pthread_getspecific(s_key);
+                    if (mine > DirectError)
+                        ((Block*)mine)->ToError = value ? 1 : 0;
+                    else
+                        Platform.pthread_setspecific(s_key, (void*)(nint)(value ? DirectError : 0));
+                }
             }
         }
 
@@ -193,16 +239,15 @@ namespace System.Runtime
                 nint mine = (nint)Platform.pthread_getspecific(s_key);
                 if (mine <= DirectError)
                 {
-                    Platform.write(mine == DirectError ? 2 : 1, &b, 1);
+                    Write(mine == DirectError ? 2 : 1, &b, 1);
                     return;
                 }
                 Block* block = (Block*)mine;
-                if (Volatile.Read(ref block->Busy) != 0)
+                if (!Take(block))
                 {
-                    Platform.write(block->ToError != 0 ? 2 : 1, &b, 1);
+                    Write(block->ToError != 0 ? 2 : 1, &b, 1);
                     return;
                 }
-                Volatile.Write(ref block->Busy, 1);
                 int length = Volatile.Read(ref block->Length);
                 if (length == Capacity)
                 {
@@ -224,9 +269,8 @@ namespace System.Runtime
                 if (mine <= DirectError)
                     return;
                 Block* block = (Block*)mine;
-                if (Volatile.Read(ref block->Busy) != 0)
+                if (!Take(block))
                     return; // what the handler stopped goes on with it
-                Volatile.Write(ref block->Busy, 1);
                 if (Volatile.Read(ref block->Length) != 0)
                     Write(block);
                 Volatile.Write(ref block->Busy, 0);
@@ -238,17 +282,27 @@ namespace System.Runtime
             unsafe
             {
                 // SAFETY: the bytes up to Length are filled.
-                byte* from = (byte*)block->Bytes;
-                int left = block->Length;
-                int to = block->ToError != 0 ? 2 : 1;
+                int length = block->Length;
                 block->Length = 0;
+                Write(block->ToError != 0 ? 2 : 1, (byte*)block->Bytes, length);
+            }
+        }
+
+        private static unsafe void Write(int to, byte* from, int left)
+        {
+            unsafe
+            {
+                // SAFETY: the caller's left bytes.
                 while (left > 0)
                 {
                     nint wrote = Platform.write(to, from, (nuint)left);
-                    if (wrote <= 0)
+                    if (wrote > 0)
+                    {
+                        from += wrote;
+                        left -= (int)wrote;
+                    }
+                    else if (wrote == 0 || *Platform.__errno_location() != 4) // EINTR: a signal came first
                         return;
-                    from += wrote;
-                    left -= (int)wrote;
                 }
             }
         }
