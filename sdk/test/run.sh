@@ -5876,7 +5876,7 @@ test_temporary_docs() {
                 JsonLookup)
                     unsafe=true
                     expected=$'no date of death\nborn fits a byte: False\ndied 70\nborn fits a byte: True\n3' ;;
-                Documents) expected=$(cat sdk/test/fixtures/temporarydocs/documents.txt) ;;
+                Documents) expected=$(tr -d '\r' < sdk/test/fixtures/temporarydocs/documents.txt) ;;
                 Folders)
                     unsafe=true
                     expected=$'logs/today.txt\nlogs/today.bak\ntoday.txt\ntoday\n.txt\nlogs\n2026\n0' ;;
